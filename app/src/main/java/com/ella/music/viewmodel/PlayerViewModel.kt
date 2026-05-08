@@ -43,6 +43,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _showLyrics = MutableStateFlow(false)
     val showLyrics: StateFlow<Boolean> = _showLyrics.asStateFlow()
 
+    private val _showLyricTranslation = MutableStateFlow(true)
+    val showLyricTranslation: StateFlow<Boolean> = _showLyricTranslation.asStateFlow()
+
     private var positionUpdateJob: Job? = null
     private var lastSentPlayingState: Boolean? = null
     private var lastTickerLine: String? = null
@@ -54,6 +57,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         observePlayState()
         initLyricon()
         initTicker()
+        initLyricPageTranslation()
     }
 
     private fun initLyricon() {
@@ -62,6 +66,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val translation = settingsManager.lyriconTranslation.first()
             lyriconBridge.setDisplayTranslation(translation)
             lyriconBridge.setEnabled(enabled)
+            if (enabled) resendExternalLyrics()
         }
     }
 
@@ -69,6 +74,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val enabled = settingsManager.tickerEnabled.first()
             tickerBridge.setEnabled(enabled)
+            if (enabled) resendTickerLyric()
         }
     }
 
@@ -91,6 +97,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             playerManager.currentSong.collect { song ->
                 if (song != null) {
+                    lastTickerLine = null
                     val songLyrics = repository.getLyrics(song)
                     _lyrics.value = songLyrics
                     _currentLyricIndex.value = -1
@@ -136,11 +143,45 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _currentLyricIndex.value = index
 
             if (index >= 0 && index < currentLyrics.size) {
-                val line = currentLyrics[index].text
-                if (line != lastTickerLine) {
+                val line = currentLyrics[index].text.takeUnless { it.isMusicSymbolOnly() }
+                if (line != null && line != lastTickerLine) {
+                    lastTickerLine = line
+                    tickerBridge.sendLyric(line)
+                } else if (line != null && lastTickerLine == null && playerManager.isPlaying.value) {
                     lastTickerLine = line
                     tickerBridge.sendLyric(line)
                 }
+            }
+        }
+    }
+
+    private suspend fun resendExternalLyrics() {
+        val song = currentSong.value ?: return
+        val songLyrics = _lyrics.value.ifEmpty { repository.getLyrics(song) }
+        if (_lyrics.value.isEmpty()) _lyrics.value = songLyrics
+        lyriconBridge.sendSong(song, songLyrics)
+        lyriconBridge.sendPlaybackState(isPlaying.value)
+        lyriconBridge.sendPosition(currentPosition.value)
+        resendTickerLyric()
+    }
+
+    private fun resendTickerLyric() {
+        if (!tickerBridge.isEnabled() || !isPlaying.value) return
+        val index = _currentLyricIndex.value
+        val currentLyrics = _lyrics.value
+        val line = currentLyrics.getOrNull(index)?.text?.takeUnless { it.isMusicSymbolOnly() }
+        if (line != null) {
+            lastTickerLine = line
+            tickerBridge.sendLyric(line)
+        } else {
+            lastTickerLine = null
+        }
+    }
+
+    private fun initLyricPageTranslation() {
+        viewModelScope.launch {
+            settingsManager.lyricPageTranslation.collect { enabled ->
+                _showLyricTranslation.value = enabled
             }
         }
     }
@@ -165,8 +206,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleShuffle() = playerManager.toggleShuffle()
     fun toggleRepeat() = playerManager.toggleRepeat()
 
+    fun getCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song)
+
     fun toggleLyrics() {
         _showLyrics.value = !_showLyrics.value
+    }
+
+    fun setLyricPageTranslation(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setLyricPageTranslation(enabled)
+            _showLyricTranslation.value = enabled
+        }
     }
 
     fun setLyriconEnabled(enabled: Boolean) {
@@ -193,6 +243,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             settingsManager.setTickerEnabled(enabled)
             tickerBridge.setEnabled(enabled)
+            lastTickerLine = null
+            if (enabled) {
+                val index = _currentLyricIndex.value
+                val currentLyrics = _lyrics.value
+                if (index in currentLyrics.indices) {
+                    val line = currentLyrics[index].text.takeUnless { it.isMusicSymbolOnly() }
+                    if (line != null) {
+                        lastTickerLine = line
+                        tickerBridge.sendLyric(line)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun String.isMusicSymbolOnly(): Boolean {
+        val content = trim()
+        if (content.isBlank()) return true
+        return content.all { char ->
+            char.isWhitespace() ||
+                char in setOf('♪', '♫', '♬', '♩', '♭', '♯', '♮') ||
+                Character.UnicodeBlock.of(char) == Character.UnicodeBlock.MUSICAL_SYMBOLS
         }
     }
 

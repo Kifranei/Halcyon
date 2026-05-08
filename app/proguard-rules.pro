@@ -18,3 +18,7 @@
 # Keep Lyricon provider and model
 -keep class io.github.proify.lyricon.** { *; }
 -dontwarn io.github.proify.lyricon.**
+
+# Keep FFmpeg decoder
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-dontwarn androidx.media3.decoder.ffmpeg.**

@@ -1,5 +1,6 @@
 package com.ella.music.ui.components
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,18 +15,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.ella.music.R
 import com.ella.music.data.model.Song
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -40,17 +50,55 @@ fun MiniPlayer(
     song: Song,
     isPlaying: Boolean,
     albumArtUri: Uri? = null,
+    loadCoverArt: ((Song) -> Bitmap?)? = null,
+    backdrop: Backdrop? = null,
+    liquidGlass: Boolean = false,
     onClick: () -> Unit,
     onPlayPause: () -> Unit,
     onSkipPrevious: () -> Unit = {},
     onSkipNext: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val embeddedCover by produceState<Bitmap?>(initialValue = null, song.id, loadCoverArt) {
+        value = withContext(Dispatchers.IO) { loadCoverArt?.invoke(song) }
+    }
+    val coverModel = embeddedCover ?: if (loadCoverArt == null) albumArtUri else null
+    val shape = RoundedCornerShape(if (liquidGlass) 24.dp else 0.dp)
+    val glassBackdrop = if (liquidGlass) backdrop else null
+    val useGlassLayout = liquidGlass
+    val isLight = MiuixTheme.colorScheme.background.luminance() > 0.5f
+    val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
+    val glassSurface = if (isLight) Color(0xFFF8F8FA).copy(alpha = 0.88f) else Color(0xFF111114).copy(alpha = 0.94f)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = if (useGlassLayout) 16.dp else 0.dp, vertical = if (useGlassLayout) 6.dp else 0.dp)
             .clickable(onClick = onClick)
-            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .then(
+                if (glassBackdrop != null) {
+                    Modifier
+                        .clip(shape)
+                        .drawBackdrop(
+                            backdrop = glassBackdrop,
+                            shape = { shape },
+                            effects = {
+                                blur(6f.dp.toPx())
+                            },
+                            highlight = { Highlight.Default.copy(alpha = 0.25f) },
+                            shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = 0.18f)) },
+                            onDrawSurface = {
+                                drawRect(glassSurface)
+                            }
+                        )
+                } else if (useGlassLayout) {
+                    Modifier
+                        .clip(shape)
+                        .background(glassSurface, shape)
+                } else {
+                    Modifier.background(surfaceContainer)
+                }
+            )
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -61,14 +109,15 @@ fun MiniPlayer(
                 .background(MiuixTheme.colorScheme.surface),
             contentAlignment = Alignment.Center
         ) {
-            if (albumArtUri != null) {
-                AsyncImage(
-                    model = albumArtUri,
+            if (coverModel != null) {
+                SafeCoverImage(
+                    model = coverModel,
                     contentDescription = null,
                     modifier = Modifier
                         .size(44.dp)
                         .clip(RoundedCornerShape(8.dp)),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    sizePx = 128
                 )
             } else {
                 Icon(
@@ -135,4 +184,8 @@ fun MiniPlayer(
             )
         }
     }
+}
+
+private fun Color.luminance(): Float {
+    return 0.2126f * red + 0.7152f * green + 0.0722f * blue
 }

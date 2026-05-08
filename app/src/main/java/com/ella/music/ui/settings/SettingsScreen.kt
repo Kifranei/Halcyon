@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ella.music.BuildConfig
 import com.ella.music.data.SettingsManager
 import com.ella.music.ui.theme.THEME_DARK
 import com.ella.music.ui.theme.THEME_FOLLOW_SYSTEM
@@ -44,6 +45,7 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.icon.basic.Check
 import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -64,16 +66,21 @@ fun SettingsScreen(
     val tickerEnabled by settingsManager.tickerEnabled.collectAsState(initial = true)
     val minDurationSec by settingsManager.minDurationSec.collectAsState(initial = 15)
     val replayGainEnabled by settingsManager.replayGainEnabled.collectAsState(initial = false)
+    val liquidGlass by settingsManager.liquidGlass.collectAsState(initial = true)
 
-    var themeExpanded by remember { mutableStateOf(false) }
     val themeLabels = listOf("跟随系统", "浅色", "深色")
+    val selectedThemeMode = themeMode.coerceIn(themeLabels.indices)
+    var themeExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        SmallTopAppBar(title = "设置")
+        SmallTopAppBar(
+            title = "设置",
+            color = MiuixTheme.colorScheme.background
+        )
 
         Column(
             modifier = Modifier
@@ -90,13 +97,11 @@ fun SettingsScreen(
                 modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
             )
 
-            Card(
-                modifier = Modifier.padding(vertical = 4.dp),
-                onClick = { themeExpanded = !themeExpanded }
-            ) {
+            Card(modifier = Modifier.padding(vertical = 4.dp)) {
                 BasicComponent(
                     title = "主题模式",
-                    summary = themeLabels.getOrElse(themeMode) { "跟随系统" },
+                    summary = themeLabels[selectedThemeMode],
+                    onClick = { themeExpanded = !themeExpanded },
                     endActions = {
                         Icon(
                             imageVector = MiuixIcons.Basic.ArrowRight,
@@ -106,39 +111,38 @@ fun SettingsScreen(
                         )
                     }
                 )
-            }
-
-            AnimatedVisibility(
-                visible = themeExpanded,
-                enter = expandVertically(),
-                exit = shrinkVertically()
-            ) {
-                Card(modifier = Modifier.padding(vertical = 2.dp)) {
+                AnimatedVisibility(
+                    visible = themeExpanded,
+                    enter = expandVertically(),
+                    exit = shrinkVertically()
+                ) {
                     Column {
                         themeLabels.forEachIndexed { index, label ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .selectable(
-                                        selected = themeMode == index,
+                                        selected = selectedThemeMode == index,
                                         onClick = {
                                             scope.launch { settingsManager.setThemeMode(index) }
                                             themeExpanded = false
                                         }
                                     )
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 24.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = label,
                                     fontSize = 15.sp,
+                                    color = MiuixTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
-                                if (themeMode == index) {
-                                    Text(
-                                        text = "✓",
-                                        color = MiuixTheme.colorScheme.primary,
-                                        fontSize = 16.sp
+                                if (selectedThemeMode == index) {
+                                    Icon(
+                                        imageVector = MiuixIcons.Basic.Check,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -238,6 +242,30 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
+                text = "界面",
+                fontSize = 14.sp,
+                color = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+            )
+
+            Card(modifier = Modifier.padding(vertical = 4.dp)) {
+                BasicComponent(
+                    title = "悬浮导航栏",
+                    summary = "底部导航栏使用高斯模糊悬浮效果",
+                    endActions = {
+                        Switch(
+                            checked = liquidGlass,
+                            onCheckedChange = {
+                                scope.launch { settingsManager.setLiquidGlass(it) }
+                            }
+                        )
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
                 text = "词幕 (Lyricon)",
                 fontSize = 14.sp,
                 color = MiuixTheme.colorScheme.primary,
@@ -318,7 +346,7 @@ fun SettingsScreen(
             ) {
                 BasicComponent(
                     title = "关于",
-                    summary = "Ella Music v1.0.0",
+                    summary = "Ella Music v${BuildConfig.VERSION_NAME}",
                     startAction = {
                         Icon(
                             imageVector = MiuixIcons.Regular.Info,

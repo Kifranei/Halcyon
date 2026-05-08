@@ -11,13 +11,21 @@ plugins {
 android {
     namespace = "com.ella.music"
     compileSdk = 37
+    val releaseStoreFile = System.getenv("RELEASE_STORE_FILE")?.let { file(it) } ?: file("release.jks")
+    val releaseStorePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: "kidn0x1"
+    val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "release"
+    val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: "kidn0x1"
+    val hasReleaseSigning = releaseStoreFile.exists() &&
+        releaseStorePassword.isNotBlank() &&
+        releaseKeyAlias.isNotBlank() &&
+        releaseKeyPassword.isNotBlank()
 
     defaultConfig {
         applicationId = "com.ella.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 4
+        versionName = "1.0.3"
 
         val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
@@ -25,10 +33,10 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file(System.getenv("RELEASE_STORE_FILE") ?: "release.jks")
-            storePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: ""
-            keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
-            keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
+            storeFile = releaseStoreFile
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
             enableV3Signing = true
             enableV4Signing = true
         }
@@ -36,10 +44,14 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -68,7 +80,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.lyricon.provider)
     implementation(libs.backdrop)
+    implementation(libs.taglib)
+    implementation(libs.jaudiotagger)
+    implementation(project(":ffmpeg-decoder"))
 
     implementation("top.yukonga.miuix.kmp:miuix-ui")
     implementation("top.yukonga.miuix.kmp:miuix-icons")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android")
+    implementation("top.yukonga.miuix.kmp:miuix-preference")
 }

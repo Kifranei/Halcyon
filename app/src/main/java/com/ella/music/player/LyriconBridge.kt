@@ -23,6 +23,7 @@ class LyriconBridge(private val context: Context) {
     private var displayTranslation = true
 
     private var lastSongId: String? = null
+    private var lastSong: Song? = null
     private var lastLyrics: List<LyricLine> = emptyList()
 
     fun initialize() {
@@ -33,8 +34,14 @@ class LyriconBridge(private val context: Context) {
                 logo = ProviderLogo.fromDrawable(context, R.drawable.ic_launcher)
             )
             provider?.service?.addConnectionListener {
-                onConnected { Log.i(TAG, "Lyricon connected") }
-                onReconnected { Log.i(TAG, "Lyricon reconnected") }
+                onConnected {
+                    Log.i(TAG, "Lyricon connected")
+                    resendLastSong()
+                }
+                onReconnected {
+                    Log.i(TAG, "Lyricon reconnected")
+                    resendLastSong()
+                }
                 onDisconnected { Log.w(TAG, "Lyricon disconnected") }
                 onConnectTimeout { Log.w(TAG, "Lyricon connection timeout") }
             }
@@ -50,6 +57,7 @@ class LyriconBridge(private val context: Context) {
         provider?.destroy()
         provider = null
         lastSongId = null
+        lastSong = null
         lastLyrics = emptyList()
     }
 
@@ -61,6 +69,9 @@ class LyriconBridge(private val context: Context) {
             provider?.unregister()
             provider?.destroy()
             provider = null
+            lastSongId = null
+            lastSong = null
+            lastLyrics = emptyList()
         }
     }
 
@@ -69,14 +80,15 @@ class LyriconBridge(private val context: Context) {
     fun setDisplayTranslation(display: Boolean) {
         displayTranslation = display
         provider?.player?.setDisplayTranslation(display)
+        resendLastSong()
     }
 
     fun sendSong(song: Song, lyrics: List<LyricLine>) {
         if (!enabled) return
         val p = provider ?: return
 
-        if (song.id.toString() == lastSongId && lyrics === lastLyrics) return
         lastSongId = song.id.toString()
+        lastSong = song
         lastLyrics = lyrics
 
         try {
@@ -88,18 +100,30 @@ class LyriconBridge(private val context: Context) {
                         end = word.endMs
                     )
                 }
+                val backgroundWords = line.backgroundWords.map { word ->
+                    LyricWord(
+                        text = word.text,
+                        begin = word.startMs,
+                        end = word.endMs
+                    )
+                }
 
-                val nextLineTime = lyrics
-                    .filter { it.timeMs > line.timeMs }
-                    .minByOrNull { it.timeMs }
-                    ?.timeMs ?: (song.duration)
+                val nextLineTime = line.endMs
+                    ?: lyrics
+                        .filter { it.timeMs > line.timeMs }
+                        .minByOrNull { it.timeMs }
+                        ?.timeMs
+                    ?: song.duration
 
                 RichLyricLine(
                     begin = line.timeMs,
                     end = nextLineTime,
+                    isAlignedRight = line.agent.equals("v2", ignoreCase = true),
                     text = line.text,
                     words = words.ifEmpty { null },
-                    translation = null
+                    secondary = line.backgroundText,
+                    secondaryWords = backgroundWords.ifEmpty { null },
+                    translation = line.translationForLyricon()
                 )
             }
 
@@ -132,18 +156,34 @@ class LyriconBridge(private val context: Context) {
                         end = word.endMs
                     )
                 }
+                val backgroundWords = line.backgroundWords.map { word ->
+                    LyricWord(
+                        text = word.text,
+                        begin = word.startMs,
+                        end = word.endMs
+                    )
+                }
 
-                val nextLineTime = lyrics
-                    .filter { it.timeMs > line.timeMs }
-                    .minByOrNull { it.timeMs }
-                    ?.timeMs ?: (song.duration)
+                val nextLineTime = line.endMs
+                    ?: lyrics
+                        .filter { it.timeMs > line.timeMs }
+                        .minByOrNull { it.timeMs }
+                        ?.timeMs
+                    ?: song.duration
 
                 RichLyricLine(
                     begin = line.timeMs,
                     end = nextLineTime,
+                    isAlignedRight = line.agent.equals("v2", ignoreCase = true),
                     text = line.text,
                     words = words.ifEmpty { null },
-                    translation = translationMap[line.timeMs]
+                    secondary = line.backgroundText,
+                    secondaryWords = backgroundWords.ifEmpty { null },
+                    translation = if (displayTranslation) {
+                        translationMap[line.timeMs] ?: line.backgroundTranslation
+                    } else {
+                        null
+                    }
                 )
             }
 
@@ -192,11 +232,22 @@ class LyriconBridge(private val context: Context) {
     fun clearSong() {
         if (!enabled) return
         lastSongId = null
+        lastSong = null
         lastLyrics = emptyList()
         try {
             provider?.player?.setSong(null)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to clear song", e)
         }
+    }
+
+    private fun resendLastSong() {
+        val song = lastSong ?: return
+        sendSong(song, lastLyrics)
+    }
+
+    private fun LyricLine.translationForLyricon(): String? {
+        if (!displayTranslation) return null
+        return translation ?: backgroundTranslation
     }
 }
