@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -25,6 +26,15 @@ class SettingsManager(private val context: Context) {
         val KEY_REPLAYGAIN_ENABLED = booleanPreferencesKey("replaygain_enabled")
         val KEY_LYRIC_PAGE_TRANSLATION = booleanPreferencesKey("lyric_page_translation")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
+        val KEY_WEBDAV_URL = stringPreferencesKey("webdav_url")
+        val KEY_WEBDAV_USERNAME = stringPreferencesKey("webdav_username")
+        val KEY_WEBDAV_PASSWORD = stringPreferencesKey("webdav_password")
+        val KEY_WEBDAV_LAST_URL = stringPreferencesKey("webdav_last_url")
+        val KEY_LX_SOURCE_URL = stringPreferencesKey("lx_source_url")
+        val KEY_LX_SOURCE_NAME = stringPreferencesKey("lx_source_name")
+        val KEY_LX_SOURCE_SCRIPT = stringPreferencesKey("lx_source_script")
+        val KEY_LYRIC_FONT_NAME = stringPreferencesKey("lyric_font_name")
+        val KEY_LYRIC_FONT_PATH = stringPreferencesKey("lyric_font_path")
     }
 
     val lyriconEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRICON_ENABLED] ?: true }
@@ -37,6 +47,15 @@ class SettingsManager(private val context: Context) {
     val replayGainEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_REPLAYGAIN_ENABLED] ?: false }
     val lyricPageTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PAGE_TRANSLATION] ?: true }
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
+    val webDavUrl: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_URL] ?: "" }
+    val webDavUsername: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_USERNAME] ?: "" }
+    val webDavPassword: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_PASSWORD] ?: "" }
+    val webDavLastUrl: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_LAST_URL] ?: "" }
+    val lxSourceUrl: Flow<String> = context.dataStore.data.map { it[KEY_LX_SOURCE_URL] ?: "" }
+    val lxSourceName: Flow<String> = context.dataStore.data.map { it[KEY_LX_SOURCE_NAME] ?: "" }
+    val lxSourceScript: Flow<String> = context.dataStore.data.map { it[KEY_LX_SOURCE_SCRIPT] ?: "" }
+    val lyricFontName: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_FONT_NAME] ?: "" }
+    val lyricFontPath: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_FONT_PATH] ?: "" }
 
     suspend fun setLyriconEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRICON_ENABLED] = enabled }
@@ -76,5 +95,59 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setPlayerHdrGlow(enabled: Boolean) {
         context.dataStore.edit { it[KEY_PLAYER_HDR_GLOW] = enabled }
+    }
+
+    suspend fun setWebDavConfig(url: String, username: String, password: String) {
+        context.dataStore.edit {
+            it[KEY_WEBDAV_URL] = url.trim()
+            it[KEY_WEBDAV_USERNAME] = username
+            it[KEY_WEBDAV_PASSWORD] = password
+            it[KEY_WEBDAV_LAST_URL] = url.trim()
+        }
+    }
+
+    suspend fun setWebDavLastUrl(url: String) {
+        context.dataStore.edit {
+            if (url.isBlank()) it.remove(KEY_WEBDAV_LAST_URL) else it[KEY_WEBDAV_LAST_URL] = url.trim()
+        }
+    }
+
+    suspend fun clearWebDavConfig() {
+        context.dataStore.edit {
+            it.remove(KEY_WEBDAV_URL)
+            it.remove(KEY_WEBDAV_USERNAME)
+            it.remove(KEY_WEBDAV_PASSWORD)
+            it.remove(KEY_WEBDAV_LAST_URL)
+        }
+    }
+
+    suspend fun setLxSource(url: String, name: String, script: String) {
+        context.dataStore.edit {
+            it[KEY_LX_SOURCE_URL] = url.trim()
+            it[KEY_LX_SOURCE_NAME] = name.ifBlank { "落雪源" }
+            it[KEY_LX_SOURCE_SCRIPT] = script
+        }
+    }
+
+    suspend fun clearLxSource() {
+        context.dataStore.edit {
+            it.remove(KEY_LX_SOURCE_URL)
+            it.remove(KEY_LX_SOURCE_NAME)
+            it.remove(KEY_LX_SOURCE_SCRIPT)
+        }
+    }
+
+    suspend fun setLyricFont(name: String, path: String) {
+        context.dataStore.edit {
+            it[KEY_LYRIC_FONT_NAME] = name.ifBlank { "自定义字体" }
+            it[KEY_LYRIC_FONT_PATH] = path
+        }
+    }
+
+    suspend fun clearLyricFont() {
+        context.dataStore.edit {
+            it.remove(KEY_LYRIC_FONT_NAME)
+            it.remove(KEY_LYRIC_FONT_PATH)
+        }
     }
 }

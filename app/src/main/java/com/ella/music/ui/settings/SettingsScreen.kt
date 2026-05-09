@@ -30,11 +30,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.BuildConfig
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.repository.MusicRepository
 import com.ella.music.ui.theme.THEME_DARK
 import com.ella.music.ui.theme.THEME_FOLLOW_SYSTEM
 import com.ella.music.ui.theme.THEME_LIGHT
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.launch
+import android.widget.Toast
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -50,11 +52,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun SettingsScreen(
     onNavigateToAbout: () -> Unit,
+    onNavigateToAnalytics: () -> Unit,
+    onNavigateToLxOnline: () -> Unit,
+    onNavigateToLyricFont: () -> Unit,
     playerViewModel: PlayerViewModel? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager(context) }
+    val cacheRepository = remember { MusicRepository(context) }
 
     val autoScan by settingsManager.autoScan.collectAsState(initial = true)
     val gaplessPlayback by settingsManager.gaplessPlayback.collectAsState(initial = true)
@@ -64,6 +70,7 @@ fun SettingsScreen(
     val tickerEnabled by settingsManager.tickerEnabled.collectAsState(initial = true)
     val minDurationSec by settingsManager.minDurationSec.collectAsState(initial = 15)
     val replayGainEnabled by settingsManager.replayGainEnabled.collectAsState(initial = false)
+    val lyricFontName by settingsManager.lyricFontName.collectAsState(initial = "")
     val themeLabels = listOf("跟随系统", "浅色", "深色")
     val selectedThemeMode = themeMode.coerceIn(themeLabels.indices)
     var themeExpanded by remember { mutableStateOf(false) }
@@ -128,6 +135,24 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            Card(
+                modifier = Modifier.padding(vertical = 4.dp),
+                onClick = onNavigateToLyricFont
+            ) {
+                BasicComponent(
+                    title = "歌词字体",
+                    summary = lyricFontName.ifBlank { "系统默认" },
+                    endActions = {
+                        Icon(
+                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -294,6 +319,65 @@ fun SettingsScreen(
                 color = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
             )
+
+            Card(
+                modifier = Modifier.padding(vertical = 4.dp),
+                onClick = onNavigateToAnalytics
+            ) {
+                BasicComponent(
+                    title = "歌曲库分析",
+                    summary = "查看音质占比、听歌时长和播放次数排行",
+                    endActions = {
+                        Icon(
+                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                )
+            }
+
+            Card(
+                modifier = Modifier.padding(vertical = 4.dp),
+                onClick = onNavigateToLxOnline
+            ) {
+                BasicComponent(
+                    title = "落雪源在线音乐",
+                    summary = "导入落雪 Music API 源并搜索在线播放",
+                    endActions = {
+                        Icon(
+                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                )
+            }
+
+            Card(
+                modifier = Modifier.padding(vertical = 4.dp),
+                onClick = {
+                    scope.launch {
+                        cacheRepository.clearRemoteMetadataCache()
+                        Toast.makeText(context, "封面歌词缓存已清除", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            ) {
+                BasicComponent(
+                    title = "清除封面歌词缓存",
+                    summary = "清除 WebDAV 首次播放时缓存的封面和内嵌歌词文件",
+                    endActions = {
+                        Icon(
+                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                )
+            }
 
             Card(
                 modifier = Modifier.padding(vertical = 4.dp),

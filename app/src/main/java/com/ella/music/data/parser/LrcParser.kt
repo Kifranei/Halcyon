@@ -83,7 +83,7 @@ object LrcParser {
 
                 if (hasWordTiming) {
                     val words = parseEnhancedWords(text, timeMs)
-                    val fullText = words.joinToString("") { it.text }
+                    val fullText = words.joinLyricText()
                     lyrics.add(LyricLine(timeMs, fullText, words))
                 } else {
                     lyrics.add(LyricLine(timeMs, text.trim()))
@@ -255,12 +255,11 @@ object LrcParser {
     private fun collectTtmlBackground(element: Element, lineEndMs: Long?): TtmlBackground {
         val translations = mutableListOf<String>()
         val words = mutableListOf<LyricWord>()
-        val textBuilder = StringBuilder()
         val children = element.childNodes
         for (index in 0 until children.length) {
             val child = children.item(index)
             when (child.nodeType) {
-                Node.TEXT_NODE -> textBuilder.append(child.nodeValue.orEmpty().withoutFormattingWhitespace())
+                Node.TEXT_NODE -> Unit
                 Node.ELEMENT_NODE -> {
                     val childElement = child as? Element ?: continue
                     val role = childElement.attr("role")
@@ -268,7 +267,6 @@ object LrcParser {
                         translations += childElement.textContent.cleanTtmlText()
                     } else {
                         val childBackground = collectTtmlBackground(childElement, lineEndMs)
-                        textBuilder.append(childBackground.text)
                         childBackground.translation?.let { translations += it }
                         words += childBackground.words
 
@@ -283,7 +281,9 @@ object LrcParser {
                 }
             }
         }
-        val text = textBuilder.toString().normalizeTtmlText()
+        val text = element.collectVisibleTtmlText()
+            .normalizeTtmlText()
+            .removeTtmlBackgroundParentheses()
         val ownBegin = element.attr("begin").parseTtmlTime()
         if (ownBegin != null && words.isEmpty() && text.isNotBlank()) {
             val ownEnd = element.attr("end").parseTtmlTime()
@@ -291,9 +291,12 @@ object LrcParser {
                 ?: (ownBegin + estimateWordDuration(text))
             words += LyricWord(text, ownBegin, ownEnd)
         }
+        val cleanedWords = words
+            .map { word -> word.copy(text = word.text.removeTtmlBackgroundParentheses()) }
+            .filter { it.text.isNotBlank() }
         return TtmlBackground(
             text = text,
-            words = words.toTtmlDisplayWords(text),
+            words = cleanedWords.toTtmlDisplayWords(text),
             translation = translations.firstOrNull { it.isNotBlank() && !it.isMusicSymbolOnly() }
         )
     }
@@ -307,6 +310,7 @@ object LrcParser {
             ?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
         val text = replace(ttmlTranslationPattern, "")
             .stripXmlText()
+            .removeTtmlBackgroundParentheses()
             .takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
             .orEmpty()
         val words = ttmlSpanPattern.findAll(this)
@@ -315,14 +319,20 @@ object LrcParser {
                 if (attributes.contains("ttm:role=", ignoreCase = true)) return@mapNotNull null
                 val begin = beginAttributePattern.find(attributes)?.groupValues?.getOrNull(1)?.parseTtmlTime()
                     ?: return@mapNotNull null
-                val wordText = span.groupValues[2].stripXmlText()
+                val wordText = span.groupValues[2]
+                    .stripXmlText()
+                    .removeTtmlBackgroundParentheses()
                 if (wordText.isBlank()) return@mapNotNull null
                 val end = endAttributePattern.find(attributes)?.groupValues?.getOrNull(1)?.parseTtmlTime()
                     ?: (begin + estimateWordDuration(wordText))
                 LyricWord(wordText, begin, end)
             }
             .toList()
-        return TtmlBackground(text, words.toTtmlDisplayWords(text), translation)
+        return TtmlBackground(
+            text = text,
+            words = words.toTtmlDisplayWords(text),
+            translation = translation
+        )
     }
 
     private fun List<LyricWord>.toTtmlDisplayWords(lineText: String): List<LyricWord> {
@@ -403,7 +413,7 @@ object LrcParser {
                 endMs = next?.timeMs ?: nextRawTime ?: (segment.timeMs + estimateWordDuration(segment.text))
             )
         }
-        val text = words.joinToString("") { it.text }.trim()
+        val text = words.joinLyricText()
         if (text.isMusicSymbolOnly()) return null
 
         val translation = first.text
@@ -469,6 +479,17 @@ object LrcParser {
         }
 
         return words
+    }
+
+    private fun List<LyricWord>.joinLyricText(): String {
+        if (isEmpty()) return ""
+        val raw = joinToString("") { it.text }
+            .replace(Regex("""[ \t\r\n]+"""), " ")
+            .trim()
+        if (raw.isBlank() || raw.hasCjk() || raw.contains(' ')) return raw
+
+        val tokens = map { it.text.trim() }.filter { it.isNotBlank() }
+        return tokens.joinToString(" ")
     }
 
     private fun List<LyricWord>.withTextSpacing(lineText: String): List<LyricWord> {
@@ -567,6 +588,37 @@ object LrcParser {
 
     private fun String.normalizeTtmlText(): String =
         replace(Regex("""[ \t\r\n]+"""), " ")
+
+    private fun String.removeTtmlBackgroundParentheses(): String =
+        replace(Regex("""[()（）]"""), "")
+            .replace(Regex("""[ \t\r\n]+"""), " ")
+            .trim()
+
+    private fun Element.collectVisibleTtmlText(): String {
+        val builder = StringBuilder()
+        val children = childNodes
+        for (index in 0 until children.length) {
+            val child = children.item(index)
+            when (child.nodeType) {
+                Node.TEXT_NODE -> builder.append(child.nodeValue.orEmpty().withoutFormattingWhitespace())
+                Node.ELEMENT_NODE -> {
+                    val element = child as? Element ?: continue
+                    if (element.attr("role") != "x-translation") {
+                        builder.append(element.collectVisibleTtmlText())
+                    }
+                }
+            }
+        }
+        return builder.toString()
+    }
+
+    private fun String.completeOpenParentheticalAdlib(): String {
+        val trimmed = trim()
+        if (trimmed.length !in 2..24) return this
+        if (!trimmed.startsWith("(") || trimmed.endsWith(")")) return this
+        if (trimmed.count { it == '(' } != 1 || trimmed.any { it == ')' }) return this
+        return this + ")"
+    }
 
     private fun String.withoutFormattingWhitespace(): String {
         if (isBlank() && any { it == '\n' || it == '\r' || it == '\t' }) return ""
