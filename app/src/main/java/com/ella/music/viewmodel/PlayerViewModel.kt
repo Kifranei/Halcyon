@@ -37,6 +37,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val duration: StateFlow<Long> = playerManager.duration
     val shuffleEnabled: StateFlow<Boolean> = playerManager.shuffleEnabled
     val repeatMode: StateFlow<Int> = playerManager.repeatMode
+    val playbackSpeed: StateFlow<Float> = playerManager.playbackSpeed
+    val playbackPitch: StateFlow<Float> = playerManager.playbackPitch
     val playlist: StateFlow<List<Song>> = playerManager.playlistFlow
 
     private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
@@ -60,6 +62,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingListenMs = 0L
     private var lastStatsTickMs = 0L
 
+    private var bluetoothLyricEnabled = false
+    private var lastBluetoothLyricLine: String? = null
+    private var sleepTimerJob: Job? = null
+    private var stopAfterCurrentSongId: Long? = null
+
     init {
         playerManager.connect()
         startPositionUpdates()
@@ -68,6 +75,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         initLyricon()
         initTicker()
         initLyricPageTranslation()
+        initBluetoothLyric()
     }
 
     private fun initLyricon() {
@@ -88,12 +96,52 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun initBluetoothLyric() {
+        viewModelScope.launch {
+            settingsManager.bluetoothLyricEnabled.collect { enabled ->
+                bluetoothLyricEnabled = enabled
+                lastBluetoothLyricLine = null
+
+                if (enabled) {
+                    resendBluetoothLyric()
+                } else {
+                    playerManager.clearBluetoothLyric()
+                }
+            }
+        }
+    }
+
+    private fun sendBluetoothLyric(line: String?) {
+        if (!bluetoothLyricEnabled) return
+        if (!playerManager.isPlaying.value) return
+
+        val text = line?.takeUnless { it.isMusicSymbolOnly() } ?: return
+        if (text == lastBluetoothLyricLine) return
+
+        lastBluetoothLyricLine = text
+        playerManager.updateBluetoothLyric(text)
+    }
+
+    private fun resendBluetoothLyric() {
+        if (!bluetoothLyricEnabled || !isPlaying.value) return
+
+        val index = _currentLyricIndex.value
+        val currentLyrics = _lyrics.value
+        val line = currentLyrics.getOrNull(index)?.text?.takeUnless { it.isMusicSymbolOnly() }
+
+        if (line != null) {
+            lastBluetoothLyricLine = line
+            playerManager.updateBluetoothLyric(line)
+        }
+    }
+
     private fun startPositionUpdates() {
         positionUpdateJob = viewModelScope.launch {
             while (isActive) {
                 playerManager.updatePosition()
                 updateCurrentLyricIndex()
                 updatePlaybackStats()
+                updateSleepTimer()
 
                 if (lyriconBridge.isEnabled()) {
                     lyriconBridge.sendPosition(playerManager.currentPosition.value)
@@ -133,7 +181,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (lastSentPlayingState != playing) {
                     lastSentPlayingState = playing
                     lyriconBridge.sendPlaybackState(playing)
-                    if (!playing) tickerBridge.clearLyric()
+                    if (!playing) {
+                        tickerBridge.clearLyric()
+                        playerManager.clearBluetoothLyric()
+                        lastBluetoothLyricLine = null
+                    } else {
+                        resendBluetoothLyric()
+                    }
                 }
             }
         }
@@ -163,6 +217,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     lastTickerLine = line
                     tickerBridge.sendLyric(line)
                 }
+                sendBluetoothLyric(line)
             }
         }
     }
@@ -258,6 +313,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleShuffle() = playerManager.toggleShuffle()
     fun toggleRepeat() = playerManager.toggleRepeat()
     fun addToPlaylist(song: Song) = playerManager.addToPlaylist(song)
+    fun addToPlaylist(songs: List<Song>) = playerManager.addToPlaylist(songs)
     fun playQueueIndex(index: Int) = playerManager.playQueueIndex(index)
 
     fun cyclePlaybackMode() {
@@ -293,6 +349,44 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setShowLyrics(show: Boolean) {
         _showLyrics.value = show
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        playerManager.setPlaybackParameters(speed, playbackPitch.value)
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        playerManager.setPlaybackParameters(playbackSpeed.value, pitch)
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) return
+        sleepTimerJob = viewModelScope.launch {
+            delay(minutes * 60_000L)
+            playerManager.pause()
+        }
+    }
+
+    fun stopAfterCurrentSong() {
+        stopAfterCurrentSongId = currentSong.value?.id
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        stopAfterCurrentSongId = null
+    }
+
+    private fun updateSleepTimer() {
+        val targetId = stopAfterCurrentSongId ?: return
+        val song = currentSong.value ?: return
+        val total = duration.value
+        val position = currentPosition.value
+        if (song.id != targetId || (total > 0L && total - position <= 850L)) {
+            stopAfterCurrentSongId = null
+            playerManager.pause()
+        }
     }
 
     fun setLyricPageTranslation(enabled: Boolean) {
@@ -341,6 +435,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setBluetoothLyricEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setBluetoothLyricEnabled(enabled)
+            bluetoothLyricEnabled = enabled
+            lastBluetoothLyricLine = null
+
+            if (enabled) {
+                resendBluetoothLyric()
+            } else {
+                playerManager.clearBluetoothLyric()
+            }
+        }
+    }
+
     private fun String.isMusicSymbolOnly(): Boolean {
         val content = trim()
         if (content.isBlank()) return true
@@ -357,6 +465,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         super.onCleared()
         positionUpdateJob?.cancel()
+        sleepTimerJob?.cancel()
         tickerBridge.clearLyric()
         lyriconBridge.destroy()
         playerManager.disconnect()

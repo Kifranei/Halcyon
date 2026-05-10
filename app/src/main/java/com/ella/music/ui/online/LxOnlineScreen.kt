@@ -26,22 +26,24 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.LxSourceConfig
 import com.ella.music.data.lx.LxOnlineService
 import com.ella.music.data.lx.LxOnlineSong
 import com.ella.music.ui.components.SongItem
+import com.ella.music.viewmodel.LxOnlineViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -63,25 +65,34 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun LxOnlineScreen(
     playerViewModel: PlayerViewModel,
     onBack: () -> Unit,
-    onNavigateToPlayer: () -> Unit
+    onNavigateToPlayer: () -> Unit,
+    state: LxOnlineViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val settingsManager = remember { SettingsManager(context) }
-    val service = remember { LxOnlineService() }
+    val service = remember(context) { LxOnlineService(context) }
     val scope = rememberCoroutineScope()
 
-    val sourceName by settingsManager.lxSourceName.collectAsState(initial = "")
-    val sourceUrl by settingsManager.lxSourceUrl.collectAsState(initial = "")
-    val sourceScript by settingsManager.lxSourceScript.collectAsState(initial = "")
-    var importUrl by remember(sourceUrl) { mutableStateOf(sourceUrl) }
-    var searchQuery by remember { mutableStateOf("") }
-    var importExpanded by remember { mutableStateOf(sourceName.isBlank()) }
-    var isBusy by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<LxOnlineSong>>(emptyList()) }
-    var message by remember { mutableStateOf("导入落雪源后可搜索在线歌曲") }
+    val sources by settingsManager.lxSources.collectAsState(initial = emptyList())
+    val selectedSourceId by settingsManager.selectedLxSourceId.collectAsState(initial = "")
+    val selectedSource = remember(sources, selectedSourceId) {
+        sources.firstOrNull { it.id == selectedSourceId } ?: sources.firstOrNull()
+    }
+    LaunchedEffect(sources.isEmpty()) {
+        if (sources.isEmpty() && state.results.isEmpty()) {
+            state.importExpanded = true
+        }
+    }
 
     fun showToast(text: String) {
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
+
+    suspend fun resolveVisibleResults(startItem: LxOnlineSong): Pair<List<com.ella.music.data.model.Song>, Int> {
+        val visible = state.results.ifEmpty { listOf(startItem) }
+        val songs = visible.map { service.resolvePlayableSong(it, selectedSource?.script.orEmpty()) }
+        val startIndex = visible.indexOfFirst { it.song.id == startItem.song.id }.coerceAtLeast(0)
+        return songs to startIndex
     }
 
     val localSourceLauncher = rememberLauncherForActivityResult(
@@ -89,7 +100,7 @@ fun LxOnlineScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            isBusy = true
+            state.isBusy = true
             runCatching {
                 val script = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { input ->
@@ -98,14 +109,14 @@ fun LxOnlineScreen(
                 }
                 val (name, normalizedScript) = service.importSourceScript(script)
                 settingsManager.setLxSource(uri.toString(), name, normalizedScript)
-                importUrl = uri.toString()
-                message = "已导入 $name"
-                importExpanded = false
+                state.importUrl = ""
+                state.message = "已导入 $name"
+                state.importExpanded = false
             }.onFailure {
-                message = it.localizedMessage ?: "本地导入失败"
-                showToast(message)
+                state.message = it.localizedMessage ?: "本地导入失败"
+                showToast(state.message)
             }
-            isBusy = false
+            state.isBusy = false
         }
     }
 
@@ -115,7 +126,7 @@ fun LxOnlineScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         SmallTopAppBar(
-            title = "落雪源在线音乐",
+            title = "LX 在线音乐",
             color = MiuixTheme.colorScheme.background,
             navigationIcon = {
                 IconButton(onClick = onBack) {
@@ -133,22 +144,22 @@ fun LxOnlineScreen(
 
             Card(
                 modifier = Modifier.padding(vertical = 4.dp),
-                onClick = { importExpanded = !importExpanded }
+                onClick = { state.importExpanded = !state.importExpanded }
             ) {
                 Column {
                     BasicComponent(
-                        title = if (sourceName.isBlank()) "导入落雪源" else sourceName,
-                        summary = if (sourceUrl.isBlank()) "从本地 JS 文件或网络链接导入 Music API 脚本" else sourceUrl,
+                        title = selectedSource?.name ?: "导入 LX 源",
+                        summary = selectedSource?.url ?: "从本地 JS 文件或网络链接导入 Music API 脚本",
                     )
                     AnimatedVisibility(
-                        visible = importExpanded,
+                        visible = state.importExpanded,
                         enter = expandVertically(),
                         exit = shrinkVertically()
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                             InputField(
-                                query = importUrl,
-                                onQueryChange = { importUrl = it },
+                                query = state.importUrl,
+                                onQueryChange = { state.importUrl = it },
                                 onSearch = {},
                                 expanded = true,
                                 onExpandedChange = {},
@@ -157,7 +168,7 @@ fun LxOnlineScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Button(
-                                    enabled = !isBusy,
+                                    enabled = !state.isBusy,
                                     onClick = {
                                         localSourceLauncher.launch(
                                             arrayOf(
@@ -174,37 +185,66 @@ fun LxOnlineScreen(
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
-                                    enabled = !isBusy,
+                                    enabled = !state.isBusy,
                                     onClick = {
                                         scope.launch {
-                                            isBusy = true
+                                            state.isBusy = true
                                             runCatching {
-                                                val (name, script) = service.importSource(importUrl)
-                                                settingsManager.setLxSource(importUrl, name, script)
-                                                message = "已导入 $name"
-                                                importExpanded = false
+                                                val (name, script) = service.importSource(state.importUrl)
+                                                settingsManager.setLxSource(state.importUrl, name, script)
+                                                state.importUrl = ""
+                                                state.message = "已导入 $name"
+                                                state.importExpanded = false
                                             }.onFailure {
-                                                message = it.localizedMessage ?: "导入失败"
-                                                showToast(message)
+                                                state.message = it.localizedMessage ?: "导入失败"
+                                                showToast(state.message)
                                             }
-                                            isBusy = false
+                                            state.isBusy = false
                                         }
                                     }
                                 ) {
-                                    Text(text = if (isBusy) "导入中" else "URL 导入")
+                                    Text(text = if (state.isBusy) "导入中" else "URL 导入")
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
-                                    enabled = sourceName.isNotBlank() && !isBusy,
+                                    enabled = selectedSource != null && !state.isBusy,
                                     onClick = {
                                         scope.launch {
-                                            settingsManager.clearLxSource()
-                                            importUrl = ""
-                                            message = "已移除落雪源"
+                                            selectedSource?.let { source ->
+                                                settingsManager.removeLxSource(source.id)
+                                                state.message = "已移除 ${source.name}"
+                                            }
                                         }
                                     }
                                 ) {
-                                    Text(text = "移除")
+                                    Text(text = "移除当前")
+                                }
+                            }
+                            if (sources.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "已导入源",
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                                sources.forEach { source ->
+                                    LxSourceRow(
+                                        source = source,
+                                        selected = source.id == selectedSource?.id,
+                                        enabled = !state.isBusy,
+                                        onSelect = {
+                                            scope.launch {
+                                                settingsManager.selectLxSource(source.id)
+                                                state.clearResults("已切换到 ${source.name}")
+                                            }
+                                        },
+                                        onRemove = {
+                                            scope.launch {
+                                                settingsManager.removeLxSource(source.id)
+                                                state.clearResults("已移除 ${source.name}")
+                                            }
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -215,20 +255,24 @@ fun LxOnlineScreen(
             SearchBar(
                 inputField = {
                     InputField(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
+                        query = state.searchQuery,
+                        onQueryChange = { state.searchQuery = it },
                         onSearch = {
-                            if (searchQuery.isBlank()) return@InputField
+                            if (state.searchQuery.isBlank()) return@InputField
+                            if (selectedSource == null) {
+                                showToast("请先导入或选择一个源")
+                                return@InputField
+                            }
                             scope.launch {
-                                isBusy = true
+                                state.isBusy = true
                                 runCatching {
-                                    results = service.search(searchQuery)
-                                    message = if (results.isEmpty()) "没有找到相关歌曲" else "找到 ${results.size} 首歌曲"
+                                    state.results = service.search(state.searchQuery, selectedSource)
+                                    state.message = if (state.results.isEmpty()) "没有找到相关歌曲" else "找到 ${state.results.size} 首歌曲"
                                 }.onFailure {
-                                    message = it.localizedMessage ?: "搜索失败"
-                                    showToast(message)
+                                    state.message = it.localizedMessage ?: "搜索失败"
+                                    showToast(state.message)
                                 }
-                                isBusy = false
+                                state.isBusy = false
                             }
                         },
                         expanded = true,
@@ -242,18 +286,18 @@ fun LxOnlineScreen(
             ) {}
 
             Button(
-                enabled = !isBusy && searchQuery.isNotBlank(),
+                enabled = !state.isBusy && state.searchQuery.isNotBlank() && selectedSource != null,
                 onClick = {
                     scope.launch {
-                        isBusy = true
+                        state.isBusy = true
                         runCatching {
-                            results = service.search(searchQuery)
-                            message = if (results.isEmpty()) "没有找到相关歌曲" else "找到 ${results.size} 首歌曲"
+                            state.results = service.search(state.searchQuery, selectedSource)
+                            state.message = if (state.results.isEmpty()) "没有找到相关歌曲" else "找到 ${state.results.size} 首歌曲"
                         }.onFailure {
-                            message = it.localizedMessage ?: "搜索失败"
-                            showToast(message)
+                            state.message = it.localizedMessage ?: "搜索失败"
+                            showToast(state.message)
                         }
-                        isBusy = false
+                        state.isBusy = false
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -262,7 +306,7 @@ fun LxOnlineScreen(
             }
 
             Text(
-                text = if (isBusy) "处理中..." else message,
+                text = if (state.isBusy) "处理中..." else state.message,
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 maxLines = 1,
@@ -270,64 +314,111 @@ fun LxOnlineScreen(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
             )
 
-            if (results.isEmpty()) {
+            if (state.results.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "搜索后点选歌曲即可在线播放",
+                        text = if (selectedSource == null) "请先导入或选择一个源" else "搜索后点选歌曲即可在线播放",
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(results, key = { it.song.id }) { item ->
+                    items(state.results, key = { it.song.id }) { item ->
                         SongItem(
                             song = item.song,
                             albumArtUri = item.coverUrl.takeIf { it.isNotBlank() }?.let(Uri::parse),
                             onClick = {
                                 scope.launch {
-                                    isBusy = true
+                                    state.isBusy = true
                                     runCatching {
-                                        val playable = service.resolvePlayableSong(item, sourceScript)
-                                        playerViewModel.setPlaylist(listOf(playable), 0)
+                                        val (playableSongs, startIndex) = resolveVisibleResults(item)
+                                        playerViewModel.setPlaylist(playableSongs, startIndex)
                                         onNavigateToPlayer()
                                     }.onFailure {
-                                        message = it.localizedMessage ?: "播放失败"
-                                        showToast(message)
+                                        state.message = it.localizedMessage ?: "播放失败"
+                                        showToast(state.message)
                                     }
-                                    isBusy = false
+                                    state.isBusy = false
                                 }
                             },
                             onAddToQueue = {
                                 scope.launch {
-                                    isBusy = true
+                                    state.isBusy = true
                                     runCatching {
-                                        playerViewModel.addToPlaylist(service.resolvePlayableSong(item, sourceScript))
-                                        showToast("已加入播放队列")
+                                        val (playableSongs, _) = resolveVisibleResults(item)
+                                        playerViewModel.addToPlaylist(playableSongs)
+                                        showToast("已加入 ${playableSongs.size} 首到播放队列")
                                     }.onFailure {
-                                        message = it.localizedMessage ?: "加入队列失败"
-                                        showToast(message)
+                                        state.message = it.localizedMessage ?: "加入队列失败"
+                                        showToast(state.message)
                                     }
-                                    isBusy = false
+                                    state.isBusy = false
                                 }
                             },
                             onDownload = {
                                 scope.launch {
-                                    isBusy = true
+                                    state.isBusy = true
                                     runCatching {
-                                        val playable = service.resolvePlayableSong(item, sourceScript)
+                                        val playable = service.resolvePlayableSong(item, selectedSource?.script.orEmpty())
                                         enqueueDownload(context, playable)
                                         showToast("已开始下载到 Music/Ella")
                                     }.onFailure {
-                                        message = it.localizedMessage ?: "下载失败"
-                                        showToast(message)
+                                        state.message = it.localizedMessage ?: "下载失败"
+                                        showToast(state.message)
                                     }
-                                    isBusy = false
+                                    state.isBusy = false
                                 }
                             }
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LxSourceRow(
+    source: LxSourceConfig,
+    selected: Boolean,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+    onRemove: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (selected) "${source.name}（当前）" else source.name,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = source.url,
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Button(
+            enabled = enabled && !selected,
+            onClick = onSelect
+        ) {
+            Text("使用")
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Button(
+            enabled = enabled,
+            onClick = onRemove
+        ) {
+            Text("移除")
         }
     }
 }

@@ -24,8 +24,8 @@ android {
         applicationId = "com.ella.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.0.5"
+        versionCode = 7
+        versionName = "1.0.6"
 
         val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
@@ -84,6 +84,7 @@ dependencies {
     implementation(libs.backdrop)
     implementation(libs.taglib)
     implementation(libs.jaudiotagger)
+    implementation("wang.harlon.quickjs:wrapper-android:2.4.0")
     implementation(project(":ffmpeg-decoder"))
 
     implementation("top.yukonga.miuix.kmp:miuix-ui")
