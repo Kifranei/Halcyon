@@ -1,114 +1,113 @@
-# Ella Music v1.0.6
+# Changelog
 
-## 更新日志
+## [1.0.7] - 2026-05-11
 
-### 亮点
+### 中文
 
-- 新增 Flyme 状态栏歌词适配，支持在部分魅族 / Flyme 设备状态栏显示当前歌词。
-- 新增蓝牙车载歌词功能，可将当前歌词写入媒体信息，供部分蓝牙设备或车机显示。
-- 新增底部悬浮播放条歌词显示：播放时歌名行显示当前歌词，歌手行显示翻译歌词。
-- 新增自定义扫描文件夹和屏蔽文件夹功能，可更灵活地控制本地曲库扫描范围。
-- 新增已导入歌词字体删除功能，可清理不再使用的导入字体。
-- 新增自动解码模式，并继续优化 LX 在线音乐、WebDAV 音乐库和播放页控制能力。
+#### 新增
 
-### 歌词
+- 新增桌面歌词悬浮窗服务。
+- 桌面歌词支持逐字歌词、翻译、TTML 对唱、`x-bg` 背景人声和背景人声逐字时间轴显示。
+- 桌面歌词支持双击显示控制按钮，数秒无操作后自动隐藏。
+- 桌面歌词新增播放 / 暂停、上一首、下一首、字号调节、锁定和关闭控制。
+- 桌面歌词支持屏幕范围内拖动，避免悬浮窗被拖出屏幕。
+- 新增 SuperLyric 发布支持，可向兼容模块发送歌曲信息、逐字歌词、翻译、背景人声和背景人声逐字时间轴。
+- 首页、文件夹页和文件夹详情页新增“定位当前歌曲”功能。
+- MiniPlayer 新增封面圆形播放进度环。
+- MiniPlayer 歌曲 / 歌词文字新增横向滑动与淡入淡出切换动画。
+- 专辑歌曲新增按曲目号排序能力。
+- 歌曲元数据与扫描流程新增 `trackNumber` 支持。
+- 新增 GitHub Actions Android 构建工作流。
 
-- Flyme 状态栏歌词改用系统 Ticker 扩展标记推送，并更新状态栏图标与通知通道。
-- 蓝牙歌词通过 MediaMetadata 更新当前歌词，部分车机和蓝牙设备可显示当前歌词内容。
-- 底部迷你播放器在播放时优先显示当前歌词和翻译，暂停或无歌词时恢复显示歌名和歌手。
-- 优化词幕、Ticker、蓝牙歌词等歌词相关设置文案和分组。
-- 支持删除已导入的歌词字体，删除当前使用字体时自动恢复为系统默认字体。
-- 修复部分 WAV 歌曲读取不到内嵌歌词的问题。
+#### 优化
 
-### 曲库与扫描
+- 优化桌面歌词悬浮窗控制逻辑，手动关闭后不会被后续歌词更新立即重新拉起。
+- 优化桌面歌词锁定逻辑，锁定后通过通知解除锁定。
+- 优化 TTML 桌面歌词布局，主歌词与背景人声分上下两行显示，并按 `v1` / `v2` 左右对齐。
+- 优化艺人详情页结构，歌曲列表前置，专辑列表后置。
+- 艺人页专辑列表增加专辑封面显示。
+- 优化艺人页顶部文字和图标可读性。
+- 优化封面读取与缓存，使用 `LruCache` 并记录缺失封面，减少重复扫描。
+- 优化封面 Bitmap 加载的 OOM 处理和基于尺寸的缓存策略。
+- 优化播放页封面背景和底部控制区视觉样式。
+- 播放页动态背景封面请求尺寸调整为 512，以降低打开播放页时的卡顿。
+- 首页下拉刷新时不再强制锁定列表滚动，刷新期间仍可滑动列表。
+- Lyricon 词幕、Flyme 状态栏歌词、SuperLyric 默认关闭，降低首次安装后的系统干扰。
+- 默认解码模式调整为 FFmpeg。
 
-- 新增自定义扫描文件夹，可手动选择要纳入曲库的本地目录。
-- 新增屏蔽文件夹，可长按文件夹进行屏蔽，并在文件夹页统一管理或取消屏蔽。
-- 文件夹页新增 WebDAV 音乐库入口和已屏蔽文件夹入口，避免功能入口丢失。
-- 屏蔽后曲库为空时，空状态会提示可能被屏蔽规则排除。
-- 优化专辑页和文件夹详情页排序，中文、日文、韩文等非 ASCII 标题可按拉丁化读音参与排序和快速索引。
+#### 修复
 
-### WebDAV 与 LX 在线音乐
+- 修复桌面歌词关闭按钮无效的问题。
+- 修复桌面歌词 TTML `x-bg` 与主歌词重叠的问题。
+- 修复定位当前歌曲按钮点击一次后，返回页面会反复自动跳到当前歌曲的问题。
+- 修复酷我在线歌词“上一句翻译 / 当前原文”错位问题。
+- 修复手动选择系统解码时仍可能静默回落到 FFmpeg 的问题；现在只有自动模式才允许系统解码失败后回落到 FFmpeg。
 
-- 修复 WebDAV 音乐库已配置后仍反复弹出设置窗口的问题。
-- WebDAV 音乐库支持返回上级目录，并继续优化远程目录浏览体验。
-- 恢复文件夹页 WebDAV 音乐库入口。
-- 优化 LX 源命名和导入逻辑，统一使用 “LX 源 / LX 在线音乐” 文案。
-- 在线歌曲播放与下载流程继续优化。
+#### 变更
 
-### 播放与界面
+- 版本号更新至 `1.0.7`。
+- `versionCode` 更新至 `8`。
+- `minSdk` 调整为 `29`。
+- 应用显示名称调整为 `Ella Music`。
 
-- 播放页新增播放完当前歌曲后暂停、定时暂停、倍速、变调等控制入口。
-- 播放页与专辑详情页封面加载上限提升，改善高分辨率封面显示效果。
-- 修复 WAV 歌曲在系统媒体通知中可能显示空白封面的问题。
-- 优化首页、专辑页、文件夹页、歌手页等列表底部留白，减少底部悬浮播放条遮挡。
-- 主界面标题调整为“音乐库”。
-- 播放页音频信息新增部分格式 / 声道提示。
+#### 注意事项
 
-### 构建
+- 桌面歌词需要系统悬浮窗权限。
+- SuperLyric 需要用户设备上存在兼容的 SuperLyric 模块或实现。
+- Lyricon、Flyme 状态栏歌词和蓝牙歌词仍依赖目标系统或设备能力，不同 ROM、车机和蓝牙设备表现可能不同。
 
-- 版本号更新至 1.0.6。
-- versionCode 更新至 7。
+---
 
-### 说明
+### English
 
-- Flyme 状态栏歌词依赖设备 ROM 对 Ticker 扩展能力的支持，不同 Flyme / 魅族设备表现可能不同。
-- 蓝牙歌词属于实验功能，不同蓝牙设备、车机或系统媒体面板对实时 MediaMetadata 刷新的支持存在差异。
+#### Added
 
+- Added desktop lyric floating overlay service.
+- Desktop lyrics support word-level lyrics, translations, TTML duet lines, `x-bg` background vocals, and background word timing display.
+- Desktop lyric controls can be shown by double-tapping the overlay and are hidden again after a short idle timeout.
+- Added desktop lyric controls for play / pause, previous, next, font size, lock, and close.
+- Desktop lyric dragging is clamped to the visible screen area.
+- Added SuperLyric publishing support for song metadata, word-level lyrics, translations, background vocals, and background word timings.
+- Added “locate current song” support on Home, Folder, and Folder Detail screens.
+- Added a circular playback progress ring around MiniPlayer cover art.
+- Added horizontal slide and fade transitions for MiniPlayer song / lyric text.
+- Added album song sorting by track number.
+- Added `trackNumber` support to song metadata and music scanning.
+- Added GitHub Actions Android build workflow.
 
-# Ella Music v1.0.6
+#### Improved
 
-## Release Notes
+- Improved desktop lyric overlay control behavior. Manually closing the overlay is now respected and lyric updates no longer immediately reopen it.
+- Improved desktop lyric lock behavior, with notification-based unlock.
+- Improved TTML desktop lyric layout. Primary and background vocal lines are now displayed on separate rows and aligned left / right according to `v1` / `v2`.
+- Improved artist detail page layout by showing songs before albums.
+- Artist album rows now show album artwork.
+- Improved artist page header text and icon readability.
+- Optimized cover art loading and caching with `LruCache` and missing-cover tracking to avoid redundant scans.
+- Improved cover bitmap loading with better OOM handling and size-based caching.
+- Refined now-playing cover background and bottom control area styling.
+- Adjusted now-playing dynamic background artwork request size to 512 to reduce page-opening jank.
+- Home pull-to-refresh no longer locks list scrolling while scanning.
+- Lyricon, Flyme status-bar lyrics, and SuperLyric now default to off to reduce first-run system interference.
+- Default decoder mode is now FFmpeg.
 
-### Highlights
+#### Fixed
 
-- Added Flyme status-bar lyrics support for selected Meizu / Flyme devices.
-- Added Bluetooth car display lyrics support by writing the current lyric line into media metadata for compatible Bluetooth devices and car displays.
-- Added lyric display to the floating mini player: the title line shows the current lyric while playing, and the artist line shows the translation when available.
-- Added custom scan folders and excluded folders for more flexible local library scanning.
-- Added deletion support for imported lyric fonts.
-- Added automatic decoder mode, with further improvements to LX online music, the WebDAV library, and playback controls.
+- Fixed the desktop lyric close button not working.
+- Fixed TTML `x-bg` overlap with the primary lyric line in desktop lyrics.
+- Fixed the locate-current-song button repeatedly auto-scrolling after returning to a page.
+- Fixed Kuwo online lyric pairing where the previous translation could be paired with the current original line.
+- Fixed silent FFmpeg fallback when System decoder mode is manually selected. FFmpeg fallback is now limited to Auto mode.
 
-### Lyrics
+#### Changed
 
-- Reworked Flyme status-bar lyrics using system Ticker extension flags, with updated ticker icon and notification channel handling.
-- Bluetooth lyrics now update MediaMetadata so compatible car displays or Bluetooth devices can show the current lyric line.
-- The mini player now shows the current lyric and translation during playback, and falls back to song title and artist when paused or when no lyric is available.
-- Improved wording and grouping for Lyricon, Ticker, Bluetooth lyrics, and other lyric-related settings.
-- Imported lyric fonts can now be deleted; deleting the currently selected font restores the system default.
-- Fixed embedded lyric reading for some WAV files.
+- Bumped version to `1.0.7`.
+- Bumped `versionCode` to `8`.
+- Bumped `minSdk` to `29`.
+- Changed the display app name to `Ella Music`.
 
-### Library And Scanning
+#### Notes
 
-- Added custom scan folders, allowing specific local directories to be included in the music library.
-- Added excluded folders, with long-press blocking from the folder page and a management entry for unblocking.
-- Added visible entry cards for the WebDAV library and blocked-folder management on the folder page.
-- Improved the empty-state message when all folders may have been excluded by blocking rules.
-- Improved album and folder-detail sorting so Chinese, Japanese, Korean, and other non-ASCII titles can participate in Latinized A-Z sorting and fast indexing.
-
-### WebDAV And LX Online Music
-
-- Fixed WebDAV settings dialog appearing repeatedly even after configuration was already saved.
-- Added parent-directory navigation to the WebDAV library and continued polishing remote browsing behavior.
-- Restored the WebDAV library entry on the folder page.
-- Improved LX source naming and import behavior, using clearer “LX Source / LX Online Music” wording.
-- Continued improving online playback and download flows.
-
-### Playback And UI
-
-- Added now-playing menu actions for stopping after the current track, sleep timer, playback speed, and pitch control.
-- Increased artwork loading limits on the now-playing page and album detail page for better high-resolution cover display.
-- Fixed blank system media notification artwork for some WAV songs.
-- Improved bottom padding on Home, Album, Folder, Artist, and related list pages to avoid overlap with the floating mini player.
-- Renamed the main library title to “音乐库”.
-- Added additional format / channel labels to the now-playing audio information area.
-
-### Build
-
-- Bumped version to 1.0.6.
-- Bumped versionCode to 7.
-
-### Notes
-
-- Flyme status-bar lyrics depend on ROM support for Flyme / Meizu Ticker extensions, so behavior may vary across devices.
-- Bluetooth lyrics are experimental. Real-time MediaMetadata updates may vary depending on the Bluetooth device, car display, or system media panel.
+- Desktop lyrics require the system overlay permission.
+- SuperLyric requires a compatible SuperLyric module or implementation on the user device.
+- Lyricon, Flyme status-bar lyrics, and Bluetooth lyrics still depend on target system or device support, so behavior may vary across ROMs, car displays, and Bluetooth devices.

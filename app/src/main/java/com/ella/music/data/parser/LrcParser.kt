@@ -174,9 +174,14 @@ object LrcParser {
                 isCoalescing = true
             }.newDocumentBuilder().parse(InputSource(StringReader(content)))
 
+            val pronunciations = parseTtmlPronunciations(document)
+
             val paragraphs = document.getElementsByTagNameNS("*", "p")
             val lyrics = (0 until paragraphs.length).mapNotNull { index ->
                 val paragraph = paragraphs.item(index) as? Element ?: return@mapNotNull null
+                val lyricKey = paragraph.attr("key")
+                val pronunciation = pronunciations[lyricKey]
+
                 val begin = paragraph.attr("begin").parseTtmlTime() ?: return@mapNotNull null
                 val end = paragraph.attr("end").parseTtmlTime()
                 val words = mutableListOf<LyricWord>()
@@ -194,6 +199,8 @@ object LrcParser {
                     text = text,
                     words = words.toTtmlDisplayWords(text),
                     translation = translations.firstOrNull { it.isNotBlank() && !it.isMusicSymbolOnly() },
+                    pronunciation = pronunciation?.text,
+                    pronunciationWords = pronunciation?.words?.toTtmlDisplayWords(pronunciation.text).orEmpty(),
                     agent = agent,
                     backgroundText = backgrounds.firstOrNull { it.text.isNotBlank() && !it.text.isMusicSymbolOnly() }?.text,
                     backgroundWords = backgrounds.firstOrNull { it.words.isNotEmpty() }?.let { it.words.toTtmlDisplayWords(it.text) }.orEmpty(),
@@ -207,6 +214,47 @@ object LrcParser {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun parseTtmlPronunciations(document: org.w3c.dom.Document): Map<String, TtmlPronunciation> {
+        val result = mutableMapOf<String, TtmlPronunciation>()
+        val texts = document.getElementsByTagNameNS("*", "text")
+
+        for (index in 0 until texts.length) {
+            val textElement = texts.item(index) as? Element ?: continue
+            val key = textElement.attr("for").ifBlank { continue }
+
+            val words = mutableListOf<LyricWord>()
+            val builder = StringBuilder()
+            val spans = textElement.getElementsByTagNameNS("*", "span")
+
+            for (spanIndex in 0 until spans.length) {
+                val span = spans.item(spanIndex) as? Element ?: continue
+                val begin = span.attr("begin").parseTtmlTime() ?: continue
+                val spanText = span.textContent.cleanTtmlText()
+                if (spanText.isBlank()) continue
+
+                val end = span.attr("end").parseTtmlTime()
+                    ?: (begin + estimateWordDuration(spanText))
+
+                builder.append(spanText)
+                words += LyricWord(
+                    text = spanText,
+                    startMs = begin,
+                    endMs = end
+                )
+            }
+
+            val text = builder.toString().cleanTtmlText()
+            if (text.isNotBlank() && !text.isMusicSymbolOnly()) {
+                result[key] = TtmlPronunciation(
+                    text = text,
+                    words = words
+                )
+            }
+        }
+
+        return result
     }
 
     private fun collectTtmlText(
@@ -250,6 +298,11 @@ object LrcParser {
         val text: String,
         val words: List<LyricWord> = emptyList(),
         val translation: String? = null
+    )
+
+    private data class TtmlPronunciation(
+        val text: String,
+        val words: List<LyricWord> = emptyList()
     )
 
     private fun collectTtmlBackground(element: Element, lineEndMs: Long?): TtmlBackground {
@@ -397,7 +450,12 @@ object LrcParser {
         val hasWordTiming = wordSegments.size > 1
         if (!hasWordTiming) {
             val lineText = wordSegments.joinToString("") { it.text }.trim()
-            return LyricLine(first.timeMs, lineText.ifBlank { first.text.trim() })
+            val endMs = matches
+                .lastOrNull()
+                ?.groupValues
+                ?.let(::parseTime)
+                ?.takeIf { it > first.timeMs }
+            return LyricLine(first.timeMs, lineText.ifBlank { first.text.trim() }, endMs = endMs)
         }
 
         val words = wordSegments.mapIndexed { index, segment ->
@@ -421,7 +479,7 @@ object LrcParser {
             ?.trim()
             ?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
 
-        return LyricLine(wordSegments.first().timeMs, text, words, translation)
+        return LyricLine(wordSegments.first().timeMs, text, words, translation = translation)
     }
 
     private data class TimedSegment(
@@ -438,18 +496,29 @@ object LrcParser {
             .map { sameTimeLines ->
                 if (sameTimeLines.size == 1) return@map sameTimeLines.first()
 
-                val primary = sameTimeLines.firstOrNull { it.words.isNotEmpty() && !it.text.hasCjk() }
-                    ?: sameTimeLines.firstOrNull { it.words.isNotEmpty() }
-                    ?: sameTimeLines.firstOrNull { !it.text.hasCjk() && !it.text.isMusicSymbolOnly() }
-                    ?: sameTimeLines.firstOrNull { !it.text.isMusicSymbolOnly() }
+                val primary = sameTimeLines.firstOrNull { !it.text.isMusicSymbolOnly() }
                     ?: sameTimeLines.first()
+                val pronunciation = if (sameTimeLines.size >= 3 && primary.text.hasCjk()) {
+                    sameTimeLines
+                        .asSequence()
+                        .filter { it !== primary }
+                        .firstOrNull { it.text.isPronunciationLine() }
+                } else {
+                    null
+                }
                 val translation = sameTimeLines
                     .asSequence()
                     .filter { it !== primary }
+                    .filter { it !== pronunciation }
                     .map { it.text.trim() }
                     .firstOrNull { it.isNotBlank() && !it.isMusicSymbolOnly() && it != primary.text.trim() }
 
-                primary.copy(translation = primary.translation ?: translation)
+                primary.copy(
+                    pronunciation = primary.pronunciation ?: pronunciation?.text?.trim(),
+                    pronunciationWords = primary.pronunciationWords.ifEmpty { pronunciation?.words.orEmpty() },
+                    translation = primary.translation ?: translation,
+                    endMs = primary.endMs ?: sameTimeLines.mapNotNull { it.endMs }.maxOrNull()
+                )
             }
     }
 
@@ -637,6 +706,13 @@ object LrcParser {
                 Character.UnicodeBlock.HANGUL_SYLLABLES
             )
         }
+
+    private fun String.isPronunciationLine(): Boolean {
+        val cleaned = replace(Regex("""[ \t\r\n]+"""), " ").trim()
+        if (cleaned.isBlank() || cleaned.hasCjk() || cleaned.isMusicSymbolOnly()) return false
+        val letters = cleaned.count { it.isLetter() }
+        return letters >= 2 && cleaned.all { it.isLetter() || it.isWhitespace() || it in "-'`." }
+    }
 
     private fun String.isMusicSymbolOnly(): Boolean {
         val content = trim()

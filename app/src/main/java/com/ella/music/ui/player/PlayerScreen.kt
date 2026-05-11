@@ -8,17 +8,24 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.net.Uri
+import androidx.compose.runtime.DisposableEffect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player as Media3Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -55,6 +62,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -108,6 +116,7 @@ import top.yukonga.miuix.kmp.icon.extended.Music
 import top.yukonga.miuix.kmp.icon.extended.Pause
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import android.content.ClipData
 
 @Composable
 fun PlayerScreen(
@@ -134,12 +143,22 @@ fun PlayerScreen(
     val currentLyricIndex by playerViewModel.currentLyricIndex.collectAsState()
     val showLyrics by playerViewModel.showLyrics.collectAsState()
     val showLyricTranslation by playerViewModel.showLyricTranslation.collectAsState()
+    val showLyricPronunciation by playerViewModel.showLyricPronunciation.collectAsState()
     val currentLyricLine = lyrics.getOrNull(currentLyricIndex)
     val miniLyricLine = currentLyricLine
         ?.takeIf { it.hasMiniLyric() }
         ?: lyrics.firstOrNull { it.hasMiniLyric() }
     var menuExpanded by remember { mutableStateOf(false) }
     var queueExpanded by remember { mutableStateOf(false) }
+    var dynamicCoverFailedPath by remember { mutableStateOf<String?>(null) }
+    var dragDismissOffset by remember { mutableFloatStateOf(0f) }
+    val animatedDismissOffset by animateFloatAsState(
+        targetValue = dragDismissOffset,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "player_dismiss_offset"
+    )
+    val topDragLimitPx = with(density) { 132.dp.toPx() }
+    val dismissThresholdPx = with(density) { 112.dp.toPx() }
 
     val song = currentSong
     val embeddedCover by produceState<Bitmap?>(initialValue = null, song?.id) {
@@ -155,22 +174,42 @@ fun PlayerScreen(
     val audioInfo by produceState<AudioInfo?>(initialValue = null, song?.id) {
         value = withContext(Dispatchers.IO) { song?.let(playerViewModel::getAudioInfo) }
     }
-    val motionTransition = rememberInfiniteTransition(label = "player_motion")
-    val coverMotion by motionTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cover_motion"
-    )
-    val coverScale = if (isPlaying) 1f + coverMotion * 0.018f else 1f
-    val coverTranslation = if (isPlaying) -coverMotion * 8f else 0f
+    BackHandler { onBack() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                translationY = animatedDismissOffset
+                alpha = (1f - animatedDismissOffset / (dismissThresholdPx * 2.8f)).coerceIn(0.72f, 1f)
+            }
+            .pointerInput(showLyrics) {
+                var closeGesture = false
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        closeGesture = offset.y <= topDragLimitPx
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (closeGesture) {
+                            val nextOffset = (dragDismissOffset + dragAmount.y).coerceAtLeast(0f)
+                            dragDismissOffset = nextOffset
+                            if (nextOffset > 0f) change.consume()
+                        }
+                    },
+                    onDragCancel = {
+                        closeGesture = false
+                        dragDismissOffset = 0f
+                    },
+                    onDragEnd = {
+                        closeGesture = false
+                        if (dragDismissOffset >= dismissThresholdPx) {
+                            onBack()
+                        } else {
+                            dragDismissOffset = 0f
+                        }
+                    }
+                )
+            }
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -181,12 +220,8 @@ fun PlayerScreen(
                 )
             )
     ) {
-        PlayerBlurBackground(
-            song = song,
-            embeddedCover = embeddedCover,
+        ImmersiveCoverBackground(
             palette = palette,
-            motion = coverMotion,
-            isPlaying = isPlaying,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -217,33 +252,37 @@ fun PlayerScreen(
                     imageVector = MiuixIcons.Regular.Back,
                     contentDescription = "返回",
                     tint = Color.White,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier
+                        .size(24.dp)
+                        .graphicsLayer { rotationZ = -90f }
                 )
             }
 
-            Spacer(modifier = Modifier.weight(1f))
             Text(
                 text = "正在播放",
                 fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.72f)
+                color = Color.White.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.weight(1f))
             if (showLyrics) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = if (showLyricTranslation) 0.24f else 0.10f))
-                        .clickable {
-                            playerViewModel.setLyricPageTranslation(!showLyricTranslation)
-                        },
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
+                    LyricToggleButton(
+                        text = "音",
+                        active = showLyricPronunciation,
+                        onClick = {
+                            playerViewModel.setLyricPagePronunciation(!showLyricPronunciation)
+                        }
+                    )
+                    LyricToggleButton(
                         text = "译",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White.copy(alpha = if (showLyricTranslation) 1f else 0.62f)
+                        active = showLyricTranslation,
+                        onClick = {
+                            playerViewModel.setLyricPageTranslation(!showLyricTranslation)
+                        }
                     )
                 }
             } else {
@@ -380,6 +419,7 @@ fun PlayerScreen(
                             currentIndex = currentLyricIndex,
                             currentPositionMs = currentPosition,
                             showTranslation = showLyricTranslation,
+                            showPronunciation = showLyricPronunciation,
                             fontFamily = lyricFontFamily,
                             onLineClick = { line -> playerViewModel.seekTo(line.timeMs) },
                             modifier = Modifier.fillMaxSize()
@@ -388,36 +428,53 @@ fun PlayerScreen(
                 } else {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth(0.86f)
-                            .padding(horizontal = 4.dp),
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        AlbumArtView(
-                            song = song,
-                            embeddedCover = embeddedCover,
-                            modifier = Modifier
-                                .fillMaxWidth(0.82f)
-                                .aspectRatio(1f)
-                                .graphicsLayer {
-                                    scaleX = coverScale
-                                    scaleY = coverScale
-                                    translationY = coverTranslation
-                                    shadowElevation = if (isPlaying) 18f + coverMotion * 10f else 14f
-                                }
-                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val dynamicCoverFile = song
+                            ?.dynamicCoverVideoFile()
+                            ?.takeUnless { it.absolutePath == dynamicCoverFailedPath }
+
+                        if (dynamicCoverFile != null) {
+                            DynamicCoverVideo(
+                                file = dynamicCoverFile,
+                                isPlaying = isPlaying,
+                                onPlaybackError = {
+                                    dynamicCoverFailedPath = dynamicCoverFile.absolutePath
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 520.dp)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(28.dp))
+                            )
+                        } else {
+                            AlbumArtView(
+                                song = song,
+                                embeddedCover = embeddedCover,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 520.dp)
+                                    .aspectRatio(1f)
+                            )
+                        }
+
                         if (miniLyricLine != null) {
                             Spacer(modifier = Modifier.height(18.dp))
                             MiniLyricBlock(
                                 line = miniLyricLine,
                                 showTranslation = showLyricTranslation,
+                                showPronunciation = showLyricPronunciation,
                                 fontFamily = lyricFontFamily,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
                                     .clickable { playerViewModel.setShowLyrics(true) }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .padding(horizontal = 4.dp, vertical = 10.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -592,6 +649,29 @@ fun PlayerScreen(
 }
 
 @Composable
+private fun LyricToggleButton(
+    text: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = if (active) 0.24f else 0.10f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White.copy(alpha = if (active) 1f else 0.62f)
+        )
+    }
+}
+
+@Composable
 private fun PlaybackModeIcon(
     shuffleEnabled: Boolean,
     repeatMode: Int,
@@ -621,6 +701,43 @@ private fun PlaybackModeIcon(
             contentDescription = label,
             tint = if (active) Color.White else Color.White.copy(alpha = 0.52f),
             modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun ImmersiveCoverBackground(
+    palette: PlayerPalette,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.background(palette.middle)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            palette.top,
+                            palette.middle,
+                            palette.bottom
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            palette.accent.copy(alpha = 0.20f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.18f)
+                        ),
+                        start = Offset.Zero,
+                        end = Offset.Infinite
+                    )
+                )
         )
     }
 }
@@ -764,10 +881,12 @@ private fun PlayerQueueMenu(
 private fun MiniLyricBlock(
     line: com.ella.music.data.model.LyricLine,
     showTranslation: Boolean,
+    showPronunciation: Boolean,
     fontFamily: FontFamily? = null,
     modifier: Modifier = Modifier
 ) {
     val longest = listOfNotNull(
+        line.pronunciation,
         line.text,
         line.translation,
         line.backgroundText,
@@ -791,10 +910,22 @@ private fun MiniLyricBlock(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         val main = line.text.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+        val pronunciation = line.pronunciation?.takeIf { showPronunciation && it.isNotBlank() }
         val background = line.backgroundText?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
         val translation = line.translation?.takeIf { showTranslation && it.isNotBlank() }
         val backgroundTranslation = line.backgroundTranslation?.takeIf { showTranslation && it.isNotBlank() }
 
+        if (pronunciation != null) {
+            Text(
+                text = pronunciation,
+                fontSize = if (secondarySize.value <= 10f) 9.sp else 11.sp,
+                fontFamily = fontFamily,
+                color = Color.White.copy(alpha = 0.48f),
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         if (main != null) {
             Text(
                 text = main,
@@ -937,6 +1068,61 @@ private fun AlbumArtView(
 }
 
 @Composable
+private fun DynamicCoverVideo(
+    file: File,
+    isPlaying: Boolean,
+    onPlaybackError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+
+    val exoPlayer = remember(file.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            repeatMode = Media3Player.REPEAT_MODE_ALL
+            volume = 0f
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            prepare()
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Media3Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                onPlaybackError()
+            }
+        }
+
+        exoPlayer.addListener(listener)
+
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    DisposableEffect(isPlaying, exoPlayer) {
+        exoPlayer.playWhenReady = isPlaying
+        onDispose { }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { viewContext ->
+            PlayerView(viewContext).apply {
+                player = exoPlayer
+                useController = false
+                resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+            }
+        },
+        update = { view ->
+            view.player = exoPlayer
+            exoPlayer.playWhenReady = isPlaying
+        }
+    )
+}
+
+@Composable
 private fun GlowSeekBar(
     value: Float,
     onSeek: (Float) -> Unit,
@@ -1038,7 +1224,8 @@ private data class PlayerPalette(
 }
 
 private fun com.ella.music.data.model.LyricLine.hasMiniLyric(): Boolean {
-    return text.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() } != null ||
+    return !pronunciation.isNullOrBlank() ||
+        text.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() } != null ||
         !translation.isNullOrBlank() ||
         backgroundText?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() } != null ||
         !backgroundTranslation.isNullOrBlank()
@@ -1138,23 +1325,51 @@ private fun enqueuePlayerDownload(context: Context, song: Song) {
 }
 
 private fun openExternalTagEditor(context: Context, song: Song) {
-    val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.id)
-    val mimeType = song.mimeType.ifBlank { "audio/*" }
-    val editIntent = Intent(Intent.ACTION_EDIT).apply {
-        setDataAndType(uri, mimeType)
-        putExtra(Intent.EXTRA_TITLE, song.title)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    if (song.path.startsWith("http://") || song.path.startsWith("https://")) {
+        Toast.makeText(context, "在线 / WebDAV 歌曲暂不支持外部编辑标签", Toast.LENGTH_SHORT).show()
+        return
     }
-    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+
+    if (song.id <= 0L) {
+        Toast.makeText(context, "无法获取歌曲媒体库 Uri", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    val uri = ContentUris.withAppendedId(
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+        song.id
+    )
+
+    val mimeType = song.mimeType
+        .takeIf { it.startsWith("audio/") }
+        ?: "audio/*"
+
+    val intent = Intent("com.lonx.lyrico.action.EDIT_TAG").apply {
         setDataAndType(uri, mimeType)
-        putExtra(Intent.EXTRA_TITLE, song.title)
+        putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        clipData = ClipData.newUri(context.contentResolver, "audio", uri)
     }
+
     runCatching {
-        context.startActivity(Intent.createChooser(editIntent, "编辑歌曲标签"))
-    }.recoverCatching {
-        context.startActivity(Intent.createChooser(viewIntent, "打开歌曲"))
+        context.startActivity(intent)
     }.onFailure {
-        Toast.makeText(context, "没有找到可编辑标签的外部应用", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "未找到支持编辑标签的应用，请先安装 Lyrico", Toast.LENGTH_SHORT).show()
     }
+}
+
+private fun Song.dynamicCoverVideoFile(): File? {
+    if (path.startsWith("http://") || path.startsWith("https://")) return null
+
+    val audioFile = File(path)
+    val parent = audioFile.parentFile ?: return null
+    val baseName = audioFile.nameWithoutExtension
+
+    val candidates = listOf(
+        File(parent, "${baseName}_cover.mp4"),
+        File(parent, "${baseName}_cover.MP4")
+    )
+
+    return candidates.firstOrNull { it.exists() && it.isFile && it.length() > 0L }
 }

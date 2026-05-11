@@ -1,5 +1,10 @@
 package com.ella.music.ui.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,16 +71,19 @@ fun SettingsScreen(
 
     val autoScan by settingsManager.autoScan.collectAsState(initial = true)
     val gaplessPlayback by settingsManager.gaplessPlayback.collectAsState(initial = true)
-    val lyriconEnabled by settingsManager.lyriconEnabled.collectAsState(initial = true)
+    val lyriconEnabled by settingsManager.lyriconEnabled.collectAsState(initial = false)
     val lyriconTranslation by settingsManager.lyriconTranslation.collectAsState(initial = true)
     val themeMode by settingsManager.themeMode.collectAsState(initial = 0)
-    val tickerEnabled by settingsManager.tickerEnabled.collectAsState(initial = true)
+    val tickerEnabled by settingsManager.tickerEnabled.collectAsState(initial = false)
+    val desktopLyricEnabled by settingsManager.desktopLyricEnabled.collectAsState(initial = false)
+    val superLyricEnabled by settingsManager.superLyricEnabled.collectAsState(initial = false)
     val bluetoothLyricEnabled by settingsManager.bluetoothLyricEnabled.collectAsState(initial = false)
+    val bluetoothLyricTranslation by settingsManager.bluetoothLyricTranslation.collectAsState(initial = false)
     val minDurationSec by settingsManager.minDurationSec.collectAsState(initial = 15)
     val replayGainEnabled by settingsManager.replayGainEnabled.collectAsState(initial = false)
     val lyricFontName by settingsManager.lyricFontName.collectAsState(initial = "")
     val scanIncludeFolders by settingsManager.scanIncludeFolders.collectAsState(initial = "")
-    val decoderMode by settingsManager.decoderMode.collectAsState(initial = 2)
+    val decoderMode by settingsManager.decoderMode.collectAsState(initial = 1)
     val themeLabels = listOf("跟随系统", "浅色", "深色")
     val selectedThemeMode = themeMode.coerceIn(themeLabels.indices)
     val decoderLabels = listOf("系统解码", "FFmpeg 解码", "自动")
@@ -266,6 +274,36 @@ fun SettingsScreen(
                 )
 
                 SwitchPreference(
+                    title = "启用桌面歌词",
+                    summary = "通过悬浮窗在其他应用上方显示当前歌词",
+                    checked = desktopLyricEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                            Toast.makeText(context, "请先授予悬浮窗权限", Toast.LENGTH_SHORT).show()
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        } else {
+                            scope.launch { settingsManager.setDesktopLyricEnabled(enabled) }
+                            playerViewModel?.setDesktopLyricEnabled(enabled)
+                        }
+                    }
+                )
+
+                SwitchPreference(
+                    title = "启用 SuperLyric",
+                    summary = "向 SuperLyric 模块发布逐字歌词和翻译",
+                    checked = superLyricEnabled,
+                    onCheckedChange = { enabled ->
+                        scope.launch { settingsManager.setSuperLyricEnabled(enabled) }
+                        playerViewModel?.setSuperLyricEnabled(enabled)
+                    }
+                )
+
+                SwitchPreference(
                     title = "启用 FLYme 状态栏歌词",
                     summary = "在魅族设备上通过 Ticker 通知显示歌词",
                     checked = tickerEnabled,
@@ -282,6 +320,17 @@ fun SettingsScreen(
                     onCheckedChange = { enabled ->
                         scope.launch { settingsManager.setBluetoothLyricEnabled(enabled) }
                         playerViewModel?.setBluetoothLyricEnabled(enabled)
+                    }
+                )
+
+                SwitchPreference(
+                    title = "车载歌词传递翻译",
+                    summary = "开启后用当前歌词翻译替换媒体歌手行。",
+                    enabled = bluetoothLyricEnabled,
+                    checked = bluetoothLyricTranslation,
+                    onCheckedChange = { enabled ->
+                        scope.launch { settingsManager.setBluetoothLyricTranslation(enabled) }
+                        playerViewModel?.setBluetoothLyricTranslation(enabled)
                     }
                 )
                 }

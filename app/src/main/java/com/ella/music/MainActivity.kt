@@ -75,6 +75,12 @@ class MainActivity : ComponentActivity() {
         if (isGranted) {
             mainViewModel?.scanMusicIfAutoEnabled()
         }
+        requestVideoPermissionIfNeeded()
+    }
+
+    private val requestVideoPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
         requestNotificationPermissionIfNeeded()
     }
 
@@ -144,6 +150,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestVideoPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            requestNotificationPermissionIfNeeded()
+            return
+        }
+
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_MEDIA_VIDEO
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestVideoPermissionLauncher.launch(Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            requestNotificationPermissionIfNeeded()
+        }
+    }
+
     private fun checkAndRequestPermissions() {
         val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_AUDIO
@@ -154,7 +178,7 @@ class MainActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
             requestPermissionLauncher.launch(permission)
         } else {
-            requestNotificationPermissionIfNeeded()
+            requestVideoPermissionIfNeeded()
         }
     }
 
@@ -190,6 +214,8 @@ fun EllaApp(
 
     val currentSong by playerViewModel.currentSong.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
+    val currentPosition by playerViewModel.currentPosition.collectAsState()
+    val duration by playerViewModel.duration.collectAsState()
     val lyrics by playerViewModel.lyrics.collectAsState()
     val currentLyricIndex by playerViewModel.currentLyricIndex.collectAsState()
 
@@ -203,6 +229,20 @@ fun EllaApp(
         currentLyricLine?.translation?.takeIf { it.isNotBlank() }
     } else {
         null
+    }
+
+    val nextLyricLine = lyrics.getOrNull(currentLyricIndex + 1)
+
+    val miniPlayerLyricProgress = if (isPlaying && currentLyricLine != null) {
+        val start = currentLyricLine.timeMs
+        val end = currentLyricLine.endMs
+            ?: nextLyricLine?.timeMs
+            ?: (start + 5_000L)
+
+        ((currentPosition - start).toFloat() / (end - start).coerceAtLeast(1L).toFloat())
+            .coerceIn(0f, 1f)
+    } else {
+        0f
     }
 
     val showMiniPlayer = currentSong != null && currentRoute != Screen.Player.route
@@ -237,11 +277,14 @@ fun EllaApp(
             showBottomBar = showBottomBar,
             currentSong = currentSong,
             isPlaying = isPlaying,
+            currentPosition = currentPosition,
+            duration = duration,
             lyricText = miniPlayerLyricText,
             lyricTranslation = miniPlayerLyricTranslation,
             tabs = tabs,
             currentRoute = currentRoute,
             backdrop = backdrop,
+            lyricProgress = miniPlayerLyricProgress,
             mainViewModel = mainViewModel,
             playerViewModel = playerViewModel,
             onNavigate = { route ->
@@ -263,8 +306,11 @@ private fun FloatingBottomControls(
     showBottomBar: Boolean,
     currentSong: com.ella.music.data.model.Song?,
     isPlaying: Boolean,
+    currentPosition: Long,
+    duration: Long,
     lyricText: String?,
     lyricTranslation: String?,
+    lyricProgress: Float,
     tabs: List<Triple<String, String, androidx.compose.ui.graphics.vector.ImageVector>>,
     currentRoute: String?,
     backdrop: com.kyant.backdrop.Backdrop?,
@@ -289,6 +335,7 @@ private fun FloatingBottomControls(
                 MiniPlayer(
                     song = song,
                     isPlaying = isPlaying,
+                    progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
                     lyricText = lyricText,
                     lyricTranslation = lyricTranslation,
                     albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
@@ -298,7 +345,8 @@ private fun FloatingBottomControls(
                     onClick = onNavigatePlayer,
                     onPlayPause = { playerViewModel.togglePlayPause() },
                     onSkipNext = { playerViewModel.skipToNext() },
-                    onSkipPrevious = { playerViewModel.skipToPrevious() }
+                    onSkipPrevious = { playerViewModel.skipToPrevious() },
+                    lyricProgress = lyricProgress,
                 )
             }
         }

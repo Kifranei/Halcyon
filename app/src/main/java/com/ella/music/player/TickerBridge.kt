@@ -23,7 +23,7 @@ class TickerBridge(private val context: Context) {
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
     }
 
-    private var enabled = true
+    private var enabled = false
     private var lastText: String? = null
 
     private val notificationManager =
@@ -110,8 +110,8 @@ class TickerBridge(private val context: Context) {
 
         val notification = builder
             .setSmallIcon(R.drawable.ic_flyme_ticker)
-            .setContentTitle("Ella Music")
-            .setContentText(text)
+            .setContentTitle(text)
+            .setContentText("")
             .setTicker(tickerText)
             .setOngoing(true)
             .setOnlyAlertOnce(false)

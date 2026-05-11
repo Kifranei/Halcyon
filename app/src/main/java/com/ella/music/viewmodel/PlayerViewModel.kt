@@ -9,8 +9,10 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.MusicRepository
+import com.ella.music.player.DesktopLyricBridge
 import com.ella.music.player.ExoPlayerManager
 import com.ella.music.player.LyriconBridge
+import com.ella.music.player.SuperLyricBridge
 import com.ella.music.player.TickerBridge
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -29,6 +32,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val settingsManager = SettingsManager(application)
     val lyriconBridge = LyriconBridge(application)
     val tickerBridge = TickerBridge(application)
+    val desktopLyricBridge = DesktopLyricBridge(application)
+    val superLyricBridge = SuperLyricBridge()
     private val playbackStatsStore = PlaybackStatsStore.getInstance(application)
 
     val currentSong: StateFlow<Song?> = playerManager.currentSong
@@ -53,6 +58,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _showLyricTranslation = MutableStateFlow(true)
     val showLyricTranslation: StateFlow<Boolean> = _showLyricTranslation.asStateFlow()
 
+    private val _showLyricPronunciation = MutableStateFlow(true)
+    val showLyricPronunciation: StateFlow<Boolean> = _showLyricPronunciation.asStateFlow()
+
+    private val _locateCurrentSongRequest = MutableStateFlow(0)
+    val locateCurrentSongRequest: StateFlow<Int> = _locateCurrentSongRequest.asStateFlow()
+
     private var positionUpdateJob: Job? = null
     private var lastSentPlayingState: Boolean? = null
     private var lastTickerLine: String? = null
@@ -63,7 +74,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lastStatsTickMs = 0L
 
     private var bluetoothLyricEnabled = false
-    private var lastBluetoothLyricLine: String? = null
+    private var bluetoothLyricTranslationEnabled = false
+    private var lastBluetoothLyricPayload: Pair<String, String?>? = null
     private var sleepTimerJob: Job? = null
     private var stopAfterCurrentSongId: Long? = null
 
@@ -74,6 +86,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         observePlayState()
         initLyricon()
         initTicker()
+        initDesktopLyric()
+        initSuperLyric()
         initLyricPageTranslation()
         initBluetoothLyric()
     }
@@ -96,11 +110,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun initDesktopLyric() {
+        viewModelScope.launch {
+            val enabled = settingsManager.desktopLyricEnabled.first()
+            desktopLyricBridge.setEnabled(enabled)
+            if (enabled) resendDesktopLyric()
+        }
+    }
+
+    private fun initSuperLyric() {
+        viewModelScope.launch {
+            val enabled = settingsManager.superLyricEnabled.first()
+            superLyricBridge.setEnabled(enabled)
+            if (enabled) resendSuperLyric()
+        }
+    }
+
     private fun initBluetoothLyric() {
         viewModelScope.launch {
             settingsManager.bluetoothLyricEnabled.collect { enabled ->
                 bluetoothLyricEnabled = enabled
-                lastBluetoothLyricLine = null
+                lastBluetoothLyricPayload = null
 
                 if (enabled) {
                     resendBluetoothLyric()
@@ -109,17 +139,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+        viewModelScope.launch {
+            settingsManager.bluetoothLyricTranslation.collect { enabled ->
+                bluetoothLyricTranslationEnabled = enabled
+                lastBluetoothLyricPayload = null
+                if (bluetoothLyricEnabled) resendBluetoothLyric()
+            }
+        }
     }
 
-    private fun sendBluetoothLyric(line: String?) {
+    private fun sendBluetoothLyric(index: Int, lyrics: List<LyricLine>) {
         if (!bluetoothLyricEnabled) return
         if (!playerManager.isPlaying.value) return
 
-        val text = line?.takeUnless { it.isMusicSymbolOnly() } ?: return
-        if (text == lastBluetoothLyricLine) return
+        val payload = lyrics.bluetoothPayloadAt(index) ?: return
+        if (payload == lastBluetoothLyricPayload) return
 
-        lastBluetoothLyricLine = text
-        playerManager.updateBluetoothLyric(text)
+        lastBluetoothLyricPayload = payload
+        playerManager.updateBluetoothLyric(payload.first, payload.second)
     }
 
     private fun resendBluetoothLyric() {
@@ -127,12 +164,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         val index = _currentLyricIndex.value
         val currentLyrics = _lyrics.value
-        val line = currentLyrics.getOrNull(index)?.text?.takeUnless { it.isMusicSymbolOnly() }
+        val payload = currentLyrics.bluetoothPayloadAt(index) ?: return
 
-        if (line != null) {
-            lastBluetoothLyricLine = line
-            playerManager.updateBluetoothLyric(line)
-        }
+        lastBluetoothLyricPayload = payload
+        playerManager.updateBluetoothLyric(payload.first, payload.second)
     }
 
     private fun startPositionUpdates() {
@@ -146,6 +181,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (lyriconBridge.isEnabled()) {
                     lyriconBridge.sendPosition(playerManager.currentPosition.value)
                 }
+                updateDesktopLyricFrame()
 
                 delay(50)
             }
@@ -165,11 +201,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     if (lyriconBridge.isEnabled()) {
                         lyriconBridge.sendSong(song, songLyrics)
                     }
+                    superLyricBridge.sendSong(song)
                 } else {
                     _lyrics.value = emptyList()
                     _currentLyricIndex.value = -1
                     lyriconBridge.clearSong()
                     tickerBridge.clearLyric()
+                    desktopLyricBridge.clearLyric()
+                    superLyricBridge.sendStop()
                 }
             }
         }
@@ -183,14 +222,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     lyriconBridge.sendPlaybackState(playing)
                     if (!playing) {
                         tickerBridge.clearLyric()
+                        desktopLyricBridge.clearLyric()
+                        superLyricBridge.sendStop()
                         playerManager.clearBluetoothLyric()
-                        lastBluetoothLyricLine = null
+                        lastBluetoothLyricPayload = null
                     } else {
                         resendBluetoothLyric()
+                        resendDesktopLyric()
+                        resendSuperLyric()
                     }
                 }
             }
         }
+    }
+
+    private fun sendSuperLyricAt(index: Int, lyrics: List<LyricLine>) {
+        if (!superLyricBridge.isEnabled() || !isPlaying.value) return
+
+        val line = lyrics.getOrNull(index) ?: return
+        superLyricBridge.sendLyric(
+            line = line,
+            positionMs = currentPosition.value,
+            showTranslation = _showLyricTranslation.value
+        )
     }
 
     private fun updateCurrentLyricIndex() {
@@ -209,7 +263,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _currentLyricIndex.value = index
 
             if (index >= 0 && index < currentLyrics.size) {
-                val line = currentLyrics[index].text.takeUnless { it.isMusicSymbolOnly() }
+                val currentLine = currentLyrics[index]
+                val line = currentLine.text.takeUnless { it.isMusicSymbolOnly() }
                 if (line != null && line != lastTickerLine) {
                     lastTickerLine = line
                     tickerBridge.sendLyric(line)
@@ -217,7 +272,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     lastTickerLine = line
                     tickerBridge.sendLyric(line)
                 }
-                sendBluetoothLyric(line)
+                sendBluetoothLyric(index, currentLyrics)
+                sendSuperLyricAt(index, currentLyrics)
             }
         }
     }
@@ -270,6 +326,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         lyriconBridge.sendPlaybackState(isPlaying.value)
         lyriconBridge.sendPosition(currentPosition.value)
         resendTickerLyric()
+        resendDesktopLyric()
+        resendSuperLyric()
     }
 
     private fun resendTickerLyric() {
@@ -283,6 +341,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             lastTickerLine = null
         }
+    }
+
+    private fun resendDesktopLyric() {
+        if (!desktopLyricBridge.isEnabled() || !isPlaying.value) return
+        val index = _currentLyricIndex.value
+        val currentLyrics = _lyrics.value
+        desktopLyricBridge.sendLyric(
+            line = currentLyrics.getOrNull(index),
+            positionMs = currentPosition.value,
+            showTranslation = _showLyricTranslation.value
+        )
+    }
+
+    private fun updateDesktopLyricFrame() {
+        if (!desktopLyricBridge.isEnabled() || !isPlaying.value) return
+        val index = _currentLyricIndex.value
+        val line = _lyrics.value.getOrNull(index) ?: return
+        desktopLyricBridge.sendLyric(line, currentPosition.value, _showLyricTranslation.value)
+    }
+
+    private fun resendSuperLyric() {
+        if (!superLyricBridge.isEnabled() || !isPlaying.value) return
+        val index = _currentLyricIndex.value
+        val line = _lyrics.value.getOrNull(index) ?: return
+        superLyricBridge.sendLyric(line, currentPosition.value, _showLyricTranslation.value)
     }
 
     private fun initLyricPageTranslation() {
@@ -308,6 +391,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun seekTo(positionMs: Long) {
         playerManager.seekTo(positionMs)
         lyriconBridge.seekTo(positionMs)
+
+        val lyrics = _lyrics.value
+        val index = lyrics.indexOfLast { positionMs >= it.timeMs }
+        if (index >= 0) {
+            _currentLyricIndex.value = index
+            if (superLyricBridge.isEnabled() && isPlaying.value) {
+                superLyricBridge.sendLyric(
+                    line = lyrics[index],
+                    positionMs = positionMs,
+                    showTranslation = _showLyricTranslation.value
+                )
+            }
+        }
     }
 
     fun toggleShuffle() = playerManager.toggleShuffle()
@@ -315,6 +411,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun addToPlaylist(song: Song) = playerManager.addToPlaylist(song)
     fun addToPlaylist(songs: List<Song>) = playerManager.addToPlaylist(songs)
     fun playQueueIndex(index: Int) = playerManager.playQueueIndex(index)
+
+    fun requestLocateCurrentSong() {
+        _locateCurrentSongRequest.value += 1
+    }
 
     fun cyclePlaybackMode() {
         val shuffle = shuffleEnabled.value
@@ -396,6 +496,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setLyricPagePronunciation(enabled: Boolean) {
+        _showLyricPronunciation.value = enabled
+    }
+
     fun setLyriconEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsManager.setLyriconEnabled(enabled)
@@ -435,11 +539,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setDesktopLyricEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setDesktopLyricEnabled(enabled)
+            desktopLyricBridge.setEnabled(enabled)
+            if (enabled) resendDesktopLyric()
+        }
+    }
+
+    fun setSuperLyricEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setSuperLyricEnabled(enabled)
+            superLyricBridge.setEnabled(enabled)
+            if (enabled) {
+                currentSong.value?.let { superLyricBridge.sendSong(it) }
+                resendSuperLyric()
+            }
+        }
+    }
+
     fun setBluetoothLyricEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsManager.setBluetoothLyricEnabled(enabled)
             bluetoothLyricEnabled = enabled
-            lastBluetoothLyricLine = null
+            lastBluetoothLyricPayload = null
 
             if (enabled) {
                 resendBluetoothLyric()
@@ -448,6 +571,93 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }
+
+    fun setBluetoothLyricTranslation(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsManager.setBluetoothLyricTranslation(enabled)
+            bluetoothLyricTranslationEnabled = enabled
+            lastBluetoothLyricPayload = null
+            if (bluetoothLyricEnabled) resendBluetoothLyric()
+        }
+    }
+
+    private fun LyricLine?.bluetoothTranslation(): String? {
+        if (!bluetoothLyricTranslationEnabled) return null
+        return this?.translation
+            ?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+            ?: this?.backgroundTranslation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+    }
+
+    private fun List<LyricLine>.bluetoothPayloadAt(index: Int): Pair<String, String?>? {
+        val line = getOrNull(index) ?: return null
+        val text = line.text.cleanBluetoothLyricText() ?: return null
+        val directTranslation = line.bluetoothTranslation()?.cleanBluetoothLyricText()
+
+        if (!bluetoothLyricTranslationEnabled) return text to null
+
+        if (directTranslation != null) {
+            return orderBluetoothLyricPair(text, directTranslation, preferFirstAsPrimary = true)
+        }
+
+        val paired = findBluetoothTranslationPair(index)
+        val pairedText = paired
+            ?.second
+            ?.text
+            ?.cleanBluetoothLyricText()
+            ?: return text to null
+
+        return orderBluetoothLyricPair(text, pairedText, preferFirstAsPrimary = index <= paired.first)
+    }
+
+    private fun List<LyricLine>.findBluetoothTranslationPair(index: Int): Pair<Int, LyricLine>? {
+        val line = getOrNull(index) ?: return null
+        return sequenceOf(index - 1, index + 1, index - 2, index + 2)
+            .mapNotNull { candidateIndex -> getOrNull(candidateIndex)?.let { candidateIndex to it } }
+            .firstOrNull { (_, candidate) ->
+                abs(candidate.timeMs - line.timeMs) <= BLUETOOTH_LYRIC_PAIR_WINDOW_MS &&
+                    candidate.text.cleanBluetoothLyricText() != null &&
+                    candidate.text.trim() != line.text.trim()
+            }
+    }
+
+    private fun orderBluetoothLyricPair(
+        first: String,
+        second: String,
+        preferFirstAsPrimary: Boolean
+    ): Pair<String, String> {
+        val firstLooksTranslated = first.looksLikeChineseTranslationOf(second)
+        val secondLooksTranslated = second.looksLikeChineseTranslationOf(first)
+        return when {
+            firstLooksTranslated && !secondLooksTranslated -> second to first
+            secondLooksTranslated && !firstLooksTranslated -> first to second
+            preferFirstAsPrimary -> first to second
+            else -> second to first
+        }
+    }
+
+    private fun String.cleanBluetoothLyricText(): String? =
+        trim().takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+
+    private fun String.looksLikeChineseTranslationOf(other: String): Boolean =
+        hasCjkOrHangul() && other.hasLatinLetter()
+
+    private fun String.hasLatinLetter(): Boolean =
+        any { it in 'A'..'Z' || it in 'a'..'z' }
+
+    private fun String.hasCjkOrHangul(): Boolean =
+        any { char ->
+            Character.UnicodeBlock.of(char) in setOf(
+                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS,
+                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A,
+                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B,
+                Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS,
+                Character.UnicodeBlock.HIRAGANA,
+                Character.UnicodeBlock.KATAKANA,
+                Character.UnicodeBlock.HANGUL_SYLLABLES,
+                Character.UnicodeBlock.HANGUL_JAMO,
+                Character.UnicodeBlock.HANGUL_COMPATIBILITY_JAMO
+            )
+        }
 
     private fun String.isMusicSymbolOnly(): Boolean {
         val content = trim()
@@ -459,6 +669,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private companion object {
+        const val BLUETOOTH_LYRIC_PAIR_WINDOW_MS = 300L
+    }
+
     override fun onCleared() {
         runBlocking {
             flushPlaybackStats()
@@ -467,6 +681,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         positionUpdateJob?.cancel()
         sleepTimerJob?.cancel()
         tickerBridge.clearLyric()
+        superLyricBridge.destroy()
         lyriconBridge.destroy()
         playerManager.disconnect()
     }
