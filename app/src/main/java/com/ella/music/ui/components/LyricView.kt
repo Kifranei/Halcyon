@@ -11,8 +11,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,30 +18,46 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
+import kotlinx.coroutines.delay
+import kotlin.math.sin
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import kotlin.math.sin
 
 @Composable
 fun LyricView(
@@ -91,6 +105,7 @@ fun LyricView(
             val isActive = index == currentIndex
             val isPast = index < currentIndex
             val lineTextAlign = line.ttmlTextAlign()
+            val backgroundTextAlign = line.ttmlBackgroundTextAlign()
 
             val textColor = when {
                 isActive -> MiuixTheme.colorScheme.primary
@@ -100,7 +115,7 @@ fun LyricView(
 
             if (showPronunciation && !line.pronunciation.isNullOrBlank()) {
                 Text(
-                    text = line.pronunciation,
+                    text = line.pronunciation.orEmpty().lineBreakSafeText(),
                     fontSize = if (isActive) 13.sp else 11.sp,
                     fontFamily = fontFamily,
                     color = textColor.copy(alpha = 0.58f),
@@ -111,7 +126,7 @@ fun LyricView(
                 )
             }
             Text(
-                text = line.text.ifBlank { "♪" },
+                text = line.text.ifBlank { "♪" }.lineBreakSafeText(),
                 fontSize = if (isActive) 18.sp else 15.sp,
                 fontFamily = fontFamily,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
@@ -123,7 +138,7 @@ fun LyricView(
             )
             if (showTranslation && !line.translation.isNullOrBlank()) {
                 Text(
-                    text = line.translation,
+                    text = line.translation.orEmpty().lineBreakSafeText(),
                     fontSize = if (isActive) 14.sp else 12.sp,
                     fontFamily = fontFamily,
                     color = textColor.copy(alpha = 0.72f),
@@ -135,11 +150,11 @@ fun LyricView(
             }
             if (!line.backgroundText.isNullOrBlank()) {
                 Text(
-                    text = line.backgroundText,
+                    text = line.backgroundText.orEmpty().lineBreakSafeText(),
                     fontSize = if (isActive) 14.sp else 12.sp,
                     fontFamily = fontFamily,
                     color = textColor.copy(alpha = 0.56f),
-                    textAlign = lineTextAlign,
+                    textAlign = backgroundTextAlign,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 2.dp)
@@ -147,11 +162,11 @@ fun LyricView(
             }
             if (showTranslation && !line.backgroundTranslation.isNullOrBlank()) {
                 Text(
-                    text = line.backgroundTranslation,
+                    text = line.backgroundTranslation.orEmpty().lineBreakSafeText(),
                     fontSize = if (isActive) 13.sp else 11.sp,
                     fontFamily = fontFamily,
                     color = textColor.copy(alpha = 0.48f),
-                    textAlign = lineTextAlign,
+                    textAlign = backgroundTextAlign,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 2.dp)
@@ -171,6 +186,7 @@ fun WordLyricView(
     showTranslation: Boolean,
     showPronunciation: Boolean = true,
     modifier: Modifier = Modifier,
+    fontScale: Float = 1f,
     fontFamily: FontFamily? = null,
     onLineClick: (LyricLine) -> Unit = {}
 ) {
@@ -187,14 +203,28 @@ fun WordLyricView(
     }
 
     val listState = rememberLazyListState()
+    var userBrowsing by remember { mutableStateOf(false) }
+    var lastUserScrollMs by remember { mutableLongStateOf(0L) }
+    val isUserScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
 
     LaunchedEffect(currentIndex) {
-        if (currentIndex >= 0 && currentIndex < lyrics.size) {
-            val targetIndex = (currentIndex + 1).coerceAtMost(lyrics.size)
+        if (!userBrowsing && currentIndex >= 0 && currentIndex < lyrics.size) {
             listState.animateScrollToItem(
-                index = targetIndex,
-                scrollOffset = -200
+                index = currentIndex,
+                scrollOffset = -140
             )
+        }
+    }
+
+    LaunchedEffect(isUserScrolling) {
+        if (isUserScrolling) {
+            userBrowsing = true
+            lastUserScrollMs = android.os.SystemClock.uptimeMillis()
+        } else if (userBrowsing) {
+            val marker = android.os.SystemClock.uptimeMillis()
+            lastUserScrollMs = marker
+            delay(USER_BROWSING_TIMEOUT_MS)
+            if (lastUserScrollMs == marker) userBrowsing = false
         }
     }
 
@@ -202,20 +232,76 @@ fun WordLyricView(
         state = listState,
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithCache {
+                val fade = Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.10f to Color.Black,
+                    0.78f to Color.Black,
+                    1f to Color.Transparent
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(fade, blendMode = BlendMode.DstIn)
+                }
+            }
+            .padding(horizontal = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        item { Box(modifier = Modifier.height(200.dp)) }
+        item { Box(modifier = Modifier.height(180.dp)) }
 
         itemsIndexed(lyrics) { index, line ->
             val isActive = index == currentIndex || line.isActiveAt(currentPositionMs)
             val nextLine = lyrics.getOrNull(index + 1)
             val lineTextAlign = line.ttmlTextAlign()
+            val backgroundTextAlign = line.ttmlBackgroundTextAlign()
+            val distance = when {
+                currentIndex < 0 -> 2
+                index < currentIndex -> currentIndex - index
+                else -> index - currentIndex
+            }
+            val targetAlpha = when {
+                userBrowsing -> 1f
+                isActive -> 1f
+                distance == 1 -> 0.58f
+                distance == 2 -> 0.36f
+                else -> 0.22f
+            }
+            val targetScale = when {
+                userBrowsing -> 1f
+                isActive -> 1f
+                distance == 1 -> 0.94f
+                else -> 0.90f
+            }
+            val lineAlpha by animateFloatAsState(
+                targetValue = targetAlpha,
+                animationSpec = tween(durationMillis = 260, easing = LinearOutSlowInEasing),
+                label = "lyric_line_alpha"
+            )
+            val scale by animateFloatAsState(
+                targetValue = targetScale,
+                animationSpec = tween(durationMillis = 300, easing = LinearOutSlowInEasing),
+                label = "lyric_line_scale"
+            )
+            val blur by animateFloatAsState(
+                targetValue = if (userBrowsing || isActive || distance <= 1) 0f else (distance - 1).coerceAtMost(3) * 1.35f,
+                animationSpec = tween(durationMillis = 260, easing = LinearOutSlowInEasing),
+                label = "lyric_line_blur"
+            )
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onLineClick(line) },
+                    .graphicsLayer {
+                        alpha = lineAlpha
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .blur(blur.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                    .clickable { onLineClick(line) }
+                    .padding(vertical = if (isActive) 6.dp else 2.dp),
                 horizontalAlignment = line.ttmlAlignment()
             ) {
                 if (showPronunciation && !line.pronunciation.isNullOrBlank()) {
@@ -226,10 +312,11 @@ fun WordLyricView(
                     }
                     if (isActive && line.pronunciationWords.isNotEmpty()) {
                         WordLine(
+                            displayText = line.pronunciation.orEmpty(),
                             words = line.pronunciationWords,
                             currentPositionMs = currentPositionMs,
                             textAlign = lineTextAlign,
-                            fontSizeSp = 12,
+                            fontSizeSp = scaledLyricFontSp(12, fontScale, minSp = 9),
                             fontFamily = fontFamily,
                             currentColor = Color.White.copy(alpha = 0.76f),
                             sungColor = Color.White.copy(alpha = 0.54f),
@@ -238,11 +325,14 @@ fun WordLyricView(
                         )
                     } else {
                         Text(
-                            text = line.pronunciation,
-                            fontSize = if (isActive) 13.sp else 11.sp,
+                            text = line.pronunciation.orEmpty().lineBreakSafeText(),
+                            fontSize = fittedLyricFontSp(line.pronunciation.orEmpty(), scaledLyricFontSp(if (isActive) 14 else 11, fontScale, minSp = 9), minSp = 9).sp,
                             fontFamily = fontFamily,
                             color = pronunciationColor,
                             textAlign = lineTextAlign,
+                            maxLines = if (isActive) 3 else 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Clip,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 2.dp)
@@ -251,9 +341,11 @@ fun WordLyricView(
                 }
                 if (line.words.isNotEmpty() && isActive) {
                     WordLine(
+                        displayText = line.text,
                         words = line.words,
                         currentPositionMs = currentPositionMs,
                         textAlign = lineTextAlign,
+                        fontSizeSp = fittedLyricFontSp(line.text, scaledLyricFontSp(32, fontScale, minSp = 9), minSp = 9),
                         fontFamily = fontFamily
                     )
                 } else {
@@ -263,12 +355,15 @@ fun WordLyricView(
                         else -> Color.White.copy(alpha = 0.56f)
                     }
                     Text(
-                        text = line.text.ifBlank { "♪" },
-                        fontSize = if (isActive) 18.sp else 15.sp,
+                        text = line.text.ifBlank { "♪" }.lineBreakSafeText(),
+                        fontSize = fittedLyricFontSp(line.text, scaledLyricFontSp(if (isActive) 32 else 22, fontScale, minSp = if (isActive) 9 else 8), minSp = if (isActive) 9 else 8).sp,
                         fontFamily = fontFamily,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                         color = textColor,
                         textAlign = lineTextAlign,
+                        maxLines = if (isActive) 4 else 3,
+                        softWrap = true,
+                        overflow = TextOverflow.Clip,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = if (isActive) 4.dp else 0.dp)
@@ -281,11 +376,14 @@ fun WordLyricView(
                         else -> Color.White.copy(alpha = 0.50f)
                     }
                     Text(
-                        text = line.translation,
-                        fontSize = if (isActive) 14.sp else 12.sp,
+                        text = line.translation.orEmpty().lineBreakSafeText(),
+                        fontSize = fittedLyricFontSp(line.translation.orEmpty(), scaledLyricFontSp(if (isActive) 18 else 13, fontScale, minSp = 8), minSp = 8).sp,
                         fontFamily = fontFamily,
                         color = translationColor,
                         textAlign = lineTextAlign,
+                        maxLines = if (isActive) 3 else 2,
+                        softWrap = true,
+                        overflow = TextOverflow.Clip,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 3.dp)
@@ -299,10 +397,11 @@ fun WordLyricView(
                     }
                     if (isActive && line.backgroundWords.isNotEmpty()) {
                         WordLine(
+                            displayText = line.backgroundText.orEmpty(),
                             words = line.backgroundWords,
                             currentPositionMs = currentPositionMs,
-                            textAlign = lineTextAlign,
-                            fontSizeSp = 14,
+                            textAlign = backgroundTextAlign,
+                            fontSizeSp = fittedLyricFontSp(line.backgroundText.orEmpty(), scaledLyricFontSp(22, fontScale, minSp = 8), minSp = 8),
                             fontFamily = fontFamily,
                             currentColor = Color.White.copy(alpha = 0.78f),
                             sungColor = Color.White.copy(alpha = 0.56f),
@@ -311,11 +410,14 @@ fun WordLyricView(
                         )
                     } else {
                         Text(
-                            text = line.backgroundText,
-                            fontSize = if (isActive) 14.sp else 12.sp,
+                            text = line.backgroundText.orEmpty().lineBreakSafeText(),
+                            fontSize = fittedLyricFontSp(line.backgroundText.orEmpty(), scaledLyricFontSp(if (isActive) 22 else 13, fontScale, minSp = 8), minSp = 8).sp,
                             fontFamily = fontFamily,
                             color = backgroundColor,
-                            textAlign = lineTextAlign,
+                            textAlign = backgroundTextAlign,
+                            maxLines = if (isActive) 3 else 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Clip,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 3.dp)
@@ -329,11 +431,14 @@ fun WordLyricView(
                         else -> Color.White.copy(alpha = 0.36f)
                     }
                     Text(
-                        text = line.backgroundTranslation,
-                        fontSize = if (isActive) 13.sp else 11.sp,
+                        text = line.backgroundTranslation.orEmpty().lineBreakSafeText(),
+                        fontSize = fittedLyricFontSp(line.backgroundTranslation.orEmpty(), scaledLyricFontSp(if (isActive) 12 else 10, fontScale, minSp = 8), minSp = 8).sp,
                         fontFamily = fontFamily,
                         color = backgroundTranslationColor,
-                        textAlign = lineTextAlign,
+                        textAlign = backgroundTextAlign,
+                        maxLines = if (isActive) 3 else 2,
+                        softWrap = true,
+                        overflow = TextOverflow.Clip,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 2.dp)
@@ -351,13 +456,13 @@ fun WordLyricView(
             }
         }
 
-        item { Box(modifier = Modifier.height(300.dp)) }
+        item { Box(modifier = Modifier.height(420.dp)) }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WordLine(
+    displayText: String,
     words: List<LyricWord>,
     currentPositionMs: Long,
     textAlign: TextAlign,
@@ -368,89 +473,119 @@ private fun WordLine(
     sungColor: Color = Color.White.copy(alpha = 0.82f),
     pendingColor: Color = Color.White.copy(alpha = 0.56f)
 ) {
-    val arrangement = when (textAlign) {
-        TextAlign.End -> Arrangement.End
-        TextAlign.Start -> Arrangement.Start
-        else -> Arrangement.Center
+    val text = remember(displayText, words) {
+        displayText.ifBlank { words.joinToString("") { it.text } }.ifBlank { "♪" }.lineBreakSafeText()
     }
+    var textLayout by remember(text, fontSizeSp, textAlign) { mutableStateOf<TextLayoutResult?>(null) }
+    val progress by animateFloatAsState(
+        targetValue = text.progressFraction(words, currentPositionMs),
+        animationSpec = tween(durationMillis = 120, easing = LinearOutSlowInEasing),
+        label = "lyric_sentence_progress"
+    )
+    val sustainWord = words.firstOrNull {
+        currentPositionMs in it.startMs..it.endMs && it.endMs - it.startMs >= 900L
+    }
+    val glowPulse = if (sustainWord != null) {
+        0.38f + 0.32f * ((sin(currentPositionMs / 145.0).toFloat() + 1f) / 2f)
+    } else {
+        0f
+    }
+    val baseStyle = TextStyle(
+        color = pendingColor,
+        fontSize = fontSizeSp.sp,
+        fontFamily = fontFamily,
+        fontWeight = FontWeight.ExtraBold,
+        textAlign = textAlign
+    )
+    val highlightStyle = TextStyle(
+        color = currentColor,
+        fontSize = fontSizeSp.sp,
+        fontFamily = fontFamily,
+        fontWeight = FontWeight.ExtraBold,
+        textAlign = textAlign
+    )
 
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = arrangement,
-        verticalArrangement = Arrangement.Center
-    ) {
-        words.forEach { word ->
-            val isWordActive = currentPositionMs >= word.startMs
-            val isWordCurrent = currentPositionMs in word.startMs..word.endMs
-
-            val baseColor = when {
-                isWordCurrent -> currentColor
-                isWordActive -> sungColor
-                else -> pendingColor
-            }
-            val fadeAlpha by animateFloatAsState(
-                targetValue = when {
-                    isWordCurrent -> 1f
-                    isWordActive -> 0.86f
-                    else -> 0.52f
-                },
-                animationSpec = tween(durationMillis = 180, easing = LinearOutSlowInEasing),
-                label = "word_fade"
+    Box(modifier = modifier.fillMaxWidth()) {
+        BasicText(
+            text = text,
+            style = baseStyle,
+            maxLines = 4,
+            overflow = TextOverflow.Clip,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp)
+        )
+        if (glowPulse > 0f) {
+            BasicText(
+                text = text,
+                style = highlightStyle.copy(color = currentColor.copy(alpha = currentColor.alpha * glowPulse)),
+                maxLines = 4,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 5.dp)
+                    .graphicsLayer {
+                        scaleX = 1.018f
+                        scaleY = 1.018f
+                    }
+                    .blur(9.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+                    .drawWithContent {
+                        drawTextLineProgress(textLayout, progress)
+                    }
             )
-            val color = baseColor.copy(alpha = (baseColor.alpha * fadeAlpha).coerceIn(0f, 1f))
-
-            val displayText = word.text.toDisplayToken()
-            val isLongSustain = isWordCurrent && (word.endMs - word.startMs) >= 900L
-            val glowPulse = if (isLongSustain) {
-                0.5f + 0.32f * ((sin(currentPositionMs / 145.0).toFloat() + 1f) / 2f)
-            } else {
-                0f
-            }
-
-            Box(
-                modifier = Modifier.padding(vertical = 5.dp)
-            ) {
-                if (isLongSustain && displayText.isNotBlank()) {
-                    Text(
-                        text = displayText,
-                        fontSize = fontSizeSp.sp,
-                        fontFamily = fontFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = currentColor.copy(alpha = glowPulse * 0.34f),
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = 1.12f
-                                scaleY = 1.12f
-                            }
-                            .blur(11.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                    )
-                    Text(
-                        text = displayText,
-                        fontSize = fontSizeSp.sp,
-                        fontFamily = fontFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = currentColor.copy(alpha = glowPulse * 0.56f),
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = 1.05f
-                                scaleY = 1.05f
-                            }
-                            .blur(5.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                    )
+        }
+        BasicText(
+            text = text,
+            style = highlightStyle,
+            maxLines = 4,
+            overflow = TextOverflow.Clip,
+            onTextLayout = { textLayout = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 5.dp)
+                .drawWithContent {
+                    drawTextLineProgress(textLayout, progress)
                 }
-                Text(
-                    text = displayText,
-                    fontSize = fontSizeSp.sp,
-                    fontFamily = fontFamily,
-                    fontWeight = if (isWordCurrent) FontWeight.ExtraBold else FontWeight.Bold,
-                    color = color,
-                    modifier = Modifier
-                        .alpha(if (displayText.isBlank()) 0f else 1f)
-                )
-            }
+        )
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.drawTextLineProgress(
+    layout: TextLayoutResult?,
+    progress: Float
+) {
+    val result = layout
+    if (result == null || result.lineCount == 0) {
+        drawContent()
+        return
+    }
+    val target = (result.layoutInput.text.text.visualLength() * progress.coerceIn(0f, 1f))
+        .coerceAtLeast(0f)
+    val contentScope = this
+    var lineStartVisual = 0f
+    for (line in 0 until result.lineCount) {
+        val start = result.getLineStart(line)
+        val end = result.getLineEnd(line, visibleEnd = true).coerceAtLeast(start)
+        val lineText = result.layoutInput.text.text.substring(start, end)
+        val lineVisual = lineText.visualLength()
+        val lineProgress = ((target - lineStartVisual) / lineVisual).coerceIn(0f, 1f)
+        lineStartVisual += lineVisual
+        if (lineProgress <= 0f) continue
+
+        val left = result.getLineLeft(line)
+        val right = result.getLineRight(line)
+        val top = result.getLineTop(line)
+        val bottom = result.getLineBottom(line)
+        val lineWidth = (right - left).coerceAtLeast(1f)
+        val feather = (lineWidth * 0.08f).coerceIn(8f, 28f)
+        val clipRight = (left + lineWidth * lineProgress + feather).coerceAtMost(right)
+        clipRect(left = left, top = top, right = clipRight, bottom = bottom) {
+            contentScope.drawContent()
         }
     }
 }
+
+private const val USER_BROWSING_TIMEOUT_MS = 3_600L
 
 @Composable
 private fun InterludeDots(
@@ -503,12 +638,19 @@ private fun InterludeDots(
 }
 
 private fun LyricLine.ttmlTextAlign(): TextAlign {
-    if (!isTtml || agent.isNullOrBlank()) return TextAlign.Center
+    if (!isTtml) return TextAlign.Start
+    if (agent.isNullOrBlank()) {
+        return TextAlign.Start
+    }
     return if (agent.equals("v2", ignoreCase = true)) TextAlign.End else TextAlign.Start
 }
 
+private fun LyricLine.ttmlBackgroundTextAlign(): TextAlign {
+    return ttmlTextAlign()
+}
+
 private fun LyricLine.ttmlAlignment(): Alignment.Horizontal {
-    if (!isTtml || agent.isNullOrBlank()) return Alignment.CenterHorizontally
+    if (!isTtml || agent.isNullOrBlank()) return Alignment.Start
     return if (agent.equals("v2", ignoreCase = true)) Alignment.End else Alignment.Start
 }
 
@@ -526,6 +668,93 @@ private fun LyricLine.shouldShowInterlude(nextLine: LyricLine?, positionMs: Long
         nextStart - positionMs > 180L
 }
 
+private fun fittedLyricFontSp(text: String, baseSp: Int, minSp: Int): Int {
+    val visualLength = text.visualLength()
+    val threshold = when {
+        baseSp >= 34 -> 13f
+        baseSp >= 24 -> 20f
+        baseSp >= 20 -> 30f
+        else -> 44f
+    }
+    if (visualLength <= threshold) return baseSp
+    val scaled = (baseSp * threshold / visualLength).toInt()
+    return scaled.coerceIn(minSp, baseSp)
+}
+
+private fun scaledLyricFontSp(baseSp: Int, fontScale: Float, minSp: Int): Int {
+    return (baseSp * fontScale).toInt().coerceIn(minSp, baseSp)
+}
+
+private fun String.progressFraction(words: List<LyricWord>, positionMs: Long): Float {
+    if (words.isEmpty()) return 0f
+    val total = visualLength().coerceAtLeast(1f)
+    if (total <= 0f) return 0f
+    var passed = 0f
+    words.forEach { word ->
+        val weight = word.text.visualLength().coerceAtLeast(0.5f)
+        when {
+            positionMs >= word.endMs -> passed += weight
+            positionMs <= word.startMs -> return (passed / total).coerceIn(0f, 1f)
+            else -> {
+                val duration = (word.endMs - word.startMs).coerceAtLeast(1L)
+                val local = ((positionMs - word.startMs).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                return ((passed + weight * local) / total).coerceIn(0f, 1f)
+            }
+        }
+    }
+    return 1f
+}
+
+private fun lyricProgressBrush(progress: Float, color: Color): Brush {
+    val p = progress.coerceIn(0f, 1f)
+    val feather = 0.10f
+    val fadeStart = (p - feather).coerceIn(0f, 1f)
+    val fadeEnd = (p + feather).coerceIn(0f, 1f)
+    return Brush.horizontalGradient(
+        colorStops = arrayOf(
+            0f to color,
+            fadeStart to color,
+            p to color.copy(alpha = color.alpha * 0.82f),
+            fadeEnd to color.copy(alpha = 0f),
+            1f to color.copy(alpha = 0f)
+        )
+    )
+}
+
+private fun String.lineBreakSafeText(): String {
+    if (length < 2) return this
+    val builder = StringBuilder(length)
+    forEachIndexed { index, char ->
+        if (index > 0 && char.isForbiddenLineStartPunctuation()) {
+            builder.append('\u2060')
+        }
+        builder.append(char)
+    }
+    return builder.toString()
+}
+
+private fun Char.isForbiddenLineStartPunctuation(): Boolean {
+    return this in setOf(
+        ' ', '\t',
+        ',', '.', '?', '!', ':', ';',
+        '，', '。', '？', '！', '：', '；', '、',
+        ')', ']', '}', '）', '】', '〕', '〉', '》',
+        '…', '～', '~'
+    )
+}
+
+private fun String.visualLength(): Float {
+    if (isBlank()) return 1f
+    return sumOf { char ->
+        when {
+            char.isWhitespace() -> 0.35
+            char.isCjk() -> 1.0
+            char.isLetterOrDigit() -> 0.58
+            else -> 0.45
+        }
+    }.toFloat().coerceAtLeast(1f)
+}
+
 private fun Char.isCjk(): Boolean {
     val block = Character.UnicodeBlock.of(this)
     return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
@@ -539,8 +768,3 @@ private fun Char.isCjk(): Boolean {
         block == Character.UnicodeBlock.HANGUL_COMPATIBILITY_JAMO
 }
 
-private fun String.toDisplayToken(): String {
-    val cleaned = replace(Regex("""[ \t\r\n]+"""), " ").trim()
-    if (cleaned.isBlank()) return ""
-    return if (cleaned.any { it.isCjk() }) cleaned else "$cleaned "
-}

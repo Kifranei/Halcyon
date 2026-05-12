@@ -2,8 +2,13 @@ package com.ella.music.ui.player
 
 import android.content.ContentUris
 import android.content.Context
+import android.app.Activity
 import android.app.DownloadManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.content.Intent
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
@@ -46,6 +51,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
@@ -55,6 +61,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -66,10 +73,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -77,6 +86,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -97,6 +107,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.media3.common.Player
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.audioQualitySummary
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.Song
@@ -150,6 +161,7 @@ fun PlayerScreen(
         ?: lyrics.firstOrNull { it.hasMiniLyric() }
     var menuExpanded by remember { mutableStateOf(false) }
     var queueExpanded by remember { mutableStateOf(false) }
+    var landscapeExpanded by rememberSaveable { mutableStateOf(false) }
     var dynamicCoverFailedPath by remember { mutableStateOf<String?>(null) }
     var dragDismissOffset by remember { mutableFloatStateOf(0f) }
     val animatedDismissOffset by animateFloatAsState(
@@ -159,6 +171,11 @@ fun PlayerScreen(
     )
     val topDragLimitPx = with(density) { 132.dp.toPx() }
     val dismissThresholdPx = with(density) { 112.dp.toPx() }
+    val dragCornerRadius by animateDpAsState(
+        targetValue = if (dragDismissOffset > 1f) 28.dp else 0.dp,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "player_drag_corner_radius"
+    )
 
     val song = currentSong
     val embeddedCover by produceState<Bitmap?>(initialValue = null, song?.id) {
@@ -181,8 +198,15 @@ fun PlayerScreen(
             .fillMaxSize()
             .graphicsLayer {
                 translationY = animatedDismissOffset
-                alpha = (1f - animatedDismissOffset / (dismissThresholdPx * 2.8f)).coerceIn(0.72f, 1f)
+                alpha = (1f - animatedDismissOffset / (dismissThresholdPx * 2.8f))
+                    .coerceIn(0.72f, 1f)
             }
+            .clip(
+                RoundedCornerShape(
+                    topStart = dragCornerRadius,
+                    topEnd = dragCornerRadius
+                )
+            )
             .pointerInput(showLyrics) {
                 var closeGesture = false
                 detectDragGestures(
@@ -220,431 +244,883 @@ fun PlayerScreen(
                 )
             )
     ) {
-        ImmersiveCoverBackground(
+        ImmersiveCoverBackground(palette = palette, modifier = Modifier.fillMaxSize())
+
+        AnimatedContent(
+            targetState = showLyrics,
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(180)))
+                    .using(SizeTransform(clip = true))
+            },
+            modifier = Modifier.fillMaxSize()
+        ) { showLyric ->
+            if (showLyric) {
+                LyricsPlayerPage(
+                    song = song,
+                    embeddedCover = embeddedCover,
+                    lyrics = lyrics,
+                    currentLyricIndex = currentLyricIndex,
+                    currentPosition = currentPosition,
+                    showTranslation = showLyricTranslation,
+                    showPronunciation = showLyricPronunciation,
+                    fontFamily = lyricFontFamily,
+                    palette = palette,
+                    currentPositionMs = currentPosition,
+                    isPlaying = isPlaying,
+                    onLineClick = { line -> playerViewModel.seekTo(line.timeMs) },
+                    onDismissLyrics = { playerViewModel.setShowLyrics(false) },
+                    onTogglePronunciation = {
+                        playerViewModel.setLyricPagePronunciation(!showLyricPronunciation)
+                    },
+                    onToggleTranslation = {
+                        playerViewModel.setLyricPageTranslation(!showLyricTranslation)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                CoverPlayerPage(
+                    context = context,
+                    song = song,
+                    embeddedCover = embeddedCover,
+                    dynamicCoverFailedPath = dynamicCoverFailedPath,
+                    isPlaying = isPlaying,
+                    currentPosition = currentPosition,
+                    duration = duration,
+                    shuffleEnabled = shuffleEnabled,
+                    repeatMode = repeatMode,
+                    audioInfo = audioInfo,
+                    palette = palette,
+                    lyrics = lyrics,
+                    currentLyricIndex = currentLyricIndex,
+                    miniLyricLine = miniLyricLine,
+                    showTranslation = showLyricTranslation,
+                    showPronunciation = showLyricPronunciation,
+                    fontFamily = lyricFontFamily,
+                    menuExpanded = menuExpanded,
+                    queueExpanded = queueExpanded,
+                    playlist = playlist,
+                    onDynamicCoverFailed = { dynamicCoverFailedPath = it },
+                    onToggleMenu = { menuExpanded = !menuExpanded },
+                    onDismissMenu = { menuExpanded = false },
+                    onToggleQueue = { queueExpanded = !queueExpanded },
+                    onDismissQueue = { queueExpanded = false },
+                    onShowLyrics = { playerViewModel.setShowLyrics(true) },
+                    onSeek = { fraction -> playerViewModel.seekTo((fraction * duration).toLong()) },
+                    onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
+                    onPrevious = { playerViewModel.skipToPrevious() },
+                    onPlayPause = { playerViewModel.togglePlayPause() },
+                    onNext = { playerViewModel.skipToNext() },
+                    onQueueSongClick = { index ->
+                        queueExpanded = false
+                        playerViewModel.playQueueIndex(index)
+                    },
+                    onAlbum = {
+                        menuExpanded = false
+                        val albumId = song?.albumId ?: 0L
+                        if (albumId > 0L) onNavigateToAlbum(albumId)
+                        else Toast.makeText(context, "这首歌没有可跳转的专辑信息", Toast.LENGTH_SHORT).show()
+                    },
+                    onArtist = {
+                        menuExpanded = false
+                        val artist = splitArtistNames(song?.artist.orEmpty()).firstOrNull().orEmpty()
+                        if (artist.isNotBlank() && !artist.equals("Unknown", ignoreCase = true)) {
+                            onNavigateToArtist(artist)
+                        } else {
+                            Toast.makeText(context, "这首歌没有可跳转的歌手信息", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onEditTags = {
+                        menuExpanded = false
+                        val current = song
+                        if (current != null) openExternalTagEditor(context, current)
+                    },
+                    onDownload = {
+                        menuExpanded = false
+                        val current = song
+                        if (current != null) {
+                            enqueuePlayerDownload(context, current)
+                            Toast.makeText(context, "已开始下载到 Music/Ella", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onLandscape = {
+                        menuExpanded = false
+                        landscapeExpanded = true
+                    },
+                    onStopAfterCurrent = {
+                        menuExpanded = false
+                        playerViewModel.stopAfterCurrentSong()
+                        Toast.makeText(context, "当前歌曲播放完后暂停", Toast.LENGTH_SHORT).show()
+                    },
+                    onTimer = { minutes ->
+                        menuExpanded = false
+                        playerViewModel.startSleepTimer(minutes)
+                        Toast.makeText(context, "${minutes} 分钟后暂停播放", Toast.LENGTH_SHORT).show()
+                    },
+                    onCancelTimer = {
+                        menuExpanded = false
+                        playerViewModel.cancelSleepTimer()
+                        Toast.makeText(context, "已取消定时播放", Toast.LENGTH_SHORT).show()
+                    },
+                    onSpeed = {
+                        playerViewModel.setPlaybackSpeed(playbackSpeed.nextPlaybackStep())
+                    },
+                    onPitch = {
+                        playerViewModel.setPlaybackPitch(playbackPitch.nextPlaybackStep())
+                    },
+                    playbackSpeed = playbackSpeed,
+                    playbackPitch = playbackPitch,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        if (landscapeExpanded) {
+            LandscapeLyricsOverlay(
+                song = song,
+                embeddedCover = embeddedCover,
+                lyrics = lyrics,
+                currentLyricIndex = currentLyricIndex,
+                currentPosition = currentPosition,
+                showTranslation = showLyricTranslation,
+                showPronunciation = showLyricPronunciation,
+                fontFamily = lyricFontFamily,
+                palette = palette,
+                isPlaying = isPlaying,
+                onLineClick = { line -> playerViewModel.seekTo(line.timeMs) },
+                onDismiss = { landscapeExpanded = false },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoverPlayerPage(
+    context: Context,
+    song: Song?,
+    embeddedCover: Bitmap?,
+    dynamicCoverFailedPath: String?,
+    isPlaying: Boolean,
+    currentPosition: Long,
+    duration: Long,
+    shuffleEnabled: Boolean,
+    repeatMode: Int,
+    audioInfo: AudioInfo?,
+    palette: PlayerPalette,
+    lyrics: List<com.ella.music.data.model.LyricLine>,
+    currentLyricIndex: Int,
+    miniLyricLine: com.ella.music.data.model.LyricLine?,
+    showTranslation: Boolean,
+    showPronunciation: Boolean,
+    fontFamily: FontFamily?,
+    menuExpanded: Boolean,
+    queueExpanded: Boolean,
+    playlist: List<Song>,
+    playbackSpeed: Float,
+    playbackPitch: Float,
+    onDynamicCoverFailed: (String) -> Unit,
+    onToggleMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onToggleQueue: () -> Unit,
+    onDismissQueue: () -> Unit,
+    onShowLyrics: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onCyclePlaybackMode: () -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onQueueSongClick: (Int) -> Unit,
+    onAlbum: () -> Unit,
+    onArtist: () -> Unit,
+    onEditTags: () -> Unit,
+    onDownload: () -> Unit,
+    onLandscape: () -> Unit,
+    onStopAfterCurrent: () -> Unit,
+    onTimer: (Int) -> Unit,
+    onCancelTimer: () -> Unit,
+    onSpeed: () -> Unit,
+    onPitch: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bluetoothDeviceName = rememberBluetoothOutputName()
+    val dynamicCoverFile = song
+        ?.dynamicCoverVideoFile(context)
+        ?.takeUnless { it.absolutePath == dynamicCoverFailedPath }
+
+    Box(modifier = modifier) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clickable(onClick = onShowLyrics),
+                contentAlignment = Alignment.Center
+            ) {
+                if (dynamicCoverFile != null) {
+                    DynamicCoverVideo(
+                        file = dynamicCoverFile,
+                        isPlaying = isPlaying,
+                        onPlaybackError = { onDynamicCoverFailed(dynamicCoverFile.absolutePath) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    FullBleedCover(song = song, embeddedCover = embeddedCover, modifier = Modifier.fillMaxSize())
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.18f),
+                                    Color.White.copy(alpha = 0.06f),
+                                    Color.White.copy(alpha = 0.16f)
+                                )
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.48f to palette.middle.copy(alpha = 0.42f),
+                                    0.78f to palette.middle.copy(alpha = 0.86f),
+                                    1.0f to palette.middle
+                                )
+                            )
+                        )
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to palette.middle.copy(alpha = 0.86f),
+                                0.16f to palette.middle,
+                                1.0f to palette.middle
+                            )
+                        )
+                    )
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = song?.title ?: "未在播放",
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White.copy(alpha = 0.96f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = song?.artist.orEmpty(),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White.copy(alpha = 0.54f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    PlayerHeaderAction(kind = PlayerHeaderActionKind.Favorite, onClick = {})
+                    PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = onToggleMenu)
+                }
+
+                if (miniLyricLine != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    MiniLyricsPreview(
+                        lyrics = lyrics,
+                        currentIndex = currentLyricIndex,
+                        showTranslation = showTranslation,
+                        showPronunciation = showPronunciation,
+                        fontFamily = fontFamily,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 96.dp, max = 150.dp)
+                            .clickable(onClick = onShowLyrics)
+                            .padding(vertical = 6.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+                PlayerProgressBlock(
+                    currentPosition = currentPosition,
+                    duration = duration,
+                    audioInfo = audioInfo,
+                    bluetoothDeviceName = bluetoothDeviceName,
+                    palette = palette,
+                    onSeek = onSeek
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                PlayerTransportControls(
+                    isPlaying = isPlaying,
+                    shuffleEnabled = shuffleEnabled,
+                    repeatMode = repeatMode,
+                    palette = palette,
+                    queueExpanded = queueExpanded,
+                    playlist = playlist,
+                    currentSongId = song?.id,
+                    onCyclePlaybackMode = onCyclePlaybackMode,
+                    onPrevious = onPrevious,
+                    onPlayPause = onPlayPause,
+                    onNext = onNext,
+                    onToggleQueue = onToggleQueue,
+                    onDismissQueue = onDismissQueue,
+                    onQueueSongClick = onQueueSongClick
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+
+        if (menuExpanded) {
+            Popup(
+                alignment = Alignment.BottomCenter,
+                onDismissRequest = onDismissMenu,
+                properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)
+            ) {
+                PlayerActionMenu(
+                    modifier = Modifier.fillMaxWidth(),
+                    song = song,
+                    speed = playbackSpeed,
+                    pitch = playbackPitch,
+                    onAlbum = onAlbum,
+                    onArtist = onArtist,
+                    onEditTags = onEditTags,
+                    onDownload = onDownload,
+                    onLandscape = onLandscape,
+                    onStopAfterCurrent = onStopAfterCurrent,
+                    onTimer = onTimer,
+                    onCancelTimer = onCancelTimer,
+                    onSpeed = onSpeed,
+                    onPitch = onPitch
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsPlayerPage(
+    song: Song?,
+    embeddedCover: Bitmap?,
+    lyrics: List<com.ella.music.data.model.LyricLine>,
+    currentLyricIndex: Int,
+    currentPosition: Long,
+    showTranslation: Boolean,
+    showPronunciation: Boolean,
+    fontFamily: FontFamily?,
+    palette: PlayerPalette,
+    currentPositionMs: Long,
+    isPlaying: Boolean,
+    onLineClick: (com.ella.music.data.model.LyricLine) -> Unit,
+    onDismissLyrics: () -> Unit,
+    onTogglePronunciation: () -> Unit,
+    onToggleTranslation: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var lyricMenuExpanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier.background(palette.middle)) {
+        FluidLyricBackground(
             palette = palette,
+            positionMs = currentPositionMs,
+            isPlaying = isPlaying,
             modifier = Modifier.fillMaxSize()
         )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(modifier = Modifier.height(12.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 28.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 28.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SmallCover(
+                    song = song,
+                    embeddedCover = embeddedCover,
+                    modifier = Modifier
+                        .size(66.dp)
+                        .clickable(onClick = onDismissLyrics)
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = song?.title ?: "未在播放",
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White.copy(alpha = 0.96f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = song?.artist.orEmpty(),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                PlayerHeaderAction(kind = PlayerHeaderActionKind.Favorite, onClick = {})
+                PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = { lyricMenuExpanded = true })
+            }
 
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .pointerInput(Unit) {
+                        var totalDrag = 0f
+                        detectDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onDrag = { change, dragAmount ->
+                                totalDrag += dragAmount.x
+                                change.consume()
+                            },
+                            onDragEnd = {
+                                if (kotlin.math.abs(totalDrag) > 72f) onDismissLyrics()
+                            }
+                        )
+                    }
+            ) {
+                WordLyricView(
+                    lyrics = lyrics,
+                    currentIndex = currentLyricIndex,
+                    currentPositionMs = currentPositionMs,
+                    showTranslation = showTranslation,
+                    showPronunciation = showPronunciation,
+                    fontFamily = fontFamily,
+                    onLineClick = onLineClick,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        if (lyricMenuExpanded) {
+            Popup(
+                alignment = Alignment.BottomCenter,
+                onDismissRequest = { lyricMenuExpanded = false },
+                properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)
+            ) {
+                LyricActionMenu(
+                    showPronunciation = showPronunciation,
+                    showTranslation = showTranslation,
+                    onTogglePronunciation = {
+                        lyricMenuExpanded = false
+                        onTogglePronunciation()
+                    },
+                    onToggleTranslation = {
+                        lyricMenuExpanded = false
+                        onToggleTranslation()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LandscapeLyricsOverlay(
+    song: Song?,
+    embeddedCover: Bitmap?,
+    lyrics: List<com.ella.music.data.model.LyricLine>,
+    currentLyricIndex: Int,
+    currentPosition: Long,
+    showTranslation: Boolean,
+    showPronunciation: Boolean,
+    fontFamily: FontFamily?,
+    palette: PlayerPalette,
+    isPlaying: Boolean,
+    onLineClick: (com.ella.music.data.model.LyricLine) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activity = LocalContext.current.findActivity()
+    DisposableEffect(activity) {
+        val oldOrientation = activity?.requestedOrientation
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        onDispose {
+            if (oldOrientation != null) {
+                activity.requestedOrientation = oldOrientation
+            }
+        }
+    }
+    BackHandler(onBack = onDismiss)
+    Box(modifier = modifier.background(palette.middle)) {
+        FluidLyricBackground(
+            palette = palette,
+            positionMs = currentPosition,
+            isPlaying = isPlaying,
+            modifier = Modifier.fillMaxSize()
+        )
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 30.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .clickable { onBack() },
+                    .fillMaxHeight()
+                    .weight(0.48f)
+                    .widthIn(max = 292.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = MiuixIcons.Regular.Back,
-                    contentDescription = "返回",
-                    tint = Color.White,
+                AlbumArtView(
+                    song = song,
+                    embeddedCover = embeddedCover,
                     modifier = Modifier
-                        .size(24.dp)
-                        .graphicsLayer { rotationZ = -90f }
+                        .fillMaxHeight(0.68f)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(12.dp))
                 )
             }
-
-            Text(
-                text = "正在播放",
-                fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.72f),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f)
-            )
-            if (showLyrics) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LyricToggleButton(
-                        text = "音",
-                        active = showLyricPronunciation,
-                        onClick = {
-                            playerViewModel.setLyricPagePronunciation(!showLyricPronunciation)
-                        }
+            Spacer(modifier = Modifier.width(24.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .weight(1.52f)
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Text(
+                        text = song?.title ?: "Ella Music",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White.copy(alpha = 0.96f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    LyricToggleButton(
-                        text = "译",
-                        active = showLyricTranslation,
-                        onClick = {
-                            playerViewModel.setLyricPageTranslation(!showLyricTranslation)
-                        }
+                    Text(
+                        text = song?.artist.orEmpty(),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.48f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    WordLyricView(
+                        lyrics = lyrics,
+                        currentIndex = currentLyricIndex,
+                        currentPositionMs = currentPosition,
+                        showTranslation = showTranslation,
+                        showPronunciation = showPronunciation,
+                        fontScale = 0.82f,
+                        fontFamily = fontFamily,
+                        onLineClick = onLineClick,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
-            } else {
                 Box(
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .clickable { menuExpanded = !menuExpanded },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "⋮",
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-
-                    if (menuExpanded) {
-                        Popup(
-                            alignment = Alignment.TopEnd,
-                            offset = with(density) {
-                                IntOffset(x = (-8).dp.roundToPx(), y = 58.dp.roundToPx())
-                            },
-                            onDismissRequest = { menuExpanded = false },
-                            properties = PopupProperties(
-                                focusable = true,
-                                dismissOnBackPress = true,
-                                dismissOnClickOutside = true
-                            )
-                        ) {
-                            PlayerActionMenu(
-                                modifier = Modifier.width(196.dp),
-                                song = song,
-                                speed = playbackSpeed,
-                                pitch = playbackPitch,
-                                onAlbum = {
-                                    menuExpanded = false
-                                    val albumId = song?.albumId ?: 0L
-                                    if (albumId > 0L) onNavigateToAlbum(albumId)
-                                    else Toast.makeText(context, "这首歌没有可跳转的专辑信息", Toast.LENGTH_SHORT).show()
-                                },
-                                onArtist = {
-                                    menuExpanded = false
-                                    val artist = splitArtistNames(song?.artist.orEmpty()).firstOrNull().orEmpty()
-                                    if (artist.isNotBlank() && !artist.equals("Unknown", ignoreCase = true)) {
-                                        onNavigateToArtist(artist)
-                                    } else {
-                                        Toast.makeText(context, "这首歌没有可跳转的歌手信息", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onEditTags = {
-                                    menuExpanded = false
-                                    val current = song
-                                    if (current != null) openExternalTagEditor(context, current)
-                                },
-                                onDownload = {
-                                    menuExpanded = false
-                                    val current = song
-                                    if (current != null) {
-                                        enqueuePlayerDownload(context, current)
-                                        Toast.makeText(context, "已开始下载到 Music/Ella", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onStopAfterCurrent = {
-                                    playerViewModel.stopAfterCurrentSong()
-                                    Toast.makeText(context, "当前歌曲播放完后暂停", Toast.LENGTH_SHORT).show()
-                                },
-                                onTimer = { minutes ->
-                                    playerViewModel.startSleepTimer(minutes)
-                                    Toast.makeText(context, "${minutes} 分钟后暂停播放", Toast.LENGTH_SHORT).show()
-                                },
-                                onCancelTimer = {
-                                    playerViewModel.cancelSleepTimer()
-                                    Toast.makeText(context, "已取消定时播放", Toast.LENGTH_SHORT).show()
-                                },
-                                onSpeed = {
-                                    playerViewModel.setPlaybackSpeed(playbackSpeed.nextPlaybackStep())
-                                },
-                                onPitch = {
-                                    playerViewModel.setPlaybackPitch(playbackPitch.nextPlaybackStep())
-                                }
-                            )
-                        }
-                    }
+                    CloseIcon(
+                        color = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
+    }
 
+}
+
+@Composable
+private fun FullBleedCover(
+    song: Song?,
+    embeddedCover: Bitmap?,
+    modifier: Modifier = Modifier
+) {
+    val uri = if ((song?.albumId ?: 0L) > 0) Uri.parse("content://media/external/audio/albumart/${song?.albumId}") else null
+    val coverModel = embeddedCover ?: song?.coverUrl?.takeIf { it.isNotBlank() } ?: uri
+    Box(modifier = modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        if (coverModel != null) {
+            SafeCoverImage(
+                model = coverModel,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                sizePx = 768
+            )
+        } else {
+            Icon(
+                imageVector = MiuixIcons.Regular.Music,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.48f),
+                modifier = Modifier.size(72.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmallCover(song: Song?, embeddedCover: Bitmap?, modifier: Modifier = Modifier) {
+    AlbumArtView(
+        song = song,
+        embeddedCover = embeddedCover,
+        modifier = modifier.clip(RoundedCornerShape(6.dp))
+    )
+}
+
+private enum class PlayerHeaderActionKind {
+    Favorite,
+    More
+}
+
+@Composable
+private fun PlayerHeaderAction(kind: PlayerHeaderActionKind, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        when (kind) {
+            PlayerHeaderActionKind.Favorite -> HeartIcon(
+                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(32.dp)
+            )
+            PlayerHeaderActionKind.More -> MoreIcon(
+                color = Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.size(30.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeartIcon(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.50f, h * 0.86f)
+            cubicTo(w * 0.18f, h * 0.60f, w * 0.04f, h * 0.42f, w * 0.10f, h * 0.24f)
+            cubicTo(w * 0.17f, h * 0.04f, w * 0.39f, h * 0.05f, w * 0.50f, h * 0.25f)
+            cubicTo(w * 0.61f, h * 0.05f, w * 0.83f, h * 0.04f, w * 0.90f, h * 0.24f)
+            cubicTo(w * 0.96f, h * 0.42f, w * 0.82f, h * 0.60f, w * 0.50f, h * 0.86f)
+            close()
+        }
+        drawPath(path, color)
+    }
+}
+
+@Composable
+private fun MoreIcon(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val radius = size.minDimension * 0.09f
+        val centerX = size.width / 2f
+        listOf(0.25f, 0.50f, 0.75f).forEach { y ->
+            drawCircle(color = color, radius = radius, center = Offset(centerX, size.height * y))
+        }
+    }
+}
+
+@Composable
+private fun CloseIcon(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val stroke = size.minDimension * 0.12f
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.22f, size.height * 0.22f),
+            end = Offset(size.width * 0.78f, size.height * 0.78f),
+            strokeWidth = stroke
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.78f, size.height * 0.22f),
+            end = Offset(size.width * 0.22f, size.height * 0.78f),
+            strokeWidth = stroke
+        )
+    }
+}
+
+@Composable
+private fun PlayerProgressBlock(
+    currentPosition: Long,
+    duration: Long,
+    audioInfo: AudioInfo?,
+    bluetoothDeviceName: String?,
+    palette: PlayerPalette,
+    onSeek: (Float) -> Unit
+) {
+    var infoMode by remember(audioInfo, bluetoothDeviceName) { mutableStateOf(0) }
+    val infoLabels = remember(audioInfo, bluetoothDeviceName) {
+        buildList {
+            audioInfo?.let {
+                val quality = audioQualitySummary(it)
+                add(quality.playerCompactText())
+                quality.detailLabel.takeIf { text -> text.isNotBlank() }?.let(::add)
+            }
+            bluetoothDeviceName?.takeIf { it.isNotBlank() }?.let(::add)
+        }.distinct()
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        GlowSeekBar(
+            value = if (duration > 0) currentPosition.toFloat() / duration.toFloat() else 0f,
+            onSeek = onSeek,
+            accent = palette.accent,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = formatTime(currentPosition),
+                fontSize = 14.sp,
+                color = Color.White.copy(alpha = 0.56f),
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+            if (infoLabels.isNotEmpty()) {
+                val infoText = infoLabels[infoMode % infoLabels.size]
+                Text(
+                    text = infoText,
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .clickable {
+                            if (infoLabels.size > 1) infoMode = (infoMode + 1) % infoLabels.size
+                        }
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+            Text(
+                text = "-${formatTime((duration - currentPosition).coerceAtLeast(0L))}",
+                fontSize = 14.sp,
+                color = Color.White.copy(alpha = 0.56f),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerTransportControls(
+    isPlaying: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: Int,
+    palette: PlayerPalette,
+    queueExpanded: Boolean,
+    playlist: List<Song>,
+    currentSongId: Long?,
+    onCyclePlaybackMode: () -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onToggleQueue: () -> Unit,
+    onDismissQueue: () -> Unit,
+    onQueueSongClick: (Int) -> Unit
+) {
+    val density = LocalDensity.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onCyclePlaybackMode) {
+            PlaybackModeIcon(shuffleEnabled = shuffleEnabled, repeatMode = repeatMode, accent = palette.accent)
+        }
+        IconButton(onClick = onPrevious) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_skip_previous),
+                contentDescription = "上一首",
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(38.dp)
+            )
+        }
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.16f))
+                .clickable(onClick = onPlayPause),
             contentAlignment = Alignment.Center
         ) {
-            AnimatedContent(
-                targetState = showLyrics,
-                transitionSpec = {
-                    (fadeIn() togetherWith fadeOut()).using(SizeTransform(clip = false))
-                }
-            ) { showLyric ->
-                if (showLyric) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                var totalDrag = 0f
-                                detectDragGestures(
-                                    onDragStart = { totalDrag = 0f },
-                                    onDrag = { change, dragAmount ->
-                                        totalDrag += dragAmount.x
-                                        change.consume()
-                                    },
-                                    onDragEnd = {
-                                        if (kotlin.math.abs(totalDrag) > 72f) {
-                                            playerViewModel.setShowLyrics(false)
-                                        }
-                                    }
-                                )
-                            }
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onTap = { playerViewModel.setShowLyrics(false) }
-                                )
-                            }
-                    ) {
-                        WordLyricView(
-                            lyrics = lyrics,
-                            currentIndex = currentLyricIndex,
-                            currentPositionMs = currentPosition,
-                            showTranslation = showLyricTranslation,
-                            showPronunciation = showLyricPronunciation,
-                            fontFamily = lyricFontFamily,
-                            onLineClick = { line -> playerViewModel.seekTo(line.timeMs) },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val dynamicCoverFile = song
-                            ?.dynamicCoverVideoFile()
-                            ?.takeUnless { it.absolutePath == dynamicCoverFailedPath }
-
-                        if (dynamicCoverFile != null) {
-                            DynamicCoverVideo(
-                                file = dynamicCoverFile,
-                                isPlaying = isPlaying,
-                                onPlaybackError = {
-                                    dynamicCoverFailedPath = dynamicCoverFile.absolutePath
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 520.dp)
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(28.dp))
-                            )
-                        } else {
-                            AlbumArtView(
-                                song = song,
-                                embeddedCover = embeddedCover,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 520.dp)
-                                    .aspectRatio(1f)
-                            )
-                        }
-
-                        if (miniLyricLine != null) {
-                            Spacer(modifier = Modifier.height(18.dp))
-                            MiniLyricBlock(
-                                line = miniLyricLine,
-                                showTranslation = showLyricTranslation,
-                                showPronunciation = showLyricPronunciation,
-                                fontFamily = lyricFontFamily,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { playerViewModel.setShowLyrics(true) }
-                                    .padding(horizontal = 4.dp, vertical = 10.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
+            Icon(
+                imageVector = if (isPlaying) MiuixIcons.Regular.Pause else MiuixIcons.Regular.Play,
+                contentDescription = if (isPlaying) "暂停" else "播放",
+                tint = Color.White.copy(alpha = 0.96f),
+                modifier = Modifier.size(44.dp)
+            )
         }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = song?.title ?: "未在播放",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center
+        IconButton(onClick = onNext) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_skip_next),
+                contentDescription = "下一首",
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(38.dp)
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = song?.artist ?: "",
-                fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.66f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center
-            )
-            audioInfo?.let { info ->
-                val infoText = formatAudioInfo(info)
-                if (infoText.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = infoText,
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.46f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center
+        }
+        Box(contentAlignment = Alignment.Center) {
+            IconButton(onClick = onToggleQueue) {
+                Text(
+                    text = "≡♪",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White.copy(alpha = 0.52f)
+                )
+            }
+            if (queueExpanded) {
+                Popup(
+                    alignment = Alignment.BottomEnd,
+                    offset = with(density) { IntOffset(x = (-12).dp.roundToPx(), y = (-76).dp.roundToPx()) },
+                    onDismissRequest = onDismissQueue,
+                    properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)
+                ) {
+                    PlayerQueueMenu(
+                        playlist = playlist,
+                        currentSongId = currentSongId,
+                        onSongClick = onQueueSongClick,
+                        modifier = Modifier.width(280.dp)
                     )
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 4.dp)
-        ) {
-            GlowSeekBar(
-                value = if (duration > 0) currentPosition.toFloat() / duration.toFloat() else 0f,
-                onSeek = { fraction ->
-                    playerViewModel.seekTo((fraction * duration).toLong())
-                },
-                accent = palette.accent,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = formatTime(currentPosition),
-                    fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.58f)
-                )
-                Text(
-                    text = formatTime(duration),
-                    fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.58f)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = { playerViewModel.cyclePlaybackMode() }) {
-                PlaybackModeIcon(
-                    shuffleEnabled = shuffleEnabled,
-                    repeatMode = repeatMode,
-                    accent = palette.accent
-                )
-            }
-
-            IconButton(onClick = { playerViewModel.skipToPrevious() }) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_skip_previous),
-                    contentDescription = "上一首",
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(palette.accent)
-                    .clickable { playerViewModel.togglePlayPause() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) MiuixIcons.Regular.Pause else MiuixIcons.Regular.Play,
-                    contentDescription = if (isPlaying) "暂停" else "播放",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
-
-            IconButton(onClick = { playerViewModel.skipToNext() }) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_skip_next),
-                    contentDescription = "下一首",
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-
-            Box(contentAlignment = Alignment.Center) {
-                IconButton(onClick = { queueExpanded = !queueExpanded }) {
-                    Text(
-                        text = "≡",
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White.copy(alpha = 0.72f)
-                    )
-                }
-                if (queueExpanded) {
-                    Popup(
-                        alignment = Alignment.BottomEnd,
-                        offset = with(density) { IntOffset(x = (-12).dp.roundToPx(), y = (-76).dp.roundToPx()) },
-                        onDismissRequest = { queueExpanded = false },
-                        properties = PopupProperties(
-                            focusable = true,
-                            dismissOnBackPress = true,
-                            dismissOnClickOutside = true
-                        )
-                    ) {
-                        PlayerQueueMenu(
-                            playlist = playlist,
-                            currentSongId = song?.id,
-                            onSongClick = { index ->
-                                queueExpanded = false
-                                playerViewModel.playQueueIndex(index)
-                            },
-                            modifier = Modifier.width(280.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-    }
     }
 }
 
@@ -667,6 +1143,48 @@ private fun LyricToggleButton(
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White.copy(alpha = if (active) 1f else 0.62f)
+        )
+    }
+}
+
+@Composable
+private fun LyricActionMenu(
+    showPronunciation: Boolean,
+    showTranslation: Boolean,
+    onTogglePronunciation: () -> Unit,
+    onToggleTranslation: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(Color.Black.copy(alpha = 0.74f))
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(42.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color.White.copy(alpha = 0.24f))
+                .align(Alignment.CenterHorizontally)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "歌词显示",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White.copy(alpha = 0.94f),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+        )
+        PlayerActionMenuItem(
+            text = if (showPronunciation) "隐藏注音" else "显示注音",
+            onClick = onTogglePronunciation
+        )
+        PlayerActionMenuItem(
+            text = if (showTranslation) "隐藏翻译" else "显示翻译",
+            onClick = onToggleTranslation
         )
     }
 }
@@ -743,6 +1261,78 @@ private fun ImmersiveCoverBackground(
 }
 
 @Composable
+private fun FluidLyricBackground(
+    palette: PlayerPalette,
+    positionMs: Long,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "fluid_lyric_background")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 18_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "fluid_lyric_background_drift"
+    )
+    val pulse = if (isPlaying) {
+        0.5f + 0.5f * kotlin.math.sin(positionMs / 900.0).toFloat()
+    } else {
+        0.28f
+    }
+
+    Canvas(modifier = modifier.background(palette.middle)) {
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    palette.top.copy(alpha = 0.98f),
+                    palette.middle.copy(alpha = 0.98f),
+                    palette.bottom.copy(alpha = 1f)
+                )
+            )
+        )
+        val w = size.width
+        val h = size.height
+        val t = drift * kotlin.math.PI.toFloat() * 2f
+        val centers = listOf(
+            Offset((0.18f + 0.04f * kotlin.math.sin(t)) * w, (0.24f + 0.08f * kotlin.math.cos(t * 0.7f)) * h),
+            Offset((0.82f + 0.05f * kotlin.math.cos(t * 0.8f)) * w, (0.20f + 0.06f * kotlin.math.sin(t)) * h),
+            Offset((0.48f + 0.08f * kotlin.math.sin(t * 0.55f)) * w, (0.62f + 0.05f * kotlin.math.cos(t * 0.9f)) * h),
+            Offset((0.72f + 0.06f * kotlin.math.sin(t * 0.95f)) * w, (0.86f + 0.04f * kotlin.math.cos(t * 0.6f)) * h)
+        )
+        val colors = listOf(
+            palette.accent.copy(alpha = 0.22f + pulse * 0.05f),
+            Color.White.copy(alpha = 0.10f),
+            palette.top.copy(alpha = 0.20f),
+            Color.Black.copy(alpha = 0.20f)
+        )
+        centers.forEachIndexed { index, center ->
+            val radius = minOf(w, h) * (0.34f + index * 0.055f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors[index], Color.Transparent),
+                    center = center,
+                    radius = radius
+                ),
+                radius = radius,
+                center = center
+            )
+        }
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.Black.copy(alpha = 0.10f),
+                    Color.Transparent,
+                    Color.Black.copy(alpha = 0.42f)
+                )
+            )
+        )
+    }
+}
+
+@Composable
 private fun PlayerBlurBackground(
     song: Song?,
     embeddedCover: Bitmap?,
@@ -785,7 +1375,7 @@ private fun PlayerBlurBackground(
                     }
                     .blur(72.dp),
                 contentScale = ContentScale.Crop,
-                sizePx = 512
+                sizePx = 1200
             )
         }
         Box(
@@ -878,6 +1468,79 @@ private fun PlayerQueueMenu(
 }
 
 @Composable
+private fun MiniLyricsPreview(
+    lyrics: List<com.ella.music.data.model.LyricLine>,
+    currentIndex: Int,
+    showTranslation: Boolean,
+    showPronunciation: Boolean,
+    fontFamily: FontFamily? = null,
+    modifier: Modifier = Modifier
+) {
+    val safeIndex = currentIndex.takeIf { it in lyrics.indices }
+        ?: lyrics.indexOfFirst { it.hasMiniLyric() }.takeIf { it >= 0 }
+        ?: return
+    val previewLines = (-1..2)
+        .mapNotNull { offset -> lyrics.getOrNull(safeIndex + offset)?.let { (safeIndex + offset) to it } }
+        .filter { (_, line) -> line.hasMiniLyric() }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.Start
+    ) {
+        previewLines.forEach { (index, line) ->
+            val isActive = index == safeIndex
+            val main = line.text.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+            val pronunciation = line.pronunciation?.takeIf { showPronunciation && it.isNotBlank() }
+            val translation = line.translation?.takeIf { showTranslation && it.isNotBlank() }
+            val textAlign = line.previewTextAlign()
+            val alpha = if (isActive) 0.92f else 0.34f
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (pronunciation != null && isActive) {
+                    Text(
+                        text = pronunciation,
+                        fontSize = 12.sp,
+                        fontFamily = fontFamily,
+                        color = Color.White.copy(alpha = 0.48f),
+                        textAlign = textAlign,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (main != null) {
+                    Text(
+                        text = main,
+                        fontSize = if (isActive) 18.sp else 15.sp,
+                        fontFamily = fontFamily,
+                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                        color = Color.White.copy(alpha = alpha),
+                        textAlign = textAlign,
+                        maxLines = if (isActive) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (translation != null) {
+                    Text(
+                        text = translation,
+                        fontSize = if (isActive) 14.sp else 12.sp,
+                        fontFamily = fontFamily,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        color = Color.White.copy(alpha = if (isActive) 0.64f else 0.28f),
+                        textAlign = textAlign,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MiniLyricBlock(
     line: com.ella.music.data.model.LyricLine,
     showTranslation: Boolean,
@@ -907,7 +1570,7 @@ private fun MiniLyricBlock(
 
     Column(
         modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = line.previewHorizontalAlignment()
     ) {
         val main = line.text.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
         val pronunciation = line.pronunciation?.takeIf { showPronunciation && it.isNotBlank() }
@@ -921,7 +1584,7 @@ private fun MiniLyricBlock(
                 fontSize = if (secondarySize.value <= 10f) 9.sp else 11.sp,
                 fontFamily = fontFamily,
                 color = Color.White.copy(alpha = 0.48f),
-                textAlign = TextAlign.Center,
+                textAlign = line.previewTextAlign(),
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -933,7 +1596,7 @@ private fun MiniLyricBlock(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White.copy(alpha = 0.88f),
-                textAlign = TextAlign.Center,
+                textAlign = line.previewTextAlign(),
                 maxLines = 3,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -944,7 +1607,7 @@ private fun MiniLyricBlock(
                 fontSize = secondarySize,
                 fontFamily = fontFamily,
                 color = Color.White.copy(alpha = 0.58f),
-                textAlign = TextAlign.Center,
+                textAlign = line.previewTextAlign(),
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -956,7 +1619,7 @@ private fun MiniLyricBlock(
                 fontFamily = fontFamily,
                 fontWeight = FontWeight.Medium,
                 color = Color.White.copy(alpha = 0.68f),
-                textAlign = TextAlign.Center,
+                textAlign = line.previewBackgroundTextAlign(),
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -967,7 +1630,7 @@ private fun MiniLyricBlock(
                 fontSize = if (secondarySize.value <= 10f) 9.sp else 11.sp,
                 fontFamily = fontFamily,
                 color = Color.White.copy(alpha = 0.48f),
-                textAlign = TextAlign.Center,
+                textAlign = line.previewBackgroundTextAlign(),
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -984,6 +1647,7 @@ private fun PlayerActionMenu(
     onArtist: () -> Unit,
     onEditTags: () -> Unit,
     onDownload: () -> Unit,
+    onLandscape: () -> Unit,
     onStopAfterCurrent: () -> Unit,
     onTimer: (Int) -> Unit,
     onCancelTimer: () -> Unit,
@@ -993,10 +1657,28 @@ private fun PlayerActionMenu(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.Black.copy(alpha = 0.50f))
-            .padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(Color.Black.copy(alpha = 0.74f))
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 16.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .width(42.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color.White.copy(alpha = 0.24f))
+                .align(Alignment.CenterHorizontally)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "更多操作",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White.copy(alpha = 0.94f),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+        )
+        PlayerActionMenuItem("横屏歌词", onLandscape)
         PlayerActionMenuItem("查看专辑页", onAlbum)
         PlayerActionMenuItem("查看歌手页", onArtist)
         PlayerActionMenuItem("外部编辑标签", onEditTags)
@@ -1024,8 +1706,11 @@ private fun PlayerActionMenuItem(
         color = Color.White.copy(alpha = 0.92f),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.06f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     )
 }
 
@@ -1231,6 +1916,31 @@ private fun com.ella.music.data.model.LyricLine.hasMiniLyric(): Boolean {
         !backgroundTranslation.isNullOrBlank()
 }
 
+private fun com.ella.music.data.model.LyricLine.previewTextAlign(): TextAlign {
+    if (!isTtml) return TextAlign.Start
+    if (agent.isNullOrBlank()) {
+        return if (!backgroundText.isNullOrBlank() || backgroundWords.isNotEmpty()) TextAlign.Start else TextAlign.Center
+    }
+    return if (agent.equals("v2", ignoreCase = true)) TextAlign.End else TextAlign.Start
+}
+
+private fun com.ella.music.data.model.LyricLine.previewBackgroundTextAlign(): TextAlign {
+    if (!isTtml) return TextAlign.Start
+    return when (previewTextAlign()) {
+        TextAlign.End -> TextAlign.Start
+        TextAlign.Start -> TextAlign.End
+        else -> TextAlign.Center
+    }
+}
+
+private fun com.ella.music.data.model.LyricLine.previewHorizontalAlignment(): Alignment.Horizontal {
+    return when (previewTextAlign()) {
+        TextAlign.End -> Alignment.End
+        TextAlign.Center -> Alignment.CenterHorizontally
+        else -> Alignment.Start
+    }
+}
+
 private fun String.toPlayerLyricFontFamily(): FontFamily? {
     if (isBlank()) return null
     val file = File(this)
@@ -1265,6 +1975,32 @@ private fun Color.boosted(): Color {
     )
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+private fun rememberBluetoothOutputName(): String? {
+    val context = LocalContext.current
+    return remember {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        audioManager
+            ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            ?.firstOrNull { device ->
+                device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_BROADCAST
+            }
+            ?.productName
+            ?.toString()
+            ?.takeIf { it.isNotBlank() }
+    }
+}
+
 private fun formatTime(ms: Long): String {
     if (ms <= 0) return "00:00"
     val totalSeconds = ms / 1000
@@ -1273,29 +2009,11 @@ private fun formatTime(ms: Long): String {
     return "%02d:%02d".format(minutes, seconds)
 }
 
-private fun formatAudioInfo(info: AudioInfo): String {
-    val parts = mutableListOf<String>()
-    audioQualityLabel(info)?.let { parts += it }
-    parts += info.format
-    if (info.bitDepth > 0) parts += "${info.bitDepth}-bit"
-    if (info.sampleRate > 0) {
-        parts += if (info.sampleRate % 1000 == 0) {
-            "${info.sampleRate / 1000} kHz"
-        } else {
-            "%.1f kHz".format(info.sampleRate / 1000f)
-        }
-    }
-    if (info.bitRate > 0) parts += "${(info.bitRate / 1000).coerceAtLeast(1)} kbps"
-    if (info.channels > 0) parts += "${info.channels}ch"
-    return parts.distinct().joinToString(" · ")
-}
-
-private fun audioQualityLabel(info: AudioInfo): String? {
-    val format = info.format.uppercase()
+private fun com.ella.music.data.AudioQualitySummary.playerCompactText(): String {
     return when {
-        info.channels >= 6 -> "Dolby"
-        format.contains("M4A") || format.contains("ALAC") -> "M4A"
-        else -> null
+        compactLabel == "Dolby Atmos" -> "ᴰᴰ Dolby Atmos"
+        showMobius -> "∞ $compactLabel"
+        else -> compactLabel
     }
 }
 
@@ -1359,17 +2077,73 @@ private fun openExternalTagEditor(context: Context, song: Song) {
     }
 }
 
-private fun Song.dynamicCoverVideoFile(): File? {
-    if (path.startsWith("http://") || path.startsWith("https://")) return null
+private fun Song.dynamicCoverVideoFile(context: Context): File? {
+    val songFile = path
+        .takeUnless { it.startsWith("http://") || it.startsWith("https://") }
+        ?.let { File(it) }
 
-    val audioFile = File(path)
-    val parent = audioFile.parentFile ?: return null
-    val baseName = audioFile.nameWithoutExtension
+    val songFolder = songFile?.parentFile
 
-    val candidates = listOf(
-        File(parent, "${baseName}_cover.mp4"),
-        File(parent, "${baseName}_cover.MP4")
+    val albumName = album.ifBlank {
+        songFolder?.name.orEmpty()
+    }.ifBlank {
+        "Unknown"
+    }
+
+    val albumKey = albumName.toSafeDynamicCoverName()
+
+    val artistAlbumKey = listOf(artist, albumName)
+        .filter { it.isNotBlank() }
+        .joinToString(" - ")
+        .toSafeDynamicCoverName()
+
+    val songKey = listOf(artist, title)
+        .filter { it.isNotBlank() }
+        .joinToString(" - ")
+        .toSafeDynamicCoverName()
+
+    val folderCandidates = songFolder
+        ?.takeIf { it.exists() && it.isDirectory }
+        ?.let { folder ->
+            listOf(
+                File(folder, "cover.mp4"),               // 专辑内文件夹统一视频
+                File(folder, "${folder.name}.mp4"),      // 例s: Music/÷(Deluxe)/÷(Deluxe).mp4
+                File(folder, "$albumName.mp4"),          // 按专辑 tag
+                File(folder, "$albumKey.mp4"),           // 清洗后的专辑名
+                File(folder, "$artistAlbumKey.mp4")      // 歌手 - 专辑
+            )
+        }
+        .orEmpty()
+
+    val publicDir = File(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+        "Ella/DynamicCovers"
     )
 
+    val appDir = File(
+        context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
+        "DynamicCovers"
+    )
+
+    val roots = listOf(publicDir, appDir)
+
+    val libraryCandidates = roots.flatMap { root ->
+        listOf(
+            File(root, "Song/$songKey.mp4"),
+            File(root, "Album/$albumKey.mp4"),
+            File(root, "Album/$artistAlbumKey.mp4"),
+            File(root, "cover.mp4")
+        )
+    }
+
+    val candidates = folderCandidates + libraryCandidates
+
     return candidates.firstOrNull { it.exists() && it.isFile && it.length() > 0L }
+}
+
+private fun String.toSafeDynamicCoverName(): String {
+    return trim()
+        .replace("""[\\/:*?"<>|]""".toRegex(), "_")
+        .replace("\\s+".toRegex(), " ")
+        .ifBlank { "Unknown" }
 }

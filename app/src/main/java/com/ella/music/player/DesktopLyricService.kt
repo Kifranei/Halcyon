@@ -48,6 +48,13 @@ class DesktopLyricService : Service() {
     private var movedDuringTouch = false
     private var lastTapTimeMs = 0L
     private val hideControlsRunnable = Runnable { hideControls() }
+    private val panelBackground by lazy {
+        GradientDrawable().apply {
+            cornerRadius = dp(18).toFloat()
+            setColor(Color.argb(54, 18, 18, 18))
+            setStroke(dp(1), Color.argb(42, 255, 255, 255))
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -137,16 +144,24 @@ class DesktopLyricService : Service() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(18), dp(10), dp(18), dp(12))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(24).toFloat()
-                setColor(Color.argb(165, 12, 12, 16))
-                setStroke(dp(1), Color.argb(70, 255, 255, 255))
-            }
-            elevation = dp(10).toFloat()
-            addView(lyric, LinearLayout.LayoutParams(dp(560), dp(156)))
-            addView(controls, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+            // 纯文字悬浮窗：不要黑色背景、不要描边、不要阴影卡片
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setBackgroundColor(Color.TRANSPARENT)
+            elevation = 0f
+
+            // 高度收窄，避免像一整块大卡片
+            addView(lyric, LinearLayout.LayoutParams(dp(620), dp(96)))
+
+            // 控制按钮仍保留，双击歌词时显示
+            addView(
+                controls,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+
             setOnTouchListener(::onDrag)
         }
 
@@ -160,7 +175,7 @@ class DesktopLyricService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -206,12 +221,18 @@ class DesktopLyricService : Service() {
 
     private fun closeByUser() {
         userHidden = true
+        rootView?.let { runCatching { windowManager.removeView(it) } }
+        rootView = null
+        lyricView = null
+        controlsView = null
+        layoutParams = null
         stopSelf()
     }
 
     private fun showControlsWithTimeout() {
         if (locked) return
         controlsView?.visibility = View.VISIBLE
+        setPanelVisible(true)
         scheduleControlsAutoHide()
     }
 
@@ -221,12 +242,16 @@ class DesktopLyricService : Service() {
     }
 
     private fun hideControls() {
-        if (!locked) controlsView?.visibility = View.GONE
+        if (!locked) {
+            controlsView?.visibility = View.GONE
+            setPanelVisible(false)
+        }
     }
 
     private fun setLocked(lock: Boolean) {
         locked = lock
         controlsView?.visibility = if (lock) View.GONE else View.VISIBLE
+        setPanelVisible(!lock)
         if (!lock) scheduleControlsAutoHide()
         val params = layoutParams ?: return
         params.flags = if (lock) {
@@ -236,6 +261,17 @@ class DesktopLyricService : Service() {
         }
         rootView?.let { windowManager.updateViewLayout(it, params) }
         if (lock) postUnlockNotification() else notificationManager.cancel(NOTIFICATION_ID)
+    }
+
+    private fun setPanelVisible(visible: Boolean) {
+        val root = rootView ?: return
+        root.background = if (visible) panelBackground else null
+        root.setPadding(
+            dp(if (visible) 12 else 8),
+            dp(if (visible) 8 else 4),
+            dp(if (visible) 12 else 8),
+            dp(if (visible) 8 else 4)
+        )
     }
 
     private fun onDrag(view: View, event: MotionEvent): Boolean {
@@ -280,9 +316,10 @@ class DesktopLyricService : Service() {
 
     private fun clampToScreen(view: View, params: WindowManager.LayoutParams) {
         val metrics = resources.displayMetrics
-        val halfWidth = ((view.width.takeIf { it > 0 } ?: dp(596)) / 2)
+        val halfWidth = ((view.width.takeIf { it > 0 } ?: dp(636)) / 2)
+
         val maxX = (metrics.widthPixels / 2 - halfWidth).coerceAtLeast(0)
-        val maxY = (metrics.heightPixels - (view.height.takeIf { it > 0 } ?: dp(194))).coerceAtLeast(0)
+        val maxY = (metrics.heightPixels - (view.height.takeIf { it > 0 } ?: dp(112))).coerceAtLeast(0)
         params.x = params.x.coerceIn(-maxX, maxX)
         params.y = params.y.coerceIn(0, maxY)
     }
@@ -326,12 +363,40 @@ class DesktopLyricService : Service() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private class DesktopLyricView(context: Context) : View(context) {
-        private val pendingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(145, 255, 255, 255); textSize = 20f * resources.displayMetrics.scaledDensity; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
-        private val activePaint = Paint(pendingPaint).apply { color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD }
-        private val glowPaint = Paint(activePaint).apply { color = Color.argb(130, 125, 205, 255); setShadowLayer(18f, 0f, 0f, color) }
-        private val pronunciationPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(145, 255, 255, 255); textSize = 12f * resources.displayMetrics.scaledDensity; textAlign = Paint.Align.CENTER }
-        private val translationPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 255, 255, 255); textSize = 13f * resources.displayMetrics.scaledDensity; textAlign = Paint.Align.CENTER }
-        private var text = "Ella Music"
+        private val pendingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(150, 255, 255, 255)
+            textSize = 20f * resources.displayMetrics.scaledDensity
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(8f, 0f, 2f, Color.argb(180, 0, 0, 0))
+        }
+
+        private val activePaint = Paint(pendingPaint).apply {
+            color = Color.WHITE
+            typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(10f, 0f, 2f, Color.argb(210, 0, 0, 0))
+        }
+
+        private val glowPaint = Paint(activePaint).apply {
+            color = Color.argb(150, 125, 205, 255)
+            setShadowLayer(18f, 0f, 0f, color)
+        }
+
+        private val pronunciationPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(155, 255, 255, 255)
+            textSize = 12f * resources.displayMetrics.scaledDensity
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(7f, 0f, 2f, Color.argb(180, 0, 0, 0))
+        }
+
+        private val translationPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(165, 255, 255, 255)
+            textSize = 13f * resources.displayMetrics.scaledDensity
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(7f, 0f, 2f, Color.argb(180, 0, 0, 0))
+        }
+
+        private var lyricText = "Ella Music"
         private var pronunciation = ""
         private var translation = ""
         private var agent = ""
@@ -368,7 +433,7 @@ class DesktopLyricService : Service() {
             backgroundWordStarts: LongArray,
             backgroundWordEnds: LongArray
         ) {
-            this.text = text.ifBlank { if (backgroundText.isBlank()) "♪" else "" }
+            this.lyricText = text.ifBlank { if (backgroundText.isBlank()) "♪" else "" }
             this.pronunciation = pronunciation
             this.translation = translation
             this.agent = agent
@@ -410,14 +475,14 @@ class DesktopLyricService : Service() {
                     maxWidth = width * 0.88f,
                     align = AnchorAlign.Center
                 )
-                drawLine(canvas, text, words, width / 2f, height * 0.54f, width * 0.9f, AnchorAlign.Center, true)
+                drawLine(canvas, lyricText, words, width / 2f, height * 0.54f, width * 0.9f, AnchorAlign.Center, true)
                 if (translation.isNotBlank()) {
                     drawFittedText(canvas, translation, width / 2f, height * 0.82f, width * 0.88f, AnchorAlign.Center, translationPaint)
                 }
             } else if (hasBackground) {
                 val primaryBaseline = height * 0.34f
                 val backgroundBaseline = height * 0.62f
-                drawLine(canvas, text, words, primaryAlign.anchorX(width), primaryBaseline, width * 0.82f, primaryAlign, true)
+                drawLine(canvas, lyricText, words, primaryAlign.anchorX(width), primaryBaseline, width * 0.82f, primaryAlign, true)
                 drawLine(
                     canvas = canvas,
                     fallbackText = backgroundText.ifBlank { backgroundWords.joinToString("") { it.text } },
@@ -434,7 +499,7 @@ class DesktopLyricService : Service() {
                 }
             } else {
                 val baseline = height / 2f - if (translation.isBlank()) -5f else 10f
-                drawLine(canvas, text, words, primaryAlign.anchorX(width), baseline, width * 0.9f, primaryAlign, true)
+                drawLine(canvas, lyricText, words, primaryAlign.anchorX(width), baseline, width * 0.9f, primaryAlign, true)
                 if (translation.isNotBlank()) {
                     drawFittedText(canvas, translation, width / 2f, baseline + 25f * resources.displayMetrics.scaledDensity, width * 0.88f, AnchorAlign.Center, translationPaint)
                 }
@@ -539,7 +604,10 @@ class DesktopLyricService : Service() {
         }
 
         private fun ttmlAlignForPrimary(): AnchorAlign {
-            if (!isTtml || agent.isBlank()) return AnchorAlign.Center
+            if (!isTtml) return AnchorAlign.Center
+            if (agent.isBlank()) {
+                return if (backgroundText.isNotBlank() || backgroundWords.isNotEmpty()) AnchorAlign.Left else AnchorAlign.Center
+            }
             return if (agent.equals("v2", ignoreCase = true)) AnchorAlign.Right else AnchorAlign.Left
         }
     }
