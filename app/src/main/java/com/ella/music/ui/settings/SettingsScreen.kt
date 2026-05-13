@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,18 +19,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -36,19 +34,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.BuildConfig
+import com.ella.music.data.PlaybackStatsStore
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.ui.theme.THEME_DARK
 import com.ella.music.ui.theme.THEME_FOLLOW_SYSTEM
 import com.ella.music.ui.theme.THEME_LIGHT
 import com.ella.music.viewmodel.PlayerViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.widget.Toast
+import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
@@ -73,6 +74,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager(context) }
+    val playbackStatsStore = remember { PlaybackStatsStore.getInstance(context) }
     val cacheRepository = remember { MusicRepository(context) }
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val pageBackground = if (isDark) Color(0xFF101014) else Color(0xFFF4F4F7)
@@ -94,7 +96,6 @@ fun SettingsScreen(
     val audioFocusDisabled by settingsManager.audioFocusDisabled.collectAsState(initial = false)
     val shuffleMode by settingsManager.shuffleMode.collectAsState(initial = SettingsManager.SHUFFLE_MODE_PSEUDO)
     val lyricFontName by settingsManager.lyricFontName.collectAsState(initial = "")
-    val scanIncludeFolders by settingsManager.scanIncludeFolders.collectAsState(initial = "")
     val decoderMode by settingsManager.decoderMode.collectAsState(initial = 1)
     val themeLabels = listOf("跟随系统", "浅色", "深色")
     val selectedThemeMode = themeMode.coerceIn(themeLabels.indices)
@@ -102,8 +103,6 @@ fun SettingsScreen(
     val selectedDecoderMode = decoderMode.coerceIn(decoderLabels.indices)
     val shuffleModeLabels = listOf("伪随机", "真随机")
     val selectedShuffleMode = shuffleMode.coerceIn(shuffleModeLabels.indices)
-    var scanIncludeExpanded by remember { mutableStateOf(false) }
-    var scanIncludeDraft by remember(scanIncludeFolders) { mutableStateOf(scanIncludeFolders) }
     val themeEntries = remember { themeLabels.map { SpinnerEntry(title = it) } }
     val decoderEntries = remember {
         decoderLabels.mapIndexed { index, label ->
@@ -126,6 +125,50 @@ fun SettingsScreen(
                     else -> "洗牌队列播放，一轮内尽量不重复"
                 }
             )
+        }
+    }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val backup = JSONObject()
+                    .put("version", 1)
+                    .put("exportedAt", System.currentTimeMillis())
+                    .put("settings", settingsManager.exportSettingsJson())
+                    .put("playback", playbackStatsStore.exportJson())
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        output.write(backup.toString(2).toByteArray(Charsets.UTF_8))
+                    } ?: error("无法打开备份文件")
+                }
+            }.onSuccess {
+                Toast.makeText(context, "备份已导出", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "备份导出失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("无法读取备份文件")
+                }
+                val root = JSONObject(text)
+                settingsManager.restoreSettingsJson(root.optJSONObject("settings") ?: root)
+                root.optJSONObject("playback")?.let { playbackStatsStore.restoreJson(it) }
+            }.onSuccess {
+                Toast.makeText(context, "备份已恢复", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "备份恢复失败", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -205,38 +248,27 @@ fun SettingsScreen(
                     }
                 }
 
+                }
+            }
+
+            SmallTitle(text = "备份")
+
+            SettingsCardGroup {
+                Column {
                     ArrowPreference(
-                        title = "扫描文件夹",
-                        summary = scanIncludeFolders.ifBlank { "在文件夹页右上角添加本地文件夹" },
-                        onClick = { scanIncludeExpanded = !scanIncludeExpanded }
-                    )
-                    if (scanIncludeExpanded) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            InputField(
-                                query = scanIncludeDraft,
-                                onQueryChange = { scanIncludeDraft = it },
-                                onSearch = {},
-                                expanded = true,
-                                onExpandedChange = {},
-                                label = "/storage/emulated/0/Music；/sdcard/Download"
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Button(onClick = {
-                                    scope.launch { settingsManager.setScanIncludeFolders(scanIncludeDraft) }
-                                }) {
-                                    Text("保存")
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(onClick = {
-                                    scanIncludeDraft = ""
-                                    scope.launch { settingsManager.setScanIncludeFolders("") }
-                                }) {
-                                    Text("清空")
-                                }
-                            }
+                        title = "备份设置和听歌统计",
+                        summary = "导出设置、听歌历史和排行热力图数据",
+                        onClick = {
+                            exportLauncher.launch("ella_backup_${System.currentTimeMillis()}.json")
                         }
-                    }
+                    )
+                    ArrowPreference(
+                        title = "恢复设置和听歌统计",
+                        summary = "从备份 JSON 恢复设置、历史和统计",
+                        onClick = {
+                            importLauncher.launch(arrayOf("application/json", "text/json", "text/*"))
+                        }
+                    )
                 }
             }
 
