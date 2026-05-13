@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.ella.music.MainActivity
+import com.ella.music.data.AppLogStore
 import com.ella.music.data.SettingsManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,9 @@ class PlaybackService : MediaSessionService() {
         val decoderMode = runBlocking(Dispatchers.IO) {
             settingsManager.decoderMode.first()
         }
+        val handleAudioFocus = runBlocking(Dispatchers.IO) {
+            !settingsManager.audioFocusDisabled.first()
+        }
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(
                 when (decoderMode) {
@@ -75,7 +79,7 @@ class PlaybackService : MediaSessionService() {
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .setUsage(C.USAGE_MEDIA)
                     .build(),
-                true
+                handleAudioFocus
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -93,6 +97,7 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         Log.i(TAG, "PlaybackService created")
+        AppLogStore.info(this, TAG, "PlaybackService created")
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {

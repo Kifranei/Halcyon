@@ -67,6 +67,7 @@ fun SettingsScreen(
     onNavigateToAnalytics: () -> Unit,
     onNavigateToLxOnline: () -> Unit,
     onNavigateToLyricFont: () -> Unit,
+    onNavigateToLogs: () -> Unit,
     playerViewModel: PlayerViewModel? = null
 ) {
     val context = LocalContext.current
@@ -82,6 +83,7 @@ fun SettingsScreen(
     val lyriconTranslation by settingsManager.lyriconTranslation.collectAsState(initial = true)
     val themeMode by settingsManager.themeMode.collectAsState(initial = 0)
     val tickerEnabled by settingsManager.tickerEnabled.collectAsState(initial = false)
+    val samsungFloatingLyricTranslation by settingsManager.samsungFloatingLyricTranslation.collectAsState(initial = false)
     val desktopLyricEnabled by settingsManager.desktopLyricEnabled.collectAsState(initial = false)
     val superLyricEnabled by settingsManager.superLyricEnabled.collectAsState(initial = false)
     val superLyricTranslation by settingsManager.superLyricTranslation.collectAsState(initial = true)
@@ -89,6 +91,8 @@ fun SettingsScreen(
     val bluetoothLyricTranslation by settingsManager.bluetoothLyricTranslation.collectAsState(initial = false)
     val minDurationSec by settingsManager.minDurationSec.collectAsState(initial = 15)
     val replayGainEnabled by settingsManager.replayGainEnabled.collectAsState(initial = false)
+    val audioFocusDisabled by settingsManager.audioFocusDisabled.collectAsState(initial = false)
+    val shuffleMode by settingsManager.shuffleMode.collectAsState(initial = SettingsManager.SHUFFLE_MODE_PSEUDO)
     val lyricFontName by settingsManager.lyricFontName.collectAsState(initial = "")
     val scanIncludeFolders by settingsManager.scanIncludeFolders.collectAsState(initial = "")
     val decoderMode by settingsManager.decoderMode.collectAsState(initial = 1)
@@ -96,6 +100,8 @@ fun SettingsScreen(
     val selectedThemeMode = themeMode.coerceIn(themeLabels.indices)
     val decoderLabels = listOf("系统解码", "FFmpeg 解码", "自动")
     val selectedDecoderMode = decoderMode.coerceIn(decoderLabels.indices)
+    val shuffleModeLabels = listOf("伪随机", "真随机")
+    val selectedShuffleMode = shuffleMode.coerceIn(shuffleModeLabels.indices)
     var scanIncludeExpanded by remember { mutableStateOf(false) }
     var scanIncludeDraft by remember(scanIncludeFolders) { mutableStateOf(scanIncludeFolders) }
     val themeEntries = remember { themeLabels.map { SpinnerEntry(title = it) } }
@@ -107,6 +113,17 @@ fun SettingsScreen(
                     0 -> "只使用 Android 系统解码；不支持的格式会播放失败"
                     1 -> "优先使用 FFmpeg 扩展解码"
                     else -> "系统不支持时才回落到 FFmpeg"
+                }
+            )
+        }
+    }
+    val shuffleModeEntries = remember {
+        shuffleModeLabels.mapIndexed { index, label ->
+            SpinnerEntry(
+                title = label,
+                summary = when (index) {
+                    SettingsManager.SHUFFLE_MODE_TRUE_RANDOM -> "每次随机抽取，可能连续随机到同一首"
+                    else -> "洗牌队列播放，一轮内尽量不重复"
                 }
             )
         }
@@ -245,6 +262,26 @@ fun SettingsScreen(
                     }
                 )
 
+                SwitchPreference(
+                    title = "关闭音频焦点",
+                    summary = "开启后播放时不再抢占其他应用音频焦点，重启播放器服务后生效",
+                    checked = audioFocusDisabled,
+                    onCheckedChange = {
+                        scope.launch { settingsManager.setAudioFocusDisabled(it) }
+                    }
+                )
+
+                    WindowSpinnerPreference(
+                        title = "随机播放模式",
+                        summary = "当前：${shuffleModeLabels[selectedShuffleMode]}",
+                        items = shuffleModeEntries,
+                        selectedIndex = selectedShuffleMode,
+                        onSelectedIndexChange = { index ->
+                            scope.launch { settingsManager.setShuffleMode(index) }
+                            playerViewModel?.setShuffleMode(index)
+                        }
+                    )
+
                     WindowSpinnerPreference(
                         title = "解码器",
                         summary = "当前：${decoderLabels[selectedDecoderMode]}",
@@ -334,6 +371,17 @@ fun SettingsScreen(
                 )
 
                 SwitchPreference(
+                    title = "Samsung 浮动歌词翻译",
+                    summary = "开启后把翻译写入通知正文，三星浮动通知可尝试双行显示。",
+                    enabled = tickerEnabled,
+                    checked = samsungFloatingLyricTranslation,
+                    onCheckedChange = { enabled ->
+                        scope.launch { settingsManager.setSamsungFloatingLyricTranslation(enabled) }
+                        playerViewModel?.setSamsungFloatingLyricTranslation(enabled)
+                    }
+                )
+
+                SwitchPreference(
                     title = "启用蓝牙车载歌词",
                     summary = "将当前歌词写入媒体标题，供蓝牙设备或车机显示。",
                     checked = bluetoothLyricEnabled,
@@ -379,6 +427,11 @@ fun SettingsScreen(
                                 Toast.makeText(context, "封面歌词缓存已清除", Toast.LENGTH_SHORT).show()
                             }
                         }
+                    )
+                    ArrowPreference(
+                        title = "日志",
+                        summary = "查看 info 日志和闪退记录",
+                        onClick = onNavigateToLogs
                     )
                     ArrowPreference(
                         title = "关于",

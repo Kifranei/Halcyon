@@ -66,7 +66,11 @@ fun LyricView(
     showTranslation: Boolean,
     showPronunciation: Boolean = true,
     modifier: Modifier = Modifier,
-    fontFamily: FontFamily? = null
+    fontFamily: FontFamily? = null,
+    usePlayerColors: Boolean = false,
+    topSpacer: androidx.compose.ui.unit.Dp = 200.dp,
+    bottomSpacer: androidx.compose.ui.unit.Dp = 300.dp,
+    onLineClick: (LyricLine) -> Unit = {}
 ) {
     if (lyrics.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -74,7 +78,7 @@ fun LyricView(
                 text = "暂无歌词",
                 fontSize = 16.sp,
                 fontFamily = fontFamily,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                color = if (usePlayerColors) Color.White.copy(alpha = 0.72f) else MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
         }
         return
@@ -99,7 +103,7 @@ fun LyricView(
             .padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { Box(modifier = Modifier.height(200.dp)) }
+        item { Box(modifier = Modifier.height(topSpacer)) }
 
         itemsIndexed(lyrics) { index, line ->
             val isActive = index == currentIndex
@@ -108,10 +112,16 @@ fun LyricView(
             val backgroundTextAlign = line.ttmlBackgroundTextAlign()
 
             val textColor = when {
+                usePlayerColors && isActive -> Color.White.copy(alpha = 0.96f)
+                usePlayerColors && isPast -> Color.White.copy(alpha = 0.34f)
+                usePlayerColors -> Color.White.copy(alpha = 0.58f)
                 isActive -> MiuixTheme.colorScheme.primary
                 isPast -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
                 else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f)
             }
+            val lineModifier = Modifier
+                .fillMaxWidth()
+                .clickable { onLineClick(line) }
 
             if (showPronunciation && !line.pronunciation.isNullOrBlank()) {
                 Text(
@@ -120,8 +130,7 @@ fun LyricView(
                     fontFamily = fontFamily,
                     color = textColor.copy(alpha = 0.58f),
                     textAlign = lineTextAlign,
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = lineModifier
                         .padding(bottom = 2.dp)
                 )
             }
@@ -132,8 +141,7 @@ fun LyricView(
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                 color = textColor,
                 textAlign = lineTextAlign,
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier = lineModifier
                     .padding(vertical = if (isActive) 4.dp else 0.dp)
             )
             if (showTranslation && !line.translation.isNullOrBlank()) {
@@ -143,8 +151,7 @@ fun LyricView(
                     fontFamily = fontFamily,
                     color = textColor.copy(alpha = 0.72f),
                     textAlign = lineTextAlign,
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = lineModifier
                         .padding(top = 2.dp)
                 )
             }
@@ -155,8 +162,7 @@ fun LyricView(
                     fontFamily = fontFamily,
                     color = textColor.copy(alpha = 0.56f),
                     textAlign = backgroundTextAlign,
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = lineModifier
                         .padding(top = 2.dp)
                 )
             }
@@ -167,14 +173,13 @@ fun LyricView(
                     fontFamily = fontFamily,
                     color = textColor.copy(alpha = 0.48f),
                     textAlign = backgroundTextAlign,
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = lineModifier
                         .padding(top = 2.dp)
                 )
             }
         }
 
-        item { Box(modifier = Modifier.height(300.dp)) }
+        item { Box(modifier = Modifier.height(bottomSpacer)) }
     }
 }
 
@@ -188,6 +193,9 @@ fun WordLyricView(
     modifier: Modifier = Modifier,
     fontScale: Float = 1f,
     fontFamily: FontFamily? = null,
+    topSpacer: androidx.compose.ui.unit.Dp = 180.dp,
+    bottomSpacer: androidx.compose.ui.unit.Dp = 420.dp,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 22.dp,
     onLineClick: (LyricLine) -> Unit = {}
 ) {
     if (lyrics.isEmpty()) {
@@ -247,10 +255,10 @@ fun WordLyricView(
                     drawRect(fade, blendMode = BlendMode.DstIn)
                 }
             }
-            .padding(horizontal = 22.dp),
+            .padding(horizontal = horizontalPadding),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        item { Box(modifier = Modifier.height(180.dp)) }
+        item { Box(modifier = Modifier.height(topSpacer)) }
 
         itemsIndexed(lyrics) { index, line ->
             val isActive = index == currentIndex || line.isActiveAt(currentPositionMs)
@@ -456,7 +464,7 @@ fun WordLyricView(
             }
         }
 
-        item { Box(modifier = Modifier.height(420.dp)) }
+        item { Box(modifier = Modifier.height(bottomSpacer)) }
     }
 }
 
@@ -484,6 +492,14 @@ private fun WordLine(
     )
     val sustainWord = words.firstOrNull {
         currentPositionMs in it.startMs..it.endMs && it.endMs - it.startMs >= 900L
+    }
+    val sustainRange = sustainWord?.let { word ->
+        var start = 0f
+        for (item in words) {
+            if (item == word) break
+            start += item.text.visualLength().coerceAtLeast(0.5f)
+        }
+        start to (start + word.text.visualLength().coerceAtLeast(0.5f))
     }
     val glowPulse = if (sustainWord != null) {
         0.38f + 0.32f * ((sin(currentPositionMs / 145.0).toFloat() + 1f) / 2f)
@@ -530,7 +546,7 @@ private fun WordLine(
                     }
                     .blur(9.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                     .drawWithContent {
-                        drawTextLineProgress(textLayout, progress)
+                        drawTextVisualRange(textLayout, sustainRange)
                     }
             )
         }
@@ -547,6 +563,52 @@ private fun WordLine(
                     drawTextLineProgress(textLayout, progress)
                 }
         )
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.drawTextVisualRange(
+    layout: TextLayoutResult?,
+    visualRange: Pair<Float, Float>?
+) {
+    val result = layout
+    val range = visualRange
+    if (result == null || result.lineCount == 0 || range == null) {
+        drawContent()
+        return
+    }
+
+    val rangeStart = range.first.coerceAtLeast(0f)
+    val rangeEnd = range.second.coerceAtLeast(rangeStart)
+    val contentScope = this
+    var lineStartVisual = 0f
+    for (line in 0 until result.lineCount) {
+        val start = result.getLineStart(line)
+        val end = result.getLineEnd(line, visibleEnd = true).coerceAtLeast(start)
+        val lineText = result.layoutInput.text.text.substring(start, end)
+        val lineVisual = lineText.visualLength().coerceAtLeast(1f)
+        val lineEndVisual = lineStartVisual + lineVisual
+
+        val overlapStart = maxOf(rangeStart, lineStartVisual)
+        val overlapEnd = minOf(rangeEnd, lineEndVisual)
+        if (overlapEnd > overlapStart) {
+            val left = result.getLineLeft(line)
+            val right = result.getLineRight(line)
+            val top = result.getLineTop(line)
+            val bottom = result.getLineBottom(line)
+            val lineWidth = (right - left).coerceAtLeast(1f)
+            val localStart = ((overlapStart - lineStartVisual) / lineVisual).coerceIn(0f, 1f)
+            val localEnd = ((overlapEnd - lineStartVisual) / lineVisual).coerceIn(0f, 1f)
+            val feather = (lineWidth * 0.05f).coerceIn(6f, 18f)
+            clipRect(
+                left = (left + lineWidth * localStart - feather).coerceAtLeast(left),
+                top = top,
+                right = (left + lineWidth * localEnd + feather).coerceAtMost(right),
+                bottom = bottom
+            ) {
+                contentScope.drawContent()
+            }
+        }
+        lineStartVisual = lineEndVisual
     }
 }
 
