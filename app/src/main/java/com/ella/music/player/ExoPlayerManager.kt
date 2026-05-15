@@ -1,8 +1,12 @@
 package com.ella.music.player
 
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.os.Bundle
+import android.net.Uri
+import android.provider.MediaStore
+import android.util.LruCache
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -11,14 +15,22 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.ella.music.data.AppLogStore
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.Song
+import com.ella.music.data.scanner.MusicScanner
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Executor
 import kotlin.random.Random
 
@@ -59,9 +71,20 @@ class ExoPlayerManager(private val context: Context) {
     val playlistFlow: StateFlow<List<Song>> = _playlist.asStateFlow()
     private var playerListener: Player.Listener? = null
     private var lastQueueSaveMs = 0L
+    private var lastStateSaveMs = 0L
     private var shuffleMode = SettingsManager.SHUFFLE_MODE_PSEUDO
+    private var virtualPlaylistCurrentIndex: Int? = null
+    private var playWhenConnected = false
+    private var pendingPlaylist: PendingPlaylist? = null
 
     private val directExecutor = Executor { it.run() }
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val artworkScanner = MusicScanner(context)
+    private val notificationArtworkCache = object : LruCache<Long, ByteArray>(4 * 1024) {
+        override fun sizeOf(key: Long, value: ByteArray): Int = value.size / 1024
+    }
+    private val missingNotificationArtworkIds = mutableSetOf<Long>()
+    private var artworkAppliedSongId: Long? = null
 
     fun connect() {
         val sessionToken = SessionToken(
@@ -85,6 +108,7 @@ class ExoPlayerManager(private val context: Context) {
         playerListener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
+                savePlaybackState(force = true)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -117,24 +141,53 @@ class ExoPlayerManager(private val context: Context) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val song = _currentSong.value
+                AppLogStore.error(
+                    context,
+                    "PlayerError",
+                    "Playback failed code=${error.errorCodeName} song=${song?.title.orEmpty()} uri=${mediaController?.currentMediaItem?.localConfiguration?.uri}",
+                    error
+                )
                 skipToNext()
             }
         }
         mediaController?.addListener(playerListener!!)
 
-        restoreSavedQueueIfNeeded()
+        val pending = pendingPlaylist
+        if (pending != null) {
+            pendingPlaylist = null
+            setPlaylist(pending.songs, pending.startIndex)
+        } else {
+            restoreSavedQueueIfNeeded()
+        }
         refreshStateFromController()
+        if (playWhenConnected) {
+            playWhenConnected = false
+            play()
+        }
     }
 
     fun setPlaylist(songs: List<Song>, startIndex: Int = 0) {
+        if (songs.isEmpty()) return
+        AppLogStore.debug(context, "PlayerQueue", "setPlaylist size=${songs.size} start=$startIndex")
+        virtualPlaylistCurrentIndex = null
         playlist.clear()
         playlist.addAll(songs)
         _playlist.value = playlist.toList()
 
+        val safeIndex = startIndex.coerceIn(songs.indices)
         val mediaItems = songs.map(::songToMediaItem)
+        val controller = mediaController
+        if (controller == null) {
+            pendingPlaylist = PendingPlaylist(songs.toList(), safeIndex)
+            _currentSong.value = songs.getOrNull(safeIndex)
+            _duration.value = songs.getOrNull(safeIndex)?.duration ?: 0L
+            savePlaybackQueue(force = true)
+            return
+        }
 
-        mediaController?.apply {
-            setMediaItems(mediaItems, startIndex, 0L)
+        controller.apply {
+            setMediaItems(mediaItems, safeIndex, 0L)
             prepare()
             play()
         }
@@ -142,7 +195,28 @@ class ExoPlayerManager(private val context: Context) {
         savePlaybackQueue(force = true)
     }
 
+    fun playResolvedFromVirtualQueue(songs: List<Song>, currentIndex: Int, resolvedSong: Song) {
+        if (songs.isEmpty()) return
+        AppLogStore.debug(context, "PlayerQueue", "playResolvedVirtual size=${songs.size} index=$currentIndex title=${resolvedSong.title}")
+        val safeIndex = currentIndex.coerceIn(songs.indices)
+        virtualPlaylistCurrentIndex = safeIndex
+        playlist.clear()
+        playlist.addAll(songs.mapIndexed { index, song -> if (index == safeIndex) resolvedSong else song })
+        _playlist.value = playlist.toList()
+
+        mediaController?.apply {
+            setMediaItems(listOf(songToMediaItem(resolvedSong)), 0, 0L)
+            prepare()
+            play()
+        }
+        _currentSong.value = resolvedSong
+        _duration.value = resolvedSong.duration
+        savePlaybackQueue(force = true)
+    }
+
     fun addToPlaylist(song: Song) {
+        virtualPlaylistCurrentIndex = null
+        AppLogStore.debug(context, "PlayerQueue", "add title=${song.title}")
         val item = songToMediaItem(song)
         playlist.add(song)
         _playlist.value = playlist.toList()
@@ -155,6 +229,8 @@ class ExoPlayerManager(private val context: Context) {
 
     fun addToPlaylist(songs: List<Song>) {
         if (songs.isEmpty()) return
+        virtualPlaylistCurrentIndex = null
+        AppLogStore.debug(context, "PlayerQueue", "addMany size=${songs.size}")
         playlist.addAll(songs)
         _playlist.value = playlist.toList()
         mediaController?.addMediaItems(songs.map(::songToMediaItem))
@@ -173,6 +249,7 @@ class ExoPlayerManager(private val context: Context) {
     }
 
     fun clearPlaylist() {
+        virtualPlaylistCurrentIndex = null
         playlist.clear()
         _playlist.value = emptyList()
         _currentSong.value = null
@@ -203,6 +280,18 @@ class ExoPlayerManager(private val context: Context) {
         }
     }
 
+    fun play() {
+        val controller = mediaController
+        if (controller == null) {
+            playWhenConnected = true
+            return
+        }
+        if (controller.mediaItemCount > 0) {
+            controller.play()
+            refreshStateFromController()
+        }
+    }
+
     fun pause() {
         mediaController?.pause()
     }
@@ -221,7 +310,7 @@ class ExoPlayerManager(private val context: Context) {
 
     fun seekTo(positionMs: Long) {
         mediaController?.seekTo(positionMs)
-        savePlaybackQueue(force = true)
+        savePlaybackState(force = true)
     }
 
     fun toggleShuffle() {
@@ -253,7 +342,7 @@ class ExoPlayerManager(private val context: Context) {
         mediaController?.playbackParameters = PlaybackParameters(safeSpeed, safePitch)
         _playbackSpeed.value = safeSpeed
         _playbackPitch.value = safePitch
-        savePlaybackQueue()
+        savePlaybackState()
     }
 
     fun updatePosition() {
@@ -262,7 +351,7 @@ class ExoPlayerManager(private val context: Context) {
         }
         _currentPosition.value = mediaController?.currentPosition?.coerceAtLeast(0) ?: 0L
         _duration.value = mediaController?.duration?.coerceAtLeast(0) ?: 0L
-        if (_currentSong.value != null) savePlaybackQueue()
+        if (_currentSong.value != null) savePlaybackState()
     }
 
     fun updateBluetoothLyric(text: String?, secondaryText: String? = null) {
@@ -282,18 +371,7 @@ class ExoPlayerManager(private val context: Context) {
             song.artist
         }
 
-        val metadata = MediaMetadata.Builder()
-            .setTitle(displayTitle)
-            .setArtist(displayArtist)
-            .setAlbumTitle(song.album)
-            .setArtworkUri(song.coverUrl.takeIf { it.isNotBlank() }?.toUri())
-            .setExtras(
-                Bundle().apply {
-                    putString(EXTRA_ONLINE_SOURCE, song.onlineSource)
-                    putString(EXTRA_ONLINE_ID, song.onlineId)
-                }
-            )
-            .build()
+        val metadata = song.mediaMetadata(displayTitle, displayArtist, notificationArtworkCache.get(song.id))
 
         val newItem = currentItem.buildUpon()
             .setMediaMetadata(metadata)
@@ -320,9 +398,16 @@ class ExoPlayerManager(private val context: Context) {
 
         val mediaItemCount = controller.mediaItemCount
         if (mediaItemCount > 0 && playlist.isEmpty()) {
-            playlist.clear()
-            for (index in 0 until mediaItemCount) {
-                playlist += controller.getMediaItemAt(index).toSong()
+            val saved = loadSavedQueue()
+            val currentMediaId = controller.currentMediaItem?.mediaId?.toLongOrNull()
+            val savedCurrentIndex = currentMediaId?.let { id -> saved?.songs?.indexOfFirst { it.id == id } } ?: -1
+            if (saved != null && saved.songs.isNotEmpty() && (saved.songs.size == mediaItemCount || savedCurrentIndex >= 0)) {
+                playlist.addAll(saved.songs)
+                virtualPlaylistCurrentIndex = savedCurrentIndex.takeIf { mediaItemCount == 1 && it >= 0 }
+            } else {
+                for (index in 0 until mediaItemCount) {
+                    playlist += controller.getMediaItemAt(index).toSong()
+                }
             }
         }
         _playlist.value = playlist.toList()
@@ -331,22 +416,9 @@ class ExoPlayerManager(private val context: Context) {
 
     private fun songToMediaItem(song: Song): MediaItem {
         val builder = MediaItem.Builder()
-            .setUri(song.path.toUri())
+            .setUri(song.playbackUri())
             .setMediaId(song.id.toString())
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(song.title)
-                    .setArtist(song.artist)
-                    .setAlbumTitle(song.album)
-                    .setArtworkUri(song.coverUrl.takeIf { it.isNotBlank() }?.toUri())
-                    .setExtras(
-                        Bundle().apply {
-                            putString(EXTRA_ONLINE_SOURCE, song.onlineSource)
-                            putString(EXTRA_ONLINE_ID, song.onlineId)
-                        }
-                    )
-                    .build()
-            )
+            .setMediaMetadata(song.mediaMetadata())
 
         if (song.mimeType.isNotBlank()) {
             builder.setMimeType(song.mimeType)
@@ -355,17 +427,131 @@ class ExoPlayerManager(private val context: Context) {
         return builder.build()
     }
 
+    private fun Song.artworkUri(): Uri? {
+        coverUrl.takeIf { it.isNotBlank() }?.let { return it.toUri() }
+        if (albumId <= 0L) return null
+        return ContentUris.withAppendedId(
+            Uri.parse("content://media/external/audio/albumart"),
+            albumId
+        )
+    }
+
+    private fun Song.playbackUri(): Uri {
+        if (path.startsWith("content://", ignoreCase = true) ||
+            path.startsWith("http://", ignoreCase = true) ||
+            path.startsWith("https://", ignoreCase = true) ||
+            path.startsWith("file://", ignoreCase = true)
+        ) {
+            return path.toUri()
+        }
+        if (onlineSource.isBlank() && path.startsWith("/") && id > 0L) {
+            return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+        }
+        return if (path.startsWith("/")) Uri.fromFile(File(path)) else path.toUri()
+    }
+
+    private fun Song.mediaMetadata(
+        titleOverride: CharSequence? = null,
+        artistOverride: CharSequence? = null,
+        artworkData: ByteArray? = null
+    ): MediaMetadata {
+        return MediaMetadata.Builder()
+            .setTitle(titleOverride ?: title)
+            .setArtist(artistOverride ?: artist)
+            .setAlbumTitle(album)
+            .setArtworkUri(artworkUri())
+            .apply {
+                if (artworkData != null) {
+                    setArtworkData(artworkData, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
+            }
+            .setExtras(
+                Bundle().apply {
+                    putString(EXTRA_ONLINE_SOURCE, onlineSource)
+                    putString(EXTRA_ONLINE_ID, onlineId)
+                    putString(EXTRA_SONG_JSON, this@mediaMetadata.toJson().toString())
+                }
+            )
+            .build()
+    }
+
     private fun updateCurrentSong() {
         val controller = mediaController ?: return
         val currentIndex = controller.currentMediaItemIndex
         val restoredSong = if (currentIndex in playlist.indices) {
-            playlist[currentIndex]
+            playlist[virtualPlaylistCurrentIndex?.takeIf { it in playlist.indices } ?: currentIndex]
         } else {
             controller.currentMediaItem?.toSong()
         }
         _currentSong.value = restoredSong
         _duration.value = controller.duration.coerceAtLeast(0)
-        savePlaybackQueue(force = true)
+        savePlaybackState(force = true)
+        refreshCurrentNotificationArtwork(restoredSong)
+    }
+
+    private fun refreshCurrentNotificationArtwork(song: Song?) {
+        val controller = mediaController ?: return
+        val currentItem = controller.currentMediaItem ?: return
+        val index = controller.currentMediaItemIndex
+        if (song == null || index < 0 || artworkAppliedSongId == song.id) return
+        if (song.coverUrl.isNotBlank() || song.albumId > 0L) {
+            artworkAppliedSongId = song.id
+            return
+        }
+        val cached = notificationArtworkCache.get(song.id)
+        if (cached != null) {
+            replaceCurrentItemArtwork(controller, currentItem, index, song, cached)
+            return
+        }
+        if (missingNotificationArtworkIds.contains(song.id)) return
+
+        persistenceScope.launch {
+            val data = runCatching {
+                artworkScanner.extractCoverArt(song.path)
+            }.getOrElse { error ->
+                AppLogStore.warn(context, "PlayerArtwork", "Failed to load notification artwork for ${song.title}", error)
+                null
+            }
+            if (data == null) {
+                withContext(Dispatchers.Main.immediate) {
+                    missingNotificationArtworkIds += song.id
+                }
+                return@launch
+            }
+            if (data.size > MAX_NOTIFICATION_ARTWORK_BYTES) {
+                AppLogStore.warn(context, "PlayerArtwork", "Skip oversized notification artwork for ${song.title}: ${data.size} bytes")
+                withContext(Dispatchers.Main.immediate) {
+                    missingNotificationArtworkIds += song.id
+                }
+                return@launch
+            }
+            notificationArtworkCache.put(song.id, data)
+            withContext(Dispatchers.Main.immediate) {
+                val latestController = mediaController ?: return@withContext
+                val latestIndex = latestController.currentMediaItemIndex
+                if (_currentSong.value?.id == song.id && latestIndex >= 0) {
+                    replaceCurrentItemArtwork(latestController, latestController.currentMediaItem ?: return@withContext, latestIndex, song, data)
+                }
+            }
+        }
+    }
+
+    private fun replaceCurrentItemArtwork(
+        controller: MediaController,
+        currentItem: MediaItem,
+        index: Int,
+        song: Song,
+        artworkData: ByteArray
+    ) {
+        runCatching {
+            artworkAppliedSongId = song.id
+            controller.replaceMediaItem(
+                index,
+                currentItem.buildUpon()
+                    .setMediaMetadata(song.mediaMetadata(artworkData = artworkData))
+                    .build()
+            )
+        }
     }
 
     private fun shouldUseTrueRandomShuffle(): Boolean =
@@ -373,6 +559,7 @@ class ExoPlayerManager(private val context: Context) {
 
     private fun playTrueRandomItem(): Boolean {
         if (!shouldUseTrueRandomShuffle()) return false
+        if (virtualPlaylistCurrentIndex != null) return false
 
         val controller = mediaController ?: return false
         val itemCount = controller.mediaItemCount
@@ -417,29 +604,63 @@ class ExoPlayerManager(private val context: Context) {
         if (!force && now - lastQueueSaveMs < 2_500L) return
         lastQueueSaveMs = now
 
-        val controller = mediaController
-        val index = controller?.currentMediaItemIndex?.takeIf { it >= 0 } ?: playlist.indexOfFirst { it.id == _currentSong.value?.id }
-        val payload = JSONObject()
-            .put("index", index.coerceAtLeast(0))
-            .put("positionMs", controller?.currentPosition?.coerceAtLeast(0) ?: _currentPosition.value)
-            .put("repeatMode", controller?.repeatMode ?: _repeatMode.value)
-            .put("shuffle", controller?.shuffleModeEnabled ?: _shuffleEnabled.value)
-            .put("speed", controller?.playbackParameters?.speed ?: _playbackSpeed.value)
-            .put("pitch", controller?.playbackParameters?.pitch ?: _playbackPitch.value)
-            .put("songs", JSONArray().apply {
-                playlist.forEach { song -> put(song.toJson()) }
-            })
+        val songs = playlist.toList()
+        val snapshot = capturePlaybackState()
 
-        context.getSharedPreferences(PLAYBACK_PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_QUEUE, payload.toString())
-            .apply()
+        persistenceScope.launch {
+            val payload = JSONObject()
+                .put("index", snapshot.index)
+                .put("positionMs", snapshot.positionMs)
+                .put("repeatMode", snapshot.repeatMode)
+                .put("shuffle", snapshot.shuffle)
+                .put("speed", snapshot.speed)
+                .put("pitch", snapshot.pitch)
+                .put("songs", JSONArray().apply {
+                    songs.forEach { song -> put(song.toJson()) }
+                })
+
+            context.getSharedPreferences(PLAYBACK_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_QUEUE, payload.toString())
+                .putString(KEY_STATE, snapshot.toJson().toString())
+                .apply()
+        }
+    }
+
+    private fun savePlaybackState(force: Boolean = false) {
+        if (playlist.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastStateSaveMs < 2_500L) return
+        lastStateSaveMs = now
+
+        val snapshot = capturePlaybackState()
+        persistenceScope.launch {
+            context.getSharedPreferences(PLAYBACK_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_STATE, snapshot.toJson().toString())
+                .apply()
+        }
+    }
+
+    private fun capturePlaybackState(): PlaybackStateSnapshot {
+        val controller = mediaController
+        val index = controller?.currentMediaItemIndex?.takeIf { it >= 0 }
+            ?: playlist.indexOfFirst { it.id == _currentSong.value?.id }
+        return PlaybackStateSnapshot(
+            index = index.coerceAtLeast(0),
+            positionMs = controller?.currentPosition?.coerceAtLeast(0) ?: _currentPosition.value,
+            repeatMode = controller?.repeatMode ?: _repeatMode.value,
+            shuffle = controller?.shuffleModeEnabled ?: _shuffleEnabled.value,
+            speed = controller?.playbackParameters?.speed ?: _playbackSpeed.value,
+            pitch = controller?.playbackParameters?.pitch ?: _playbackPitch.value
+        )
     }
 
     private fun clearSavedQueue() {
         context.getSharedPreferences(PLAYBACK_PREFS, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_QUEUE)
+            .remove(KEY_STATE)
             .apply()
     }
 
@@ -453,14 +674,18 @@ class ExoPlayerManager(private val context: Context) {
             val songsArray = payload.optJSONArray("songs") ?: JSONArray()
             val songs = (0 until songsArray.length())
                 .mapNotNull { songsArray.optJSONObject(it)?.toSongOrNull() }
+            val state = context.getSharedPreferences(PLAYBACK_PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_STATE, null)
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
             SavedQueue(
                 songs = songs,
-                index = payload.optInt("index", 0),
-                positionMs = payload.optLong("positionMs", 0L),
-                repeatMode = payload.optInt("repeatMode", Player.REPEAT_MODE_OFF),
-                shuffle = payload.optBoolean("shuffle", false),
-                speed = payload.optDouble("speed", 1.0).toFloat(),
-                pitch = payload.optDouble("pitch", 1.0).toFloat()
+                index = state?.optInt("index", 0) ?: payload.optInt("index", 0),
+                positionMs = state?.optLong("positionMs", 0L) ?: payload.optLong("positionMs", 0L),
+                repeatMode = state?.optInt("repeatMode", Player.REPEAT_MODE_OFF)
+                    ?: payload.optInt("repeatMode", Player.REPEAT_MODE_OFF),
+                shuffle = state?.optBoolean("shuffle", false) ?: payload.optBoolean("shuffle", false),
+                speed = (state?.optDouble("speed", 1.0) ?: payload.optDouble("speed", 1.0)).toFloat(),
+                pitch = (state?.optDouble("pitch", 1.0) ?: payload.optDouble("pitch", 1.0)).toFloat()
             )
         }.getOrNull()
     }
@@ -515,8 +740,35 @@ class ExoPlayerManager(private val context: Context) {
         val pitch: Float
     )
 
+    private data class PlaybackStateSnapshot(
+        val index: Int,
+        val positionMs: Long,
+        val repeatMode: Int,
+        val shuffle: Boolean,
+        val speed: Float,
+        val pitch: Float
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("index", index)
+            .put("positionMs", positionMs)
+            .put("repeatMode", repeatMode)
+            .put("shuffle", shuffle)
+            .put("speed", speed)
+            .put("pitch", pitch)
+    }
+
+    private data class PendingPlaylist(
+        val songs: List<Song>,
+        val startIndex: Int
+    )
+
     private fun MediaItem.toSong(): Song {
         val metadata = mediaMetadata
+        metadata.extras
+            ?.getString(EXTRA_SONG_JSON)
+            ?.let { raw -> runCatching { JSONObject(raw).toSongOrNull() }.getOrNull() }
+            ?.let { return it }
+
         val path = localConfiguration?.uri?.toString().orEmpty()
         val mediaIdValue = mediaId.toLongOrNull() ?: path.hashCode().toLong()
         val fileName = path.substringAfterLast('/').ifBlank { metadata.title?.toString().orEmpty() }
@@ -539,7 +791,10 @@ class ExoPlayerManager(private val context: Context) {
     private companion object {
         const val EXTRA_ONLINE_SOURCE = "com.ella.music.extra.ONLINE_SOURCE"
         const val EXTRA_ONLINE_ID = "com.ella.music.extra.ONLINE_ID"
+        const val EXTRA_SONG_JSON = "com.ella.music.extra.SONG_JSON"
+        const val MAX_NOTIFICATION_ARTWORK_BYTES = 2 * 1024 * 1024
         const val PLAYBACK_PREFS = "ella_playback_state"
         const val KEY_QUEUE = "queue"
+        const val KEY_STATE = "state"
     }
 }

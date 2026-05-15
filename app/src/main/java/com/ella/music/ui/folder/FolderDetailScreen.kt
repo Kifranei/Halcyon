@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.Song
+import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.SongItem
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -71,11 +72,12 @@ fun FolderDetailScreen(
 ) {
     val songs by mainViewModel.songs.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
+    val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = true)
     val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
-    var sortMode by remember { mutableStateOf(FolderSongSortMode.Title) }
+    val sortMode = FolderSongSortMode.entries.getOrElse(LibrarySortUiState.folderDetailSongSortIndex) { FolderSongSortMode.Title }
 
     val folderSongs = remember(songs, folderPath) {
         songs.filter { it.path.startsWith(folderPath, ignoreCase = true) }
@@ -117,6 +119,7 @@ fun FolderDetailScreen(
                 Icon(
                     imageVector = MiuixIcons.Regular.Back,
                     contentDescription = "返回",
+                    tint = MiuixTheme.colorScheme.onSurface,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -132,7 +135,8 @@ fun FolderDetailScreen(
                 Text(
                     text = folderName.ifEmpty { "根目录" },
                     fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "${folderSongs.size} 首歌曲",
@@ -174,7 +178,7 @@ fun FolderDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                sortMode = mode
+                                LibrarySortUiState.folderDetailSongSortIndex = mode.ordinal
                                 sortExpanded = false
                             }
                             .padding(vertical = 10.dp),
@@ -255,7 +259,7 @@ fun FolderDetailScreen(
                                 loadAudioInfo = mainViewModel::getAudioInfo,
                                 onClick = {
                                     playerViewModel.setPlaylist(sortedSongs, index)
-                                    onNavigateToPlayer()
+                                    if (openPlayerOnPlay) onNavigateToPlayer()
                                 },
                                 onAddToQueue = { playerViewModel.addToPlaylist(song) }
                             )

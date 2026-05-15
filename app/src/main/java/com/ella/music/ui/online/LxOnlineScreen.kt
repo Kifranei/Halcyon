@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -68,18 +69,22 @@ fun LxOnlineScreen(
     onNavigateToPlayer: () -> Unit,
     state: LxOnlineViewModel = viewModel()
 ) {
+    BackHandler(onBack = onBack)
+
     val context = LocalContext.current
     val settingsManager = remember { SettingsManager(context) }
     val service = remember(context) { LxOnlineService(context) }
     val scope = rememberCoroutineScope()
 
-    val sources by settingsManager.lxSources.collectAsState(initial = emptyList())
+    val loadedSources by settingsManager.lxSources.collectAsState(initial = null)
+    val sources = loadedSources.orEmpty()
     val selectedSourceId by settingsManager.selectedLxSourceId.collectAsState(initial = "")
     val selectedSource = remember(sources, selectedSourceId) {
         sources.firstOrNull { it.id == selectedSourceId } ?: sources.firstOrNull()
     }
-    LaunchedEffect(sources.isEmpty()) {
-        if (sources.isEmpty() && state.results.isEmpty()) {
+    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = true)
+    LaunchedEffect(loadedSources) {
+        if (loadedSources != null && sources.isEmpty() && state.results.isEmpty()) {
             state.importExpanded = true
         }
     }
@@ -88,31 +93,22 @@ fun LxOnlineScreen(
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
 
-    suspend fun resolveVisibleResults(startItem: LxOnlineSong): Pair<List<com.ella.music.data.model.Song>, Int> {
+    suspend fun playLazyOnlineQueue(startItem: LxOnlineSong) {
         val visible = state.results.ifEmpty { listOf(startItem) }
+        val startIndex = visible.indexOfFirst { it.song.id == startItem.song.id }.coerceAtLeast(0)
         val sourceScript = selectedSource?.script.orEmpty()
-        val songs = mutableListOf<com.ella.music.data.model.Song>()
-        var startIndex = -1
-        var skippedCount = 0
-
-        for (item in visible) {
-            val isStartItem = item.song.id == startItem.song.id
-            val resolvedResult = runCatching { service.resolvePlayableSong(item, sourceScript) }
-            val resolved = resolvedResult.getOrNull()
-            if (resolved == null) {
-                if (isStartItem) throw resolvedResult.exceptionOrNull() ?: IllegalStateException("当前歌曲解析失败")
-                skippedCount += 1
-                continue
-            }
-            if (isStartItem) startIndex = songs.size
-            songs += resolved
+        val resolved = service.resolvePlayableSong(startItem, sourceScript)
+        val songs = visible.map { it.song }
+        val itemById = visible.associateBy { it.song.id }
+        playerViewModel.setLazyOnlinePlaylist(
+            songs = songs,
+            startIndex = startIndex,
+            resolvedStartSong = resolved
+        ) { song ->
+            val target = itemById[song.id] ?: error("队列歌曲已失效")
+            service.resolvePlayableSong(target, sourceScript)
         }
-
-        if (startIndex < 0) error("当前歌曲解析失败")
-        if (skippedCount > 0) {
-            state.message = "已跳过 $skippedCount 首暂时无法解析的队列歌曲"
-        }
-        return songs to startIndex
+        state.message = "已获取 ${songs.size} 首队列歌曲，将在播放到对应歌曲时解析"
     }
 
     val localSourceLauncher = rememberLauncherForActivityResult(
@@ -153,6 +149,7 @@ fun LxOnlineScreen(
                     Icon(
                         imageVector = MiuixIcons.Regular.Back,
                         contentDescription = "返回",
+                        tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -177,13 +174,11 @@ fun LxOnlineScreen(
                         exit = shrinkVertically()
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            InputField(
-                                query = state.importUrl,
-                                onQueryChange = { state.importUrl = it },
+                            OnlineTextField(
+                                value = state.importUrl,
+                                onValueChange = { state.importUrl = it },
                                 onSearch = {},
-                                expanded = true,
-                                onExpandedChange = {},
-                                label = "https://.../source.js"
+                                placeholder = "https://.../source.js"
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -225,20 +220,6 @@ fun LxOnlineScreen(
                                 ) {
                                     Text(text = if (state.isBusy) "导入中" else "URL 导入")
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    enabled = selectedSource != null && !state.isBusy,
-                                    onClick = {
-                                        scope.launch {
-                                            selectedSource?.let { source ->
-                                                settingsManager.removeLxSource(source.id)
-                                                state.message = "已移除 ${source.name}"
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Text(text = "移除当前")
-                                }
                             }
                             if (sources.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -272,38 +253,30 @@ fun LxOnlineScreen(
                 }
             }
 
-            SearchBar(
-                inputField = {
-                    InputField(
-                        query = state.searchQuery,
-                        onQueryChange = { state.searchQuery = it },
-                        onSearch = {
-                            if (state.searchQuery.isBlank()) return@InputField
-                            if (selectedSource == null) {
-                                showToast("请先导入或选择一个源")
-                                return@InputField
-                            }
-                            scope.launch {
-                                state.isBusy = true
-                                runCatching {
-                                    state.results = service.search(state.searchQuery, selectedSource)
-                                    state.message = if (state.results.isEmpty()) "没有找到相关歌曲" else "找到 ${state.results.size} 首歌曲"
-                                }.onFailure {
-                                    state.message = it.localizedMessage ?: "搜索失败"
-                                    showToast(state.message)
-                                }
-                                state.isBusy = false
-                            }
-                        },
-                        expanded = true,
-                        onExpandedChange = {},
-                        label = "搜索在线歌曲、歌手"
-                    )
+            OnlineTextField(
+                value = state.searchQuery,
+                onValueChange = { state.searchQuery = it },
+                onSearch = {
+                    if (state.searchQuery.isBlank()) return@OnlineTextField
+                    if (selectedSource == null) {
+                        showToast("请先导入或选择一个源")
+                        return@OnlineTextField
+                    }
+                    scope.launch {
+                        state.isBusy = true
+                        runCatching {
+                            state.results = service.search(state.searchQuery, selectedSource)
+                            state.message = if (state.results.isEmpty()) "没有找到相关歌曲" else "找到 ${state.results.size} 首歌曲"
+                        }.onFailure {
+                            state.message = it.localizedMessage ?: "搜索失败"
+                            showToast(state.message)
+                        }
+                        state.isBusy = false
+                    }
                 },
-                expanded = true,
-                onExpandedChange = {},
+                placeholder = "搜索在线歌曲、歌手",
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-            ) {}
+            )
 
             Button(
                 enabled = !state.isBusy && state.searchQuery.isNotBlank() && selectedSource != null,
@@ -351,9 +324,8 @@ fun LxOnlineScreen(
                                 scope.launch {
                                     state.isBusy = true
                                     runCatching {
-                                        val (playableSongs, startIndex) = resolveVisibleResults(item)
-                                        playerViewModel.setPlaylist(playableSongs, startIndex)
-                                        onNavigateToPlayer()
+                                        playLazyOnlineQueue(item)
+                                        if (openPlayerOnPlay) onNavigateToPlayer()
                                     }.onFailure {
                                         state.message = it.localizedMessage ?: "播放失败"
                                         showToast(state.message)
@@ -365,9 +337,9 @@ fun LxOnlineScreen(
                                 scope.launch {
                                     state.isBusy = true
                                     runCatching {
-                                        val (playableSongs, _) = resolveVisibleResults(item)
-                                        playerViewModel.addToPlaylist(playableSongs)
-                                        showToast("已加入 ${playableSongs.size} 首到播放队列")
+                                        val playable = service.resolvePlayableSong(item, selectedSource?.script.orEmpty())
+                                        playerViewModel.addToPlaylist(playable)
+                                        showToast("已加入到播放队列")
                                     }.onFailure {
                                         state.message = it.localizedMessage ?: "加入队列失败"
                                         showToast(state.message)
@@ -415,6 +387,7 @@ private fun LxSourceRow(
             Text(
                 text = if (selected) "${source.name}（当前）" else source.name,
                 fontSize = 14.sp,
+                color = MiuixTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

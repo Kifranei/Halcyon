@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -15,23 +16,30 @@ import com.ella.music.ui.about.AboutScreen
 import com.ella.music.ui.analytics.AnalyticsScreen
 import com.ella.music.ui.album.AlbumDetailScreen
 import com.ella.music.ui.album.AlbumScreen
+import com.ella.music.ui.artist.ArtistListScreen
 import com.ella.music.ui.artist.ArtistScreen
 import com.ella.music.ui.folder.FolderDetailScreen
 import com.ella.music.ui.folder.FolderScreen
 import com.ella.music.ui.folder.WebDavScreen
 import com.ella.music.ui.home.HomeScreen
+import com.ella.music.ui.home.LibraryScreen
 import com.ella.music.ui.online.LxOnlineScreen
 import com.ella.music.ui.online.MusicFreeOnlineScreen
 import com.ella.music.ui.player.PlayerScreen
+import com.ella.music.ui.settings.AudioSettingsScreen
+import com.ella.music.ui.settings.BackupSettingsScreen
 import com.ella.music.ui.settings.LyricFontScreen
 import com.ella.music.ui.settings.LogScreen
+import com.ella.music.ui.settings.SettingsDetailScreen
 import com.ella.music.ui.settings.SettingsScreen
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 
 sealed class Screen(val route: String) {
     data object Home : Screen("home")
+    data object Library : Screen("library")
     data object Album : Screen("album")
+    data object Artist : Screen("artist")
     data object AlbumDetail : Screen("album/{albumId}") {
         fun createRoute(albumId: Long) = "album/$albumId"
     }
@@ -44,6 +52,10 @@ sealed class Screen(val route: String) {
         fun createRoute(folderPath: String) = "folder/${java.net.URLEncoder.encode(folderPath, "UTF-8")}"
     }
     data object Settings : Screen("settings")
+    data object SettingsDetail : Screen("settings_detail")
+    data object LyricSettings : Screen("lyric_settings")
+    data object AudioSettings : Screen("audio_settings")
+    data object BackupSettings : Screen("backup_settings")
     data object LyricFont : Screen("lyric_font")
     data object Logs : Screen("logs")
     data object LxOnline : Screen("lx_online")
@@ -81,6 +93,21 @@ fun AppNavigation(
             HomeScreen(
                 mainViewModel = mainViewModel,
                 playerViewModel = playerViewModel,
+                onNavigateToLibrary = { navController.navigate(Screen.Library.route) },
+                onNavigateToArtist = { navController.navigate(Screen.Artist.route) },
+                onNavigateToAlbum = { navController.navigate(Screen.Album.route) },
+                onNavigateToFolder = { navController.navigate(Screen.Folder.route) },
+                onNavigateToLxOnline = { navController.navigate(Screen.LxOnline.route) },
+                onNavigateToMusicFreeOnline = { navController.navigate(Screen.MusicFreeOnline.route) },
+                onNavigateToAnalytics = { navController.navigate(Screen.Analytics.route) },
+                onNavigateToPlayer = { navController.navigate(Screen.Player.route) }
+            )
+        }
+
+        composable(Screen.Library.route) {
+            LibraryScreen(
+                mainViewModel = mainViewModel,
+                playerViewModel = playerViewModel,
                 onNavigateToPlayer = { navController.navigate(Screen.Player.route) },
                 onNavigateToAbout = { navController.navigate(Screen.About.route) }
             )
@@ -92,6 +119,15 @@ fun AppNavigation(
                 playerViewModel = playerViewModel,
                 onAlbumClick = { albumId ->
                     navController.navigate(Screen.AlbumDetail.createRoute(albumId))
+                }
+            )
+        }
+
+        composable(Screen.Artist.route) {
+            ArtistListScreen(
+                mainViewModel = mainViewModel,
+                onArtistClick = { artistName ->
+                    navController.navigate(Screen.ArtistDetail.createRoute(artistName))
                 }
             )
         }
@@ -169,12 +205,42 @@ fun AppNavigation(
         composable(Screen.Settings.route) {
             SettingsScreen(
                 onNavigateToAbout = { navController.navigate(Screen.About.route) },
-                onNavigateToAnalytics = { navController.navigate(Screen.Analytics.route) },
-                onNavigateToLxOnline = { navController.navigate(Screen.LxOnline.route) },
-                onNavigateToMusicFreeOnline = { navController.navigate(Screen.MusicFreeOnline.route) },
-                onNavigateToLyricFont = { navController.navigate(Screen.LyricFont.route) },
+                onNavigateToSettingsDetail = { navController.navigate(Screen.SettingsDetail.route) },
+                onNavigateToLyricSettings = { navController.navigate(Screen.LyricSettings.route) },
+                onNavigateToAudioSettings = { navController.navigate(Screen.AudioSettings.route) },
+                onNavigateToBackupSettings = { navController.navigate(Screen.BackupSettings.route) },
                 onNavigateToLogs = { navController.navigate(Screen.Logs.route) },
+                mainViewModel = mainViewModel,
                 playerViewModel = playerViewModel
+            )
+        }
+
+        composable(Screen.AudioSettings.route) {
+            AudioSettingsScreen(
+                onBack = { navController.popBackStack() },
+                playerViewModel = playerViewModel
+            )
+        }
+
+        composable(Screen.BackupSettings.route) {
+            BackupSettingsScreen(
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.SettingsDetail.route) {
+            SettingsDetailScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToLyricFont = { navController.navigate(Screen.LyricFont.route) }
+            )
+        }
+
+        composable(Screen.LyricSettings.route) {
+            SettingsDetailScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToLyricFont = { navController.navigate(Screen.LyricFont.route) },
+                playerViewModel = playerViewModel,
+                showOnlyLyrics = true
             )
         }
 
@@ -238,7 +304,16 @@ fun AppNavigation(
         ) {
             PlayerScreen(
                 playerViewModel = playerViewModel,
-                onBack = { navController.popBackStack() },
+                onBack = {
+                    if (!navController.popBackStack()) {
+                        navController.navigate(Screen.Home.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                inclusive = false
+                            }
+                            launchSingleTop = true
+                        }
+                    }
+                },
                 onNavigateToAlbum = { albumId ->
                     navController.navigate(Screen.AlbumDetail.createRoute(albumId))
                 },

@@ -37,17 +37,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import android.os.SystemClock
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
+import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.Song
+import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.SongItem
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
@@ -66,7 +70,7 @@ import kotlin.math.floor
 import java.util.Locale
 
 @Composable
-fun HomeScreen(
+fun LibraryScreen(
     mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
     onNavigateToPlayer: () -> Unit,
@@ -77,14 +81,23 @@ fun HomeScreen(
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
     val isScanning by mainViewModel.isScanning.collectAsState()
     val scanProgress by mainViewModel.scanProgress.collectAsState()
+    val context = LocalContext.current
+    val settingsManager = remember(context) { SettingsManager(context) }
+    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = true)
 
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
-    var sortMode by remember { mutableStateOf(HomeSortMode.Title) }
+    val sortMode = HomeSortMode.entries.getOrElse(LibrarySortUiState.librarySongSortIndex) { HomeSortMode.Title }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
+    var listCoversEnabled by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        delay(260L)
+        listCoversEnabled = true
+    }
 
     val filteredSongs = remember(songs, searchQuery) {
         if (searchQuery.isBlank()) songs
@@ -94,8 +107,8 @@ fun HomeScreen(
                 it.album.contains(searchQuery, ignoreCase = true)
         }
     }
-    val sortedResult by produceState(
-        initialValue = HomeSortedSongs(filteredSongs, emptyMap()),
+    val sortedResult by produceState<HomeSortedSongs?>(
+        initialValue = null,
         filteredSongs,
         sortMode
     ) {
@@ -108,8 +121,8 @@ fun HomeScreen(
             }
         }
     }
-    val sortedSongs = sortedResult.songs
-    val sortKeysBySongId = sortedResult.sortKeysBySongId
+    val sortedSongs = sortedResult?.songs.orEmpty()
+    val sortKeysBySongId = sortedResult?.sortKeysBySongId.orEmpty()
 
     Column(
         modifier = Modifier
@@ -190,7 +203,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                sortMode = mode
+                                LibrarySortUiState.librarySongSortIndex = mode.ordinal
                                 sortExpanded = false
                             }
                             .padding(vertical = 10.dp),
@@ -250,6 +263,16 @@ fun HomeScreen(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
             }
+        } else if (sortedResult == null) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "正在整理歌曲...",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
         } else {
             val listState = rememberLazyListState()
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
@@ -295,7 +318,7 @@ fun HomeScreen(
                             SongItem(
                                 song = song,
                                 isCurrent = currentSong?.id == song.id,
-                                albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
+                                albumArtUri = if (listCoversEnabled) mainViewModel.getAlbumArtUri(song.albumId) else null,
                                 loadCoverArt = mainViewModel::getCoverArtBitmap,
                                 loadAudioInfo = mainViewModel::getAudioInfo,
                                 selectionMode = selectionMode,
@@ -313,7 +336,7 @@ fun HomeScreen(
                                         }
                                     } else {
                                         playerViewModel.setPlaylist(sortedSongs, sortedSongs.indexOf(song))
-                                        onNavigateToPlayer()
+                                        if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 },
                                 onAddToQueue = {

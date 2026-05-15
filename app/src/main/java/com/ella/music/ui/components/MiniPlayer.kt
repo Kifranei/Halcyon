@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,16 +89,25 @@ fun MiniPlayer(
     onSkipNext: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val embeddedCover by produceState<Bitmap?>(initialValue = null, song.id, loadCoverArt) {
-        value = if (song.coverUrl.isNotBlank()) null else withContext(Dispatchers.IO) { loadCoverArt?.invoke(song) }
+    val shouldLoadEmbeddedCover = song.coverUrl.isBlank() && albumArtUri == null && loadCoverArt != null
+    val embeddedCover by produceState<Bitmap?>(initialValue = null, song.id, shouldLoadEmbeddedCover) {
+        value = if (!shouldLoadEmbeddedCover) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    CoverLoadLimiter.run { loadCoverArt.invoke(song) }
+                }.getOrNull()
+            }
+        }
     }
-    val coverModel = embeddedCover ?: song.coverUrl.takeIf { it.isNotBlank() } ?: if (loadCoverArt == null) albumArtUri else null
+    val coverModel = song.coverUrl.takeIf { it.isNotBlank() } ?: albumArtUri ?: embeddedCover
     val shape = RoundedCornerShape(if (liquidGlass) 24.dp else 0.dp)
     val glassBackdrop = if (liquidGlass) backdrop else null
     val useGlassLayout = liquidGlass
     val isLight = MiuixTheme.colorScheme.background.luminance() > 0.5f
     val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
-    val glassSurface = if (isLight) Color(0xFFF8F8FA).copy(alpha = 0.48f) else Color(0xFF111114).copy(alpha = 0.58f)
+    val glassSurface = if (isLight) Color(0xFFF8F8FA).copy(alpha = 0.44f) else Color(0xFF111114).copy(alpha = 0.50f)
     val hasTranslation = !lyricTranslation.isNullOrBlank()
     val primaryText = lyricText ?: song.title
     val secondaryText = when {
@@ -113,6 +123,7 @@ fun MiniPlayer(
         scrollSecondary = lyricText != null && hasTranslation
     )
     var transitionDirection by remember { mutableIntStateOf(1) }
+    val interactionSource = remember { MutableInteractionSource() }
 
     Row(
         modifier = modifier
@@ -141,7 +152,11 @@ fun MiniPlayer(
                     onDragCancel = { dragAmount = 0f }
                 )
             }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
             .then(
                 if (glassBackdrop != null) {
                     Modifier
@@ -150,7 +165,7 @@ fun MiniPlayer(
                             backdrop = glassBackdrop,
                             shape = { shape },
                             effects = {
-                                blur(30f.dp.toPx())
+                                blur(42f.dp.toPx())
                             },
                             highlight = { Highlight.Default.copy(alpha = if (isLight) 0.26f else 0.16f) },
                             shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = if (isLight) 0.12f else 0.30f)) },

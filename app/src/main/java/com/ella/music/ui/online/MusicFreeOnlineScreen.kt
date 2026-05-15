@@ -35,7 +35,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,45 +72,41 @@ fun MusicFreeOnlineScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
     val settingsManager = remember { SettingsManager(context) }
     val service = remember(context) { MusicFreePluginService(context) }
     val scope = rememberCoroutineScope()
 
-    val plugins by settingsManager.musicFreePlugins.collectAsState(initial = emptyList())
+    val loadedPlugins by settingsManager.musicFreePlugins.collectAsState(initial = null)
+    val plugins = loadedPlugins.orEmpty()
     val selectedPluginId by settingsManager.selectedMusicFreePluginId.collectAsState(initial = "")
     val selectedPlugin = remember(plugins, selectedPluginId) {
         plugins.firstOrNull { it.id == selectedPluginId } ?: plugins.firstOrNull()
     }
+    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = true)
 
-    LaunchedEffect(plugins.isEmpty()) {
-        if (plugins.isEmpty()) state.importExpanded = true
+    LaunchedEffect(loadedPlugins) {
+        if (loadedPlugins != null && plugins.isEmpty()) state.importExpanded = true
     }
 
     fun showToast(text: String) {
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
 
-    suspend fun resolveVisibleResults(startItem: MusicFreeOnlineSong): Pair<List<com.ella.music.data.model.Song>, Int> {
+    suspend fun playLazyOnlineQueue(startItem: MusicFreeOnlineSong) {
         val visible = state.results.ifEmpty { listOf(startItem) }
-        val songs = mutableListOf<com.ella.music.data.model.Song>()
-        var startIndex = -1
-        var skippedCount = 0
-        for (item in visible) {
-            val isStartItem = item.song.id == startItem.song.id
-            val resolvedResult = runCatching { service.resolvePlayableSong(item, selectedPlugin) }
-            val resolved = resolvedResult.getOrNull()
-            if (resolved == null) {
-                if (isStartItem) throw resolvedResult.exceptionOrNull() ?: IllegalStateException("当前歌曲解析失败")
-                skippedCount += 1
-                continue
-            }
-            if (isStartItem) startIndex = songs.size
-            songs += resolved
+        val startIndex = visible.indexOfFirst { it.song.id == startItem.song.id }.coerceAtLeast(0)
+        val resolved = service.resolvePlayableSong(startItem, selectedPlugin)
+        val songs = visible.map { it.song }
+        val itemById = visible.associateBy { it.song.id }
+        playerViewModel.setLazyOnlinePlaylist(
+            songs = songs,
+            startIndex = startIndex,
+            resolvedStartSong = resolved
+        ) { song ->
+            val target = itemById[song.id] ?: error("队列歌曲已失效")
+            service.resolvePlayableSong(target, selectedPlugin)
         }
-        if (startIndex < 0) error("当前歌曲解析失败")
-        if (skippedCount > 0) state.message = "已跳过 $skippedCount 首暂时无法解析的队列歌曲"
-        return songs to startIndex
+        state.message = "已获取 ${songs.size} 首队列歌曲，将在播放到对应歌曲时解析"
     }
 
     val localPluginLauncher = rememberLauncherForActivityResult(
@@ -151,6 +146,7 @@ fun MusicFreeOnlineScreen(
                     Icon(
                         imageVector = MiuixIcons.Regular.Back,
                         contentDescription = "返回",
+                        tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -180,13 +176,11 @@ fun MusicFreeOnlineScreen(
                         exit = shrinkVertically()
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            InputField(
-                                query = state.importUrl,
-                                onQueryChange = { state.importUrl = it },
+                            OnlineTextField(
+                                value = state.importUrl,
+                                onValueChange = { state.importUrl = it },
                                 onSearch = {},
-                                expanded = true,
-                                onExpandedChange = {},
-                                label = "https://.../plugin.js"
+                                placeholder = "https://.../plugin.js"
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -232,13 +226,6 @@ fun MusicFreeOnlineScreen(
                                 ) {
                                     Text(text = if (state.isBusy) "导入中" else "URL 导入")
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    enabled = !state.isBusy,
-                                    onClick = { uriHandler.openUri("https://musicfree.catcat.work/plugin/introduction.html") }
-                                ) {
-                                    Text(text = "文档")
-                                }
                             }
                             if (plugins.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -281,16 +268,14 @@ fun MusicFreeOnlineScreen(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
             )
 
-            SearchBar(
-                inputField = {
-                    InputField(
-                        query = state.searchQuery,
-                        onQueryChange = { state.searchQuery = it },
-                        onSearch = {
-                            if (state.searchQuery.isBlank()) return@InputField
+            OnlineTextField(
+                value = state.searchQuery,
+                onValueChange = { state.searchQuery = it },
+                onSearch = {
+                            if (state.searchQuery.isBlank()) return@OnlineTextField
                             if (selectedPlugin == null) {
                                 showToast("请先导入或选择一个 MusicFree 插件")
-                                return@InputField
+                                return@OnlineTextField
                             }
                             scope.launch {
                                 state.isBusy = true
@@ -304,15 +289,9 @@ fun MusicFreeOnlineScreen(
                                 state.isBusy = false
                             }
                         },
-                        expanded = true,
-                        onExpandedChange = {},
-                        label = "搜索在线歌曲、歌手"
-                    )
-                },
-                expanded = true,
-                onExpandedChange = {},
+                placeholder = "搜索在线歌曲、歌手",
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-            ) {}
+            )
 
             Button(
                 enabled = !state.isBusy && state.searchQuery.isNotBlank() && selectedPlugin != null,
@@ -364,9 +343,8 @@ fun MusicFreeOnlineScreen(
                             scope.launch {
                                 state.isBusy = true
                                 runCatching {
-                                    val (playableSongs, startIndex) = resolveVisibleResults(item)
-                                    playerViewModel.setPlaylist(playableSongs, startIndex)
-                                    onNavigateToPlayer()
+                                    playLazyOnlineQueue(item)
+                                    if (openPlayerOnPlay) onNavigateToPlayer()
                                 }.onFailure {
                                     state.message = it.localizedMessage ?: "播放失败"
                                     showToast(state.message)
@@ -378,9 +356,9 @@ fun MusicFreeOnlineScreen(
                             scope.launch {
                                 state.isBusy = true
                                 runCatching {
-                                    val (playableSongs, _) = resolveVisibleResults(item)
-                                    playerViewModel.addToPlaylist(playableSongs)
-                                    showToast("已加入 ${playableSongs.size} 首到播放队列")
+                                    val playable = service.resolvePlayableSong(item, selectedPlugin)
+                                    playerViewModel.addToPlaylist(playable)
+                                    showToast("已加入到播放队列")
                                 }.onFailure {
                                     state.message = it.localizedMessage ?: "加入队列失败"
                                     showToast(state.message)
@@ -450,6 +428,7 @@ private fun MusicFreePluginRow(
             Text(
                 text = if (selected) "${plugin.name}（当前）" else plugin.name,
                 fontSize = 14.sp,
+                color = MiuixTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

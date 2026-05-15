@@ -140,21 +140,12 @@ fun FolderScreen(
                         modifier = Modifier.size(24.dp)
                     )
                 }
-                IconButton(
-                    onClick = {
-                        if (!isScanning) mainViewModel.incrementalScanMusic()
-                    }
-                ) {
-                    Text(
-                        text = if (isScanning) "扫描中" else "增量",
-                        fontSize = 13.sp,
-                        color = MiuixTheme.colorScheme.primary
-                    )
-                }
                 IconButton(onClick = { folderPicker.launch(null) }) {
                     Icon(
                         imageVector = MiuixIcons.Regular.Add,
-                        contentDescription = "添加文件夹"
+                        contentDescription = "添加文件夹",
+                        tint = MiuixTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -176,14 +167,11 @@ fun FolderScreen(
                         mainViewModel.settingsManager.setScanIncludeFolders(
                             savedFolders.filterNot { it == folderPath }.joinToString("；")
                         )
-                        mainViewModel.incrementalScanMusic()
+                        mainViewModel.scanMusic()
                     }
                 },
                 onScan = {
                     if (!isScanning) mainViewModel.scanMusic()
-                },
-                onIncrementalScan = {
-                    if (!isScanning) mainViewModel.incrementalScanMusic()
                 }
             )
         }
@@ -297,7 +285,8 @@ fun FolderScreen(
                                 Text(
                                     text = folderName.ifEmpty { "根目录" },
                                     fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    color = MiuixTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = "${folderSongs.size} 首歌曲",
@@ -347,7 +336,8 @@ private fun WebDavEntryCard(
                 Text(
                     text = "WebDAV 音乐库",
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "配置和浏览 WebDAV 远程音乐目录",
@@ -386,8 +376,7 @@ private fun ScanStatusCard(scanProgress: Int) {
 private fun SavedScanFoldersCard(
     folders: List<String>,
     onRemove: (String) -> Unit,
-    onScan: () -> Unit,
-    onIncrementalScan: () -> Unit
+    onScan: () -> Unit
 ) {
     Card(
         modifier = Modifier
@@ -397,15 +386,18 @@ private fun SavedScanFoldersCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "本地扫描目录", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "本地扫描目录",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
                     Text(
                         text = "${folders.size} 个目录，右上角加号可继续添加",
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
-                Button(onClick = onIncrementalScan) { Text("增量") }
-                Spacer(modifier = Modifier.width(8.dp))
                 Button(onClick = onScan) { Text("全量") }
             }
             folders.forEach { folder ->
@@ -424,7 +416,8 @@ private fun SavedScanFoldersCard(
                         Text(
                             text = folder.substringAfterLast('/').ifBlank { folder },
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface
                         )
                         Text(
                             text = folder,
@@ -459,7 +452,12 @@ internal fun WebDavBrowserCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "WebDAV 目录", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "WebDAV 目录",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
                     Text(
                         text = currentUrl,
                         fontSize = 12.sp,
@@ -472,7 +470,8 @@ internal fun WebDavBrowserCard(
                 IconButton(onClick = onRefresh) {
                     Icon(
                         imageVector = MiuixIcons.Regular.Refresh,
-                        contentDescription = "刷新"
+                        contentDescription = "刷新",
+                        tint = MiuixTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -528,7 +527,12 @@ internal fun WebDavItemRow(
                     .clip(RoundedCornerShape(8.dp))
                     .background(MiuixTheme.colorScheme.surfaceContainer)
             ) {
-                Text(text = item.name, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = item.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface
+                )
                 Text(
                     text = if (item.isDirectory) "目录" else item.mimeType.ifBlank { "远程音频" },
                     fontSize = 12.sp,
@@ -538,7 +542,8 @@ internal fun WebDavItemRow(
             IconButton(onClick = onClick) {
                 Icon(
                     imageVector = if (item.isDirectory) MiuixIcons.Basic.ArrowRight else MiuixIcons.Regular.Play,
-                    contentDescription = if (item.isDirectory) "打开" else "播放"
+                    contentDescription = if (item.isDirectory) "打开" else "播放",
+                    tint = MiuixTheme.colorScheme.onSurface
                 )
             }
         }
@@ -546,7 +551,8 @@ internal fun WebDavItemRow(
             IconButton(onClick = onAddToQueue) {
                 Icon(
                     imageVector = MiuixIcons.Regular.Add,
-                    contentDescription = "加入播放列表"
+                    contentDescription = "加入播放列表",
+                    tint = MiuixTheme.colorScheme.onSurface
                 )
             }
         }
@@ -582,7 +588,8 @@ private fun BlockedFoldersEntryCard(
                 Text(
                     text = "已屏蔽文件夹",
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "$count 个文件夹已被排除，点击管理或取消屏蔽",
@@ -610,7 +617,12 @@ private fun FolderBlockDialog(
     Dialog(onDismissRequest = onDismiss) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(text = "屏蔽文件夹", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "屏蔽文件夹",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface
+                )
                 Text(text = folderPath, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Button(onClick = onDismiss) { Text("取消") }
@@ -632,7 +644,12 @@ private fun BlockedFoldersDialog(
     Dialog(onDismissRequest = onDismiss) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(text = "已屏蔽的文件夹", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "已屏蔽的文件夹",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface
+                )
                 folders.forEach { folder ->
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -674,7 +691,12 @@ internal fun WebDavSettingsDialog(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(text = "WebDAV 音乐库", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "WebDAV 音乐库",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface
+                )
                 WebDavTextField("地址", url, onUrlChange)
                 WebDavTextField("用户名", username, onUsernameChange)
                 WebDavTextField("密码", password, onPasswordChange)

@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
@@ -45,7 +46,10 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import com.ella.music.data.AppLogStore
 import com.ella.music.data.SettingsManager
+import kotlinx.coroutines.flow.first
 import com.ella.music.ui.components.LiquidGlassBottomBar
 import com.ella.music.ui.components.LiquidGlassBottomBarItem
 import com.ella.music.ui.components.MiniPlayer
@@ -64,6 +68,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Album
 import top.yukonga.miuix.kmp.icon.extended.Folder
 import top.yukonga.miuix.kmp.icon.extended.Music
+import top.yukonga.miuix.kmp.icon.extended.Playlist
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -141,6 +146,18 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 checkAndRequestPermissions()
                 mainVm.loadCachedLibrary()
+                when (settingsManager.startupPlayMode.first()) {
+                    SettingsManager.STARTUP_PLAY_RANDOM -> {
+                        val songs = mainVm.songs.first { it.isNotEmpty() }
+                        if (playerVm.currentSong.value == null) {
+                            val startIndex = songs.indices.random()
+                            playerVm.setPlaylist(songs, startIndex)
+                        }
+                    }
+                    SettingsManager.STARTUP_PLAY_RESUME -> {
+                        playerVm.playRestoredQueue()
+                    }
+                }
                 mainVm.scanMusicIfAutoEnabled()
             }
 
@@ -205,6 +222,7 @@ fun EllaApp(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val view = LocalView.current
+    val context = LocalContext.current
     val isPlayerRoute = currentRoute == Screen.Player.route
 
     LaunchedEffect(isPlayerRoute, isDarkTheme) {
@@ -222,6 +240,7 @@ fun EllaApp(
 
     val bottomBarScreens = listOf(
         Screen.Home.route,
+        Screen.Library.route,
         Screen.Album.route,
         Screen.Folder.route,
         Screen.Settings.route
@@ -267,6 +286,7 @@ fun EllaApp(
     val useGlass = true
     val tabs = listOf(
         Triple(Screen.Home.route, "首页", MiuixIcons.Regular.Music),
+        Triple(Screen.Library.route, "音乐库", MiuixIcons.Regular.Playlist),
         Triple(Screen.Album.route, "专辑", MiuixIcons.Regular.Album),
         Triple(Screen.Folder.route, "文件夹", MiuixIcons.Regular.Folder),
         Triple(Screen.Settings.route, "设置", MiuixIcons.Regular.Settings),
@@ -304,10 +324,18 @@ fun EllaApp(
             mainViewModel = mainViewModel,
             playerViewModel = playerViewModel,
             onNavigate = { route ->
+                AppLogStore.debug(context, "BottomNav", "click route=$route current=$currentRoute")
                 if (currentRoute != route) {
                     navController.navigate(route) {
-                        popUpTo(Screen.Home.route) { inclusive = route == Screen.Home.route }
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = false
+                        }
+                        launchSingleTop = true
+                        restoreState = false
                     }
+                    AppLogStore.debug(context, "BottomNav", "navigate route=$route")
+                } else {
+                    AppLogStore.debug(context, "BottomNav", "ignored same route=$route")
                 }
             },
             onNavigatePlayer = { navController.navigate(Screen.Player.route) },

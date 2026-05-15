@@ -65,6 +65,7 @@ class MusicRepository(private val context: Context) {
     private val coverBitmapCache = object : LruCache<Long, Bitmap>(16 * 1024) {
         override fun sizeOf(key: Long, value: Bitmap): Int = value.byteCount / 1024
     }
+    private val coverArtLock = Any()
     private val missingCoverIds = ConcurrentHashMap.newKeySet<Long>()
     private val libraryCacheFile = File(context.filesDir, "music_library_cache.json")
     private val remoteAudioCacheDir = File(context.cacheDir, "webdav_audio")
@@ -84,33 +85,6 @@ class MusicRepository(private val context: Context) {
                 scanner.scanAlbums()
             } else {
                 _songs.value.toAlbums()
-            }
-            saveLibraryCache(_songs.value, _albums.value)
-        } finally {
-            _isScanning.value = false
-        }
-    }
-
-    suspend fun incrementalScanMusic(
-        minDurationMs: Long = 0,
-        includeFolders: List<String> = emptyList(),
-        excludeFolders: List<String> = emptyList()
-    ) {
-        _isScanning.value = true
-        _scanProgress.value = 0
-        try {
-            val scannedSongs = scanner.scanAllSongs(minDurationMs, includeFolders, excludeFolders) { count ->
-                _scanProgress.value = count
-            }
-            val mergedSongs = (_songs.value + scannedSongs)
-                .associateBy { it.id }
-                .values
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-            _songs.value = mergedSongs
-            _albums.value = if (includeFolders.isEmpty() && excludeFolders.isEmpty()) {
-                scanner.scanAlbums()
-            } else {
-                mergedSongs.toAlbums()
             }
             saveLibraryCache(_songs.value, _albums.value)
         } finally {
@@ -210,6 +184,10 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun fetchOnlineLyrics(song: Song): List<LyricLine>? {
+        if (song.onlineSource.startsWith("musicfree:")) {
+            parseMusicFreeOnlineLyrics(song)?.let { return it }
+            return null
+        }
         if (song.onlineSource != "kw" || song.onlineId.isBlank()) return null
         val request = Request.Builder()
             .url("https://www.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${song.onlineId}")
@@ -234,6 +212,29 @@ class MusicRepository(private val context: Context) {
             Log.w("MusicRepo", "Failed to fetch online lyrics for ${song.title}", it)
             null
         }
+    }
+
+    private fun parseMusicFreeOnlineLyrics(song: Song): List<LyricLine>? {
+        val rawLyrics = song.onlineLyrics.trim()
+        val rawTranslation = song.onlineLyricTranslation.trim()
+        if (rawLyrics.isBlank() && rawTranslation.isBlank()) return null
+
+        val content = listOf(rawLyrics, rawTranslation)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        val parsed = LrcParser.parse(content).lyrics
+        if (parsed.isNotEmpty()) {
+            Log.d("MusicRepo", "MusicFree online lyrics parsed: ${parsed.size} lines for ${song.title}")
+            return parsed
+        }
+
+        val plainLines = content.lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .mapIndexed { index, line ->
+                LyricLine(timeMs = index * 3000L, text = line)
+            }
+        return plainLines.takeIf { it.isNotEmpty() }
     }
 
     fun getReplayGain(song: Song): Float? {
@@ -280,28 +281,41 @@ class MusicRepository(private val context: Context) {
 
     fun getCoverArt(song: Song): ByteArray? {
         if (missingCoverIds.contains(song.id)) return null
-        coverArtCache.get(song.id)?.let { return it }
-        val art = scanner.extractCoverArt(song.effectiveLocalPathForMetadata())
-        if (art != null) {
-            coverArtCache.put(song.id, art)
-        } else {
-            missingCoverIds += song.id
+        synchronized(coverArtLock) {
+            coverArtCache.get(song.id)?.let { return it }
+            val art = runCatching {
+                scanner.extractCoverArt(song.effectiveLocalPathForMetadata())
+            }.getOrElse { error ->
+                if (error is OutOfMemoryError) {
+                    coverArtCache.evictAll()
+                    coverBitmapCache.evictAll()
+                }
+                Log.w("MusicRepo", "Failed to extract cover art for ${song.path}", error)
+                null
+            }
+            if (art != null) {
+                coverArtCache.put(song.id, art)
+            } else {
+                missingCoverIds += song.id
+            }
+            return art
         }
-        return art
     }
 
     fun getCoverArtBitmap(song: Song, maxSize: Int = 512): Bitmap? {
-        val cacheKey = song.id * 10000 + maxSize.coerceIn(64, 3000)
+        val targetSize = maxSize.coerceIn(64, 3000)
+        val cacheKey = (song.id shl 16) xor targetSize.toLong()
         coverBitmapCache.get(cacheKey)?.let { return it }
-        val data = getCoverArt(song) ?: return null
-        return runCatching {
+        return synchronized(coverArtLock) {
+            coverBitmapCache.get(cacheKey)?.let { return it }
+            val data = getCoverArt(song) ?: return null
+            runCatching {
             val bounds = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
             BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-            val targetSize = maxSize.coerceIn(64, 3000)
             var sampleSize = 1
             while ((bounds.outWidth / sampleSize) > targetSize || (bounds.outHeight / sampleSize) > targetSize) {
                 sampleSize *= 2
@@ -313,12 +327,14 @@ class MusicRepository(private val context: Context) {
             }
             BitmapFactory.decodeByteArray(data, 0, data.size, options)
                 ?.also { coverBitmapCache.put(cacheKey, it) }
-        }.getOrElse { error ->
+            }.getOrElse { error ->
             if (error is OutOfMemoryError) {
+                coverArtCache.evictAll()
                 coverBitmapCache.evictAll()
             }
             Log.w("MusicRepo", "Failed to decode cover bitmap for ${song.path}", error)
             null
+            }
         }
     }
 
@@ -386,7 +402,7 @@ class MusicRepository(private val context: Context) {
                 remoteAudioCacheDir.deleteRecursively()
             }
         }.onFailure {
-            Log.w("MusicRepo", "Failed to clear remote metadata cache", it)
+            Log.w("MusicRepo", "Failed to clear online metadata cache", it)
         }
     }
 
@@ -482,6 +498,8 @@ class MusicRepository(private val context: Context) {
                     .put("coverUrl", song.coverUrl)
                     .put("onlineSource", song.onlineSource)
                     .put("onlineId", song.onlineId)
+                    .put("onlineLyrics", song.onlineLyrics)
+                    .put("onlineLyricTranslation", song.onlineLyricTranslation)
             )
         }
         return array
@@ -521,7 +539,9 @@ class MusicRepository(private val context: Context) {
                 trackNumber = item.optInt("trackNumber"),
                 coverUrl = item.optString("coverUrl"),
                 onlineSource = item.optString("onlineSource"),
-                onlineId = item.optString("onlineId")
+                onlineId = item.optString("onlineId"),
+                onlineLyrics = item.optString("onlineLyrics"),
+                onlineLyricTranslation = item.optString("onlineLyricTranslation")
             )
         }
     }
