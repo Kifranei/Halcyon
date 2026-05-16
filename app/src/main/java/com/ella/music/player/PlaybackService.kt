@@ -1,11 +1,16 @@
 package com.ella.music.player
 
 import android.app.PendingIntent
+import android.app.NotificationManager
+import android.os.Build
 import android.content.Intent
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -13,11 +18,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.Player
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaNotification
+import androidx.media3.session.MediaStyleNotificationHelper
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.ella.music.R
 import com.ella.music.MainActivity
 import com.ella.music.data.AppLogStore
 import com.ella.music.data.SettingsManager
+import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,6 +50,7 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(NoArtworkMediaNotificationProvider(this))
         val settingsManager = SettingsManager(this)
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(currentWebDavHeaders(settingsManager))
@@ -73,6 +84,7 @@ class PlaybackService : MediaSessionService() {
                     else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                 }
             )
+        AppLogStore.info(this, TAG, "Decoder mode=${decoderMode.decoderModeLabel()}")
 
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(
@@ -99,7 +111,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        mediaSession = MediaSession.Builder(this, RepeatOneLockingPlayer(player))
             .setSessionActivity(pendingIntent)
             .build()
 
@@ -138,6 +150,164 @@ class PlaybackService : MediaSessionService() {
             } else {
                 emptyMap()
             }
+        }
+    }
+
+    private fun Int.decoderModeLabel(): String = when (this) {
+        0 -> "system"
+        1 -> "ffmpeg-prefer"
+        2 -> "auto-system-first"
+        else -> "unknown"
+    }
+
+    @OptIn(UnstableApi::class)
+    private class RepeatOneLockingPlayer(player: Player) : ForwardingPlayer(player) {
+        override fun seekToNextMediaItem() {
+            if (!restartCurrentInRepeatOne()) {
+                super.seekToNextMediaItem()
+            }
+        }
+
+        override fun seekToNext() {
+            if (!restartCurrentInRepeatOne()) {
+                super.seekToNext()
+            }
+        }
+
+        override fun seekToPreviousMediaItem() {
+            if (!restartCurrentInRepeatOne()) {
+                super.seekToPreviousMediaItem()
+            }
+        }
+
+        override fun seekToPrevious() {
+            if (!restartCurrentInRepeatOne()) {
+                super.seekToPrevious()
+            }
+        }
+
+        private fun restartCurrentInRepeatOne(): Boolean {
+            if (repeatMode != Player.REPEAT_MODE_ONE) return false
+            val index = currentMediaItemIndex
+            if (mediaItemCount <= 0 || index !in 0 until mediaItemCount) return false
+            seekToDefaultPosition(index)
+            play()
+            return true
+        }
+    }
+
+    private class NoArtworkMediaNotificationProvider(
+        private val service: PlaybackService
+    ) : MediaNotification.Provider {
+        private companion object {
+            const val NOTIFICATION_ID = 1001
+            const val CHANNEL_ID = "ella_music_playback"
+            const val CHANNEL_NAME = "播放控制"
+            const val FLAG_ALWAYS_SHOW_TICKER_FALLBACK = 0x1000000
+            const val FLAG_ONLY_UPDATE_TICKER_FALLBACK = 0x2000000
+        }
+
+        override fun createNotification(
+            mediaSession: MediaSession,
+            mediaButtonPreferences: ImmutableList<CommandButton>,
+            actionFactory: MediaNotification.ActionFactory,
+            onNotificationChangedCallback: MediaNotification.Provider.Callback
+        ): MediaNotification {
+            PlaybackTickerState.setRefreshCallback {
+                onNotificationChangedCallback.onNotificationChanged(
+                    createNotification(
+                        mediaSession,
+                        mediaButtonPreferences,
+                        actionFactory,
+                        onNotificationChangedCallback
+                    )
+                )
+            }
+            ensureChannel()
+            val player = mediaSession.player
+            val metadata = player.mediaMetadata
+            val tickerPayload = PlaybackTickerState.current()
+            val builder = NotificationCompat.Builder(service, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_flyme_ticker)
+                .setContentTitle(metadata.title?.takeIf { it.isNotBlank() } ?: service.getString(R.string.app_name))
+                .setContentText(metadata.artist?.takeIf { it.isNotBlank() } ?: metadata.albumTitle ?: "")
+                .setTicker(tickerPayload?.text)
+                .setContentIntent(mediaSession.sessionActivity)
+                .setDeleteIntent(actionFactory.createNotificationDismissalIntent(mediaSession))
+                .setOnlyAlertOnce(true)
+                .setOngoing(false)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+
+            val compactIndices = mutableListOf<Int>()
+            var actionCount = 0
+            fun addAction(command: Int, icon: Int, title: String, compact: Boolean = true) {
+                if (!player.isCommandAvailable(command)) return
+                val index = actionCount++
+                builder.addAction(
+                    actionFactory.createMediaAction(
+                        mediaSession,
+                        IconCompat.createWithResource(service, icon),
+                        title,
+                        command
+                    )
+                )
+                if (compact) compactIndices += index
+            }
+
+            addAction(
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                androidx.media3.session.R.drawable.media3_icon_previous,
+                "上一首"
+            )
+            addAction(
+                Player.COMMAND_PLAY_PAUSE,
+                if (player.isPlaying) androidx.media3.session.R.drawable.media3_icon_pause else androidx.media3.session.R.drawable.media3_icon_play,
+                if (player.isPlaying) "暂停" else "播放"
+            )
+            addAction(
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                androidx.media3.session.R.drawable.media3_icon_next,
+                "下一首"
+            )
+
+            val style = MediaStyleNotificationHelper.MediaStyle(mediaSession)
+                .setShowActionsInCompactView(*compactIndices.toIntArray())
+            builder.setStyle(style)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.foregroundServiceBehavior = NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE
+            }
+            val notification = builder.build()
+            if (tickerPayload != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                    notification.extras.putBoolean("ticker_icon_switch", false)
+                    notification.extras.putInt("ticker_icon", R.drawable.ic_flyme_ticker)
+                    notification.extras.putString("ticker_text", tickerPayload.text)
+                    notification.extras.putString("lyric", tickerPayload.text)
+                    tickerPayload.translation?.let { notification.extras.putString("ticker_translation", it) }
+                }
+                notification.flags = notification.flags or FLAG_ALWAYS_SHOW_TICKER_FALLBACK
+                notification.flags = notification.flags or FLAG_ONLY_UPDATE_TICKER_FALLBACK
+            }
+            return MediaNotification(NOTIFICATION_ID, notification)
+        }
+
+        override fun handleCustomCommand(session: MediaSession, action: String, extras: android.os.Bundle): Boolean = false
+
+        override fun getNotificationChannelInfo(): MediaNotification.Provider.NotificationChannelInfo {
+            return MediaNotification.Provider.NotificationChannelInfo(CHANNEL_ID, CHANNEL_NAME)
+        }
+
+        private fun ensureChannel() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val manager = service.getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            manager.createNotificationChannel(
+                android.app.NotificationChannel(
+                    CHANNEL_ID,
+                    CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_LOW
+                )
+            )
         }
     }
 }

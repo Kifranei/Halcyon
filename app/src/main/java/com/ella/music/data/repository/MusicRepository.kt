@@ -15,6 +15,7 @@ import com.ella.music.data.model.Album
 import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.scanner.MusicScanner
 import com.ella.music.data.webdav.WebDavClient
@@ -59,14 +60,14 @@ class MusicRepository(private val context: Context) {
     private val lyricsCache = mutableMapOf<String, List<LyricLine>>()
     private val audioInfoCache = mutableMapOf<Long, AudioInfo>()
     private val replayGainCache = mutableMapOf<Long, Float?>()
-    private val coverArtCache = object : LruCache<Long, ByteArray>(8 * 1024) {
-        override fun sizeOf(key: Long, value: ByteArray): Int = value.size / 1024
+    private val coverArtCache = object : LruCache<String, ByteArray>(8 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size / 1024
     }
-    private val coverBitmapCache = object : LruCache<Long, Bitmap>(16 * 1024) {
-        override fun sizeOf(key: Long, value: Bitmap): Int = value.byteCount / 1024
+    private val coverBitmapCache = object : LruCache<String, Bitmap>(16 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
     private val coverArtLock = Any()
-    private val missingCoverIds = ConcurrentHashMap.newKeySet<Long>()
+    private val missingCoverKeys = ConcurrentHashMap.newKeySet<String>()
     private val libraryCacheFile = File(context.filesDir, "music_library_cache.json")
     private val remoteAudioCacheDir = File(context.cacheDir, "webdav_audio")
 
@@ -81,11 +82,7 @@ class MusicRepository(private val context: Context) {
             _songs.value = scanner.scanAllSongs(minDurationMs, includeFolders, excludeFolders) { count ->
                 _scanProgress.value = count
             }
-            _albums.value = if (includeFolders.isEmpty() && excludeFolders.isEmpty()) {
-                scanner.scanAlbums()
-            } else {
-                _songs.value.toAlbums()
-            }
+            _albums.value = _songs.value.toAlbums()
             saveLibraryCache(_songs.value, _albums.value)
         } finally {
             _isScanning.value = false
@@ -98,9 +95,8 @@ class MusicRepository(private val context: Context) {
         runCatching {
             val root = JSONObject(libraryCacheFile.readText())
             val songs = root.getJSONArray("songs").toSongList()
-            val albums = root.optJSONArray("albums")?.toAlbumList() ?: songs.toAlbums()
             _songs.value = songs
-            _albums.value = albums
+            _albums.value = songs.toAlbums()
         }.onFailure {
             Log.w("MusicRepo", "Failed to load music library cache", it)
         }
@@ -261,9 +257,12 @@ class MusicRepository(private val context: Context) {
                 }
 
                 val format = audioFormat
+                val formatLabel = song.audioFormatLabel(format?.getString(MediaFormat.KEY_MIME))
+                val extractedBitRate = format?.getIntOrZero(MediaFormat.KEY_BIT_RATE) ?: 0
+                val bitRate = extractedBitRate.takeIf { it > 0 } ?: song.estimatedBitRate()
                 AudioInfo(
-                    format = song.audioFormatLabel(format?.getString(MediaFormat.KEY_MIME)),
-                    bitRate = format?.getIntOrZero(MediaFormat.KEY_BIT_RATE) ?: 0,
+                    format = formatLabel,
+                    bitRate = bitRate,
                     sampleRate = format?.getIntOrZero(MediaFormat.KEY_SAMPLE_RATE) ?: 0,
                     bitDepth = format?.getIntOrZero("bits-per-sample") ?: 0,
                     channels = format?.getIntOrZero(MediaFormat.KEY_CHANNEL_COUNT) ?: 0
@@ -279,10 +278,16 @@ class MusicRepository(private val context: Context) {
         return info
     }
 
+    private fun Song.estimatedBitRate(): Int {
+        if (fileSize <= 0L || duration <= 0L) return 0
+        return ((fileSize * 8_000L) / duration).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
     fun getCoverArt(song: Song): ByteArray? {
-        if (missingCoverIds.contains(song.id)) return null
+        val cacheKey = song.coverCacheKey()
+        if (missingCoverKeys.contains(cacheKey)) return null
         synchronized(coverArtLock) {
-            coverArtCache.get(song.id)?.let { return it }
+            coverArtCache.get(cacheKey)?.let { return it }
             val art = runCatching {
                 scanner.extractCoverArt(song.effectiveLocalPathForMetadata())
             }.getOrElse { error ->
@@ -294,9 +299,9 @@ class MusicRepository(private val context: Context) {
                 null
             }
             if (art != null) {
-                coverArtCache.put(song.id, art)
+                coverArtCache.put(cacheKey, art)
             } else {
-                missingCoverIds += song.id
+                missingCoverKeys += cacheKey
             }
             return art
         }
@@ -304,7 +309,7 @@ class MusicRepository(private val context: Context) {
 
     fun getCoverArtBitmap(song: Song, maxSize: Int = 512): Bitmap? {
         val targetSize = maxSize.coerceIn(64, 3000)
-        val cacheKey = (song.id shl 16) xor targetSize.toLong()
+        val cacheKey = "${song.coverCacheKey()}:$targetSize"
         coverBitmapCache.get(cacheKey)?.let { return it }
         return synchronized(coverArtLock) {
             coverBitmapCache.get(cacheKey)?.let { return it }
@@ -348,7 +353,7 @@ class MusicRepository(private val context: Context) {
 
     fun getSongsForAlbum(albumId: Long): List<Song> {
         return _songs.value
-            .filter { it.albumId == albumId }
+            .filter { it.albumIdentityId() == albumId }
             .sortedWith(
                 compareBy<Song> { it.trackNumber <= 0 }
                     .thenBy { it.trackNumber }
@@ -391,7 +396,7 @@ class MusicRepository(private val context: Context) {
         audioInfoCache.clear()
         replayGainCache.clear()
         coverArtCache.evictAll()
-        missingCoverIds.clear()
+        missingCoverKeys.clear()
         coverBitmapCache.evictAll()
     }
 
@@ -464,17 +469,22 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun List<Song>.toAlbums(): List<Album> {
-        return groupBy { it.albumId }
-            .map { (albumId, albumSongs) ->
+        return groupBy { it.albumIdentityId() }
+            .map { (albumIdentityId, albumSongs) ->
                 val first = albumSongs.first()
                 Album(
-                    id = albumId,
+                    id = albumIdentityId,
                     name = first.album,
                     artist = first.artist,
-                    songCount = albumSongs.size
+                    songCount = albumSongs.size,
+                    artAlbumId = first.albumId
                 )
             }
-            .sortedBy { it.name.lowercase() }
+            .sortedWith(
+                compareBy<Album> { it.name.lowercase() }
+                    .thenBy { it.artist.lowercase() }
+                    .thenBy { it.id }
+            )
     }
 
     private fun songsToJsonArray(songs: List<Song>): JSONArray {
@@ -515,6 +525,7 @@ class MusicRepository(private val context: Context) {
                     .put("artist", album.artist)
                     .put("songCount", album.songCount)
                     .put("year", album.year)
+                    .put("artAlbumId", album.artAlbumId)
             )
         }
         return array
@@ -554,8 +565,18 @@ class MusicRepository(private val context: Context) {
                 name = item.optString("name"),
                 artist = item.optString("artist"),
                 songCount = item.optInt("songCount"),
-                year = item.optInt("year")
+                year = item.optInt("year"),
+                artAlbumId = item.optLong("artAlbumId", item.optLong("id"))
             )
         }
+    }
+
+    private fun Song.coverCacheKey(): String {
+        val source = when {
+            path.isNotBlank() -> path
+            onlineSource.isNotBlank() || onlineId.isNotBlank() -> "$onlineSource:$onlineId"
+            else -> "$id:$title:$artist:$album"
+        }
+        return source.sha256()
     }
 }
