@@ -27,8 +27,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -37,6 +39,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.ella.music.BuildConfig
 import com.ella.music.data.PlaybackStatsStore
@@ -489,13 +492,30 @@ fun SettingsDetailScreen(
     val lyricFontName by settingsManager.lyricFontName.collectAsState(initial = "")
     val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = true)
     val dynamicCoverEnabled by settingsManager.dynamicCoverEnabled.collectAsState(initial = false)
+    val showPlayNextInLists by settingsManager.showPlayNextInLists.collectAsState(initial = true)
+    val openAiApiKey by settingsManager.openAiApiKey.collectAsState(initial = "")
+    val openAiBaseUrl by settingsManager.openAiBaseUrl.collectAsState(initial = SettingsManager.DEFAULT_OPENAI_BASE_URL)
+    val openAiModel by settingsManager.openAiModel.collectAsState(initial = SettingsManager.DEFAULT_OPENAI_MODEL)
     val artistSeparators by settingsManager.artistSeparators.collectAsState(initial = "")
     val artistProtectedNames by settingsManager.artistProtectedNames.collectAsState(initial = "")
     val genreSeparators by settingsManager.genreSeparators.collectAsState(initial = "")
     val genreProtectedNames by settingsManager.genreProtectedNames.collectAsState(initial = "")
+    val categoryGridColumns by settingsManager.categoryGridColumns.collectAsState(initial = 2)
     val themeLabels = listOf("跟随系统", "浅色", "深色")
     val selectedThemeMode = themeMode.coerceIn(themeLabels.indices)
     val themeEntries = remember { themeLabels.map { DropdownItem(title = it) } }
+    val categoryGridEntries = remember {
+        (1..4).map { columns ->
+            DropdownItem(
+                title = "${columns}列",
+                summary = when (columns) {
+                    1 -> "列表式大卡片"
+                    4 -> "最紧凑的网格"
+                    else -> "适合多数屏幕"
+                }
+            )
+        }
+    }
     val desktopLyricColorPresets = remember {
         listOf(
             "白色" to android.graphics.Color.WHITE,
@@ -514,11 +534,29 @@ fun SettingsDetailScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         scope.launch { settingsManager.setDynamicCoverEnabled(granted) }
-        Toast.makeText(
-            context,
-            if (granted) "已开启动态封面" else "未授予视频权限，动态封面已关闭",
-            Toast.LENGTH_SHORT
-        ).show()
+        if (granted) {
+            Toast.makeText(context, "已开启动态封面", Toast.LENGTH_SHORT).show()
+        } else {
+            val activity = context as? android.app.Activity
+            val shouldShowRationale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activity != null) {
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_MEDIA_VIDEO)
+            } else {
+                true
+            }
+            if (!shouldShowRationale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Toast.makeText(context, "请在系统设置中授予视频权限后再开启动态封面", Toast.LENGTH_LONG).show()
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    )
+                }
+            } else {
+                Toast.makeText(context, "未授予视频权限，动态封面已关闭", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     fun setDynamicCoverEnabled(enabled: Boolean) {
@@ -534,6 +572,7 @@ fun SettingsDetailScreen(
             if (granted) {
                 scope.launch { settingsManager.setDynamicCoverEnabled(true) }
             } else {
+                scope.launch { settingsManager.setDynamicCoverEnabled(false) }
                 dynamicCoverPermissionLauncher.launch(Manifest.permission.READ_MEDIA_VIDEO)
             }
         } else {
@@ -588,12 +627,29 @@ fun SettingsDetailScreen(
                                 scope.launch { settingsManager.setThemeMode(index) }
                             }
                         )
+                        WindowSpinnerPreference(
+                            title = "分类网格列数",
+                            summary = "专辑、流派、年份等分类页面显示为 ${categoryGridColumns.coerceIn(1, 4)} 列",
+                            items = categoryGridEntries,
+                            selectedIndex = (categoryGridColumns - 1).coerceIn(categoryGridEntries.indices),
+                            onSelectedIndexChange = { index ->
+                                scope.launch { settingsManager.setCategoryGridColumns(index + 1) }
+                            }
+                        )
                         SwitchPreference(
                             title = "播放后进入播放页",
                             summary = "本地、WebDAV 和在线歌曲点播放后自动打开播放界面",
                             checked = openPlayerOnPlay,
                             onCheckedChange = {
                                 scope.launch { settingsManager.setOpenPlayerOnPlay(it) }
+                            }
+                        )
+                        SwitchPreference(
+                            title = "列表中显示下一首播放",
+                            summary = "在歌曲列表的时长左侧显示快捷按钮；关闭后仍可从歌曲菜单操作",
+                            checked = showPlayNextInLists,
+                            onCheckedChange = {
+                                scope.launch { settingsManager.setShowPlayNextInLists(it) }
                             }
                         )
                         SwitchPreference(
@@ -606,6 +662,31 @@ fun SettingsDetailScreen(
                             title = "歌词字体",
                             summary = lyricFontName.ifBlank { "系统默认" },
                             onClick = onNavigateToLyricFont
+                        )
+                    }
+                }
+
+                SmallTitle(text = "AI 解读")
+
+                SettingsCardGroup {
+                    Column {
+                        SplitSettingTextField(
+                            label = "OpenAI API Key",
+                            value = openAiApiKey,
+                            summary = "用于歌曲 AI 解读；只保存在本机",
+                            onValueChange = { value -> scope.launch { settingsManager.setOpenAiApiKey(value) } }
+                        )
+                        SplitSettingTextField(
+                            label = "OpenAI Base URL",
+                            value = openAiBaseUrl,
+                            summary = "OpenAI 兼容 Chat Completions 地址；会自动补全 /chat/completions",
+                            onValueChange = { value -> scope.launch { settingsManager.setOpenAiBaseUrl(value) } }
+                        )
+                        SplitSettingTextField(
+                            label = "OpenAI 模型",
+                            value = openAiModel,
+                            summary = "例如 ${SettingsManager.DEFAULT_OPENAI_MODEL}；可按账号可用模型自行修改",
+                            onValueChange = { value -> scope.launch { settingsManager.setOpenAiModel(value) } }
                         )
                     }
                 }

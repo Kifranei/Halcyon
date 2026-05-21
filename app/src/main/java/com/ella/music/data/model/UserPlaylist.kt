@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 const val FAVORITES_PLAYLIST_ID = "favorites"
+const val FIVE_STAR_PLAYLIST_ID = "five_star_rating"
 
 data class UserPlaylist(
     val id: String,
@@ -13,6 +14,7 @@ data class UserPlaylist(
     val updatedAt: Long
 ) {
     val isFavorites: Boolean get() = id == FAVORITES_PLAYLIST_ID
+    val isFiveStarRating: Boolean get() = id == FIVE_STAR_PLAYLIST_ID
 }
 
 data class PlaylistSong(
@@ -30,6 +32,7 @@ data class PlaylistSong(
     val dateAdded: Long,
     val dateModified: Long,
     val trackNumber: Int,
+    val discNumber: Int = 0,
     val albumArtist: String = "",
     val genre: String = "",
     val year: String = "",
@@ -67,6 +70,7 @@ fun Song.toPlaylistSong(addedAt: Long = System.currentTimeMillis()): PlaylistSon
         dateAdded = dateAdded,
         dateModified = dateModified,
         trackNumber = trackNumber,
+        discNumber = discNumber,
         albumArtist = albumArtist,
         genre = genre,
         year = year,
@@ -95,6 +99,7 @@ fun PlaylistSong.toSong(): Song =
         dateAdded = dateAdded,
         dateModified = dateModified,
         trackNumber = trackNumber,
+        discNumber = discNumber,
         albumArtist = albumArtist,
         genre = genre,
         year = year,
@@ -142,6 +147,7 @@ fun PlaylistSong.toJson(): JSONObject =
         .put("dateAdded", dateAdded)
         .put("dateModified", dateModified)
         .put("trackNumber", trackNumber)
+        .put("discNumber", discNumber)
         .put("albumArtist", albumArtist)
         .put("genre", genre)
         .put("year", year)
@@ -170,6 +176,7 @@ fun JSONObject.toPlaylistSong(): PlaylistSong =
         dateAdded = optLong("dateAdded"),
         dateModified = optLong("dateModified"),
         trackNumber = optInt("trackNumber"),
+        discNumber = optInt("discNumber"),
         albumArtist = optString("albumArtist"),
         genre = optString("genre"),
         year = optString("year"),

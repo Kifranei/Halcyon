@@ -54,7 +54,7 @@ class MusicScanner(private val context: Context) {
             MediaStore.Audio.Media.DATE_MODIFIED,
             MediaStore.Audio.Media.TRACK
         )
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        val selection: String? = null
         val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 
         context.contentResolver.query(
@@ -92,7 +92,9 @@ class MusicScanner(private val context: Context) {
                 val mime = cursor.getString(mimeCol) ?: ""
                 val dateAdded = cursor.getLong(dateAddedCol) * 1000L
                 val dateModified = cursor.getLong(dateModifiedCol) * 1000L
-                val trackNumber = cursor.getInt(trackCol).normalizedTrackNumber()
+                val rawTrackNumber = cursor.getInt(trackCol)
+                val trackNumber = rawTrackNumber.normalizedTrackNumber()
+                var discNumber = rawTrackNumber.normalizedDiscNumber()
 
                 if (path.isEmpty()) continue
                 if (!path.isAllowedByFolderFilters(normalizedIncludeFolders, normalizedExcludeFolders)) continue
@@ -121,6 +123,11 @@ class MusicScanner(private val context: Context) {
                         tag.safeFirst(file, "TEXT"),
                         tag.safeFirst(file, "WRITER")
                     ).orEmpty()
+                    discNumber = discNumber.takeIf { it > 0 } ?: firstNonBlank(
+                        tag.safeFirst(file, "DISCNUMBER"),
+                        tag.safeFirst(file, "DISC"),
+                        tag.safeFirst(file, "TPOS")
+                    ).orEmpty().normalizedDiscNumberFromTag()
                     if (duration <= 0) duration = (audioFile.audioHeader?.trackLength ?: 0) * 1000L
                 }
 
@@ -154,6 +161,9 @@ class MusicScanner(private val context: Context) {
                             }
                             if (lyricist.isBlank()) {
                                 lyricist = props.firstValue("LYRICIST", "TEXT", "WRITER", "AUTHOR", "WM/WRITER")
+                            }
+                            if (discNumber <= 0) {
+                                discNumber = props.firstValue("DISCNUMBER", "DISC", "TPOS").normalizedDiscNumberFromTag()
                             }
                             if (duration <= 0) {
                                 duration = ((audioProps?.length ?: 0) * 1000L)
@@ -209,6 +219,7 @@ class MusicScanner(private val context: Context) {
                             dateAdded = dateAdded,
                             dateModified = dateModified,
                             trackNumber = trackNumber,
+                            discNumber = discNumber,
                             albumArtist = albumArtist,
                             genre = genre,
                             year = year,
@@ -374,7 +385,17 @@ class MusicScanner(private val context: Context) {
                         tag.safeFirst(file, "WRITER")
                     ).orEmpty(),
                     "track" to tag.safeFirst(file, FieldKey.TRACK),
-                    "comment" to tag.safeFirst(file, FieldKey.COMMENT)
+                    "comment" to tag.safeFirst(file, FieldKey.COMMENT),
+                    "rating" to listOf(
+                        tag.safeFirst(file, "RATING"),
+                        tag.safeFirst(file, "RATE"),
+                        tag.safeFirst(file, "POPM"),
+                        tag.safeFirst(file, "POPULARIMETER"),
+                        tag.safeFirst(file, "WM/RATING"),
+                        tag.safeFirst(file, "WM/POPULARITY")
+                    )
+                        .filter { it.isNotBlank() }
+                        .joinToString(";")
                 )
             }.orEmpty()
         }.getOrElse {
@@ -415,7 +436,21 @@ class MusicScanner(private val context: Context) {
             }.cleanTagText(),
             neteaseKey = tagLibValues.findNeteaseKey()
                 .ifBlank { jaudioValues["comment"].orEmpty().takeIf { it.looksLikeNeteaseValue() }.orEmpty() }
-                .cleanTagText()
+                .cleanTagText(),
+            rating = ratingStarsFromTagValues(
+                jaudioValues["rating"],
+                tagLibValues.allTagValues(
+                    "RATING",
+                    "RATE",
+                    "POPM",
+                    "POPULARIMETER",
+                    "POPULARITY",
+                    "WM/RATING",
+                    "WM/POPULARITY",
+                    "RATING WMP",
+                    "FMPS_RATING"
+                )
+            )
         )
     }
 
@@ -429,6 +464,7 @@ class MusicScanner(private val context: Context) {
         if (normalized.equals("unknown", ignoreCase = true)) return true
         if (normalized.equals("unknown artist", ignoreCase = true)) return true
         if (normalized.equals("unknown album", ignoreCase = true)) return true
+        if (normalized.looksLikeMojibake()) return true
         return fileName != null && normalized == fileName.substringBeforeLast('.')
     }
 
@@ -495,6 +531,39 @@ class MusicScanner(private val context: Context) {
             ?.groupValues
             ?.getOrNull(1)
             ?.toFloatOrNull()
+    }
+
+    private fun ratingStarsFromTagValues(vararg values: String?): Int {
+        return values
+            .flatMap { value -> value.orEmpty().split(';', '\n') }
+            .mapNotNull { it.parseRatingStars() }
+            .maxOrNull()
+            ?.coerceIn(0, 5)
+            ?: 0
+    }
+
+    private fun String.parseRatingStars(): Int? {
+        val text = cleanTagText()
+        if (text.isBlank()) return null
+
+        val filledStars = text.count { it == '★' || it == '⭐' }
+        if (filledStars > 0) return filledStars.coerceIn(0, 5)
+
+        val numeric = Regex("""([0-9]+(?:\.[0-9]+)?)""")
+            .find(text)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toFloatOrNull()
+            ?: return null
+
+        return when {
+            numeric <= 0f -> 0
+            numeric <= 1f -> kotlin.math.round(numeric * 5f).toInt()
+            numeric <= 5f -> kotlin.math.round(numeric).toInt()
+            numeric <= 100f -> kotlin.math.round(numeric / 20f).toInt()
+            numeric <= 255f -> kotlin.math.round(numeric / 255f * 5f).toInt()
+            else -> null
+        }?.coerceIn(0, 5)
     }
 
     private fun String.isUsableSynchronizedLyrics(): Boolean {
@@ -687,6 +756,26 @@ class MusicScanner(private val context: Context) {
         return ""
     }
 
+    private fun Map<String, List<String>>.allTagValues(vararg keys: String): String {
+        val normalizedKeys = keys.map { it.normalizedPropertyKey() }.toSet()
+        val values = linkedSetOf<String>()
+        for (key in keys) {
+            get(key)
+                ?.map { it.cleanTagText() }
+                ?.filter { it.isNotBlank() }
+                ?.forEach(values::add)
+        }
+        for ((key, propertyValues) in this) {
+            if (key.normalizedPropertyKey() in normalizedKeys) {
+                propertyValues
+                    .map { it.cleanTagText() }
+                    .filter { it.isNotBlank() }
+                    .forEach(values::add)
+            }
+        }
+        return values.joinToString(";")
+    }
+
     private fun Map<String, List<String>>.findNeteaseKey(): String {
         for ((key, values) in this) {
             val normalizedKey = key.normalizedPropertyKey()
@@ -764,8 +853,21 @@ class MusicScanner(private val context: Context) {
     private fun String.normalizeYear(): String =
         Regex("""\d{4}""").find(this)?.value ?: trim()
 
+    private fun String.looksLikeMojibake(): Boolean {
+        val text = trim()
+        if (text.isBlank()) return false
+        if ('\uFFFD' in text || "锟斤拷" in text || "�" in text) return true
+        return Regex("""(?:锟|斤|拷){3,}""").containsMatchIn(text)
+    }
+
     private fun Int.normalizedTrackNumber(): Int =
         if (this > 1000) this % 1000 else this
+
+    private fun Int.normalizedDiscNumber(): Int =
+        if (this >= 1000) this / 1000 else 0
+
+    private fun String.normalizedDiscNumberFromTag(): Int =
+        substringBefore('/').trim().toIntOrNull() ?: 0
 
     private fun String.normalizedFolderPath(): String? {
         val normalized = trim().replace('\\', '/').trimEnd('/')

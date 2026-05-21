@@ -11,6 +11,8 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
 import android.util.LruCache
+import com.ella.music.data.AppLogStore
+import com.ella.music.data.AppLogType
 import com.ella.music.data.AppNetworkLoggingInterceptor
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.Album
@@ -83,18 +85,42 @@ class MusicRepository(private val context: Context) {
         minDurationMs: Long = 0,
         includeFolders: List<String> = emptyList(),
         excludeFolders: List<String> = emptyList()
-    ) {
+    ): Int {
         _isScanning.value = true
         _scanProgress.value = 0
         try {
-            _songs.value = scanner.scanAllSongs(
+            val mode = if (includeFolders.isEmpty()) "media_library" else "custom_folders"
+            AppLogStore.info(
+                context,
+                "MusicScanner",
+                "Start scan mode=$mode minDuration=${minDurationMs}ms include=${includeFolders.size} exclude=${excludeFolders.size}",
+                AppLogType.LIBRARY
+            )
+            val scannedSongs = scanner.scanAllSongs(
                 minDurationMs = minDurationMs,
                 includeFolders = includeFolders,
                 excludeFolders = excludeFolders,
                 deepMetadata = true
             ) { count -> _scanProgress.value = count }
-            _albums.value = _songs.value.toAlbums()
-            saveLibraryCache(_songs.value, _albums.value)
+            _songs.value = scannedSongs
+            _albums.value = scannedSongs.toAlbums()
+            saveLibraryCache(scannedSongs, _albums.value)
+            AppLogStore.info(
+                context,
+                "MusicScanner",
+                "Scan finished mode=$mode songs=${scannedSongs.size} albums=${_albums.value.size}",
+                AppLogType.LIBRARY
+            )
+            return scannedSongs.size
+        } catch (error: Throwable) {
+            AppLogStore.error(
+                context,
+                "MusicScanner",
+                "Scan failed: ${error.message ?: error.javaClass.name}",
+                error,
+                AppLogType.LIBRARY
+            )
+            throw error
         } finally {
             _isScanning.value = false
         }
@@ -324,6 +350,10 @@ class MusicRepository(private val context: Context) {
         return info
     }
 
+    fun getSongRating(song: Song): Int {
+        return getSongTagInfo(song).rating
+    }
+
     private fun Song.estimatedBitRate(): Int {
         if (fileSize <= 0L || duration <= 0L) return 0
         return ((fileSize * 8_000L) / duration).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -401,8 +431,9 @@ class MusicRepository(private val context: Context) {
         return _songs.value
             .filter { it.albumIdentityId() == albumId }
             .sortedWith(
-                compareBy<Song> { it.trackNumber <= 0 }
-                    .thenBy { it.trackNumber }
+                compareBy<Song> { it.discNumber <= 0 && it.trackNumber <= 0 }
+                    .thenBy { if (it.discNumber > 0) it.discNumber else Int.MAX_VALUE }
+                    .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
                     .thenBy { it.title.lowercase() }
                     .thenBy { it.id }
             )
@@ -580,6 +611,7 @@ class MusicRepository(private val context: Context) {
                     .put("dateAdded", song.dateAdded)
                     .put("dateModified", song.dateModified)
                     .put("trackNumber", song.trackNumber)
+                    .put("discNumber", song.discNumber)
                     .put("albumArtist", song.albumArtist)
                     .put("genre", song.genre)
                     .put("year", song.year)
@@ -629,6 +661,7 @@ class MusicRepository(private val context: Context) {
                 dateAdded = item.optLong("dateAdded"),
                 dateModified = item.optLong("dateModified"),
                 trackNumber = item.optInt("trackNumber"),
+                discNumber = item.optInt("discNumber"),
                 albumArtist = item.optString("albumArtist"),
                 genre = item.optString("genre"),
                 year = item.optString("year"),
@@ -705,9 +738,15 @@ class MusicRepository(private val context: Context) {
             }.getOrDefault(SongTagInfo())
             Song(
                 id = cursor.getLong(0),
-                title = cursor.getString(1)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: song.title,
-                artist = cursor.getString(2)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: song.artist,
-                album = cursor.getString(3)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: song.album,
+                title = tagInfo.title.usableTagText().ifBlank {
+                    cursor.getString(1)?.usableTagText().orEmpty().ifBlank { song.title }
+                },
+                artist = tagInfo.artist.usableTagText().ifBlank {
+                    cursor.getString(2)?.usableTagText().orEmpty().ifBlank { song.artist }
+                },
+                album = tagInfo.album.usableTagText().ifBlank {
+                    cursor.getString(3)?.usableTagText().orEmpty().ifBlank { song.album }
+                },
                 albumId = cursor.getLong(4),
                 duration = cursor.getLong(5).takeIf { it > 0L } ?: song.duration,
                 path = cursor.getString(6).orEmpty().ifBlank { song.path },
@@ -717,6 +756,7 @@ class MusicRepository(private val context: Context) {
                 dateAdded = cursor.getLong(10) * 1000L,
                 dateModified = cursor.getLong(11) * 1000L,
                 trackNumber = cursor.getInt(12).let { if (it > 1000) it % 1000 else it },
+                discNumber = cursor.getInt(12).let { if (it >= 1000) it / 1000 else song.discNumber },
                 albumArtist = tagInfo.albumArtist.ifBlank { song.albumArtist },
                 genre = tagInfo.genre.ifBlank { song.genre },
                 year = tagInfo.year.ifBlank { song.year },
@@ -742,4 +782,11 @@ class MusicRepository(private val context: Context) {
 
     private fun String.extractYearInt(): Int? =
         Regex("""\d{4}""").find(this)?.value?.toIntOrNull()
+
+    private fun String?.usableTagText(): String {
+        val text = this?.trim().orEmpty()
+        if (text.isBlank() || text == "<unknown>") return ""
+        if ('\uFFFD' in text || "锟斤拷" in text || Regex("""(?:锟|斤|拷){3,}""").containsMatchIn(text)) return ""
+        return text
+    }
 }

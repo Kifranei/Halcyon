@@ -361,8 +361,8 @@ class ExoPlayerManager(private val context: Context) {
     }
 
     fun skipToNext() {
-        if (!restartCurrentInRepeatOne()) {
-            if (!playTrueRandomItem()) {
+        if (!playTrueRandomItem()) {
+            if (!seekAdjacentMediaItemInRepeatOne(1)) {
                 mediaController?.seekToNextMediaItem()
             }
             updateCurrentSong()
@@ -371,7 +371,9 @@ class ExoPlayerManager(private val context: Context) {
     }
 
     fun skipToPrevious() {
-        mediaController?.seekToPreviousMediaItem()
+        if (!seekAdjacentMediaItemInRepeatOne(-1)) {
+            mediaController?.seekToPreviousMediaItem()
+        }
         updateCurrentSong()
         savePlaybackQueue(force = true)
     }
@@ -384,6 +386,41 @@ class ExoPlayerManager(private val context: Context) {
         _currentPosition.value = 0L
         updateCurrentSong()
         savePlaybackState(force = true)
+    }
+
+    fun restartSong(song: Song?) {
+        val controller = mediaController ?: return
+        val target = song ?: _currentSong.value
+        val targetIndex = target?.let { current ->
+            playlist.indexOfFirst { it.id == current.id || it.path == current.path }
+        } ?: -1
+        val safeIndex = targetIndex.takeIf { it >= 0 } ?: controller.currentMediaItemIndex
+        if (safeIndex < 0) return
+        controller.seekToDefaultPosition(safeIndex)
+        controller.play()
+        _currentPosition.value = 0L
+        updateCurrentSong()
+        savePlaybackQueue(force = true)
+        savePlaybackState(force = true)
+    }
+
+    private fun seekAdjacentMediaItemInRepeatOne(offset: Int): Boolean {
+        val controller = mediaController ?: return false
+        if (controller.repeatMode != Player.REPEAT_MODE_ONE) return false
+
+        val itemCount = controller.mediaItemCount
+        val currentIndex = controller.currentMediaItemIndex
+        if (itemCount <= 0 || currentIndex !in 0 until itemCount) return false
+
+        val targetIndex = if (itemCount == 1) {
+            currentIndex
+        } else {
+            Math.floorMod(currentIndex + offset, itemCount)
+        }
+        controller.seekToDefaultPosition(targetIndex)
+        controller.play()
+        _currentPosition.value = 0L
+        return true
     }
 
     fun seekTo(positionMs: Long) {
@@ -574,6 +611,7 @@ class ExoPlayerManager(private val context: Context) {
             .setDescription(album)
             .setDurationMs(duration.takeIf { it > 0L } ?: C.TIME_UNSET)
             .setTrackNumber(trackNumber.takeIf { it > 0 })
+            .setDiscNumber(discNumber.takeIf { it > 0 })
             .apply {
                 if (artworkData != null) {
                     setArtworkData(artworkData, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
@@ -861,6 +899,12 @@ class ExoPlayerManager(private val context: Context) {
         .put("dateAdded", dateAdded)
         .put("dateModified", dateModified)
         .put("trackNumber", trackNumber)
+        .put("discNumber", discNumber)
+        .put("albumArtist", albumArtist)
+        .put("genre", genre)
+        .put("year", year)
+        .put("composer", composer)
+        .put("lyricist", lyricist)
         .put("coverUrl", coverUrl)
         .put("onlineSource", onlineSource)
         .put("onlineId", onlineId)
@@ -881,6 +925,12 @@ class ExoPlayerManager(private val context: Context) {
             dateAdded = optLong("dateAdded", 0L),
             dateModified = optLong("dateModified", 0L),
             trackNumber = optInt("trackNumber", 0),
+            discNumber = optInt("discNumber", 0),
+            albumArtist = optString("albumArtist"),
+            genre = optString("genre"),
+            year = optString("year"),
+            composer = optString("composer"),
+            lyricist = optString("lyricist"),
             coverUrl = optString("coverUrl"),
             onlineSource = optString("onlineSource"),
             onlineId = optString("onlineId")
