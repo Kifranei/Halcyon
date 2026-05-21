@@ -42,6 +42,13 @@ class SettingsManager(private val context: Context) {
         val KEY_TICKER_HIDE_NOTIFICATION = booleanPreferencesKey("ticker_hide_notification")
         val KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION = booleanPreferencesKey("samsung_floating_lyric_translation")
         val KEY_DESKTOP_LYRIC_ENABLED = booleanPreferencesKey("desktop_lyric_enabled")
+        val KEY_DESKTOP_LYRIC_LOCKED = booleanPreferencesKey("desktop_lyric_locked")
+        val KEY_DESKTOP_LYRIC_FONT_SCALE = intPreferencesKey("desktop_lyric_font_scale")
+        val KEY_DESKTOP_LYRIC_TRANSLATION_SCALE = intPreferencesKey("desktop_lyric_translation_scale")
+        val KEY_DESKTOP_LYRIC_OPACITY = intPreferencesKey("desktop_lyric_opacity")
+        val KEY_DESKTOP_LYRIC_TEXT_COLOR = intPreferencesKey("desktop_lyric_text_color")
+        val KEY_DESKTOP_LYRIC_X = intPreferencesKey("desktop_lyric_x")
+        val KEY_DESKTOP_LYRIC_Y = intPreferencesKey("desktop_lyric_y")
         val KEY_SUPER_LYRIC_ENABLED = booleanPreferencesKey("super_lyric_enabled")
         val KEY_SUPER_LYRIC_TRANSLATION = booleanPreferencesKey("super_lyric_translation")
         val KEY_LYRIC_GETTER_ENABLED = booleanPreferencesKey("lyric_getter_enabled")
@@ -49,11 +56,14 @@ class SettingsManager(private val context: Context) {
         val KEY_REPLAYGAIN_ENABLED = booleanPreferencesKey("replaygain_enabled")
         val KEY_AUDIO_FOCUS_DISABLED = booleanPreferencesKey("audio_focus_disabled")
         val KEY_SHUFFLE_MODE = intPreferencesKey("shuffle_mode")
+        val KEY_PREVIOUS_BUTTON_ACTION = intPreferencesKey("previous_button_action")
         val KEY_LYRIC_SOURCE_MODE = intPreferencesKey("lyric_source_mode")
         val KEY_LYRIC_PAGE_TRANSLATION = booleanPreferencesKey("lyric_page_translation")
+        val KEY_LYRIC_PAGE_KEEP_SCREEN_ON = booleanPreferencesKey("lyric_page_keep_screen_on")
         val KEY_MINI_PLAYER_LYRIC_TRANSLATION = booleanPreferencesKey("mini_player_lyric_translation")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
         val KEY_AUDIO_VISUALIZER_ENABLED = booleanPreferencesKey("audio_visualizer_enabled")
+        val KEY_DYNAMIC_COVER_ENABLED = booleanPreferencesKey("dynamic_cover_enabled")
         val KEY_WEBDAV_URL = stringPreferencesKey("webdav_url")
         val KEY_WEBDAV_USERNAME = stringPreferencesKey("webdav_username")
         val KEY_WEBDAV_PASSWORD = stringPreferencesKey("webdav_password")
@@ -74,13 +84,28 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_FONT_SCALE = intPreferencesKey("lyric_font_scale")
         val KEY_SCAN_INCLUDE_FOLDERS = stringPreferencesKey("scan_include_folders")
         val KEY_SCAN_EXCLUDE_FOLDERS = stringPreferencesKey("scan_exclude_folders")
+        val KEY_ARTIST_SEPARATORS = stringPreferencesKey("artist_separators")
+        val KEY_ARTIST_PROTECTED_NAMES = stringPreferencesKey("artist_protected_names")
+        val KEY_GENRE_SEPARATORS = stringPreferencesKey("genre_separators")
+        val KEY_GENRE_PROTECTED_NAMES = stringPreferencesKey("genre_protected_names")
         val KEY_DECODER_MODE = intPreferencesKey("decoder_mode")
+        val KEY_SORT_LIBRARY_SONG = intPreferencesKey("sort_library_song")
+        val KEY_SORT_ALBUM_LIST = intPreferencesKey("sort_album_list")
+        val KEY_SORT_ARTIST_LIST = intPreferencesKey("sort_artist_list")
+        val KEY_SORT_ALBUM_DETAIL_SONG = intPreferencesKey("sort_album_detail_song")
+        val KEY_SORT_ARTIST_DETAIL_SONG = intPreferencesKey("sort_artist_detail_song")
+        val KEY_SORT_FOLDER_LIST = intPreferencesKey("sort_folder_list")
+        val KEY_SORT_FOLDER_DETAIL_SONG = intPreferencesKey("sort_folder_detail_song")
 
         val KEY_BLUETOOTH_LYRIC_ENABLED = booleanPreferencesKey("bluetooth_lyric_enabled")
         val KEY_BLUETOOTH_LYRIC_TRANSLATION = booleanPreferencesKey("bluetooth_lyric_translation")
 
         const val SHUFFLE_MODE_PSEUDO = 0
         const val SHUFFLE_MODE_TRUE_RANDOM = 1
+
+        const val PREVIOUS_BUTTON_PREVIOUS = 0
+        const val PREVIOUS_BUTTON_REPLAY_CURRENT = 1
+        const val PREVIOUS_REPLAY_THRESHOLD_MS = 20_000L
 
         const val STARTUP_PLAY_OFF = 0
         const val STARTUP_PLAY_RANDOM = 1
@@ -95,14 +120,22 @@ class SettingsManager(private val context: Context) {
 
     val lyriconEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRICON_ENABLED] ?: false }
     val lyriconTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRICON_TRANSLATION] ?: true }
-    val autoScan: Flow<Boolean> = context.dataStore.data.map { it[KEY_AUTO_SCAN] ?: false }
+    val autoScan: Flow<Boolean> = context.dataStore.data.map { it[KEY_AUTO_SCAN] ?: true }
     val gaplessPlayback: Flow<Boolean> = context.dataStore.data.map { it[KEY_GAPLESS] ?: true }
     val themeMode: Flow<Int> = context.dataStore.data.map { it[KEY_THEME_MODE] ?: 0 }
     val tickerEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_ENABLED] ?: false }
-    val tickerHideNotification: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HIDE_NOTIFICATION] ?: false }
+    val tickerHideNotification: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HIDE_NOTIFICATION] ?: true }
     val samsungFloatingLyricTranslation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION] ?: false }
     val desktopLyricEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_ENABLED] ?: false }
+    val desktopLyricLocked: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_LOCKED] ?: false }
+    val desktopLyricFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_FONT_SCALE] ?: 100 }
+    val desktopLyricTranslationScale: Flow<Int> =
+        context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_TRANSLATION_SCALE] ?: 110 }
+    val desktopLyricOpacity: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_OPACITY] ?: 100 }
+    val desktopLyricTextColor: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_TEXT_COLOR] ?: -1 }
+    val desktopLyricX: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_X] ?: Int.MIN_VALUE }
+    val desktopLyricY: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_Y] ?: Int.MIN_VALUE }
     val superLyricEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_SUPER_LYRIC_ENABLED] ?: false }
     val superLyricTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_SUPER_LYRIC_TRANSLATION] ?: true }
     val lyricGetterEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_GETTER_ENABLED] ?: false }
@@ -111,14 +144,20 @@ class SettingsManager(private val context: Context) {
     val audioFocusDisabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_AUDIO_FOCUS_DISABLED] ?: false }
     val shuffleMode: Flow<Int> =
         context.dataStore.data.map { it[KEY_SHUFFLE_MODE] ?: SHUFFLE_MODE_PSEUDO }
+    val previousButtonAction: Flow<Int> =
+        context.dataStore.data.map { it[KEY_PREVIOUS_BUTTON_ACTION] ?: PREVIOUS_BUTTON_PREVIOUS }
     val lyricSourceMode: Flow<Int> =
         context.dataStore.data.map { it[KEY_LYRIC_SOURCE_MODE] ?: LYRIC_SOURCE_AUTO }
     val lyricPageTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PAGE_TRANSLATION] ?: true }
+    val lyricPageKeepScreenOn: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_LYRIC_PAGE_KEEP_SCREEN_ON] ?: false }
     val miniPlayerLyricTranslation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_MINI_PLAYER_LYRIC_TRANSLATION] ?: true }
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
     val audioVisualizerEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_AUDIO_VISUALIZER_ENABLED] ?: false }
+    val dynamicCoverEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_DYNAMIC_COVER_ENABLED] ?: false }
     val webDavUrl: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_URL] ?: "" }
     val webDavUsername: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_USERNAME] ?: "" }
     val webDavPassword: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_PASSWORD] ?: "" }
@@ -154,7 +193,18 @@ class SettingsManager(private val context: Context) {
     val lyricFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_LYRIC_FONT_SCALE] ?: 100 }
     val scanIncludeFolders: Flow<String> = context.dataStore.data.map { it[KEY_SCAN_INCLUDE_FOLDERS] ?: "" }
     val scanExcludeFolders: Flow<String> = context.dataStore.data.map { it[KEY_SCAN_EXCLUDE_FOLDERS] ?: "" }
+    val artistSeparators: Flow<String> = context.dataStore.data.map { it[KEY_ARTIST_SEPARATORS] ?: "" }
+    val artistProtectedNames: Flow<String> = context.dataStore.data.map { it[KEY_ARTIST_PROTECTED_NAMES] ?: "" }
+    val genreSeparators: Flow<String> = context.dataStore.data.map { it[KEY_GENRE_SEPARATORS] ?: "" }
+    val genreProtectedNames: Flow<String> = context.dataStore.data.map { it[KEY_GENRE_PROTECTED_NAMES] ?: "" }
     val decoderMode: Flow<Int> = context.dataStore.data.map { it[KEY_DECODER_MODE] ?: 2 }
+    val librarySongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_LIBRARY_SONG] ?: 0 }
+    val albumListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ALBUM_LIST] ?: 0 }
+    val artistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_LIST] ?: 0 }
+    val albumDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ALBUM_DETAIL_SONG] ?: 0 }
+    val artistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_DETAIL_SONG] ?: 0 }
+    val folderListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_LIST] ?: 0 }
+    val folderDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_DETAIL_SONG] ?: 0 }
 
     val bluetoothLyricEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_ENABLED] ?: false }
@@ -196,6 +246,33 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_DESKTOP_LYRIC_ENABLED] = enabled }
     }
 
+    suspend fun setDesktopLyricLocked(locked: Boolean) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_LOCKED] = locked }
+    }
+
+    suspend fun setDesktopLyricFontScale(scale: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_FONT_SCALE] = scale.coerceIn(80, 220) }
+    }
+
+    suspend fun setDesktopLyricTranslationScale(scale: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_TRANSLATION_SCALE] = scale.coerceIn(80, 220) }
+    }
+
+    suspend fun setDesktopLyricOpacity(opacity: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_OPACITY] = opacity.coerceIn(35, 100) }
+    }
+
+    suspend fun setDesktopLyricTextColor(color: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_TEXT_COLOR] = color }
+    }
+
+    suspend fun setDesktopLyricPosition(x: Int, y: Int) {
+        context.dataStore.edit {
+            it[KEY_DESKTOP_LYRIC_X] = x
+            it[KEY_DESKTOP_LYRIC_Y] = y
+        }
+    }
+
     suspend fun setSuperLyricEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_SUPER_LYRIC_ENABLED] = enabled }
     }
@@ -232,12 +309,22 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_SHUFFLE_MODE] = mode.coerceIn(SHUFFLE_MODE_PSEUDO, SHUFFLE_MODE_TRUE_RANDOM) }
     }
 
+    suspend fun setPreviousButtonAction(action: Int) {
+        context.dataStore.edit {
+            it[KEY_PREVIOUS_BUTTON_ACTION] = action.coerceIn(PREVIOUS_BUTTON_PREVIOUS, PREVIOUS_BUTTON_REPLAY_CURRENT)
+        }
+    }
+
     suspend fun setLyricSourceMode(mode: Int) {
         context.dataStore.edit { it[KEY_LYRIC_SOURCE_MODE] = mode.coerceIn(LYRIC_SOURCE_AUTO, LYRIC_SOURCE_EMBEDDED) }
     }
 
     suspend fun setLyricPageTranslation(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRIC_PAGE_TRANSLATION] = enabled }
+    }
+
+    suspend fun setLyricPageKeepScreenOn(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_LYRIC_PAGE_KEEP_SCREEN_ON] = enabled }
     }
 
     suspend fun setMiniPlayerLyricTranslation(enabled: Boolean) {
@@ -250,6 +337,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setAudioVisualizerEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_AUDIO_VISUALIZER_ENABLED] = enabled }
+    }
+
+    suspend fun setDynamicCoverEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_DYNAMIC_COVER_ENABLED] = enabled }
     }
 
     suspend fun setWebDavConfig(url: String, username: String, password: String) {
@@ -426,8 +517,52 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_LYRIC_FONT_SCALE] = scale.coerceIn(75, 130) }
     }
 
+    suspend fun setLibrarySongSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_LIBRARY_SONG] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setAlbumListSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_ALBUM_LIST] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setArtistListSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_ARTIST_LIST] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setAlbumDetailSongSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_ALBUM_DETAIL_SONG] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setArtistDetailSongSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_ARTIST_DETAIL_SONG] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setFolderListSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_FOLDER_LIST] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setFolderDetailSongSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_FOLDER_DETAIL_SONG] = index.coerceAtLeast(0) }
+    }
+
     suspend fun setScanIncludeFolders(folders: String) {
         context.dataStore.edit { it[KEY_SCAN_INCLUDE_FOLDERS] = folders.trim() }
+    }
+
+    suspend fun setArtistSeparators(separators: String) {
+        context.dataStore.edit { it[KEY_ARTIST_SEPARATORS] = separators.trim() }
+    }
+
+    suspend fun setArtistProtectedNames(names: String) {
+        context.dataStore.edit { it[KEY_ARTIST_PROTECTED_NAMES] = names.trim() }
+    }
+
+    suspend fun setGenreSeparators(separators: String) {
+        context.dataStore.edit { it[KEY_GENRE_SEPARATORS] = separators.trim() }
+    }
+
+    suspend fun setGenreProtectedNames(names: String) {
+        context.dataStore.edit { it[KEY_GENRE_PROTECTED_NAMES] = names.trim() }
     }
 
     suspend fun exportSettingsJson(): JSONObject {
@@ -463,15 +598,18 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_TICKER_HIDE_NOTIFICATION)
             setBoolean(KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION)
             setBoolean(KEY_DESKTOP_LYRIC_ENABLED)
+            setBoolean(KEY_DESKTOP_LYRIC_LOCKED)
             setBoolean(KEY_SUPER_LYRIC_ENABLED)
             setBoolean(KEY_SUPER_LYRIC_TRANSLATION)
             setBoolean(KEY_LYRIC_GETTER_ENABLED)
             setBoolean(KEY_REPLAYGAIN_ENABLED)
             setBoolean(KEY_AUDIO_FOCUS_DISABLED)
             setBoolean(KEY_LYRIC_PAGE_TRANSLATION)
+            setBoolean(KEY_LYRIC_PAGE_KEEP_SCREEN_ON)
             setBoolean(KEY_MINI_PLAYER_LYRIC_TRANSLATION)
             setBoolean(KEY_PLAYER_HDR_GLOW)
             setBoolean(KEY_AUDIO_VISUALIZER_ENABLED)
+            setBoolean(KEY_DYNAMIC_COVER_ENABLED)
             setBoolean(KEY_BLUETOOTH_LYRIC_ENABLED)
             setBoolean(KEY_BLUETOOTH_LYRIC_TRANSLATION)
             setBoolean(KEY_OPEN_PLAYER_ON_PLAY)
@@ -480,11 +618,25 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_THEME_MODE)
             setInt(KEY_MIN_DURATION)
             setInt(KEY_SHUFFLE_MODE)
+            setInt(KEY_PREVIOUS_BUTTON_ACTION)
             setInt(KEY_STARTUP_PLAY_MODE)
             setInt(KEY_LYRIC_SOURCE_MODE)
+            setInt(KEY_DESKTOP_LYRIC_FONT_SCALE)
+            setInt(KEY_DESKTOP_LYRIC_TRANSLATION_SCALE)
+            setInt(KEY_DESKTOP_LYRIC_OPACITY)
+            setInt(KEY_DESKTOP_LYRIC_TEXT_COLOR)
+            setInt(KEY_DESKTOP_LYRIC_X)
+            setInt(KEY_DESKTOP_LYRIC_Y)
             setInt(KEY_DECODER_MODE)
             setInt(KEY_LYRIC_FONT_WEIGHT)
             setInt(KEY_LYRIC_FONT_SCALE)
+            setInt(KEY_SORT_LIBRARY_SONG)
+            setInt(KEY_SORT_ALBUM_LIST)
+            setInt(KEY_SORT_ARTIST_LIST)
+            setInt(KEY_SORT_ALBUM_DETAIL_SONG)
+            setInt(KEY_SORT_ARTIST_DETAIL_SONG)
+            setInt(KEY_SORT_FOLDER_LIST)
+            setInt(KEY_SORT_FOLDER_DETAIL_SONG)
 
             setString(KEY_WEBDAV_URL)
             setString(KEY_WEBDAV_USERNAME)
@@ -501,6 +653,10 @@ class SettingsManager(private val context: Context) {
             setString(KEY_LYRIC_FONT_PATH)
             setString(KEY_SCAN_INCLUDE_FOLDERS)
             setString(KEY_SCAN_EXCLUDE_FOLDERS)
+            setString(KEY_ARTIST_SEPARATORS)
+            setString(KEY_ARTIST_PROTECTED_NAMES)
+            setString(KEY_GENRE_SEPARATORS)
+            setString(KEY_GENRE_PROTECTED_NAMES)
         }
     }
 

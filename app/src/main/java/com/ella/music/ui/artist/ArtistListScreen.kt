@@ -5,8 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
@@ -34,10 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,12 +42,12 @@ import com.ella.music.data.model.Song
 import com.ella.music.data.splitArtistNames
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.EllaSearchBar
+import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.viewmodel.MainViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import android.os.SystemClock
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
@@ -63,7 +58,6 @@ import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Music
 import top.yukonga.miuix.kmp.icon.extended.Sort
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import kotlin.math.floor
 
 @Composable
 fun ArtistListScreen(
@@ -76,14 +70,15 @@ fun ArtistListScreen(
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
-    val sortMode = ArtistSortMode.entries.getOrElse(LibrarySortUiState.artistListSortIndex) { ArtistSortMode.Name }
+    val sortIndex by mainViewModel.settingsManager.artistListSortIndex.collectAsState(initial = LibrarySortUiState.artistListSortIndex)
+    val sortMode = ArtistSortMode.entries.getOrElse(sortIndex) { ArtistSortMode.Name }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val artists = remember(songs, albums) { mainViewModel.getArtists() }
     val representativeSongsByArtist = remember(songs) {
         buildMap {
             songs.forEach { song ->
-                splitArtistNames(song.artist).forEach { artistName ->
+                (splitArtistNames(song.artist) + splitArtistNames(song.albumArtist)).forEach { artistName ->
                     putIfAbsent(artistName, song)
                 }
             }
@@ -157,6 +152,7 @@ fun ArtistListScreen(
                             .fillMaxWidth()
                             .clickable {
                                 LibrarySortUiState.artistListSortIndex = mode.ordinal
+                                scope.launch { mainViewModel.settingsManager.setArtistListSortIndex(mode.ordinal) }
                                 sortExpanded = false
                             }
                             .padding(vertical = 10.dp)
@@ -215,8 +211,8 @@ fun ArtistListScreen(
                 }
 
                 if (sortMode == ArtistSortMode.Name && filteredArtists.size > 30) {
-                    ArtistFastIndexBar(
-                        artists = filteredArtists,
+                    FastIndexBar(
+                        letters = filteredArtists.map { it.indexLetter() },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .fillMaxHeight()
@@ -231,72 +227,6 @@ fun ArtistListScreen(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ArtistFastIndexBar(
-    artists: List<Artist>,
-    onLetterClick: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val letters = remember(artists) { artists.map { it.indexLetter() }.distinct() }
-    var heightPx by remember { mutableStateOf(1) }
-    var lastSelectedLetter by remember { mutableStateOf<String?>(null) }
-    var lastDispatchTimeMs by remember { mutableStateOf(0L) }
-
-    fun selectAt(y: Float) {
-        if (letters.isEmpty()) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastDispatchTimeMs < 80L) return
-        val index = floor((y.coerceIn(0f, heightPx.toFloat() - 1f) / heightPx) * letters.size)
-            .toInt()
-            .coerceIn(0, letters.lastIndex)
-        val letter = letters[index]
-        if (letter != lastSelectedLetter) {
-            lastSelectedLetter = letter
-            lastDispatchTimeMs = now
-            onLetterClick(letter)
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .onSizeChanged { heightPx = it.height.coerceAtLeast(1) }
-            .pointerInput(letters, heightPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    selectAt(down.position.y)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull() ?: break
-                        if (change.changedToUpIgnoreConsumed()) break
-                        if (change.pressed) {
-                            selectAt(change.position.y)
-                            change.consume()
-                        }
-                    }
-                    lastSelectedLetter = null
-                }
-            },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        letters.forEach { letter ->
-            Text(
-                text = letter,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = MiuixTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clickable {
-                        lastSelectedLetter = letter
-                        lastDispatchTimeMs = SystemClock.uptimeMillis()
-                        onLetterClick(letter)
-                    }
-                    .padding(horizontal = 8.dp, vertical = 1.dp)
-            )
         }
     }
 }
