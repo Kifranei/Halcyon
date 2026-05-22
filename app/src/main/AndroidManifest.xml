@@ -22,6 +22,7 @@
         <package android:name="com.example.LyricBox" />
         <package android:name="com.example.lyricbox" />
         <package android:name="com.xjcheng.musictageditor" />
+        <package android:name="com.andrewkhandr.aspectpro" />
         <intent>
             <action android:name="com.lonx.lyrico.action.EDIT_TAG" />
             <data android:mimeType="audio/*" />

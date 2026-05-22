@@ -17,11 +17,26 @@ import com.ella.music.data.model.Song
 import java.io.File
 
 data class TagEditorOption(
+    val id: String,
     val label: String,
     val summary: String,
+    val kind: TagEditorOptionKind,
     val intents: List<Intent>,
     val sourceSong: Song? = null
 )
+
+enum class TagEditorOptionKind {
+    Metadata,
+    LyricTiming
+}
+
+object TagEditorOptionIds {
+    const val ASK_EACH_TIME = ""
+    const val LYRICO = "lyrico"
+    const val LUNABEAT_METADATA = "lunabeat_metadata"
+    const val LUNABEAT_LYRIC_TIMING = "lunabeat_lyric_timing"
+    const val MUSIC_TAG = "music_tag"
+}
 
 object TagEditorEditTracker {
     var pendingSong: Song? = null
@@ -149,8 +164,15 @@ fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
     fun lunaBeatIntent(component: ComponentName): Intent {
         return Intent(Intent.ACTION_EDIT).apply {
             this.component = component
+            addCategory(Intent.CATEGORY_DEFAULT)
+            setDataAndType(defaultEditUri, mimeType)
             putExtra(Intent.EXTRA_TITLE, "${song.title} - ${song.artist}")
+            putExtra(Intent.EXTRA_STREAM, defaultEditUri)
+            putExtra("audioPath", song.path)
             putExtra("audio_path", song.path)
+            putExtra("source_audio_path", song.path)
+            putExtra("sourceTitle", song.title)
+            putExtra("sourceArtist", song.artist)
             putExtra("media_store_id", song.id)
             putExtra("title", song.title)
             putExtra("artist", song.artist)
@@ -160,15 +182,33 @@ fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
             putExtra("id", song.id)
             putExtra("songId", song.id)
             putExtra("mediaId", song.id)
+            putExtra("uri", defaultEditUri.toString())
+            putExtra("contentUrl", defaultEditUri.toString())
+            putExtra("contentUri", defaultEditUri.toString())
+            putExtra("contenturl", defaultEditUri.toString())
+            putExtra("content_uri", defaultEditUri.toString())
             mediaStoreUri?.let { putExtra("mediaStoreUri", it.toString()) }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            clipData = ClipData.newUri(context.contentResolver, "LunaBeat", defaultEditUri)
         }
+    }
+
+    fun lunaBeatSendIntent(label: String, component: ComponentName? = null): Intent {
+        return tagEditorIntent(
+            label = label,
+            action = Intent.ACTION_SEND,
+            component = component,
+            packageName = if (component == null) "com.example.LyricBox" else null
+        )
     }
 
     return listOf(
         TagEditorOption(
+            id = TagEditorOptionIds.LYRICO,
             label = "Lyrico",
             summary = "使用 Lyrico 打开当前歌曲标签编辑",
+            kind = TagEditorOptionKind.Metadata,
             intents = listOf(
                 tagEditorIntent(
                     label = "Lyrico",
@@ -179,8 +219,10 @@ fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
             sourceSong = song
         ),
         TagEditorOption(
-            label = "LunaBeat",
-            summary = "使用真实音频路径交给 LunaBeat 编辑",
+            id = TagEditorOptionIds.LUNABEAT_METADATA,
+            label = "LunaBeat（编辑元数据）",
+            summary = "打开 LunaBeat 的歌曲元数据编辑页面",
+            kind = TagEditorOptionKind.Metadata,
             intents = listOf(
                 lunaBeatIntent(
                     ComponentName("com.example.LyricBox", "com.example.LyricBox.SongMetadataEditActivity")
@@ -188,17 +230,37 @@ fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
                 lunaBeatIntent(
                     ComponentName("com.example.lyricbox", "com.example.LyricBox.SongMetadataEditActivity")
                 ),
-                tagEditorIntent(
-                    label = "LunaBeat",
-                    action = Intent.ACTION_SEND,
-                    packageName = "com.example.LyricBox"
+                lunaBeatSendIntent(
+                    label = "LunaBeat（编辑元数据）",
+                    component = ComponentName("com.example.LyricBox", "com.example.LyricBox.SongMetadataEditActivity")
                 )
             ),
             sourceSong = song
         ),
         TagEditorOption(
+            id = TagEditorOptionIds.LUNABEAT_LYRIC_TIMING,
+            label = "LunaBeat（歌词打轴）",
+            summary = "打开 LunaBeat 的歌词打轴页面",
+            kind = TagEditorOptionKind.LyricTiming,
+            intents = listOf(
+                lunaBeatIntent(
+                    ComponentName("com.example.LyricBox", "com.example.LyricBox.LyricTimingActivity")
+                ),
+                lunaBeatIntent(
+                    ComponentName("com.example.lyricbox", "com.example.LyricBox.LyricTimingActivity")
+                ),
+                lunaBeatSendIntent(
+                    label = "LunaBeat（歌词打轴）",
+                    component = ComponentName("com.example.LyricBox", "com.example.LyricBox.LyricTimingActivity")
+                )
+            ),
+            sourceSong = song
+        ),
+        TagEditorOption(
+            id = TagEditorOptionIds.MUSIC_TAG,
             label = "音乐标签",
             summary = "通过 content Uri 交给音乐标签编辑",
+            kind = TagEditorOptionKind.Metadata,
             intents = listOf(
                 musicTagFilePathIntent(),
                 tagEditorIntent(
