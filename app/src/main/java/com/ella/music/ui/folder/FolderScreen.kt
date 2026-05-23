@@ -55,6 +55,7 @@ import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.data.webdav.WebDavClient
 import com.ella.music.data.webdav.WebDavItem
 import com.ella.music.ui.components.DoubleTapScrollOverlay
+import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.FolderOutlineIcon
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.viewmodel.MainViewModel
@@ -71,6 +72,7 @@ import androidx.compose.ui.window.Dialog
 import com.ella.music.data.model.albumIdentityId
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Close
@@ -107,15 +109,21 @@ fun FolderScreen(
     val folderSortMode = FolderListSortMode.entries.getOrElse(folderSortIndex) { FolderListSortMode.Name }
     var folderToBlock by remember { mutableStateOf<String?>(null) }
     var sortExpanded by remember { mutableStateOf(false) }
+    var searchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var scrollToTopRequest by remember { mutableStateOf(0) }
 
     val rootFolderPath = remember(songs) { songs.commonFolderRoot() }
     val rootDirectSongs = remember(songs, rootFolderPath) { songs.directSongsInFolder(rootFolderPath) }
     val rootChildFolders = remember(songs, rootFolderPath) { songs.childFoldersOf(rootFolderPath) }
 
-    BackHandler(enabled = sortExpanded || folderToBlock != null) {
+    BackHandler(enabled = sortExpanded || searchExpanded || folderToBlock != null) {
         when {
             folderToBlock != null -> folderToBlock = null
+            searchExpanded -> {
+                searchExpanded = false
+                searchQuery = ""
+            }
             sortExpanded -> sortExpanded = false
         }
     }
@@ -149,6 +157,17 @@ fun FolderScreen(
                             modifier = Modifier.size(24.dp)
                         )
                     }
+                    IconButton(onClick = {
+                        searchExpanded = !searchExpanded
+                        if (!searchExpanded) searchQuery = ""
+                    }) {
+                        Icon(
+                            imageVector = MiuixIcons.Basic.Search,
+                            contentDescription = "搜索",
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                     IconButton(onClick = onNavigateToScanSettings) {
                         Icon(
                             imageVector = MiuixIcons.Regular.Settings,
@@ -163,7 +182,24 @@ fun FolderScreen(
                 onDoubleTap = { scrollToTopRequest++ },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(56.dp),
+                endPadding = 160.dp
+            )
+        }
+
+        AnimatedVisibility(
+            visible = searchExpanded,
+            enter = expandVertically(),
+            exit = shrinkVertically()
+        ) {
+            EllaSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onSearch = { searchExpanded = false },
+                placeholder = "搜索文件夹",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
 
@@ -249,7 +285,7 @@ fun FolderScreen(
                 }
             }
         } else {
-            val folders = remember(rootChildFolders, rootDirectSongs, rootFolderPath, folderSortMode) {
+            val folders = remember(rootChildFolders, rootDirectSongs, rootFolderPath, folderSortMode, searchQuery) {
                 val entries = buildList {
                     if (rootDirectSongs.isNotEmpty()) {
                         add(
@@ -265,7 +301,16 @@ fun FolderScreen(
                     }
                     addAll(rootChildFolders)
                 }
-                entries.sortedForFolderList(folderSortMode)
+                val query = searchQuery.trim()
+                val pinnedRoot = rootFolderPath.takeIf { rootDirectSongs.isNotEmpty() }
+                entries
+                    .sortedForFolderList(folderSortMode, pinnedPath = pinnedRoot)
+                    .let { sorted ->
+                        if (query.isBlank()) sorted else sorted.filter { folder ->
+                            folder.name.contains(query, ignoreCase = true) ||
+                                folder.path.contains(query, ignoreCase = true)
+                        }
+                    }
             }
             val listState = rememberLazyListState()
             LaunchedEffect(scrollToTopRequest) {
@@ -541,25 +586,29 @@ private fun MediaSourceModeCard(
 }
 
 private enum class FolderListSortMode(val label: String) {
-    Name("文件夹名"),
+    Name("名称"),
     SongCount("歌曲数"),
+    AlbumCount("专辑数"),
     Duration("歌曲时长"),
     DateModified("修改时间"),
-    DateModifiedAsc("修改时间升序"),
-    AlbumCount("专辑数")
+    DateModifiedAsc("修改时间升序")
 }
 
 private fun List<FolderTreeEntry>.sortedForFolderList(
-    mode: FolderListSortMode
+    mode: FolderListSortMode,
+    pinnedPath: String? = null
 ): List<FolderTreeEntry> {
-    return when (mode) {
+    val sorted = when (mode) {
         FolderListSortMode.Name -> sortedBy { it.name.lowercase(Locale.ROOT) }
-        FolderListSortMode.SongCount -> sortedByDescending { it.songCount }
-        FolderListSortMode.Duration -> sortedByDescending { it.duration }
-        FolderListSortMode.AlbumCount -> sortedByDescending { it.albumCount }
-        FolderListSortMode.DateModified -> sortedByDescending { it.dateModified }
-        FolderListSortMode.DateModifiedAsc -> sortedBy { it.dateModified }
+        FolderListSortMode.SongCount -> sortedWith(compareByDescending<FolderTreeEntry> { it.songCount }.thenBy { it.name.lowercase(Locale.ROOT) })
+        FolderListSortMode.Duration -> sortedWith(compareByDescending<FolderTreeEntry> { it.duration }.thenBy { it.name.lowercase(Locale.ROOT) })
+        FolderListSortMode.AlbumCount -> sortedWith(compareByDescending<FolderTreeEntry> { it.albumCount }.thenBy { it.name.lowercase(Locale.ROOT) })
+        FolderListSortMode.DateModified -> sortedWith(compareByDescending<FolderTreeEntry> { it.dateModified }.thenBy { it.name.lowercase(Locale.ROOT) })
+        FolderListSortMode.DateModifiedAsc -> sortedWith(compareBy<FolderTreeEntry> { it.dateModified }.thenBy { it.name.lowercase(Locale.ROOT) })
     }
+    if (pinnedPath.isNullOrBlank()) return sorted
+    val pinned = sorted.firstOrNull { it.path.equals(pinnedPath, ignoreCase = true) } ?: return sorted
+    return listOf(pinned) + sorted.filterNot { it.path.equals(pinnedPath, ignoreCase = true) }
 }
 
 private fun FolderTreeEntry.summaryFor(mode: FolderListSortMode): String {

@@ -40,12 +40,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.Song
+import com.ella.music.data.splitArtistNames
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.AppleStylePlayButton
+import com.ella.music.ui.components.ArtistPickerSheet
 import com.ella.music.ui.components.DefaultAlbumCover
 import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
@@ -62,6 +65,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Sort
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
@@ -89,9 +93,11 @@ fun AlbumDetailScreen(
     val scope = rememberCoroutineScope()
     var sortExpanded by remember { mutableStateOf(false) }
     var actionSong by remember { mutableStateOf<Song?>(null) }
+    var albumArtistChoices by remember { mutableStateOf<List<String>>(emptyList()) }
     val album = albums.find { it.id == albumId }
     val albumSongs = mainViewModel.getSongsForAlbum(albumId)
     val sortedAlbumSongs = remember(albumSongs, sortMode) { albumSongs.sortedForAlbumDetail(sortMode) }
+    val albumDuration = remember(albumSongs) { albumSongs.sumOf { it.duration } }
     val useDiscSections = sortMode == AlbumDetailSongSortMode.Track && sortedAlbumSongs.any { it.discNumber > 0 }
     val discGroups = remember(sortedAlbumSongs, sortMode) {
         if (sortMode == AlbumDetailSongSortMode.Track) {
@@ -158,8 +164,20 @@ fun AlbumDetailScreen(
                     album = album,
                     albumArtUri = albumArtUri,
                     songCount = sortedAlbumSongs.size,
+                    duration = albumDuration,
                     hasNeteaseAlbum = !neteaseAlbumUrl.isNullOrBlank(),
                     onNeteaseAlbumClick = { openUrl(context, neteaseAlbumUrl.orEmpty()) },
+                    onAlbumArtistClick = {
+                        val albumArtist = (album?.albumArtist?.takeIf { it.isNotBlank() } ?: album?.artist)
+                            ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+                            ?: return@AlbumHeader
+                        val artists = splitArtistNames(albumArtist).ifEmpty { listOf(albumArtist.trim()) }
+                        if (artists.size == 1) {
+                            onNavigateToArtist(artists.first())
+                        } else {
+                            albumArtistChoices = artists
+                        }
+                    },
                     onPlayAll = {
                         if (sortedAlbumSongs.isNotEmpty()) {
                             playerViewModel.setPlaylist(sortedAlbumSongs, 0)
@@ -321,6 +339,24 @@ fun AlbumDetailScreen(
             onNavigateToAlbum = onNavigateToAlbum,
             onNavigateToArtist = onNavigateToArtist
         )
+
+        if (albumArtistChoices.isNotEmpty()) {
+            WindowBottomSheet(
+                show = true,
+                enableNestedScroll = false,
+                title = "选择歌手",
+                onDismissRequest = { albumArtistChoices = emptyList() }
+            ) {
+                ArtistPickerSheet(
+                    artists = albumArtistChoices,
+                    onArtistSelected = { artist ->
+                        albumArtistChoices = emptyList()
+                        onNavigateToArtist(artist)
+                    },
+                    onDismiss = { albumArtistChoices = emptyList() }
+                )
+            }
+        }
     }
 }
 
@@ -396,8 +432,10 @@ private fun AlbumHeader(
     album: Album?,
     albumArtUri: Uri?,
     songCount: Int,
+    duration: Long,
     hasNeteaseAlbum: Boolean,
     onNeteaseAlbumClick: () -> Unit,
+    onAlbumArtistClick: () -> Unit,
     onPlayAll: () -> Unit
 ) {
     val pageBackground = ellaPageBackground()
@@ -445,23 +483,32 @@ private fun AlbumHeader(
                 text = album?.name ?: "未知专辑",
                 fontSize = 32.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
+            val albumArtist = (album?.albumArtist?.takeIf { it.isNotBlank() } ?: album?.artist)
+                ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
             Text(
                 text = listOfNotNull(
-                    album?.artist?.takeIf { it.isNotBlank() },
-                    "$songCount 首歌曲"
+                    albumArtist,
+                    "$songCount 首歌曲",
+                    album?.year?.takeIf { it > 0 }?.toString(),
+                    duration.formatAlbumDetailDuration()
                 ).joinToString(" · "),
                 fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.78f)
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(enabled = albumArtist != null, onClick = onAlbumArtistClick)
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
             if (hasNeteaseAlbum) {
                 Text(
-                    text = "网易云专辑",
+                    text = "网易云专辑页",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -485,6 +532,14 @@ private fun AlbumHeader(
 private fun openUrl(context: Context, url: String) {
     if (url.isBlank()) return
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+}
+
+private fun Long.formatAlbumDetailDuration(): String {
+    if (this <= 0L) return "00:00"
+    val totalMinutes = this / 60_000L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return if (hours > 0) "${hours}小时${minutes}分" else "${minutes}分钟"
 }
 
 private enum class AlbumDetailSongSortMode(val label: String) {

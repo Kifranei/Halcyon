@@ -23,13 +23,6 @@ data class LxSourceConfig(
     val script: String
 )
 
-data class MusicFreePluginConfig(
-    val id: String,
-    val url: String,
-    val name: String,
-    val script: String
-)
-
 class SettingsManager(private val context: Context) {
 
     companion object {
@@ -62,6 +55,8 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_PAGE_KEEP_SCREEN_ON = booleanPreferencesKey("lyric_page_keep_screen_on")
         val KEY_MINI_PLAYER_LYRIC_TRANSLATION = booleanPreferencesKey("mini_player_lyric_translation")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
+        val KEY_PLAYER_IMMERSIVE_COVER = booleanPreferencesKey("player_immersive_cover")
+        val KEY_PLAYER_DYNAMIC_FLOW_ENABLED = booleanPreferencesKey("player_dynamic_flow_enabled")
         val KEY_AUDIO_VISUALIZER_ENABLED = booleanPreferencesKey("audio_visualizer_enabled")
         val KEY_DYNAMIC_COVER_ENABLED = booleanPreferencesKey("dynamic_cover_enabled")
         val KEY_SHOW_PLAY_NEXT_IN_LISTS = booleanPreferencesKey("show_play_next_in_lists")
@@ -69,6 +64,8 @@ class SettingsManager(private val context: Context) {
         val KEY_SHOW_ALBUM_ARTISTS = booleanPreferencesKey("show_album_artists")
         val KEY_METADATA_EDITOR_ID = stringPreferencesKey("metadata_editor_id")
         val KEY_LYRIC_TIMING_EDITOR_ID = stringPreferencesKey("lyric_timing_editor_id")
+        val KEY_SLEEP_TIMER_CUSTOM_MINUTES = intPreferencesKey("sleep_timer_custom_minutes")
+        val KEY_SLEEP_TIMER_STOP_AFTER_CURRENT = booleanPreferencesKey("sleep_timer_stop_after_current")
         val KEY_SHORTCUT_LIBRARY_LABEL = stringPreferencesKey("shortcut_library_label")
         val KEY_SHORTCUT_PLAYLISTS_LABEL = stringPreferencesKey("shortcut_playlists_label")
         val KEY_SHORTCUT_FOLDER_LABEL = stringPreferencesKey("shortcut_folder_label")
@@ -81,8 +78,6 @@ class SettingsManager(private val context: Context) {
         val KEY_LX_SOURCE_SCRIPT = stringPreferencesKey("lx_source_script")
         val KEY_LX_SOURCES_JSON = stringPreferencesKey("lx_sources_json")
         val KEY_LX_SELECTED_SOURCE_ID = stringPreferencesKey("lx_selected_source_id")
-        val KEY_MUSICFREE_PLUGINS_JSON = stringPreferencesKey("musicfree_plugins_json")
-        val KEY_MUSICFREE_SELECTED_PLUGIN_ID = stringPreferencesKey("musicfree_selected_plugin_id")
         val KEY_OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
         val KEY_OPENAI_BASE_URL = stringPreferencesKey("openai_base_url")
         val KEY_OPENAI_MODEL = stringPreferencesKey("openai_model")
@@ -110,7 +105,14 @@ class SettingsManager(private val context: Context) {
         val KEY_SORT_ARTIST_DETAIL_SONG = intPreferencesKey("sort_artist_detail_song")
         val KEY_SORT_FOLDER_LIST = intPreferencesKey("sort_folder_list")
         val KEY_SORT_FOLDER_DETAIL_SONG = intPreferencesKey("sort_folder_detail_song")
+        val KEY_SORT_PLAYLIST_LIST = intPreferencesKey("sort_playlist_list")
+        val KEY_SORT_PLAYLIST_DETAIL_SONG = intPreferencesKey("sort_playlist_detail_song")
         val KEY_CATEGORY_GRID_COLUMNS = intPreferencesKey("category_grid_columns")
+        val KEY_HOME_DAILY_MIX_VISIBLE = booleanPreferencesKey("home_daily_mix_visible")
+        val KEY_HOME_SECTION_ORDER = stringPreferencesKey("home_section_order")
+        val KEY_HOME_HIDDEN_SECTIONS = stringPreferencesKey("home_hidden_sections")
+        val KEY_HOME_LIBRARY_TILE_ORDER = stringPreferencesKey("home_library_tile_order")
+        val KEY_HOME_HIDDEN_LIBRARY_TILES = stringPreferencesKey("home_hidden_library_tiles")
 
         val KEY_BLUETOOTH_LYRIC_ENABLED = booleanPreferencesKey("bluetooth_lyric_enabled")
         val KEY_BLUETOOTH_LYRIC_TRANSLATION = booleanPreferencesKey("bluetooth_lyric_translation")
@@ -137,6 +139,8 @@ class SettingsManager(private val context: Context) {
         const val DEFAULT_SHORTCUT_LIBRARY_LABEL = "音乐库"
         const val DEFAULT_SHORTCUT_PLAYLISTS_LABEL = "歌单"
         const val DEFAULT_SHORTCUT_FOLDER_LABEL = "文件夹"
+        const val DEFAULT_HOME_SECTION_ORDER = "library,online,recent"
+        const val DEFAULT_HOME_LIBRARY_TILE_ORDER = "artist,album,folder,folder_tree,playlist,analytics,genre,year,composer,lyricist"
     }
 
     private fun metadataCategorySortKey(type: String): Preferences.Key<Int> =
@@ -187,6 +191,10 @@ class SettingsManager(private val context: Context) {
     val miniPlayerLyricTranslation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_MINI_PLAYER_LYRIC_TRANSLATION] ?: true }
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
+    val playerImmersiveCover: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_PLAYER_IMMERSIVE_COVER] ?: true }
+    val playerDynamicFlowEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_PLAYER_DYNAMIC_FLOW_ENABLED] ?: false }
     val audioVisualizerEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_AUDIO_VISUALIZER_ENABLED] ?: false }
     val dynamicCoverEnabled: Flow<Boolean> =
@@ -201,6 +209,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_METADATA_EDITOR_ID] ?: "" }
     val lyricTimingEditorId: Flow<String> =
         context.dataStore.data.map { it[KEY_LYRIC_TIMING_EDITOR_ID] ?: "" }
+    val sleepTimerCustomMinutes: Flow<Int> =
+        context.dataStore.data.map { it[KEY_SLEEP_TIMER_CUSTOM_MINUTES]?.coerceIn(5, 120) ?: 45 }
+    val sleepTimerStopAfterCurrent: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_SLEEP_TIMER_STOP_AFTER_CURRENT] ?: false }
     val shortcutLibraryLabel: Flow<String> =
         context.dataStore.data.map { it[KEY_SHORTCUT_LIBRARY_LABEL] ?: DEFAULT_SHORTCUT_LIBRARY_LABEL }
     val shortcutPlaylistsLabel: Flow<String> =
@@ -221,15 +233,6 @@ class SettingsManager(private val context: Context) {
     val lxSourceUrl: Flow<String> = selectedLxSource.map { it?.url.orEmpty() }
     val lxSourceName: Flow<String> = selectedLxSource.map { it?.name.orEmpty() }
     val lxSourceScript: Flow<String> = selectedLxSource.map { it?.script.orEmpty() }
-    val musicFreePlugins: Flow<List<MusicFreePluginConfig>> =
-        context.dataStore.data.map { prefs -> prefs.musicFreePlugins() }
-    val selectedMusicFreePluginId: Flow<String> =
-        context.dataStore.data.map { it[KEY_MUSICFREE_SELECTED_PLUGIN_ID] ?: "" }
-    val selectedMusicFreePlugin: Flow<MusicFreePluginConfig?> = context.dataStore.data.map { prefs ->
-        val plugins = prefs.musicFreePlugins()
-        val selectedId = prefs[KEY_MUSICFREE_SELECTED_PLUGIN_ID].orEmpty()
-        plugins.firstOrNull { it.id == selectedId } ?: plugins.firstOrNull()
-    }
     val openAiApiKey: Flow<String> = context.dataStore.data.map { it[KEY_OPENAI_API_KEY] ?: "" }
     val openAiBaseUrl: Flow<String> =
         context.dataStore.data.map { it[KEY_OPENAI_BASE_URL] ?: DEFAULT_OPENAI_BASE_URL }
@@ -264,9 +267,21 @@ class SettingsManager(private val context: Context) {
     val artistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_DETAIL_SONG] ?: 0 }
     val folderListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_LIST] ?: 0 }
     val folderDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_DETAIL_SONG] ?: 0 }
+    val playlistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_LIST] ?: 2 }
+    val playlistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_DETAIL_SONG] ?: 2 }
     val categoryGridColumns: Flow<Int> = context.dataStore.data.map {
         (it[KEY_CATEGORY_GRID_COLUMNS] ?: 2).coerceIn(1, 4)
     }
+    val homeDailyMixVisible: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_HOME_DAILY_MIX_VISIBLE] ?: true }
+    val homeSectionOrder: Flow<String> =
+        context.dataStore.data.map { it[KEY_HOME_SECTION_ORDER] ?: DEFAULT_HOME_SECTION_ORDER }
+    val homeHiddenSections: Flow<String> =
+        context.dataStore.data.map { it[KEY_HOME_HIDDEN_SECTIONS] ?: "" }
+    val homeLibraryTileOrder: Flow<String> =
+        context.dataStore.data.map { it[KEY_HOME_LIBRARY_TILE_ORDER] ?: DEFAULT_HOME_LIBRARY_TILE_ORDER }
+    val homeHiddenLibraryTiles: Flow<String> =
+        context.dataStore.data.map { it[KEY_HOME_HIDDEN_LIBRARY_TILES] ?: "" }
     fun metadataCategorySortIndex(type: String): Flow<Int> =
         context.dataStore.data.map { it[metadataCategorySortKey(type)] ?: 0 }
 
@@ -405,6 +420,14 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_PLAYER_HDR_GLOW] = enabled }
     }
 
+    suspend fun setPlayerImmersiveCover(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_PLAYER_IMMERSIVE_COVER] = enabled }
+    }
+
+    suspend fun setPlayerDynamicFlowEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_PLAYER_DYNAMIC_FLOW_ENABLED] = enabled }
+    }
+
     suspend fun setAudioVisualizerEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_AUDIO_VISUALIZER_ENABLED] = enabled }
     }
@@ -444,6 +467,14 @@ class SettingsManager(private val context: Context) {
             val safeId = id.trim()
             if (safeId.isBlank()) it.remove(KEY_LYRIC_TIMING_EDITOR_ID) else it[KEY_LYRIC_TIMING_EDITOR_ID] = safeId
         }
+    }
+
+    suspend fun setSleepTimerCustomMinutes(minutes: Int) {
+        context.dataStore.edit { it[KEY_SLEEP_TIMER_CUSTOM_MINUTES] = minutes.coerceIn(5, 120) }
+    }
+
+    suspend fun setSleepTimerStopAfterCurrent(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_SLEEP_TIMER_STOP_AFTER_CURRENT] = enabled }
     }
 
     suspend fun setShortcutLibraryLabel(label: String) {
@@ -550,61 +581,6 @@ class SettingsManager(private val context: Context) {
         }
     }
 
-    suspend fun setMusicFreePlugin(url: String, name: String, script: String) {
-        context.dataStore.edit {
-            val plugin = MusicFreePluginConfig(
-                id = url.toMusicFreePluginId(script),
-                url = url.trim(),
-                name = name.ifBlank { "MusicFree 插件" },
-                script = script
-            )
-            val plugins = it.musicFreePlugins().filterNot { existing -> existing.id == plugin.id } + plugin
-            it[KEY_MUSICFREE_PLUGINS_JSON] = plugins.toMusicFreeJson()
-            it[KEY_MUSICFREE_SELECTED_PLUGIN_ID] = plugin.id
-        }
-    }
-
-    suspend fun setMusicFreePlugins(importedPlugins: List<MusicFreePluginConfig>) {
-        if (importedPlugins.isEmpty()) return
-        context.dataStore.edit { prefs ->
-            val existing = prefs.musicFreePlugins()
-            val merged = (existing + importedPlugins)
-                .asReversed()
-                .distinctBy { it.id }
-                .asReversed()
-            prefs[KEY_MUSICFREE_PLUGINS_JSON] = merged.toMusicFreeJson()
-            prefs[KEY_MUSICFREE_SELECTED_PLUGIN_ID] = importedPlugins.first().id
-        }
-    }
-
-    suspend fun selectMusicFreePlugin(id: String) {
-        context.dataStore.edit { prefs ->
-            val plugin = prefs.musicFreePlugins().firstOrNull { it.id == id } ?: return@edit
-            prefs[KEY_MUSICFREE_SELECTED_PLUGIN_ID] = plugin.id
-        }
-    }
-
-    suspend fun removeMusicFreePlugin(id: String) {
-        context.dataStore.edit { prefs ->
-            val plugins = prefs.musicFreePlugins().filterNot { it.id == id }
-            if (plugins.isEmpty()) {
-                prefs.remove(KEY_MUSICFREE_PLUGINS_JSON)
-                prefs.remove(KEY_MUSICFREE_SELECTED_PLUGIN_ID)
-            } else {
-                val selected = plugins.firstOrNull { it.id == prefs[KEY_MUSICFREE_SELECTED_PLUGIN_ID] } ?: plugins.first()
-                prefs[KEY_MUSICFREE_PLUGINS_JSON] = plugins.toMusicFreeJson()
-                prefs[KEY_MUSICFREE_SELECTED_PLUGIN_ID] = selected.id
-            }
-        }
-    }
-
-    suspend fun clearMusicFreePlugins() {
-        context.dataStore.edit {
-            it.remove(KEY_MUSICFREE_PLUGINS_JSON)
-            it.remove(KEY_MUSICFREE_SELECTED_PLUGIN_ID)
-        }
-    }
-
     suspend fun setOpenAiApiKey(apiKey: String) {
         context.dataStore.edit {
             val trimmed = apiKey.trim()
@@ -690,8 +666,36 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_SORT_FOLDER_DETAIL_SONG] = index.coerceAtLeast(0) }
     }
 
+    suspend fun setPlaylistListSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_PLAYLIST_LIST] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setPlaylistDetailSongSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_PLAYLIST_DETAIL_SONG] = index.coerceAtLeast(0) }
+    }
+
     suspend fun setCategoryGridColumns(columns: Int) {
         context.dataStore.edit { it[KEY_CATEGORY_GRID_COLUMNS] = columns.coerceIn(1, 4) }
+    }
+
+    suspend fun setHomeDailyMixVisible(visible: Boolean) {
+        context.dataStore.edit { it[KEY_HOME_DAILY_MIX_VISIBLE] = visible }
+    }
+
+    suspend fun setHomeSectionOrder(order: String) {
+        context.dataStore.edit { it[KEY_HOME_SECTION_ORDER] = order.trim() }
+    }
+
+    suspend fun setHomeHiddenSections(hidden: String) {
+        context.dataStore.edit { it[KEY_HOME_HIDDEN_SECTIONS] = hidden.trim() }
+    }
+
+    suspend fun setHomeLibraryTileOrder(order: String) {
+        context.dataStore.edit { it[KEY_HOME_LIBRARY_TILE_ORDER] = order.trim() }
+    }
+
+    suspend fun setHomeHiddenLibraryTiles(hidden: String) {
+        context.dataStore.edit { it[KEY_HOME_HIDDEN_LIBRARY_TILES] = hidden.trim() }
     }
 
     suspend fun setMetadataCategorySortIndex(type: String, index: Int) {
@@ -781,6 +785,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_LYRIC_PAGE_KEEP_SCREEN_ON)
             setBoolean(KEY_MINI_PLAYER_LYRIC_TRANSLATION)
             setBoolean(KEY_PLAYER_HDR_GLOW)
+            setBoolean(KEY_PLAYER_IMMERSIVE_COVER)
             setBoolean(KEY_AUDIO_VISUALIZER_ENABLED)
             setBoolean(KEY_DYNAMIC_COVER_ENABLED)
             setBoolean(KEY_SHOW_PLAY_NEXT_IN_LISTS)
@@ -792,6 +797,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_BLUETOOTH_LYRIC_TRANSLATION)
             setBoolean(KEY_OPEN_PLAYER_ON_PLAY)
             setBoolean(KEY_STARTUP_AUTO_PLAY)
+            setBoolean(KEY_HOME_DAILY_MIX_VISIBLE)
 
             setInt(KEY_THEME_MODE)
             setInt(KEY_MIN_DURATION)
@@ -815,7 +821,22 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_SORT_ARTIST_DETAIL_SONG)
             setInt(KEY_SORT_FOLDER_LIST)
             setInt(KEY_SORT_FOLDER_DETAIL_SONG)
+            setInt(KEY_SORT_PLAYLIST_LIST)
+            setInt(KEY_SORT_PLAYLIST_DETAIL_SONG)
             setInt(KEY_CATEGORY_GRID_COLUMNS)
+
+            val dynamicSortKeyPrefixes = listOf(
+                "sort_metadata_category_",
+                "sort_metadata_category_detail_song_",
+                "sort_metadata_category_detail_album_"
+            )
+            val payloadKeys = payload.keys()
+            while (payloadKeys.hasNext()) {
+                val keyName = payloadKeys.next()
+                if (dynamicSortKeyPrefixes.any { keyName.startsWith(it) } && !payload.isNull(keyName)) {
+                    prefs[intPreferencesKey(keyName)] = payload.optInt(keyName)
+                }
+            }
 
             setString(KEY_WEBDAV_URL)
             setString(KEY_WEBDAV_USERNAME)
@@ -826,8 +847,6 @@ class SettingsManager(private val context: Context) {
             setString(KEY_LX_SOURCE_SCRIPT)
             setString(KEY_LX_SOURCES_JSON)
             setString(KEY_LX_SELECTED_SOURCE_ID)
-            setString(KEY_MUSICFREE_PLUGINS_JSON)
-            setString(KEY_MUSICFREE_SELECTED_PLUGIN_ID)
             setString(KEY_OPENAI_API_KEY)
             setString(KEY_OPENAI_BASE_URL)
             setString(KEY_OPENAI_MODEL)
@@ -845,6 +864,10 @@ class SettingsManager(private val context: Context) {
             setString(KEY_ARTIST_PROTECTED_NAMES)
             setString(KEY_GENRE_SEPARATORS)
             setString(KEY_GENRE_PROTECTED_NAMES)
+            setString(KEY_HOME_SECTION_ORDER)
+            setString(KEY_HOME_HIDDEN_SECTIONS)
+            setString(KEY_HOME_LIBRARY_TILE_ORDER)
+            setString(KEY_HOME_HIDDEN_LIBRARY_TILES)
         }
     }
 
@@ -904,44 +927,8 @@ class SettingsManager(private val context: Context) {
         return array.toString()
     }
 
-    private fun Preferences.musicFreePlugins(): List<MusicFreePluginConfig> {
-        val json = this[KEY_MUSICFREE_PLUGINS_JSON].orEmpty()
-        if (json.isBlank()) return emptyList()
-        return runCatching {
-            val array = JSONArray(json)
-            List(array.length()) { index ->
-                val item = array.getJSONObject(index)
-                MusicFreePluginConfig(
-                    id = item.optString("id"),
-                    url = item.optString("url"),
-                    name = item.optString("name").ifBlank { "MusicFree 插件" },
-                    script = item.optString("script")
-                )
-            }.filter { it.id.isNotBlank() && it.script.isNotBlank() }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun List<MusicFreePluginConfig>.toMusicFreeJson(): String {
-        val array = JSONArray()
-        forEach { plugin ->
-            array.put(
-                JSONObject()
-                    .put("id", plugin.id)
-                    .put("url", plugin.url)
-                    .put("name", plugin.name)
-                    .put("script", plugin.script)
-            )
-        }
-        return array.toString()
-    }
-
     private fun String.toLxSourceId(script: String): String {
         val source = trim().ifBlank { script.take(64) }
         return "lx_${source.hashCode()}"
-    }
-
-    private fun String.toMusicFreePluginId(script: String): String {
-        val source = trim().ifBlank { script.take(64) }
-        return "musicfree_${source.hashCode()}"
     }
 }
