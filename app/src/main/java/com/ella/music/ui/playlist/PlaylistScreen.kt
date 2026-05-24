@@ -81,7 +81,7 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import com.ella.music.ui.components.EllaSmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -187,7 +187,7 @@ fun PlaylistScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Box {
-            SmallTopAppBar(
+            EllaSmallTopAppBar(
                 title = "歌单",
                 color = ellaPageBackground(),
                 navigationIcon = {
@@ -336,7 +336,7 @@ fun PlaylistScreen(
 
             item {
                 Text(
-                    text = "自定义歌单",
+                    text = "${displayedCustomPlaylists.size} 个歌单 · ${playlistSortMode.label}排序",
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp)
@@ -500,8 +500,13 @@ fun PlaylistDetailScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Box {
-            SmallTopAppBar(
-                title = playlist?.name ?: "歌单",
+            EllaSmallTopAppBar(
+                title = when {
+                    playlist == null -> "歌单"
+                    isFiveStarPlaylist -> playlist.name
+                    listState.firstVisibleItemIndex > 0 -> playlist.name
+                    else -> "自定义歌单"
+                },
                 color = ellaPageBackground(),
                 navigationIcon = {
                     IconButton(onClick = onBack) {

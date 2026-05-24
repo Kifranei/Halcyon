@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +83,7 @@ import com.ella.music.ui.navigation.Screen
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import com.ella.music.ui.components.EllaSmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -150,7 +151,7 @@ fun MetadataCategoryScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Box {
-            SmallTopAppBar(
+            EllaSmallTopAppBar(
                 title = type.categoryTitle(),
                 color = pageBackground,
                 navigationIcon = {
@@ -255,7 +256,7 @@ fun MetadataCategoryScreen(
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        text = "${displayedItems.size} 个分类 · ${sortMode.displayLabel(type)}",
+                        text = "${type.categoryCountSummary(displayedItems.size)} · ${sortMode.displayLabel(type)}",
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -314,7 +315,7 @@ fun MetadataCategoryDetailScreen(
     val albumSortIndex by detailAlbumSortIndexFlow.collectAsState(initial = 0)
     val sortMode = MetadataDetailSongSortMode.entries.getOrElse(sortIndex) { MetadataDetailSongSortMode.AlbumTrack }
     val albumSortMode = MetadataDetailAlbumSortMode.entries.getOrElse(albumSortIndex) { MetadataDetailAlbumSortMode.YearAsc }
-    var selectedTab by remember(type, name) { mutableStateOf(MetadataDetailTab.Songs) }
+    var selectedTab by rememberSaveable(type, name) { mutableStateOf(MetadataDetailTab.Songs) }
     var actionSong by remember { mutableStateOf<com.ella.music.data.model.Song?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
@@ -368,7 +369,7 @@ fun MetadataCategoryDetailScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Box {
-            SmallTopAppBar(
+            EllaSmallTopAppBar(
                 title = name.ifBlank { type.categoryTitle() },
                 color = pageBackground,
                 navigationIcon = {
@@ -618,7 +619,9 @@ fun MetadataCategoryDetailScreen(
                     onDismissRequest = { playlistPickerSongs = null }
                 ) {
                     CategoryAddSelectedSongsToPlaylistSheet(
-                        playlists = playlists.filterNot { it.id == FAVORITES_PLAYLIST_ID },
+                        playlists = playlists
+                            .filterNot { it.id == FAVORITES_PLAYLIST_ID }
+                            .sortedByDescending { it.createdAt },
                         songCount = songsToAdd.size,
                         onDismiss = { playlistPickerSongs = null },
                         onCreatePlaylist = {
@@ -817,7 +820,7 @@ private fun MetadataCategoryCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (isGenreCard) 132.dp else 116.dp)
+            .height(if (isGenreCard) 112.dp else 116.dp)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -843,11 +846,11 @@ private fun MetadataCategoryCard(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 2.dp)
-                    .size(if (isGenreCard) 64.dp else 78.dp)
+                    .size(if (isGenreCard) 54.dp else 78.dp)
                     .graphicsLayer {
                         rotationZ = 13f
-                        translationX = if (isGenreCard) 12.dp.toPx() else 16.dp.toPx()
-                        translationY = if (isGenreCard) 4.dp.toPx() else 6.dp.toPx()
+                        translationX = if (isGenreCard) 9.dp.toPx() else 16.dp.toPx()
+                        translationY = if (isGenreCard) 3.dp.toPx() else 6.dp.toPx()
                     }
                     .clip(RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
@@ -874,31 +877,30 @@ private fun MetadataCategoryCard(
                 .fillMaxSize()
                 .padding(
                     start = 14.dp,
-                    top = if (isGenreCard) 16.dp else 13.dp,
+                    top = if (isGenreCard) 12.dp else 13.dp,
                     end = if (hasCover) {
-                        if (isGenreCard) 60.dp else 72.dp
+                        if (isGenreCard) 54.dp else 72.dp
                     } else {
                         14.dp
                     },
-                    bottom = if (isGenreCard) 16.dp else 12.dp
+                    bottom = 12.dp
                 ),
             verticalArrangement = if (isGenreCard) Arrangement.Center else Arrangement.SpaceBetween
         ) {
             Text(
                 text = item.name,
-                fontSize = if (isGenreCard) 14.sp else 16.sp,
-                lineHeight = if (isGenreCard) 18.sp else 20.sp,
+                fontSize = if (isGenreCard) 13.sp else 16.sp,
+                lineHeight = if (isGenreCard) 17.sp else 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
-            if (isGenreCard) Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "${item.songCount} 首歌曲",
-                fontSize = if (isGenreCard) 11.sp else 12.sp,
-                lineHeight = if (isGenreCard) 14.sp else 15.sp,
+                fontSize = if (isGenreCard) 10.sp else 12.sp,
+                lineHeight = if (isGenreCard) 13.sp else 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White.copy(alpha = 0.78f),
                 maxLines = 1,
@@ -1291,6 +1293,17 @@ private fun String.categoryTitle(): String {
         "lyricist" -> "作词家"
         "folder" -> "文件夹"
         else -> "分类"
+    }
+}
+
+private fun String.categoryCountSummary(count: Int): String {
+    return when (this) {
+        "genre" -> "$count 种流派"
+        "composer" -> "$count 位作曲家"
+        "lyricist" -> "$count 位作词家"
+        "folder" -> "$count 个文件夹"
+        "year" -> "$count 个年份"
+        else -> "$count 个分类"
     }
 }
 
