@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import android.os.Environment
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -184,6 +185,7 @@ import com.ella.music.ui.components.shareLocalSong
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -198,12 +200,39 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
-import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Music
-import top.yukonga.miuix.kmp.icon.extended.Pause
-import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+private fun rememberThrottledPlayerPosition(
+    positionFlow: StateFlow<Long>,
+    isPlaying: Boolean,
+    anchorKey: Any?,
+    intervalMs: Long = 250L
+): Long {
+    val latestPlaying by rememberUpdatedState(isPlaying)
+    return produceState(initialValue = positionFlow.value, positionFlow, anchorKey) {
+        var lastUiTickMs = 0L
+        var lastLoggedTickMs = 0L
+        positionFlow.collect { positionMs ->
+            val now = SystemClock.elapsedRealtime()
+            val reset = positionMs < value || kotlin.math.abs(positionMs - value) > 1_500L
+            val shouldUpdate = reset || !latestPlaying || now - lastUiTickMs >= intervalMs
+            if (!shouldUpdate) return@collect
+
+            val previousTickMs = lastUiTickMs
+            value = positionMs
+            lastUiTickMs = now
+            if (latestPlaying && now - lastLoggedTickMs >= 5_000L) {
+                val interval = if (previousTickMs > 0L) now - previousTickMs else 0L
+                Log.d("PlayerScreenPerf", "PlayerScreen position ui tick interval=${interval}ms")
+                lastLoggedTickMs = now
+            }
+        }
+    }.value
+}
+
 @Composable
 fun PlayerScreen(
     playerViewModel: PlayerViewModel,
@@ -223,6 +252,7 @@ fun PlayerScreen(
     val lyricFontPath by settingsManager.lyricFontPath.collectAsState(initial = "")
     val lyricFontWeightValue by settingsManager.lyricFontWeight.collectAsState(initial = 800)
     val lyricFontScaleValue by settingsManager.lyricFontScale.collectAsState(initial = 100)
+    val lyricPerspectiveEffect by settingsManager.lyricPerspectiveEffect.collectAsState(initial = false)
     val lyricSourceMode by settingsManager.lyricSourceMode.collectAsState(initial = SettingsManager.LYRIC_SOURCE_AUTO)
     val lyricFontFamily = remember(lyricFontPath, lyricFontWeightValue) {
         lyricFontPath.toPlayerLyricFontFamily(lyricFontWeightValue)
@@ -231,7 +261,11 @@ fun PlayerScreen(
     val lyricFontScale = remember(lyricFontScaleValue) { lyricFontScaleValue.coerceIn(75, 130) / 100f }
     val currentSong by playerViewModel.currentSong.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
-    val currentPosition by playerViewModel.currentPosition.collectAsState()
+    val currentPosition = rememberThrottledPlayerPosition(
+        positionFlow = playerViewModel.currentPosition,
+        isPlaying = isPlaying,
+        anchorKey = currentSong?.id
+    )
     val duration by playerViewModel.duration.collectAsState()
     val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsState()
     val repeatMode by playerViewModel.repeatMode.collectAsState()
@@ -272,7 +306,12 @@ fun PlayerScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         )
     }
-    val effectiveAudioVisualizerEnabled = immersiveAlbumCover && audioVisualizerEnabled && hasVisualizerPermission
+    val effectiveAudioVisualizerEnabled = immersiveAlbumCover &&
+        audioVisualizerEnabled &&
+        hasVisualizerPermission &&
+        isPlaying &&
+        !showLyrics &&
+        !landscapeExpanded
     val visualizerPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -603,6 +642,7 @@ fun PlayerScreen(
             fontFamily = lyricFontFamily,
             fontWeight = lyricFontWeight,
             fontScale = lyricFontScale,
+            perspectiveEffect = lyricPerspectiveEffect,
             palette = palette,
             flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
             currentPositionMs = currentPosition,
@@ -771,7 +811,7 @@ fun PlayerScreen(
                 PlayerFlowBackground(
                     palette = palette,
                     flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
-                    animate = playerDynamicFlowEnabled && !dismissInProgress,
+                    animate = playerDynamicFlowEnabled && !dismissInProgress && !isPlaying,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -1138,7 +1178,7 @@ private fun CoverPlayerPage(
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(228.dp)
+                                    .height(miniLyricsPreviewHeight(miniLyricLine, showTranslation, showPronunciation))
                                     .padding(vertical = 2.dp)
                             )
                         }
@@ -1251,7 +1291,7 @@ private fun CoverPlayerPage(
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(if (showTranslation || showPronunciation) 226.dp else 184.dp)
+                                    .height(miniLyricsPreviewHeight(miniLyricLine, showTranslation, showPronunciation))
                                     .padding(vertical = 2.dp)
                             )
                         } else {
@@ -1276,7 +1316,7 @@ private fun CoverPlayerPage(
                             palette = palette,
                             onSeek = onSeek
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         PlayerTransportControls(
                             isPlaying = isPlaying,
                             shuffleEnabled = shuffleEnabled,
@@ -1293,8 +1333,9 @@ private fun CoverPlayerPage(
                             onDismissQueue = onDismissQueue,
                             onQueueSongClick = onQueueSongClick,
                             onClearQueue = onClearQueue,
-                            modifier = Modifier.height(74.dp)
+                            modifier = Modifier.height(92.dp)
                         )
+                        Spacer(modifier = Modifier.height(20.dp))
                     }
                 }
             }
@@ -1388,7 +1429,7 @@ private fun LandscapeCoverPlayerPage(
         PlayerFlowBackground(
             palette = palette,
             flowEffectMode = flowEffectMode,
-            animate = dynamicFlowEnabled,
+            animate = dynamicFlowEnabled && !isPlaying && !visualizerEnabled,
             modifier = Modifier.fillMaxSize()
         )
         if (dynamicFlowEnabled) {
@@ -1397,6 +1438,7 @@ private fun LandscapeCoverPlayerPage(
                 positionMs = currentPosition,
                 isPlaying = isPlaying,
                 flowEffectMode = flowEffectMode,
+                animate = dynamicFlowEnabled && !isPlaying && !visualizerEnabled,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -1537,6 +1579,7 @@ private fun LyricsPlayerPage(
     fontFamily: FontFamily?,
     fontWeight: FontWeight,
     fontScale: Float,
+    perspectiveEffect: Boolean,
     palette: PlayerPalette,
     flowEffectMode: Int,
     currentPositionMs: Long,
@@ -1562,13 +1605,7 @@ private fun LyricsPlayerPage(
     var lyricMenuExpanded by remember { mutableStateOf(false) }
     var dismissDragX by remember { mutableFloatStateOf(0f) }
 
-    val lyricBackgroundMotion = remember(currentPositionMs, isPlaying) {
-        if (isPlaying) {
-            0.5f + 0.5f * kotlin.math.sin(currentPositionMs / 2_400.0).toFloat()
-        } else {
-            0.42f
-        }
-    }
+    val lyricBackgroundMotion = 0.42f
 
     val swipeDismissModifier = if (enableSwipeDismiss) {
         Modifier.pointerInput(onDismissLyrics) {
@@ -1664,6 +1701,7 @@ private fun LyricsPlayerPage(
                     bottomSpacer = if (visualizerEnabled) 150.dp else 166.dp,
                     horizontalPadding = 0.dp,
                     lineHorizontalPadding = 0.dp,
+                    perspectiveEffect = perspectiveEffect,
                     onLineClick = onLineClick,
                     onLineDoubleClick = onLineDoubleClick,
                     onLineLongClick = onLineLongClick,
@@ -2993,31 +3031,12 @@ private fun CenteredPlayPauseGlyph(
     tint: Color,
     modifier: Modifier = Modifier
 ) {
-    if (isPlaying) {
-        Icon(
-            imageVector = MiuixIcons.Regular.Pause,
-            contentDescription = "暂停",
-            tint = tint,
-            modifier = modifier
-        )
-    } else {
-        Canvas(modifier = modifier) {
-            val side = size.minDimension
-            val triangleWidth = side * 0.46f
-            val triangleHeight = side * 0.58f
-            val left = size.width / 2f - triangleWidth / 3f
-            val right = left + triangleWidth
-            val top = size.height / 2f - triangleHeight / 2f
-            val bottom = size.height / 2f + triangleHeight / 2f
-            val path = Path().apply {
-                moveTo(left, top)
-                lineTo(right, size.height / 2f)
-                lineTo(left, bottom)
-                close()
-            }
-            drawPath(path = path, color = tint)
-        }
-    }
+    Icon(
+        painter = painterResource(id = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+        contentDescription = if (isPlaying) "暂停" else "播放",
+        tint = tint,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -3254,12 +3273,15 @@ private fun PlayerFlowBackground(
     animate: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "player_flow_background")
+    LaunchedEffect(animate) {
+        Log.d("PlayerScreenPerf", "flow background ${if (animate) "animated" else "static"}")
+    }
     val sweepDrift = if (animate) {
+        val transition = rememberInfiniteTransition(label = "player_flow_background")
         val value by transition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 46_000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
@@ -3388,19 +3410,28 @@ private fun FluidLyricBackground(
     positionMs: Long,
     isPlaying: Boolean,
     flowEffectMode: Int = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
+    animate: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "fluid_lyric_background")
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 18_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "fluid_lyric_background_drift"
-    )
-    val pulse = if (isPlaying) {
+    LaunchedEffect(animate) {
+        Log.d("PlayerScreenPerf", "flow background ${if (animate) "animated" else "static"}")
+    }
+    val drift = if (animate) {
+        val transition = rememberInfiniteTransition(label = "fluid_lyric_background")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 18_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "fluid_lyric_background_drift"
+        )
+        value
+    } else {
+        0.36f
+    }
+    val pulse = if (animate && isPlaying) {
         0.5f + 0.5f * kotlin.math.sin(positionMs / 900.0).toFloat()
     } else {
         0.28f
@@ -3468,18 +3499,11 @@ private fun PlayerBlurBackground(
         Uri.parse("content://media/external/audio/albumart/${song?.albumId}")
     } else null
     val coverModel = embeddedCover ?: song?.coverUrl?.takeIf { it.isNotBlank() } ?: uri
-    val rotationTransition = rememberInfiniteTransition(label = "cover_background_rotation")
-    val rotation by rotationTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 120_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "cover_background_rotation"
-    )
-    val movingScale = if (isPlaying) 2.96f + motion * 0.08f else 2.90f
-    val movingOffset = if (isPlaying) (motion - 0.5f) * 10f else 0f
+    val movingScale = 2.90f
+    val movingOffset = 0f
+    LaunchedEffect(coverModel, isPlaying) {
+        Log.d("PlayerScreenPerf", "blur background static")
+    }
 
     Box(modifier = modifier.background(palette.middle)) {
         if (coverModel != null) {
@@ -3491,12 +3515,11 @@ private fun PlayerBlurBackground(
                     .graphicsLayer {
                         scaleX = movingScale
                         scaleY = movingScale
-                        rotationZ = rotation
                         translationX = movingOffset
                         translationY = -movingOffset * 0.65f
                         alpha = 0.78f
                     }
-                    .blur(72.dp),
+                    .blur(48.dp),
                 contentScale = ContentScale.Crop,
                 sizePx = 1200
             )
@@ -3644,6 +3667,17 @@ private fun PlayerQueueMenu(
     }
 }
 
+private fun miniLyricsPreviewHeight(
+    line: LyricLine?,
+    showTranslation: Boolean,
+    showPronunciation: Boolean
+) = when (line?.miniVisiblePartCount(showTranslation, showPronunciation) ?: 1) {
+    0, 1 -> 154.dp
+    2 -> 184.dp
+    3 -> 220.dp
+    else -> 252.dp
+}
+
 @Composable
 private fun MiniLyricsPreview(
     lyrics: List<com.ella.music.data.model.LyricLine>,
@@ -3681,6 +3715,19 @@ private fun MiniLyricsPreview(
         anchorKey = lyrics.getOrNull(safeIndex)?.miniLyricRenderKey() ?: safeIndex
     )
 
+    val maxVisiblePartCount = previewItems.maxOfOrNull { index ->
+        lyrics[index].miniVisiblePartCount(
+            showTranslation = showTranslation,
+            showPronunciation = showPronunciation
+        )
+    } ?: 1
+
+    val miniLineSpacing = when {
+        maxVisiblePartCount <= 2 -> 5.dp
+        maxVisiblePartCount == 3 -> 7.dp
+        else -> 9.dp
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -3690,8 +3737,8 @@ private fun MiniLyricsPreview(
             .drawWithCache {
                 val fade = Brush.verticalGradient(
                     0f to Color.Transparent,
-                    0.16f to Color.Black,
-                    0.82f to Color.Black,
+                    0.10f to Color.Black,
+                    0.90f to Color.Black,
                     1f to Color.Transparent
                 )
                 onDrawWithContent {
@@ -3699,21 +3746,15 @@ private fun MiniLyricsPreview(
                     drawRect(fade, blendMode = BlendMode.DstIn)
                 }
             },
-        verticalArrangement = if (previewItems.size == 1) Arrangement.Center else Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(
+            space = miniLineSpacing,
+            alignment = Alignment.CenterVertically
+        )
     ) {
         previewItems.forEach { index ->
             val line = lyrics[index]
             val isActive = index == safeIndex
-            val visiblePartCount = line.miniVisiblePartCount(
-                showTranslation = showTranslation,
-                showPronunciation = showPronunciation
-            )
-            val blockWeight = when {
-                visiblePartCount >= 5 -> 1.22f
-                visiblePartCount >= 4 -> 1.12f
-                visiblePartCount >= 3 -> 1.02f
-                else -> 0.92f
-            }
+
             val distance = kotlin.math.abs(index - safeIndex)
             val alpha by animateFloatAsState(
                 targetValue = when {
@@ -3741,7 +3782,6 @@ private fun MiniLyricsPreview(
                 fontWeight = fontWeight,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(blockWeight)
                     .graphicsLayer {
                         this.alpha = alpha
                         scaleX = scale
@@ -3813,7 +3853,7 @@ private fun MiniLyricBlock(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
         horizontalAlignment = line.previewHorizontalAlignment()
     ) {
         if (pronunciation != null) {
@@ -4904,12 +4944,13 @@ private fun AudioVisualizer(
         if (!enabled || audioSessionId <= 0) return@LaunchedEffect
         val visualizer = runCatching {
             Visualizer(audioSessionId).apply {
-                captureSize = Visualizer.getCaptureSizeRange()[1].coerceAtMost(1024)
+                captureSize = Visualizer.getCaptureSizeRange()[1].coerceAtMost(512)
                 scalingMode = Visualizer.SCALING_MODE_NORMALIZED
                 this.enabled = true
             }
         }.onFailure { visualizerFailed = true }.getOrNull() ?: return@LaunchedEffect
 
+        Log.d("PlayerScreenPerf", "visualizer start")
         val buffer = ByteArray(visualizer.captureSize)
         try {
             while (isActive) {
@@ -4922,9 +4963,10 @@ private fun AudioVisualizer(
                     delay(120L)
                     continue
                 }
-                delay(33L)
+                delay(66L)
             }
         } finally {
+            Log.d("PlayerScreenPerf", "visualizer stop")
             runCatching { visualizer.enabled = false }
             visualizer.release()
         }

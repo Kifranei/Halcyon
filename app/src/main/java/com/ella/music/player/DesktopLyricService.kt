@@ -21,9 +21,11 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.ella.music.data.SettingsManager
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ella.music.R
@@ -46,6 +48,7 @@ class DesktopLyricService : Service() {
     private var rootView: LinearLayout? = null
     private var lyricView: DesktopLyricView? = null
     private var controlsView: LinearLayout? = null
+    private var playPauseButton: ImageButton? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -60,6 +63,7 @@ class DesktopLyricService : Service() {
     private var translationScale = 1.1f
     private var opacityPercent = 100
     private var lyricTextColor = Color.WHITE
+    private var shadowStrength = 1f
     private var savedX = Int.MIN_VALUE
     private var savedY = Int.MIN_VALUE
     private val settingsManager by lazy { SettingsManager(this) }
@@ -88,6 +92,12 @@ class DesktopLyricService : Service() {
                     override fun onSuccess(result: MediaController?) {
                         if (controllerFuture !== future) return
                         controller = result
+                        result?.addListener(object : Player.Listener {
+                            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                                updatePlayPauseIcon()
+                            }
+                        })
+                        updatePlayPauseIcon()
                     }
 
                     override fun onFailure(t: Throwable) = Unit
@@ -107,6 +117,7 @@ class DesktopLyricService : Service() {
             ACTION_HIDE -> stopSelf()
             ACTION_UNLOCK -> setLocked(false)
             ACTION_APPLY_SETTINGS -> applySettingsFromStore()
+            ACTION_RESET_POSITION -> resetPosition()
             ACTION_FONT_SMALLER -> updateFontScale(-0.1f)
             ACTION_FONT_LARGER -> updateFontScale(0.1f)
         }
@@ -121,6 +132,7 @@ class DesktopLyricService : Service() {
         rootView = null
         lyricView = null
         controlsView = null
+        playPauseButton = null
         layoutParams = null
         controller = null
         super.onDestroy()
@@ -163,12 +175,19 @@ class DesktopLyricService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(4), dp(8), dp(0))
-            addControl("⏮", "上一首") { controller?.seekToPrevious() }
-            addControl("Ⅱ", "播放/暂停") { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
-            addControl("⏭", "下一首") { controller?.seekToNext() }
+            addIconControl(R.drawable.ic_skip_previous, "上一首") { controller?.seekToPrevious() }
+            playPauseButton = addIconControl(R.drawable.ic_player_pause, "播放/暂停") {
+                controller?.let {
+                    if (it.isPlaying) it.pause() else it.play()
+                    updatePlayPauseIcon()
+                }
+            }
+            addIconControl(R.drawable.ic_skip_next, "下一首") { controller?.seekToNext() }
             addControl("A-", "缩小歌词") { updateFontScale(-0.08f) }
             addControl("A+", "放大歌词") { updateFontScale(0.08f) }
-            addControl("🔒", "锁定") { setLocked(true) }
+            addIconControl(R.drawable.ic_desktop_pin_top, "贴到状态栏") { snapToStatusBar() }
+            addIconControl(R.drawable.ic_desktop_palette, "切换颜色") { cycleTextColor() }
+            addIconControl(R.drawable.ic_desktop_lock, "锁定") { setLocked(true) }
             addControl("×", "关闭") { closeByUser() }
             visibility = View.GONE
         }
@@ -206,12 +225,18 @@ class DesktopLyricService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = savedX.takeIf { it != Int.MIN_VALUE } ?: 0
             y = savedY.takeIf { it != Int.MIN_VALUE } ?: dp(96)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
         rootView = root
@@ -248,10 +273,76 @@ class DesktopLyricService : Service() {
         })
     }
 
+    private fun LinearLayout.addIconControl(iconRes: Int, description: String, action: () -> Unit): ImageButton {
+        val button = ImageButton(context).apply {
+            contentDescription = description
+            setImageResource(iconRes)
+            setColorFilter(Color.WHITE)
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(72, 255, 255, 255))
+            }
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setOnClickListener {
+                action()
+                if (!locked && rootView != null) scheduleControlsAutoHide()
+            }
+        }
+        addView(button, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+            leftMargin = dp(4)
+            rightMargin = dp(4)
+        })
+        return button
+    }
+
+    private fun updatePlayPauseIcon() {
+        val iconRes = if (controller?.isPlaying == true) {
+            R.drawable.ic_player_pause
+        } else {
+            R.drawable.ic_player_play
+        }
+        playPauseButton?.setImageResource(iconRes)
+    }
+
     private fun updateFontScale(delta: Float) {
         fontScale = (fontScale + delta).coerceIn(0.8f, 2.2f)
         applyCurrentSettingsToViews()
         serviceScope.launch { settingsManager.setDesktopLyricFontScale((fontScale * 100f).roundToInt()) }
+    }
+
+    private fun snapToStatusBar() {
+        val view = rootView ?: return
+        val params = layoutParams ?: return
+        params.x = 0
+        params.y = -statusBarHeight() - dp(6)
+        clampToScreen(view, params)
+        windowManager.updateViewLayout(view, params)
+        persistPosition(params.x, params.y)
+        if (!locked) scheduleControlsAutoHide()
+    }
+
+    private fun resetPosition() {
+        val defaultX = 0
+        val defaultY = dp(96)
+        savedX = defaultX
+        savedY = defaultY
+        serviceScope.launch { settingsManager.resetDesktopLyricPosition() }
+        val view = rootView ?: return
+        val params = layoutParams ?: return
+        params.x = defaultX
+        params.y = defaultY
+        clampToScreen(view, params)
+        windowManager.updateViewLayout(view, params)
+        if (!locked) scheduleControlsAutoHide()
+    }
+
+    private fun cycleTextColor() {
+        val currentIndex = desktopLyricQuickColors.indexOf(lyricTextColor).takeIf { it >= 0 } ?: 0
+        lyricTextColor = desktopLyricQuickColors[(currentIndex + 1) % desktopLyricQuickColors.size]
+        applyCurrentSettingsToViews()
+        serviceScope.launch { settingsManager.setDesktopLyricTextColor(lyricTextColor) }
+        if (!locked) scheduleControlsAutoHide()
     }
 
     private fun closeByUser() {
@@ -363,7 +454,12 @@ class DesktopLyricService : Service() {
         val maxX = (metrics.widthPixels / 2 - halfWidth).coerceAtLeast(0)
         val maxY = (metrics.heightPixels - (view.height.takeIf { it > 0 } ?: dp(112))).coerceAtLeast(0)
         params.x = params.x.coerceIn(-maxX, maxX)
-        params.y = params.y.coerceIn(-dp(28), maxY)
+        params.y = params.y.coerceIn(-statusBarHeight() - dp(12), maxY)
+    }
+
+    private fun statusBarHeight(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
     }
 
     private fun loadSettingsFromStore() {
@@ -373,6 +469,7 @@ class DesktopLyricService : Service() {
             translationScale = settingsManager.desktopLyricTranslationScale.first().coerceIn(80, 220) / 100f
             opacityPercent = settingsManager.desktopLyricOpacity.first().coerceIn(35, 100)
             lyricTextColor = settingsManager.desktopLyricTextColor.first()
+            shadowStrength = settingsManager.desktopLyricShadowStrength.first().coerceIn(0, 160) / 100f
             savedX = settingsManager.desktopLyricX.first()
             savedY = settingsManager.desktopLyricY.first()
         }
@@ -389,7 +486,8 @@ class DesktopLyricService : Service() {
             fontScale = fontScale,
             translationScale = translationScale,
             opacityPercent = opacityPercent,
-            textColor = lyricTextColor
+            textColor = lyricTextColor,
+            shadowStrength = shadowStrength
         )
         rootView?.alpha = 1f
     }
@@ -483,26 +581,34 @@ class DesktopLyricService : Service() {
         private var translationScale = 1.1f
         private var opacity = 1f
         private var textColor = Color.WHITE
+        private var shadowStrength = 1f
         private var positionMs = 0L
         private var words = emptyList<DesktopWord>()
         private var pronunciationWords = emptyList<DesktopWord>()
         private var backgroundWords = emptyList<DesktopWord>()
 
-        fun setStyle(fontScale: Float, translationScale: Float, opacityPercent: Int, textColor: Int) {
+        fun setStyle(
+            fontScale: Float,
+            translationScale: Float,
+            opacityPercent: Int,
+            textColor: Int,
+            shadowStrength: Float
+        ) {
             this.fontScale = fontScale.coerceIn(0.8f, 2.2f)
             this.translationScale = translationScale.coerceIn(0.8f, 2.2f)
             this.opacity = (opacityPercent.coerceIn(35, 100) / 100f)
             this.textColor = textColor
+            this.shadowStrength = shadowStrength.coerceIn(0f, 1.6f)
             pendingPaint.color = colorWithAlpha(textColor, 150)
             activePaint.color = colorWithAlpha(textColor, 255)
             glowPaint.color = colorWithAlpha(textColor, 150)
             pronunciationPaint.color = colorWithAlpha(textColor, 155)
             translationPaint.color = colorWithAlpha(textColor, 180)
-            pendingPaint.setShadowLayer(8f, 0f, 2f, colorWithAlpha(Color.BLACK, 180))
-            activePaint.setShadowLayer(10f, 0f, 2f, colorWithAlpha(Color.BLACK, 210))
-            glowPaint.setShadowLayer(18f, 0f, 0f, colorWithAlpha(textColor, 170))
-            pronunciationPaint.setShadowLayer(7f, 0f, 2f, colorWithAlpha(Color.BLACK, 180))
-            translationPaint.setShadowLayer(7f, 0f, 2f, colorWithAlpha(Color.BLACK, 180))
+            applyTextShadow(pendingPaint, 8f, 180)
+            applyTextShadow(activePaint, 10f, 210)
+            applyTextGlow(glowPaint, 18f, 170)
+            applyTextShadow(pronunciationPaint, 7f, 180)
+            applyTextShadow(translationPaint, 7f, 180)
             invalidate()
         }
 
@@ -818,6 +924,27 @@ class DesktopLyricService : Service() {
             return Color.argb(appliedAlpha, Color.red(color), Color.green(color), Color.blue(color))
         }
 
+        private fun shadowAlpha(base: Int): Int =
+            (base * shadowStrength).roundToInt().coerceIn(0, 255)
+
+        private fun applyTextShadow(paint: Paint, radius: Float, alpha: Int) {
+            val appliedAlpha = shadowAlpha(alpha)
+            if (appliedAlpha <= 0) {
+                paint.clearShadowLayer()
+            } else {
+                paint.setShadowLayer(radius * shadowStrength.coerceAtLeast(0.2f), 0f, 2f, colorWithAlpha(Color.BLACK, appliedAlpha))
+            }
+        }
+
+        private fun applyTextGlow(paint: Paint, radius: Float, alpha: Int) {
+            val appliedAlpha = shadowAlpha(alpha)
+            if (appliedAlpha <= 0) {
+                paint.clearShadowLayer()
+            } else {
+                paint.setShadowLayer(radius * shadowStrength.coerceAtLeast(0.2f), 0f, 0f, colorWithAlpha(textColor, appliedAlpha))
+            }
+        }
+
         private fun Char.isCjkChar(): Boolean =
             Character.UnicodeBlock.of(this) in setOf(
                 Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS,
@@ -879,6 +1006,7 @@ class DesktopLyricService : Service() {
         const val ACTION_HIDE = "com.ella.music.action.HIDE_DESKTOP_LYRIC"
         const val ACTION_UNLOCK = "com.ella.music.action.UNLOCK_DESKTOP_LYRIC"
         const val ACTION_APPLY_SETTINGS = "com.ella.music.action.APPLY_DESKTOP_LYRIC_SETTINGS"
+        const val ACTION_RESET_POSITION = "com.ella.music.action.RESET_DESKTOP_LYRIC_POSITION"
         const val ACTION_FONT_SMALLER = "com.ella.music.action.DESKTOP_LYRIC_FONT_SMALLER"
         const val ACTION_FONT_LARGER = "com.ella.music.action.DESKTOP_LYRIC_FONT_LARGER"
         const val EXTRA_TEXT = "text"
@@ -902,6 +1030,19 @@ class DesktopLyricService : Service() {
         private const val NOTIFICATION_ID = 0x454c4459
         private const val CONTROLS_AUTO_HIDE_MS = 4_000L
         private const val DOUBLE_TAP_TIMEOUT_MS = 360L
+        private val desktopLyricQuickColors = intArrayOf(
+            Color.WHITE,
+            Color.rgb(191, 191, 191),
+            Color.rgb(145, 205, 255),
+            Color.rgb(3, 169, 244),
+            Color.rgb(166, 235, 203),
+            Color.rgb(26, 201, 125),
+            Color.rgb(179, 136, 255),
+            Color.rgb(255, 188, 214),
+            Color.rgb(255, 112, 112),
+            Color.rgb(255, 224, 150),
+            Color.rgb(255, 87, 34)
+        )
         private var userHidden = false
     }
 }
