@@ -40,11 +40,14 @@ class SettingsManager(private val context: Context) {
         val KEY_TICKER_ENABLED = booleanPreferencesKey("ticker_enabled")
         val KEY_TICKER_HIDE_NOTIFICATION = booleanPreferencesKey("ticker_hide_notification")
         val KEY_TICKER_HIDE_WHEN_PAUSED = booleanPreferencesKey("ticker_hide_when_paused")
+        val KEY_TICKER_HEADS_UP_LYRICS = booleanPreferencesKey("ticker_heads_up_lyrics")
         val KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION = booleanPreferencesKey("samsung_floating_lyric_translation")
         val KEY_DESKTOP_LYRIC_ENABLED = booleanPreferencesKey("desktop_lyric_enabled")
         val KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED = booleanPreferencesKey("desktop_lyric_hide_when_paused")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_MODE = booleanPreferencesKey("desktop_lyric_status_bar_mode")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET = intPreferencesKey("desktop_lyric_status_bar_top_offset")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION = intPreferencesKey("desktop_lyric_status_bar_position")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY = intPreferencesKey("desktop_lyric_status_bar_secondary")
         val KEY_DESKTOP_LYRIC_LOCKED = booleanPreferencesKey("desktop_lyric_locked")
         val KEY_DESKTOP_LYRIC_FONT_SCALE = intPreferencesKey("desktop_lyric_font_scale")
         val KEY_DESKTOP_LYRIC_TRANSLATION_SCALE = intPreferencesKey("desktop_lyric_translation_scale")
@@ -147,6 +150,12 @@ class SettingsManager(private val context: Context) {
         const val LYRIC_SOURCE_EMBEDDED = 2
 
         const val PLAYER_FLOW_EFFECT_DARK = 0
+        const val DESKTOP_LYRIC_STATUS_POSITION_LEFT = 0
+        const val DESKTOP_LYRIC_STATUS_POSITION_CENTER = 1
+        const val DESKTOP_LYRIC_STATUS_POSITION_RIGHT = 2
+        const val DESKTOP_LYRIC_STATUS_SECONDARY_OFF = 0
+        const val DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION = 1
+        const val DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION = 2
 
         const val DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
         const val DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
@@ -184,6 +193,7 @@ class SettingsManager(private val context: Context) {
     val tickerEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_ENABLED] ?: false }
     val tickerHideNotification: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HIDE_NOTIFICATION] ?: true }
     val tickerHideWhenPaused: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HIDE_WHEN_PAUSED] ?: false }
+    val tickerHeadsUpLyrics: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HEADS_UP_LYRICS] ?: false }
     val samsungFloatingLyricTranslation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION] ?: false }
     val desktopLyricEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_ENABLED] ?: false }
@@ -193,6 +203,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_STATUS_BAR_MODE] ?: false }
     val desktopLyricStatusBarTopOffset: Flow<Int> =
         context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET] ?: 16).coerceIn(0, 120) }
+    val desktopLyricStatusBarPosition: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION] ?: DESKTOP_LYRIC_STATUS_POSITION_CENTER).coerceIn(0, 2) }
+    val desktopLyricStatusBarSecondary: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY] ?: DESKTOP_LYRIC_STATUS_SECONDARY_OFF).coerceIn(0, 2) }
     val desktopLyricLocked: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_LOCKED] ?: false }
     val desktopLyricFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_FONT_SCALE] ?: 100 }
     val desktopLyricTranslationScale: Flow<Int> =
@@ -367,6 +381,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_TICKER_HIDE_WHEN_PAUSED] = enabled }
     }
 
+    suspend fun setTickerHeadsUpLyrics(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_TICKER_HEADS_UP_LYRICS] = enabled }
+    }
+
     suspend fun setSamsungFloatingLyricTranslation(enabled: Boolean) {
         context.dataStore.edit { it[KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION] = enabled }
     }
@@ -385,6 +403,14 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setDesktopLyricStatusBarTopOffset(offsetDp: Int) {
         context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET] = offsetDp.coerceIn(0, 120) }
+    }
+
+    suspend fun setDesktopLyricStatusBarPosition(position: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION] = position.coerceIn(0, 2) }
+    }
+
+    suspend fun setDesktopLyricStatusBarSecondary(mode: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY] = mode.coerceIn(0, 2) }
     }
 
     suspend fun setDesktopLyricLocked(locked: Boolean) {
@@ -852,6 +878,8 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_GAPLESS)
             setBoolean(KEY_TICKER_ENABLED)
             setBoolean(KEY_TICKER_HIDE_NOTIFICATION)
+            setBoolean(KEY_TICKER_HIDE_WHEN_PAUSED)
+            setBoolean(KEY_TICKER_HEADS_UP_LYRICS)
             setBoolean(KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION)
             setBoolean(KEY_DESKTOP_LYRIC_ENABLED)
             setBoolean(KEY_DESKTOP_LYRIC_LOCKED)
