@@ -141,6 +141,18 @@ class PlaybackService : MediaLibraryService() {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 notifyLibraryChanged(player.mediaItemCount)
             }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                updateMediaButtonPreferences()
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                updateMediaButtonPreferences()
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                updateMediaButtonPreferences()
+            }
         })
 
         val intent = Intent(this, MainActivity::class.java)
@@ -156,6 +168,8 @@ class PlaybackService : MediaLibraryService() {
         )
             .setSessionActivity(pendingIntent)
             .build()
+
+        updateMediaButtonPreferences()
 
         Log.i(TAG, "PlaybackService created")
         AppLogStore.info(this, TAG, "PlaybackService created")
@@ -194,6 +208,7 @@ class PlaybackService : MediaLibraryService() {
                 mediaSession?.player?.let { player ->
                     player.cycleNotificationPlaybackMode()
                 }
+                updateMediaButtonPreferences()
                 notificationProvider.refresh()
                 true
             }
@@ -212,12 +227,101 @@ class PlaybackService : MediaLibraryService() {
                         TAG,
                         "NotificationAction favorite toggled added=$added"
                     )
+                    updateMediaButtonPreferences()
                     notificationProvider.refresh()
                 }
                 true
             }
 
             else -> false
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun updateMediaButtonPreferences() {
+        val session = mediaSession ?: return
+        val player = session.player
+
+        val currentSong = player.currentMediaItem?.toSongFromMediaItemExtras()
+        val isFavorite = currentSong?.let {
+            PlaylistStore.getInstance(this).isFavorite(it)
+        } == true
+
+        val playbackModeAction = player.notificationPlaybackModeAction()
+
+        session.setMediaButtonPreferences(
+            ImmutableList.of(
+                CommandButton.Builder()
+                    .setDisplayName(if (isFavorite) getString(R.string.common_unfavorite) else getString(R.string.common_favorite))
+                    .setIconResId(
+                        if (isFavorite) {
+                            R.drawable.ic_notification_favorite_filled
+                        } else {
+                            R.drawable.ic_notification_favorite
+                        }
+                    )
+                    .setSessionCommand(SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY))
+                    .build(),
+
+                CommandButton.Builder()
+                    .setDisplayName(getString(R.string.common_previous))
+                    .setIconResId(R.drawable.ic_skip_previous)
+                    .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build(),
+
+                CommandButton.Builder()
+                    .setDisplayName(if (player.isPlaying) getString(R.string.common_pause) else getString(R.string.common_play))
+                    .setIconResId(
+                        if (player.isPlaying) {
+                            R.drawable.ic_player_pause
+                        } else {
+                            R.drawable.ic_player_play
+                        }
+                    )
+                    .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
+                    .build(),
+
+                CommandButton.Builder()
+                    .setDisplayName(getString(R.string.common_next))
+                    .setIconResId(R.drawable.ic_skip_next)
+                    .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .build(),
+
+                CommandButton.Builder()
+                    .setDisplayName(playbackModeAction.title)
+                    .setIconResId(playbackModeAction.icon)
+                    .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                    .build()
+            )
+        )
+    }
+
+    private data class MediaButtonPlaybackModeAction(
+        val icon: Int,
+        val title: String
+    )
+
+    private fun Player.notificationPlaybackModeAction(): MediaButtonPlaybackModeAction {
+        return when {
+            shuffleModeEnabled -> MediaButtonPlaybackModeAction(
+                icon = R.drawable.ic_notification_shuffle,
+                title = getString(R.string.notification_action_shuffle)
+            )
+
+            repeatMode == Player.REPEAT_MODE_ONE -> MediaButtonPlaybackModeAction(
+                icon = R.drawable.ic_repeat_one,
+                title = getString(R.string.notification_action_repeat_one)
+            )
+
+            repeatMode == Player.REPEAT_MODE_ALL -> MediaButtonPlaybackModeAction(
+                icon = R.drawable.ic_repeat,
+                title = getString(R.string.notification_action_repeat_all)
+            )
+
+            else -> MediaButtonPlaybackModeAction(
+                icon = R.drawable.ic_repeat,
+                title = getString(R.string.notification_action_order)
+            )
         }
     }
 
@@ -283,8 +387,8 @@ class PlaybackService : MediaLibraryService() {
             .setMediaId(LIBRARY_QUEUE_ID)
             .setMediaMetadata(
                 MediaMetadata.Builder()
-                    .setTitle("当前播放")
-                    .setDisplayTitle("当前播放")
+                    .setTitle(getString(R.string.notification_current_queue))
+                    .setDisplayTitle(getString(R.string.notification_current_queue))
                     .setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
                     .setFolderType(MediaMetadata.FOLDER_TYPE_TITLES)
                     .setIsBrowsable(true)
@@ -475,7 +579,6 @@ class PlaybackService : MediaLibraryService() {
         private companion object {
             const val NOTIFICATION_ID = 1001
             const val CHANNEL_ID = "ella_music_playback"
-            const val CHANNEL_NAME = "播放控制"
             const val FLAG_ALWAYS_SHOW_TICKER_FALLBACK = 0x1000000
             const val FLAG_ONLY_UPDATE_TICKER_FALLBACK = 0x2000000
             const val LARGE_ICON_MAX_SIZE = 512
@@ -569,14 +672,14 @@ class PlaybackService : MediaLibraryService() {
             addCustomAction(
                 ACTION_TOGGLE_FAVORITE,
                 if (isFavorite) R.drawable.ic_notification_favorite_filled else R.drawable.ic_notification_favorite,
-                if (isFavorite) "取消收藏" else "收藏",
+                if (isFavorite) service.getString(R.string.common_unfavorite) else service.getString(R.string.common_favorite),
                 compact = false
             )
 
             addAction(
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                 R.drawable.ic_skip_previous,
-                "上一首"
+                service.getString(R.string.common_previous)
             )
 
             addAction(
@@ -586,13 +689,13 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     R.drawable.ic_player_play
                 },
-                if (player.isPlaying) "暂停" else "播放"
+                if (player.isPlaying) service.getString(R.string.common_pause) else service.getString(R.string.common_play)
             )
 
             addAction(
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                 R.drawable.ic_skip_next,
-                "下一首"
+                service.getString(R.string.common_next)
             )
 
             addCustomAction(
@@ -641,23 +744,23 @@ class PlaybackService : MediaLibraryService() {
         private fun Player.playbackModeAction(): PlaybackModeAction {
             return when {
                 shuffleModeEnabled -> PlaybackModeAction(
-                    icon = R.drawable.ic_notification_shuffle,
-                    title = "随机播放"
+                icon = R.drawable.ic_notification_shuffle,
+                    title = service.getString(R.string.notification_action_shuffle)
                 )
 
                 repeatMode == Player.REPEAT_MODE_ONE -> PlaybackModeAction(
                     icon = R.drawable.ic_repeat_one,
-                    title = "单曲循环"
+                    title = service.getString(R.string.notification_action_repeat_one)
                 )
 
                 repeatMode == Player.REPEAT_MODE_ALL -> PlaybackModeAction(
                     icon = R.drawable.ic_repeat,
-                    title = "列表循环"
+                    title = service.getString(R.string.notification_action_repeat_all)
                 )
 
                 else -> PlaybackModeAction(
                     icon = R.drawable.ic_repeat,
-                    title = "顺序播放"
+                    title = service.getString(R.string.notification_action_order)
                 )
             }
         }
@@ -731,7 +834,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun getNotificationChannelInfo(): MediaNotification.Provider.NotificationChannelInfo {
-            return MediaNotification.Provider.NotificationChannelInfo(CHANNEL_ID, CHANNEL_NAME)
+            return MediaNotification.Provider.NotificationChannelInfo(
+                CHANNEL_ID,
+                service.getString(R.string.playback_service_notification_channel)
+            )
         }
 
         private fun ensureChannel() {
@@ -741,7 +847,7 @@ class PlaybackService : MediaLibraryService() {
             manager.createNotificationChannel(
                 android.app.NotificationChannel(
                     CHANNEL_ID,
-                    CHANNEL_NAME,
+                    service.getString(R.string.playback_service_notification_channel),
                     NotificationManager.IMPORTANCE_LOW
                 )
             )

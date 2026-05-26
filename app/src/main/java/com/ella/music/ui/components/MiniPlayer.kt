@@ -47,16 +47,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Constraints
 import com.ella.music.R
+import com.ella.music.data.BottomBarGlassEffect
 import com.ella.music.data.model.Song
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import kotlinx.coroutines.Dispatchers
@@ -83,71 +85,30 @@ fun MiniPlayer(
     loadCoverArt: ((Song) -> Bitmap?)? = null,
     backdrop: Backdrop? = null,
     liquidGlass: Boolean = false,
+    glassEffect: BottomBarGlassEffect = BottomBarGlassEffect.Blur,
     onClick: () -> Unit,
     onPlayPause: () -> Unit,
     onSkipPrevious: () -> Unit = {},
     onSkipNext: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val preferEmbeddedCover = song.fileName.substringAfterLast('.', song.path.substringAfterLast('.'))
-        .lowercase() in setOf("m4a", "mp4", "alac", "flac", "wav", "aiff", "aif")
-    val shouldLoadEmbeddedCover = song.coverUrl.isBlank() &&
-        loadCoverArt != null &&
-        (albumArtUri == null || preferEmbeddedCover)
-    val embeddedCover by produceState<Bitmap?>(initialValue = null, song.id, song.dateModified, song.fileSize, shouldLoadEmbeddedCover) {
-        value = if (!shouldLoadEmbeddedCover) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    CoverLoadLimiter.run { loadCoverArt.invoke(song) }
-                }.getOrNull()
-            }
-        }
-    }
-    val coverModel = song.coverUrl.takeIf { it.isNotBlank() }
-        ?: if (preferEmbeddedCover) embeddedCover ?: albumArtUri else albumArtUri ?: embeddedCover
-    val shape = RoundedCornerShape(if (liquidGlass) 24.dp else 0.dp)
+    val coverModel = rememberMiniPlayerCoverModel(song, albumArtUri, loadCoverArt)
+    val shape = RoundedCornerShape(if (liquidGlass) 32.dp else 0.dp)
     val glassBackdrop = if (liquidGlass) backdrop else null
     val useGlassLayout = liquidGlass
-    val isLight = MiuixTheme.colorScheme.background.luminance() > 0.5f
+    val isLight = MiuixTheme.colorScheme.background.simpleLuminance() > 0.5f
     val surfaceContainer = MiuixTheme.colorScheme.surfaceContainer
-    val glassSurface = if (isLight) Color(0xFFF8F8FA).copy(alpha = 0.44f) else Color(0xFF111114).copy(alpha = 0.50f)
-    val hasTranslation = !lyricTranslation.isNullOrBlank()
-    val primaryText = lyricText ?: song.title
-    val secondaryText = when {
-        lyricText != null && hasTranslation -> lyricTranslation.orEmpty()
-        lyricText != null -> "${song.title} - ${song.artist}"
-        else -> song.artist
-    }
-    val textState = MiniPlayerTextState(
-        songId = song.id,
-        primary = primaryText,
-        secondary = secondaryText,
-        showingLyric = lyricText != null,
-        scrollSecondary = lyricText != null && hasTranslation
+    val glassSurface = bottomBarGlassContainerColor(
+        isLight = isLight,
+        glassEffect = glassEffect,
+        lightAlpha = 0.44f,
+        darkAlpha = 0.50f,
+        lightLiquidAlpha = 0.34f,
+        darkLiquidAlpha = 0.38f
     )
+    val textState = rememberMiniPlayerTextState(song, lyricText, lyricTranslation)
     var transitionDirection by remember { mutableIntStateOf(1) }
-    var coverRotation by remember(song.id) { mutableFloatStateOf(0f) }
     val interactionSource = remember { MutableInteractionSource() }
-
-    LaunchedEffect(song.id, isPlaying, coverRotationEnabled) {
-        if (!coverRotationEnabled) {
-            coverRotation = 0f
-            return@LaunchedEffect
-        }
-        if (!isPlaying) return@LaunchedEffect
-        var lastFrameNanos = 0L
-        while (isActive) {
-            withFrameNanos { frameNanos ->
-                if (lastFrameNanos != 0L) {
-                    val elapsedMs = (frameNanos - lastFrameNanos) / 1_000_000f
-                    coverRotation = (coverRotation + elapsedMs * 360f / 20_000f) % 360f
-                }
-                lastFrameNanos = frameNanos
-            }
-        }
-    }
 
     Row(
         modifier = modifier
@@ -189,10 +150,30 @@ fun MiniPlayer(
                             backdrop = glassBackdrop,
                             shape = { shape },
                             effects = {
-                                blur(42f.dp.toPx())
+                                applyBottomBarGlassEffect(
+                                    glassEffect = glassEffect,
+                                    blurRadius = 42f,
+                                    liquidBlurRadius = 12f
+                                )
                             },
-                            highlight = { Highlight.Default.copy(alpha = if (isLight) 0.26f else 0.16f) },
-                            shadow = { Shadow.Default.copy(color = Color.Black.copy(alpha = if (isLight) 0.12f else 0.30f)) },
+                            highlight = {
+                                Highlight.Default.copy(
+                                    alpha = when (glassEffect) {
+                                        BottomBarGlassEffect.Blur -> if (isLight) 0.26f else 0.16f
+                                        BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.36f else 0.24f
+                                    }
+                                )
+                            },
+                            shadow = {
+                                Shadow.Default.copy(
+                                    color = Color.Black.copy(
+                                        alpha = when (glassEffect) {
+                                            BottomBarGlassEffect.Blur -> if (isLight) 0.12f else 0.30f
+                                            BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.18f else 0.40f
+                                        }
+                                    )
+                                )
+                            },
                             onDrawSurface = {
                                 drawRect(glassSurface)
                             }
@@ -208,44 +189,172 @@ fun MiniPlayer(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(50.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .graphicsLayer { rotationZ = coverRotation }
-                    .clip(CircleShape)
-                    .background(MiuixTheme.colorScheme.surface),
-                contentAlignment = Alignment.Center
-            ) {
-                if (coverModel != null) {
-                    SafeCoverImage(
-                        model = coverModel,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop,
-                        sizePx = 128
-                    )
-                } else {
-                    DefaultAlbumCover(modifier = Modifier.size(44.dp))
-                }
-            }
-            CircularProgressRing(
-                progress = progress,
-                color = MiuixTheme.colorScheme.primary,
-                trackColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                modifier = Modifier.size(50.dp)
-            )
-        }
+        MiniPlayerCoverProgress(
+            coverModel = coverModel,
+            isPlaying = isPlaying,
+            progress = progress,
+            coverRotationEnabled = coverRotationEnabled,
+            coverSize = 44.dp,
+            ringSize = 50.dp
+        )
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        AnimatedContent(
+        MiniPlayerAnimatedText(
+            textState = textState,
+            transitionDirection = transitionDirection,
+            lyricProgress = lyricProgress,
+            modifier = Modifier.weight(1f)
+        )
+
+        IconButton(
+            onClick = {
+                transitionDirection = -1
+                onSkipPrevious()
+            },
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_skip_previous),
+                contentDescription = stringResource(R.string.common_previous),
+                tint = MiuixTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        IconButton(
+            onClick = onPlayPause,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                painter = painterResource(id = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                contentDescription = if (isPlaying) stringResource(R.string.common_pause) else stringResource(R.string.common_play),
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        IconButton(
+            onClick = {
+                transitionDirection = 1
+                onSkipNext()
+            },
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_skip_next),
+                contentDescription = stringResource(R.string.common_next),
+                tint = MiuixTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun CompactMiniPlayer(
+    song: Song,
+    isPlaying: Boolean,
+    progress: Float = 0f,
+    lyricText: String? = null,
+    lyricTranslation: String? = null,
+    lyricProgress: Float = 0f,
+    coverRotationEnabled: Boolean = true,
+    albumArtUri: Uri? = null,
+    loadCoverArt: ((Song) -> Bitmap?)? = null,
+    backdrop: Backdrop? = null,
+    glassEffect: BottomBarGlassEffect = BottomBarGlassEffect.Blur,
+    onClick: () -> Unit,
+    onPlayPause: () -> Unit,
+    onSkipNext: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val coverModel = rememberMiniPlayerCoverModel(song, albumArtUri, loadCoverArt)
+    val textState = rememberMiniPlayerTextState(song, lyricText, lyricTranslation)
+    var transitionDirection by remember { mutableIntStateOf(1) }
+
+    GlassPill(
+        backdrop = backdrop,
+        modifier = modifier.height(64.dp),
+        shape = RoundedCornerShape(32.dp),
+        glassEffect = glassEffect
+    ) {
+        Row(
+            modifier = Modifier
+                .height(64.dp)
+                .padding(start = 12.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(64.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MiniPlayerCoverProgress(
+                    coverModel = coverModel,
+                    isPlaying = isPlaying,
+                    progress = progress,
+                    coverRotationEnabled = coverRotationEnabled,
+                    coverSize = 38.dp,
+                    ringSize = 44.dp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                MiniPlayerAnimatedText(
+                    textState = textState,
+                    transitionDirection = transitionDirection,
+                    lyricProgress = lyricProgress,
+                    modifier = Modifier.weight(1f),
+                    primaryFontSize = 14,
+                    primaryFontWeight = FontWeight.SemiBold,
+                    secondaryFontSize = 12
+                )
+            }
+            IconButton(
+                onClick = onPlayPause,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    painter = painterResource(id = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                    contentDescription = if (isPlaying) stringResource(R.string.common_pause) else stringResource(R.string.common_play),
+                    tint = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            IconButton(
+                onClick = {
+                    transitionDirection = 1
+                    onSkipNext()
+                },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_skip_next),
+                    contentDescription = stringResource(R.string.common_next),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerAnimatedText(
+    textState: MiniPlayerTextState,
+    transitionDirection: Int,
+    lyricProgress: Float,
+    modifier: Modifier = Modifier,
+    primaryFontSize: Int = 14,
+    primaryFontWeight: FontWeight = FontWeight.Medium,
+    secondaryFontSize: Int = 12
+) {
+    AnimatedContent(
             targetState = textState,
             transitionSpec = {
                 val direction = transitionDirection
@@ -268,13 +377,13 @@ fun MiniPlayer(
                 enter togetherWith exit using SizeTransform(clip = false)
             },
             label = "MiniPlayerSongText",
-            modifier = Modifier.weight(1f)
+            modifier = modifier
         ) { state ->
             Column(modifier = Modifier.fillMaxWidth()) {
                 AutoScrollingMiniText(
                     text = state.primary,
-                    fontSize = 14,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = primaryFontSize,
+                    fontWeight = primaryFontWeight,
                     color = if (state.showingLyric) {
                         MiuixTheme.colorScheme.primary
                     } else {
@@ -286,7 +395,7 @@ fun MiniPlayer(
 
                 AutoScrollingMiniText(
                     text = state.secondary,
-                    fontSize = 12,
+                    fontSize = secondaryFontSize,
                     fontWeight = FontWeight.Normal,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     enabled = state.scrollSecondary,
@@ -294,48 +403,70 @@ fun MiniPlayer(
                 )
             }
         }
+}
 
-        IconButton(
-            onClick = {
-                transitionDirection = -1
-                onSkipPrevious()
-            },
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_skip_previous),
-                contentDescription = "上一首",
-                tint = MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+@Composable
+private fun MiniPlayerCoverProgress(
+    coverModel: Any?,
+    isPlaying: Boolean,
+    progress: Float,
+    coverRotationEnabled: Boolean,
+    coverSize: Dp,
+    ringSize: Dp,
+    modifier: Modifier = Modifier
+) {
+    var coverRotation by remember(coverModel) { mutableFloatStateOf(0f) }
 
-        IconButton(
-            onClick = onPlayPause,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                painter = painterResource(id = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play),
-                contentDescription = if (isPlaying) "暂停" else "播放",
-                tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
-            )
+    LaunchedEffect(coverModel, isPlaying, coverRotationEnabled) {
+        if (!coverRotationEnabled) {
+            coverRotation = 0f
+            return@LaunchedEffect
         }
+        if (!isPlaying) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        while (isActive) {
+            withFrameNanos { frameNanos ->
+                if (lastFrameNanos != 0L) {
+                    val elapsedMs = (frameNanos - lastFrameNanos) / 1_000_000f
+                    coverRotation = (coverRotation + elapsedMs * 360f / 20_000f) % 360f
+                }
+                lastFrameNanos = frameNanos
+            }
+        }
+    }
 
-        IconButton(
-            onClick = {
-                transitionDirection = 1
-                onSkipNext()
-            },
-            modifier = Modifier.size(36.dp)
+    Box(
+        modifier = modifier.size(ringSize),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(coverSize)
+                .graphicsLayer { rotationZ = coverRotation }
+                .clip(CircleShape)
+                .background(MiuixTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_skip_next),
-                contentDescription = "下一首",
-                tint = MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
-            )
+            if (coverModel != null) {
+                SafeCoverImage(
+                    model = coverModel,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(coverSize)
+                        .clip(CircleShape),
+                    contentScale = ContentScale.Crop,
+                    sizePx = 128
+                )
+            } else {
+                DefaultAlbumCover(modifier = Modifier.size(coverSize))
+            }
         }
+        CircularProgressRing(
+            progress = progress,
+            color = MiuixTheme.colorScheme.primary,
+            trackColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+            modifier = Modifier.size(ringSize)
+        )
     }
 }
 
@@ -369,6 +500,57 @@ private fun CircularProgressRing(
             style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
         )
     }
+}
+
+@Composable
+private fun rememberMiniPlayerCoverModel(
+    song: Song,
+    albumArtUri: Uri?,
+    loadCoverArt: ((Song) -> Bitmap?)?
+): Any? {
+    val preferEmbeddedCover = song.fileName.substringAfterLast('.', song.path.substringAfterLast('.'))
+        .lowercase() in setOf("m4a", "mp4", "alac", "flac", "wav", "aiff", "aif")
+    val shouldLoadEmbeddedCover = song.coverUrl.isBlank() &&
+        loadCoverArt != null &&
+        (albumArtUri == null || preferEmbeddedCover)
+    val embeddedCover by produceState<Bitmap?>(
+        initialValue = null,
+        song.id,
+        song.dateModified,
+        song.fileSize,
+        shouldLoadEmbeddedCover
+    ) {
+        value = if (!shouldLoadEmbeddedCover) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    CoverLoadLimiter.run { loadCoverArt.invoke(song) }
+                }.getOrNull()
+            }
+        }
+    }
+    return song.coverUrl.takeIf { it.isNotBlank() }
+        ?: if (preferEmbeddedCover) embeddedCover ?: albumArtUri else albumArtUri ?: embeddedCover
+}
+
+private fun rememberMiniPlayerTextState(
+    song: Song,
+    lyricText: String?,
+    lyricTranslation: String?
+): MiniPlayerTextState {
+    val hasTranslation = !lyricTranslation.isNullOrBlank()
+    return MiniPlayerTextState(
+        songId = song.id,
+        primary = lyricText ?: song.title,
+        secondary = when {
+            lyricText != null && hasTranslation -> lyricTranslation.orEmpty()
+            lyricText != null -> "${song.title} - ${song.artist}"
+            else -> song.artist
+        },
+        showingLyric = lyricText != null,
+        scrollSecondary = lyricText != null && hasTranslation
+    )
 }
 
 @Composable
@@ -460,10 +642,6 @@ private fun miniMarqueeProgress(
             overflowPx.coerceAtLeast(1f)
         ).coerceIn(0f, 1f)
     return maxOf(lyricDrivenProgress, autoDrivenProgress)
-}
-
-private fun Color.luminance(): Float {
-    return 0.2126f * red + 0.7152f * green + 0.0722f * blue
 }
 
 private data class MiniPlayerTextState(

@@ -17,12 +17,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,9 +41,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.unit.sp
@@ -50,12 +57,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -68,9 +82,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import com.ella.music.data.BottomBarGlassEffect
 import com.ella.music.data.SettingsManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.ella.music.data.model.Song
+import com.ella.music.ui.components.CompactMiniPlayer
+import com.ella.music.ui.components.GlassPill
 import com.ella.music.ui.components.LiquidGlassBottomBar
 import com.ella.music.ui.components.LiquidGlassBottomBarItem
 import com.ella.music.ui.components.MiniPlayer
@@ -96,6 +114,11 @@ import top.yukonga.miuix.kmp.icon.extended.Playlist
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
+
+private enum class BottomDockMode {
+    Expanded,
+    Compact
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -291,7 +314,7 @@ fun EllaApp(
         }
         val folderPath = uri.toPrimaryStoragePath()
         if (folderPath == null) {
-            Toast.makeText(context, "暂不支持该系统目录路径", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.unsupported_system_folder_path), Toast.LENGTH_SHORT).show()
         } else {
             scope.launch {
                 settingsManager.setUseAndroidMediaLibrary(false)
@@ -299,7 +322,7 @@ fun EllaApp(
                 settingsManager.setAutoScan(true)
                 mainViewModel.scanMusic()
             }
-            Toast.makeText(context, "已添加扫描文件夹", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.scan_folder_added), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -322,10 +345,16 @@ fun EllaApp(
         Screen.Settings.route
     )
     val showBottomBar = currentRoute in bottomBarScreens
+    val canCompactBottomDock = showBottomBar
+    var bottomDockMode by rememberSaveable { mutableStateOf(BottomDockMode.Expanded) }
 
     val currentSong by playerViewModel.currentSong.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
     val librarySongs by mainViewModel.songs.collectAsState()
+
+    LaunchedEffect(currentRoute, canCompactBottomDock) {
+        bottomDockMode = BottomDockMode.Expanded
+    }
 
     LaunchedEffect(libraryCacheLoaded, initialScanPromptHandled, isScanning, librarySongs) {
         if (!libraryCacheLoaded || initialScanPromptHandled) return@LaunchedEffect
@@ -359,6 +388,7 @@ fun EllaApp(
     val miniPlayerShowTranslation by settingsManager.miniPlayerLyricTranslation.collectAsState(initial = true)
     val miniPlayerCoverRotation by settingsManager.miniPlayerCoverRotation.collectAsState(initial = true)
     val miniPlayerLyricsEnabled by settingsManager.miniPlayerLyricsEnabled.collectAsState(initial = true)
+    val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectAsState(initial = BottomBarGlassEffect.Blur)
 
     val currentLyricLine = lyrics.getOrNull(currentLyricIndex)
     val miniPlayerLyricText = if (isPlaying && miniPlayerLyricsEnabled) {
@@ -389,14 +419,32 @@ fun EllaApp(
     val showMiniPlayer = currentSong != null &&
         currentRoute != Screen.Player.route &&
         !showPlayerOverlay
+    LaunchedEffect(showMiniPlayer, canCompactBottomDock) {
+        if (!showMiniPlayer || !canCompactBottomDock) bottomDockMode = BottomDockMode.Expanded
+    }
+
+    val dockScrollConnection = remember(showMiniPlayer, canCompactBottomDock) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!showMiniPlayer || !canCompactBottomDock || source != NestedScrollSource.UserInput) return Offset.Zero
+                when {
+                    available.y < -12f -> bottomDockMode = BottomDockMode.Compact
+                    available.y > 16f -> bottomDockMode = BottomDockMode.Expanded
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val backdrop = rememberLayerBackdrop()
     val useGlass = true
     val tabs = listOf(
-        Triple(Screen.Home.route, "首页", MiuixIcons.Regular.Music),
-        Triple(Screen.Library.route, "音乐库", MiuixIcons.Regular.Playlist),
-        Triple(Screen.Settings.route, "设置", MiuixIcons.Regular.Settings),
+        Triple(Screen.Home.route, stringResource(R.string.tab_home), MiuixIcons.Regular.Music),
+        Triple(Screen.Library.route, stringResource(R.string.tab_library), MiuixIcons.Regular.Playlist),
+        Triple(Screen.Settings.route, stringResource(R.string.tab_settings), MiuixIcons.Regular.Settings),
     )
+    val currentTabRoute = currentRoute.toCurrentTabRoute()
+    val currentTab = tabs.firstOrNull { it.first == currentTabRoute } ?: tabs.first()
 
     val contentModifier = Modifier
         .fillMaxSize()
@@ -431,7 +479,7 @@ fun EllaApp(
                 navController = navController,
                 mainViewModel = mainViewModel,
                 playerViewModel = playerViewModel,
-                modifier = contentModifier,
+                modifier = contentModifier.nestedScroll(dockScrollConnection),
                 onNavigateToPlayer = {
                     playerDismissProgress = 0f
                     playerOverlayOpenToken++
@@ -449,12 +497,17 @@ fun EllaApp(
                 lyricText = miniPlayerLyricText,
                 lyricTranslation = miniPlayerLyricTranslation,
                 tabs = tabs,
+                currentTab = currentTab,
                 currentRoute = currentRoute,
+                bottomDockMode = bottomDockMode,
+                canCompact = canCompactBottomDock,
                 backdrop = backdrop,
+                glassEffect = bottomBarGlassEffect,
                 lyricProgress = miniPlayerLyricProgress,
                 mainViewModel = mainViewModel,
                 playerViewModel = playerViewModel,
                 onNavigate = { route ->
+                    bottomDockMode = BottomDockMode.Expanded
                     if (currentRoute != route) {
                         navController.navigate(route) {
                             popUpTo(navController.graph.findStartDestination().id) {
@@ -469,6 +522,9 @@ fun EllaApp(
                     playerDismissProgress = 0f
                     playerOverlayOpenToken++
                     showPlayerOverlay = true
+                },
+                onExpand = {
+                    bottomDockMode = BottomDockMode.Expanded
                 },
                 modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
             )
@@ -551,12 +607,12 @@ private fun InitialScanPromptDialog(
 ) {
     WindowDialog(
         show = show,
-        title = "无歌曲",
+        title = stringResource(R.string.initial_scan_title),
         onDismissRequest = onDismiss
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = "当前没有歌曲，是否现在扫描歌曲？",
+                text = stringResource(R.string.initial_scan_message),
                 color = MiuixTheme.colorScheme.onSurface,
                 fontSize = 15.sp,
                 lineHeight = 22.sp
@@ -568,7 +624,7 @@ private fun InitialScanPromptDialog(
             ) {
                 Box(modifier = Modifier.weight(1f)) {
                     TextButton(
-                        text = "取消",
+                        text = stringResource(R.string.common_cancel),
                         onClick = onDismiss,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -578,7 +634,7 @@ private fun InitialScanPromptDialog(
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     TextButton(
-                        text = "自定义",
+                        text = stringResource(R.string.common_custom),
                         onClick = onCustomFolderScan,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -588,7 +644,7 @@ private fun InitialScanPromptDialog(
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     TextButton(
-                        text = "确定",
+                        text = stringResource(R.string.common_confirm),
                         onClick = onMediaLibraryScan,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -604,7 +660,7 @@ private fun InitialScanPromptDialog(
 private fun FloatingBottomControls(
     showMiniPlayer: Boolean,
     showBottomBar: Boolean,
-    currentSong: com.ella.music.data.model.Song?,
+    currentSong: Song?,
     isPlaying: Boolean,
     coverRotationEnabled: Boolean,
     currentPosition: Long,
@@ -612,83 +668,236 @@ private fun FloatingBottomControls(
     lyricText: String?,
     lyricTranslation: String?,
     lyricProgress: Float,
-    tabs: List<Triple<String, String, androidx.compose.ui.graphics.vector.ImageVector>>,
+    tabs: List<Triple<String, String, ImageVector>>,
+    currentTab: Triple<String, String, ImageVector>,
     currentRoute: String?,
+    bottomDockMode: BottomDockMode,
+    canCompact: Boolean,
     backdrop: com.kyant.backdrop.Backdrop?,
+    glassEffect: BottomBarGlassEffect,
     mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
     onNavigate: (String) -> Unit,
     onNavigatePlayer: () -> Unit,
+    onExpand: () -> Unit,
     modifier: Modifier = Modifier,
     useGlass: Boolean = true
 ) {
-    Column(
+    val effectiveMode = if (showMiniPlayer && canCompact) bottomDockMode else BottomDockMode.Expanded
+    AnimatedContent(
+        targetState = effectiveMode,
+        transitionSpec = {
+            fadeIn() + slideInVertically(initialOffsetY = { it / 3 }) togetherWith
+                fadeOut() + slideOutVertically(targetOffsetY = { it / 3 })
+        },
+        label = "BottomDockMode",
         modifier = modifier
             .fillMaxWidth()
             .then(if (useGlass) Modifier.navigationBarsPadding() else Modifier)
-    ) {
-        AnimatedVisibility(
-            visible = showMiniPlayer,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-        ) {
-            currentSong?.let { song ->
-                MiniPlayer(
-                    song = song,
-                    isPlaying = isPlaying,
-                    progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
-                    coverRotationEnabled = coverRotationEnabled,
-                    lyricText = lyricText,
-                    lyricTranslation = lyricTranslation,
-                    albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
-                    loadCoverArt = mainViewModel::getCoverArtBitmap,
-                    backdrop = if (useGlass) backdrop else null,
-                    liquidGlass = useGlass,
-                    onClick = onNavigatePlayer,
-                    onPlayPause = { playerViewModel.togglePlayPause() },
-                    onSkipNext = { playerViewModel.skipToNext() },
-                    onSkipPrevious = { playerViewModel.skipToPrevious() },
-                    lyricProgress = lyricProgress,
-                )
-            }
-        }
-
-        AnimatedVisibility(visible = showBottomBar) {
-            if (useGlass) {
-                LiquidGlassBottomBar(
-                    backdrop = backdrop,
-                    isBlurEnabled = true
+    ) { mode ->
+        if (mode == BottomDockMode.Compact && currentSong != null) {
+            CompactBottomDock(
+                song = currentSong,
+                isPlaying = isPlaying,
+                progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
+                lyricText = lyricText,
+                lyricTranslation = lyricTranslation,
+                lyricProgress = lyricProgress,
+                coverRotationEnabled = coverRotationEnabled,
+                albumArtUri = mainViewModel.getAlbumArtUri(currentSong.albumId),
+                loadCoverArt = mainViewModel::getCoverArtBitmap,
+                currentTab = currentTab,
+                backdrop = if (useGlass) backdrop else null,
+                glassEffect = glassEffect,
+                onOpenPlayer = onNavigatePlayer,
+                onPlayPause = { playerViewModel.togglePlayPause() },
+                onSkipNext = { playerViewModel.skipToNext() },
+                onExpand = onExpand
+            )
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AnimatedVisibility(
+                    visible = showMiniPlayer,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                 ) {
-                    tabs.forEach { (route, label, icon) ->
-                        LiquidGlassBottomBarItem(
-                            selected = currentRoute == route,
-                            onClick = { onNavigate(route) },
+                    currentSong?.let { song ->
+                        MiniPlayer(
+                            song = song,
+                            isPlaying = isPlaying,
+                            progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
+                            coverRotationEnabled = coverRotationEnabled,
+                            lyricText = lyricText,
+                            lyricTranslation = lyricTranslation,
+                            albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
+                            loadCoverArt = mainViewModel::getCoverArtBitmap,
+                            backdrop = if (useGlass) backdrop else null,
+                            liquidGlass = useGlass,
+                            glassEffect = glassEffect,
+                            onClick = onNavigatePlayer,
+                            onPlayPause = { playerViewModel.togglePlayPause() },
+                            onSkipNext = { playerViewModel.skipToNext() },
+                            onSkipPrevious = { playerViewModel.skipToPrevious() },
+                            lyricProgress = lyricProgress,
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showBottomBar) {
+                    if (useGlass) {
+                        LiquidGlassBottomBar(
                             backdrop = backdrop,
                             isBlurEnabled = true,
-                            icon = {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = if (currentRoute == route) MiuixTheme.colorScheme.primary
-                                    else MiuixTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = label,
-                                    fontSize = 11.sp,
-                                    color = if (currentRoute == route) MiuixTheme.colorScheme.primary
-                                    else MiuixTheme.colorScheme.onSurface
+                            glassEffect = glassEffect
+                        ) {
+                            tabs.forEach { (route, label, icon) ->
+                                LiquidGlassBottomBarItem(
+                                    selected = currentTab.first == route,
+                                    onClick = { onNavigate(route) },
+                                    backdrop = backdrop,
+                                    isBlurEnabled = true,
+                                    icon = {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = if (currentTab.first == route) MiuixTheme.colorScheme.primary
+                                            else MiuixTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            color = if (currentTab.first == route) MiuixTheme.colorScheme.primary
+                                            else MiuixTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 )
                             }
-                        )
+                        }
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun CompactBottomDock(
+    song: Song,
+    isPlaying: Boolean,
+    progress: Float,
+    lyricText: String?,
+    lyricTranslation: String?,
+    lyricProgress: Float,
+    coverRotationEnabled: Boolean,
+    albumArtUri: Uri?,
+    loadCoverArt: ((Song) -> android.graphics.Bitmap?)?,
+    currentTab: Triple<String, String, ImageVector>,
+    backdrop: com.kyant.backdrop.Backdrop?,
+    glassEffect: BottomBarGlassEffect,
+    onOpenPlayer: () -> Unit,
+    onPlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onExpand: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .height(64.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onExpand
+            ),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CompactMiniPlayer(
+            song = song,
+            isPlaying = isPlaying,
+            progress = progress,
+            lyricText = lyricText,
+            lyricTranslation = lyricTranslation,
+            lyricProgress = lyricProgress,
+            coverRotationEnabled = coverRotationEnabled,
+            albumArtUri = albumArtUri,
+            loadCoverArt = loadCoverArt,
+            backdrop = backdrop,
+            glassEffect = glassEffect,
+            onClick = onOpenPlayer,
+            onPlayPause = onPlayPause,
+            onSkipNext = onSkipNext,
+            modifier = Modifier.weight(1f)
+        )
+        CurrentTabPill(
+            icon = currentTab.third,
+            label = currentTab.second,
+            onClick = onExpand,
+            backdrop = backdrop,
+            glassEffect = glassEffect,
+            modifier = Modifier.width(68.dp)
+        )
+    }
+}
+
+@Composable
+private fun CurrentTabPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    backdrop: com.kyant.backdrop.Backdrop?,
+    glassEffect: BottomBarGlassEffect,
+    modifier: Modifier = Modifier
+) {
+    GlassPill(
+        backdrop = backdrop,
+        modifier = modifier.height(64.dp),
+        shape = RoundedCornerShape(32.dp),
+        glassEffect = glassEffect
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+    }
+}
+
+private fun String?.toCurrentTabRoute(): String {
+    return when (this) {
+        null,
+        Screen.Home.route -> Screen.Home.route
+
+        Screen.Settings.route,
+        Screen.SettingsDetail.route,
+        Screen.LyricSettings.route,
+        Screen.AudioSettings.route,
+        Screen.BackupSettings.route,
+        Screen.LyricFont.route,
+        Screen.Logs.route,
+        Screen.About.route,
+        Screen.Update.route -> Screen.Settings.route
+
+        else -> Screen.Library.route
+    }
+}
+
 private fun String.isMusicSymbolOnly(): Boolean {
     val content = trim()
     if (content.isBlank()) return true
