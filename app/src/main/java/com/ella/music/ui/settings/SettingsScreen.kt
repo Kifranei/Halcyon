@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +61,10 @@ import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import android.widget.Toast
 import org.json.JSONObject
@@ -493,15 +497,18 @@ fun SettingsDetailScreen(
     val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectAsState(initial = BottomBarGlassEffect.Blur)
     val tickerEnabled by settingsManager.tickerEnabled.collectAsState(initial = false)
     val tickerHideNotification by settingsManager.tickerHideNotification.collectAsState(initial = false)
+    val tickerHideWhenPaused by settingsManager.tickerHideWhenPaused.collectAsState(initial = false)
     val samsungFloatingLyricTranslation by settingsManager.samsungFloatingLyricTranslation.collectAsState(initial = false)
-    val desktopLyricEnabled by settingsManager.desktopLyricEnabled.collectAsState(initial = false)
-    val desktopLyricStatusBarMode by settingsManager.desktopLyricStatusBarMode.collectAsState(initial = false)
-    val desktopLyricLocked by settingsManager.desktopLyricLocked.collectAsState(initial = false)
-    val desktopLyricFontScale by settingsManager.desktopLyricFontScale.collectAsState(initial = 100)
-    val desktopLyricTranslationScale by settingsManager.desktopLyricTranslationScale.collectAsState(initial = 110)
-    val desktopLyricOpacity by settingsManager.desktopLyricOpacity.collectAsState(initial = 100)
-    val desktopLyricTextColor by settingsManager.desktopLyricTextColor.collectAsState(initial = -1)
-    val desktopLyricShadowStrength by settingsManager.desktopLyricShadowStrength.collectAsState(initial = 100)
+    val desktopLyricEnabled by settingsManager.desktopLyricEnabled.collectSettingsState(initialValue = false)
+    val desktopLyricHideWhenPaused by settingsManager.desktopLyricHideWhenPaused.collectSettingsState(initialValue = false)
+    val desktopLyricStatusBarMode by settingsManager.desktopLyricStatusBarMode.collectSettingsState(initialValue = false)
+    val desktopLyricStatusBarTopOffset by settingsManager.desktopLyricStatusBarTopOffset.collectSettingsState(initialValue = 16)
+    val desktopLyricLocked by settingsManager.desktopLyricLocked.collectSettingsState(initialValue = false)
+    val desktopLyricFontScale by settingsManager.desktopLyricFontScale.collectSettingsState(initialValue = 100)
+    val desktopLyricTranslationScale by settingsManager.desktopLyricTranslationScale.collectSettingsState(initialValue = 110)
+    val desktopLyricOpacity by settingsManager.desktopLyricOpacity.collectSettingsState(initialValue = 100)
+    val desktopLyricTextColor by settingsManager.desktopLyricTextColor.collectSettingsState(initialValue = -1)
+    val desktopLyricShadowStrength by settingsManager.desktopLyricShadowStrength.collectSettingsState(initialValue = 100)
     val superLyricEnabled by settingsManager.superLyricEnabled.collectAsState(initial = false)
     val superLyricTranslation by settingsManager.superLyricTranslation.collectAsState(initial = true)
     val lyricGetterEnabled by settingsManager.lyricGetterEnabled.collectAsState(initial = false)
@@ -1133,6 +1140,48 @@ fun SettingsDetailScreen(
                     )
 
                     SwitchPreference(
+                        title = stringResource(R.string.settings_floating_lyric_hide_when_paused),
+                        summary = stringResource(R.string.settings_floating_lyric_hide_when_paused_summary),
+                        enabled = desktopLyricEnabled,
+                        checked = desktopLyricHideWhenPaused,
+                        onCheckedChange = { enabled ->
+                            playerViewModel?.setDesktopLyricHideWhenPaused(enabled)
+                                ?: scope.launch { settingsManager.setDesktopLyricHideWhenPaused(enabled) }
+                        }
+                    )
+
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_status_lyric_top_offset_value, desktopLyricStatusBarTopOffset),
+                            fontSize = 15.sp,
+                            color = MiuixTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_status_lyric_top_offset_summary),
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Slider(
+                            value = (desktopLyricStatusBarTopOffset.coerceIn(0, 120).toFloat() / 120f).coerceIn(0f, 1f),
+                            onValueChange = { fraction ->
+                                val offset = (fraction * 120f).toInt().coerceIn(0, 120)
+                                scope.launch {
+                                    settingsManager.setDesktopLyricStatusBarTopOffset(offset)
+                                    applyDesktopLyricSettings()
+                                }
+                            },
+                            enabled = desktopLyricEnabled && desktopLyricStatusBarMode,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Text(text = "0dp", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            Spacer(modifier = Modifier.weight(1f))
+                            Text(text = "120dp", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
+                    }
+
+                    SwitchPreference(
                         title = "锁定桌面歌词",
                         summary = "锁定后悬浮歌词不可拖动；可在这里或锁定通知中解除",
                         enabled = desktopLyricEnabled,
@@ -1358,6 +1407,17 @@ fun SettingsDetailScreen(
                     )
 
                     SwitchPreference(
+                        title = stringResource(R.string.settings_status_lyric_hide_when_paused),
+                        summary = stringResource(R.string.settings_status_lyric_hide_when_paused_summary),
+                        enabled = tickerEnabled,
+                        checked = tickerHideWhenPaused,
+                        onCheckedChange = { enabled ->
+                            playerViewModel?.setTickerHideWhenPaused(enabled)
+                                ?: scope.launch { settingsManager.setTickerHideWhenPaused(enabled) }
+                        }
+                    )
+
+                    SwitchPreference(
                         title = "Samsung 浮动歌词翻译",
                         summary = if (tickerHideNotification) {
                             "隐藏 FLYme 歌词通知时复用播放通知，无法同时写入三星浮动通知正文。"
@@ -1465,6 +1525,16 @@ private data class HomePreferenceItem(
     val title: String,
     val summary: String
 )
+
+@Composable
+private fun <T> Flow<T>.collectSettingsState(initialValue: T): State<T> {
+    val initial = remember(this) {
+        runCatching {
+            runBlocking(Dispatchers.IO) { first() }
+        }.getOrDefault(initialValue)
+    }
+    return collectAsState(initial = initial)
+}
 
 @Composable
 private fun HomeDisplaySettingsPage(

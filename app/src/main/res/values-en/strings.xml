@@ -103,6 +103,12 @@
     <string name="desktop_lyric_overlay_permission_required">Please grant floating window permission first</string>
     <string name="desktop_lyric_status_bar_mode">Floating status bar lyrics</string>
     <string name="desktop_lyric_status_bar_mode_summary">Show compact floating lyrics in the empty status bar area, with touch passthrough for notification shade gestures</string>
+    <string name="settings_status_lyric_hide_when_paused">Hide status lyrics when paused</string>
+    <string name="settings_status_lyric_hide_when_paused_summary">Clear status bar lyrics while playback is paused, then restore them when playback resumes</string>
+    <string name="settings_floating_lyric_hide_when_paused">Hide desktop lyrics when paused</string>
+    <string name="settings_floating_lyric_hide_when_paused_summary">Hide floating lyrics while playback is paused, then restore them when playback resumes</string>
+    <string name="settings_status_lyric_top_offset_value">Status lyric top offset %1$ddp</string>
+    <string name="settings_status_lyric_top_offset_summary">Reserve extra vertical space for cutouts and the status bar</string>
 
     <string name="settings_app">App</string>
     <string name="settings_preferences">App preferences</string>

@@ -66,7 +66,7 @@ fun LiquidGlassBottomBar(
                 Highlight.Default.copy(
                     alpha = when (glassEffect) {
                         BottomBarGlassEffect.Blur -> if (isLight) 0.18f else 0.10f
-                        BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.34f else 0.24f
+                        BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.18f else 0.10f
                     }
                 )
             },
@@ -75,7 +75,7 @@ fun LiquidGlassBottomBar(
                     color = Color.Black.copy(
                         alpha = when (glassEffect) {
                             BottomBarGlassEffect.Blur -> if (isLight) 0.10f else 0.26f
-                            BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.18f else 0.38f
+                            BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.12f else 0.26f
                         }
                     )
                 )
@@ -92,6 +92,10 @@ fun LiquidGlassBottomBar(
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(shape)
             .then(glassModifier)
+            .liquidGlassDepthOverlay(
+                enabled = false,
+                isLight = isLight
+            )
             .height(64.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

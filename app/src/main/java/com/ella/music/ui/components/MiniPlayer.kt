@@ -160,7 +160,7 @@ fun MiniPlayer(
                                 Highlight.Default.copy(
                                     alpha = when (glassEffect) {
                                         BottomBarGlassEffect.Blur -> if (isLight) 0.26f else 0.16f
-                                        BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.36f else 0.24f
+                                        BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.18f else 0.10f
                                     }
                                 )
                             },
@@ -169,7 +169,7 @@ fun MiniPlayer(
                                     color = Color.Black.copy(
                                         alpha = when (glassEffect) {
                                             BottomBarGlassEffect.Blur -> if (isLight) 0.12f else 0.30f
-                                            BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.18f else 0.40f
+                                            BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.12f else 0.26f
                                         }
                                     )
                                 )
@@ -178,10 +178,18 @@ fun MiniPlayer(
                                 drawRect(glassSurface)
                             }
                         )
+                        .liquidGlassDepthOverlay(
+                            enabled = false,
+                            isLight = isLight
+                        )
                 } else if (useGlassLayout) {
                     Modifier
                         .clip(shape)
                         .background(glassSurface, shape)
+                        .liquidGlassDepthOverlay(
+                            enabled = false,
+                            isLight = isLight
+                        )
                 } else {
                     Modifier.background(surfaceContainer)
                 }
