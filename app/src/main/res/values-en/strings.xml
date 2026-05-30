@@ -93,7 +93,6 @@
     <string name="desktop_lyric_next">Next</string>
     <string name="desktop_lyric_smaller">Decrease lyric size</string>
     <string name="desktop_lyric_larger">Increase lyric size</string>
-    <string name="desktop_lyric_pin_status_bar">Pin to status bar</string>
     <string name="desktop_lyric_cycle_color">Change color</string>
     <string name="desktop_lyric_lock">Lock</string>
     <string name="desktop_lyric_close">Close</string>
@@ -103,8 +102,6 @@
     <string name="desktop_lyric_overlay_permission_required">Please grant floating window permission first</string>
     <string name="desktop_lyric_status_bar_mode">Floating status bar lyrics</string>
     <string name="desktop_lyric_status_bar_mode_summary">Show compact floating lyrics in the empty status bar area, with touch passthrough for notification shade gestures</string>
-    <string name="settings_status_lyric_hide_when_paused">Hide status lyrics when paused</string>
-    <string name="settings_status_lyric_hide_when_paused_summary">Clear status bar lyrics while playback is paused, then restore them when playback resumes</string>
     <string name="settings_heads_up_lyric_notifications">Heads-up lyric notifications</string>
     <string name="settings_heads_up_lyric_notifications_summary">Shows lyrics via Android heads-up notifications on non-Flyme devices. You may need to allow pop-up notifications for this channel.</string>
     <string name="notification_channel_heads_up_lyrics">Heads-up lyric notifications</string>
@@ -115,6 +112,14 @@
     <string name="settings_status_lyric_top_offset_summary">Reserve extra vertical space for cutouts and the status bar</string>
 
     <string name="settings_app">App</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_language">App language</string>
+    <string name="settings_language_system">Follow system</string>
+    <string name="settings_language_simplified_chinese">Simplified Chinese</string>
+    <string name="settings_language_english">English</string>
+    <string name="settings_language_summary_system">Use the system language</string>
+    <string name="settings_language_summary_simplified_chinese">Force Simplified Chinese for the app UI</string>
+    <string name="settings_language_summary_english">Force English for the app UI</string>
     <string name="settings_preferences">App preferences</string>
     <string name="settings_preferences_summary">Appearance and scanning settings</string>
     <string name="settings_lyrics">Lyrics</string>
@@ -134,11 +139,33 @@
     <string name="settings_bottom_bar_glass_effect_summary_liquid">Liquid Glass: blur with refraction for more depth</string>
     <string name="bottom_bar_glass_effect_blur">Gaussian Blur</string>
     <string name="bottom_bar_glass_effect_liquid">Liquid Glass</string>
+    <string name="settings_theme_mode">Theme mode</string>
+    <string name="settings_theme_mode_summary">Choose the app light or dark appearance</string>
+    <string name="settings_category_grid_columns">Category grid columns</string>
+    <string name="settings_category_grid_columns_summary">Show albums, genres, years, and similar pages in %1$d columns</string>
+    <string name="settings_category_grid_columns_option">%1$d columns</string>
+    <string name="settings_category_grid_columns_option_summary_single">Large card list layout</string>
+    <string name="settings_category_grid_columns_option_summary_dense">Most compact grid</string>
+    <string name="settings_category_grid_columns_option_summary_default">Fits most screens</string>
+    <string name="settings_show_album_artists">Show album artists</string>
+    <string name="settings_show_album_artists_summary">Merge album artists into the artist list and show a release albums tab on artist pages</string>
+    <string name="settings_open_player_on_play">Open player after tapping play</string>
+    <string name="settings_open_player_on_play_summary">Automatically open the player after starting local, WebDAV, or online songs</string>
+    <string name="settings_show_play_next_in_lists">Show Play Next in song lists</string>
+    <string name="settings_show_play_next_in_lists_summary">Show the quick action beside duration in song lists; turning it off keeps the action in the song menu</string>
     <string name="settings_lyric_perspective">Lyric depth effect</string>
     <string name="settings_lyric_perspective_summary">Keep the current line clear while distant lines shrink, fade, and blur slightly</string>
 
     <string name="share_song">Share song</string>
     <string name="share_no_available_app">No sharing apps available</string>
+    <string name="lyric_share_picker_title">Choose lyrics</string>
+    <string name="lyric_share_selected_count">Selected %1$d / %2$d lines</string>
+    <string name="lyric_share_chooser_title">Share lyrics</string>
+    <string name="lyric_share_failed">Failed to share lyrics</string>
+    <string name="lyric_share_unknown_song">Unknown song</string>
+    <string name="lyric_share_unknown_artist">Unknown artist</string>
+    <string name="lyric_share_footer_default">via Ella Music</string>
+    <string name="lyric_share_footer_custom">via @%1$s</string>
     <string name="aspect_pro_requires_local_audio">Aspect Pro requires a local audio file</string>
     <string name="aspect_pro_open_failed">Could not open Aspect Pro. Make sure it is installed</string>
 

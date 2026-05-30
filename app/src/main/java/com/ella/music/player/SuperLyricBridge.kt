@@ -1,5 +1,6 @@
 package com.ella.music.player
 
+import android.os.Bundle
 import android.util.Log
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
@@ -11,6 +12,7 @@ import com.hchen.superlyricapi.SuperLyricWord
 class SuperLyricBridge {
     private var enabled = false
     private var registered = false
+    private var secondaryMode = SecondaryMode.Translation
     private var lastKey: String? = null
     private var lastSongKey: String? = null
     private var lastSong: Song? = null
@@ -32,6 +34,12 @@ class SuperLyricBridge {
 
     fun isEnabled(): Boolean = enabled
 
+    fun setSecondaryMode(mode: SecondaryMode) {
+        if (secondaryMode == mode) return
+        secondaryMode = mode
+        lastKey = null
+    }
+
     fun sendSong(song: Song) {
         if (!enabled) return
         val songKey = song.superLyricSongKey()
@@ -45,12 +53,9 @@ class SuperLyricBridge {
     fun sendLyric(line: LyricLine?, positionMs: Long, showTranslation: Boolean, force: Boolean = false) {
         if (!enabled || line == null) return
         val song = lastSong
-        val translationKey = if (showTranslation) {
-            line.translation ?: line.backgroundTranslation.orEmpty()
-        } else {
-            ""
-        }
-        val key = "${song?.id}:${line.timeMs}:${line.endMs}:$showTranslation:$translationKey"
+        val secondary = line.secondaryForSuperLyric(showTranslation)
+        val pronunciation = line.pronunciation?.takeIf { secondaryMode == SecondaryMode.Pronunciation && it.isNotBlank() }
+        val key = "${song?.id}:${line.timeMs}:${line.endMs}:$secondaryMode:$showTranslation:${secondary.orEmpty()}"
         if (force && !registered) lastKey = null
         if (key == lastKey) return
         lastKey = key
@@ -74,14 +79,16 @@ class SuperLyricBridge {
                         SuperLyricLine(it, line.backgroundWords.toSuperWords(it), line.timeMs, end)
                     })
                     .setTranslation(
-                        if (showTranslation) {
-                            (line.translation ?: line.backgroundTranslation)?.takeIf { it.isNotBlank() }?.let {
-                                SuperLyricLine(it, line.timeMs, end)
-                            }
-                        } else {
-                            null
+                        secondary?.takeIf { it.isNotBlank() }?.let {
+                            SuperLyricLine(it, line.timeMs, end)
                         }
                     )
+                    .setExtra(pronunciation?.let {
+                        Bundle().apply {
+                            putString("pronunciation", it)
+                            putString("phonetic", it)
+                        }
+                    })
             )
         }.onFailure {
             Log.w(TAG, "Failed to send SuperLyric", it)
@@ -113,6 +120,22 @@ class SuperLyricBridge {
 
     private fun Song.superLyricSongKey(): String =
         listOf(id, title, artist, album, duration, path).joinToString("|")
+
+    private fun LyricLine.secondaryForSuperLyric(showTranslation: Boolean): String? {
+        return when (secondaryMode) {
+            SecondaryMode.Off -> null
+            SecondaryMode.Translation -> {
+                if (showTranslation) translation ?: backgroundTranslation else null
+            }
+            SecondaryMode.Pronunciation -> pronunciation?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    enum class SecondaryMode {
+        Off,
+        Translation,
+        Pronunciation
+    }
 
     private fun register() {
         if (registered || !SuperLyricHelper.isAvailable()) return

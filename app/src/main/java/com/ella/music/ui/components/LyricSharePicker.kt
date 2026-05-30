@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,11 +36,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.ella.music.R
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import top.yukonga.miuix.kmp.basic.Icon
@@ -57,6 +62,8 @@ fun LyricSharePicker(
     initialLine: LyricLine,
     cover: Bitmap?,
     backgroundColors: List<Color>,
+    annotation: String = "",
+    customInfo: String = "",
     onDismiss: () -> Unit,
     onShare: (List<LyricLine>) -> Unit
 ) {
@@ -75,6 +82,13 @@ fun LyricSharePicker(
         listState.scrollToItem((initialIndex - 4).coerceAtLeast(0))
     }
 
+    val selectedLines = remember(selectedIndexes, lyrics) {
+        selectedIndexes
+            .sorted()
+            .mapNotNull(lyrics::getOrNull)
+            .filter { it.sharePrimaryText().isNotBlank() }
+            .ifEmpty { listOf(initialLine) }
+    }
     val colors = backgroundColors.ifEmpty {
         listOf(Color(0xFF301E1F), Color(0xFF221F1E), Color(0xFF0D0C0E))
     }
@@ -111,13 +125,17 @@ fun LyricSharePicker(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "选择歌词",
+                        text = stringResource(R.string.lyric_share_picker_title),
                         color = Color.White,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "已选择 ${selectedIndexes.size} / $MAX_SHARE_LINES 句",
+                        text = stringResource(
+                            R.string.lyric_share_selected_count,
+                            selectedIndexes.size,
+                            MAX_SHARE_LINES
+                        ),
                         color = Color.White.copy(alpha = 0.56f),
                         fontSize = 12.sp
                     )
@@ -139,55 +157,17 @@ fun LyricSharePicker(
                 }
             }
 
-            Row(
+            LyricSharePreviewCard(
+                song = song,
+                annotation = annotation,
+                customInfo = customInfo,
+                cover = cover,
+                colors = colors,
+                lines = selectedLines,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (cover != null) {
-                    Image(
-                        bitmap = cover.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(82.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(82.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.White.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(text = "♪", color = Color.White.copy(alpha = 0.7f), fontSize = 30.sp)
-                    }
-                }
-                Column(
-                    modifier = Modifier
-                        .padding(start = 18.dp)
-                        .weight(1f)
-                ) {
-                    Text(
-                        text = song?.title?.takeIf { it.isNotBlank() } ?: "未知歌曲",
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = song?.artist?.takeIf { it.isNotBlank() } ?: "未知艺术家",
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                }
-            }
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+            )
 
             LazyColumn(
                 state = listState,
@@ -256,7 +236,7 @@ private fun LyricSharePickerRow(
                 .weight(1f)
         ) {
             Text(
-                text = line.text.ifBlank { line.backgroundText.orEmpty().ifBlank { "♪" } },
+                text = line.text.ifBlank { line.backgroundText.orEmpty().ifBlank { "\u266a" } },
                 color = Color.White.copy(alpha = if (selected) 1f else 0.76f),
                 fontSize = 17.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
@@ -279,4 +259,50 @@ private fun LyricSharePickerRow(
             }
         }
     }
+}
+
+@Composable
+private fun LyricSharePreviewCard(
+    song: Song?,
+    annotation: String,
+    customInfo: String,
+    cover: Bitmap?,
+    colors: List<Color>,
+    lines: List<LyricLine>,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val backgroundPalette = remember(colors) { colors.map(Color::toArgb) }
+    val content = remember(song, annotation, customInfo, lines, backgroundPalette) {
+        buildLyricShareCardContent(
+            context = context,
+            song = song,
+            lines = lines,
+            backgroundColors = backgroundPalette,
+            annotation = annotation,
+            customInfo = customInfo
+        )
+    }
+    val layout = remember(content) {
+        calculateLyricShareLayout(content)
+    }
+    val previewBitmap = remember(content, layout, cover) {
+        renderLyricShareCardBitmap(content, layout, cover)
+    }
+
+    DisposableEffect(previewBitmap) {
+        onDispose {
+            if (!previewBitmap.isRecycled) {
+                previewBitmap.recycle()
+            }
+        }
+    }
+
+    Image(
+        bitmap = previewBitmap.asImageBitmap(),
+        contentDescription = null,
+        modifier = modifier
+            .clip(RoundedCornerShape(28.dp))
+            .aspectRatio(layout.canvasWidth.toFloat() / layout.adaptiveCanvasHeight.toFloat())
+    )
 }

@@ -33,15 +33,17 @@ class SettingsManager(private val context: Context) {
     companion object {
         val KEY_LYRICON_ENABLED = booleanPreferencesKey("lyricon_enabled")
         val KEY_LYRICON_TRANSLATION = booleanPreferencesKey("lyricon_translation")
+        val KEY_LYRICON_PRONUNCIATION = booleanPreferencesKey("lyricon_pronunciation")
         val KEY_AUTO_SCAN = booleanPreferencesKey("auto_scan")
         val KEY_GAPLESS = booleanPreferencesKey("gapless_playback")
         val KEY_THEME_MODE = intPreferencesKey("theme_mode")
+        val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
         val KEY_BOTTOM_BAR_GLASS_EFFECT = stringPreferencesKey("bottom_bar_glass_effect")
         val KEY_TICKER_ENABLED = booleanPreferencesKey("ticker_enabled")
         val KEY_TICKER_HIDE_NOTIFICATION = booleanPreferencesKey("ticker_hide_notification")
-        val KEY_TICKER_HIDE_WHEN_PAUSED = booleanPreferencesKey("ticker_hide_when_paused")
         val KEY_TICKER_HEADS_UP_LYRICS = booleanPreferencesKey("ticker_heads_up_lyrics")
         val KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION = booleanPreferencesKey("samsung_floating_lyric_translation")
+        val KEY_STATUS_BAR_ALLOW_PHONETIC = booleanPreferencesKey("status_bar_allow_phonetic")
         val KEY_DESKTOP_LYRIC_ENABLED = booleanPreferencesKey("desktop_lyric_enabled")
         val KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED = booleanPreferencesKey("desktop_lyric_hide_when_paused")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_MODE = booleanPreferencesKey("desktop_lyric_status_bar_mode")
@@ -58,6 +60,7 @@ class SettingsManager(private val context: Context) {
         val KEY_DESKTOP_LYRIC_Y = intPreferencesKey("desktop_lyric_y")
         val KEY_SUPER_LYRIC_ENABLED = booleanPreferencesKey("super_lyric_enabled")
         val KEY_SUPER_LYRIC_TRANSLATION = booleanPreferencesKey("super_lyric_translation")
+        val KEY_SUPER_LYRIC_PRONUNCIATION = booleanPreferencesKey("super_lyric_pronunciation")
         val KEY_LYRIC_GETTER_ENABLED = booleanPreferencesKey("lyric_getter_enabled")
         val KEY_MIN_DURATION = intPreferencesKey("min_duration_sec")
         val KEY_REPLAYGAIN_ENABLED = booleanPreferencesKey("replaygain_enabled")
@@ -133,6 +136,7 @@ class SettingsManager(private val context: Context) {
 
         val KEY_BLUETOOTH_LYRIC_ENABLED = booleanPreferencesKey("bluetooth_lyric_enabled")
         val KEY_BLUETOOTH_LYRIC_TRANSLATION = booleanPreferencesKey("bluetooth_lyric_translation")
+        val KEY_BLUETOOTH_LYRIC_PRONUNCIATION = booleanPreferencesKey("bluetooth_lyric_pronunciation")
 
         const val SHUFFLE_MODE_PSEUDO = 0
         const val SHUFFLE_MODE_TRUE_RANDOM = 1
@@ -150,6 +154,9 @@ class SettingsManager(private val context: Context) {
         const val LYRIC_SOURCE_EMBEDDED = 2
 
         const val PLAYER_FLOW_EFFECT_DARK = 0
+        const val APP_LANGUAGE_SYSTEM = "system"
+        const val APP_LANGUAGE_ZH_CN = "zh-CN"
+        const val APP_LANGUAGE_EN = "en"
         const val DESKTOP_LYRIC_STATUS_POSITION_LEFT = 0
         const val DESKTOP_LYRIC_STATUS_POSITION_CENTER = 1
         const val DESKTOP_LYRIC_STATUS_POSITION_RIGHT = 2
@@ -180,9 +187,12 @@ class SettingsManager(private val context: Context) {
 
     val lyriconEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRICON_ENABLED] ?: false }
     val lyriconTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRICON_TRANSLATION] ?: true }
+    val lyriconPronunciation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRICON_PRONUNCIATION] ?: false }
     val autoScan: Flow<Boolean> = context.dataStore.data.map { it[KEY_AUTO_SCAN] ?: true }
     val gaplessPlayback: Flow<Boolean> = context.dataStore.data.map { it[KEY_GAPLESS] ?: true }
     val themeMode: Flow<Int> = context.dataStore.data.map { it[KEY_THEME_MODE] ?: 0 }
+    val appLanguage: Flow<String> =
+        context.dataStore.data.map { it[KEY_APP_LANGUAGE] ?: APP_LANGUAGE_SYSTEM }
     val bottomBarGlassEffect: Flow<BottomBarGlassEffect> = context.dataStore.data.map { preferences ->
         runCatching {
             BottomBarGlassEffect.valueOf(
@@ -192,10 +202,11 @@ class SettingsManager(private val context: Context) {
     }
     val tickerEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_ENABLED] ?: false }
     val tickerHideNotification: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HIDE_NOTIFICATION] ?: true }
-    val tickerHideWhenPaused: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HIDE_WHEN_PAUSED] ?: false }
     val tickerHeadsUpLyrics: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HEADS_UP_LYRICS] ?: false }
     val samsungFloatingLyricTranslation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION] ?: false }
+    val statusBarAllowPhonetic: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_STATUS_BAR_ALLOW_PHONETIC] ?: false }
     val desktopLyricEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_ENABLED] ?: false }
     val desktopLyricHideWhenPaused: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED] ?: false }
@@ -219,6 +230,7 @@ class SettingsManager(private val context: Context) {
     val desktopLyricY: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_Y] ?: Int.MIN_VALUE }
     val superLyricEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_SUPER_LYRIC_ENABLED] ?: false }
     val superLyricTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_SUPER_LYRIC_TRANSLATION] ?: true }
+    val superLyricPronunciation: Flow<Boolean> = context.dataStore.data.map { it[KEY_SUPER_LYRIC_PRONUNCIATION] ?: false }
     val lyricGetterEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_GETTER_ENABLED] ?: false }
     val minDurationSec: Flow<Int> = context.dataStore.data.map { it[KEY_MIN_DURATION] ?: 15 }
     val replayGainEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_REPLAYGAIN_ENABLED] ?: false }
@@ -345,12 +357,18 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_ENABLED] ?: false }
     val bluetoothLyricTranslation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_TRANSLATION] ?: false }
+    val bluetoothLyricPronunciation: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_PRONUNCIATION] ?: false }
     suspend fun setLyriconEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRICON_ENABLED] = enabled }
     }
 
     suspend fun setLyriconTranslation(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRICON_TRANSLATION] = enabled }
+    }
+
+    suspend fun setLyriconPronunciation(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_LYRICON_PRONUNCIATION] = enabled }
     }
 
     suspend fun setAutoScan(enabled: Boolean) {
@@ -365,6 +383,15 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_THEME_MODE] = mode }
     }
 
+    suspend fun setAppLanguage(languageTag: String) {
+        val normalized = when (languageTag) {
+            APP_LANGUAGE_ZH_CN -> APP_LANGUAGE_ZH_CN
+            APP_LANGUAGE_EN -> APP_LANGUAGE_EN
+            else -> APP_LANGUAGE_SYSTEM
+        }
+        context.dataStore.edit { it[KEY_APP_LANGUAGE] = normalized }
+    }
+
     suspend fun setBottomBarGlassEffect(effect: BottomBarGlassEffect) {
         context.dataStore.edit { it[KEY_BOTTOM_BAR_GLASS_EFFECT] = effect.name }
     }
@@ -377,16 +404,16 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_TICKER_HIDE_NOTIFICATION] = enabled }
     }
 
-    suspend fun setTickerHideWhenPaused(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_TICKER_HIDE_WHEN_PAUSED] = enabled }
-    }
-
     suspend fun setTickerHeadsUpLyrics(enabled: Boolean) {
         context.dataStore.edit { it[KEY_TICKER_HEADS_UP_LYRICS] = enabled }
     }
 
     suspend fun setSamsungFloatingLyricTranslation(enabled: Boolean) {
         context.dataStore.edit { it[KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION] = enabled }
+    }
+
+    suspend fun setStatusBarAllowPhonetic(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_STATUS_BAR_ALLOW_PHONETIC] = enabled }
     }
 
     suspend fun setDesktopLyricEnabled(enabled: Boolean) {
@@ -459,6 +486,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_SUPER_LYRIC_TRANSLATION] = enabled }
     }
 
+    suspend fun setSuperLyricPronunciation(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_SUPER_LYRIC_PRONUNCIATION] = enabled }
+    }
+
     suspend fun setLyricGetterEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRIC_GETTER_ENABLED] = enabled }
     }
@@ -469,6 +500,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setBluetoothLyricTranslation(enabled: Boolean) {
         context.dataStore.edit { it[KEY_BLUETOOTH_LYRIC_TRANSLATION] = enabled }
+    }
+
+    suspend fun setBluetoothLyricPronunciation(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_BLUETOOTH_LYRIC_PRONUNCIATION] = enabled }
     }
 
     suspend fun setMinDurationSec(seconds: Int) {
@@ -874,17 +909,18 @@ class SettingsManager(private val context: Context) {
 
             setBoolean(KEY_LYRICON_ENABLED)
             setBoolean(KEY_LYRICON_TRANSLATION)
+            setBoolean(KEY_LYRICON_PRONUNCIATION)
             setBoolean(KEY_AUTO_SCAN)
             setBoolean(KEY_GAPLESS)
             setBoolean(KEY_TICKER_ENABLED)
             setBoolean(KEY_TICKER_HIDE_NOTIFICATION)
-            setBoolean(KEY_TICKER_HIDE_WHEN_PAUSED)
             setBoolean(KEY_TICKER_HEADS_UP_LYRICS)
             setBoolean(KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION)
             setBoolean(KEY_DESKTOP_LYRIC_ENABLED)
             setBoolean(KEY_DESKTOP_LYRIC_LOCKED)
             setBoolean(KEY_SUPER_LYRIC_ENABLED)
             setBoolean(KEY_SUPER_LYRIC_TRANSLATION)
+            setBoolean(KEY_SUPER_LYRIC_PRONUNCIATION)
             setBoolean(KEY_LYRIC_GETTER_ENABLED)
             setBoolean(KEY_REPLAYGAIN_ENABLED)
             setBoolean(KEY_AUDIO_FOCUS_DISABLED)
@@ -903,6 +939,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_TAG_IGNORE_CASE)
             setBoolean(KEY_BLUETOOTH_LYRIC_ENABLED)
             setBoolean(KEY_BLUETOOTH_LYRIC_TRANSLATION)
+            setBoolean(KEY_BLUETOOTH_LYRIC_PRONUNCIATION)
             setBoolean(KEY_OPEN_PLAYER_ON_PLAY)
             setBoolean(KEY_STARTUP_AUTO_PLAY)
             setBoolean(KEY_HOME_DAILY_MIX_VISIBLE)
