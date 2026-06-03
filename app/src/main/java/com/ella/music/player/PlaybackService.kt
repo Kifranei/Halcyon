@@ -52,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -64,16 +65,23 @@ class PlaybackService : MediaLibraryService() {
         private const val TAG = "PlaybackService"
         private const val LIBRARY_ROOT_ID = "ella_music_root"
         private const val LIBRARY_QUEUE_ID = "ella_music_current_queue"
+        private const val PLAYBACK_PREFS = "ella_playback_state"
+        private const val KEY_APP_SHUFFLE = "app_shuffle_enabled"
         const val ACTION_TOGGLE_FAVORITE = "com.ella.music.action.TOGGLE_FAVORITE"
         const val ACTION_TOGGLE_SHUFFLE = "com.ella.music.action.TOGGLE_SHUFFLE"
         private const val TIMING_TAG = "EllaPlaybackTiming"
+
+        val bluetoothConnectEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     }
 
     private var mediaSession: MediaLibrarySession? = null
     private lateinit var notificationProvider: NoArtworkMediaNotificationProvider
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var bluetoothReceiver: BluetoothAutoPlayReceiver? = null
     @Volatile
     private var previousButtonAction = SettingsManager.PREVIOUS_BUTTON_PREVIOUS
+    @Volatile
+    private var appShuffleEnabled = false
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -137,6 +145,7 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
+        player.repeatMode = Player.REPEAT_MODE_ALL
         PlaybackAudioSession.update(player.audioSessionId)
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -185,6 +194,20 @@ class PlaybackService : MediaLibraryService() {
 
         updateMediaButtonPreferences()
 
+        // Register Bluetooth auto-play receiver
+        bluetoothReceiver = BluetoothAutoPlayReceiver {
+            val player = mediaSession?.player ?: return@BluetoothAutoPlayReceiver
+            if (player.mediaItemCount > 0 && !player.isPlaying && player.playWhenReady) {
+                player.play()
+            } else if (player.mediaItemCount > 0 && !player.isPlaying) {
+                player.play()
+            }
+            bluetoothConnectEvent.tryEmit(Unit)
+        }
+        if (BluetoothAutoPlayReceiver.hasBluetoothConnectPermission(this)) {
+            registerReceiver(bluetoothReceiver, BluetoothAutoPlayReceiver.createIntentFilter())
+        }
+
         Log.i(TAG, "PlaybackService created")
         AppLogStore.info(this, TAG, "PlaybackService created")
     }
@@ -201,6 +224,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        bluetoothReceiver?.let {
+            runCatching { unregisterReceiver(it) }
+            bluetoothReceiver = null
+        }
         mediaSession?.run {
             player.release()
             release()
@@ -261,6 +288,7 @@ class PlaybackService : MediaLibraryService() {
             PlaylistStore.getInstance(this).isFavorite(it)
         } == true
 
+        appShuffleEnabled = loadAppShuffleEnabled()
         val playbackModeAction = player.notificationPlaybackModeAction()
 
         session.setMediaButtonPreferences(
@@ -317,7 +345,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun Player.notificationPlaybackModeAction(): MediaButtonPlaybackModeAction {
         return when {
-            shuffleModeEnabled -> MediaButtonPlaybackModeAction(
+            appShuffleEnabled -> MediaButtonPlaybackModeAction(
                 icon = R.drawable.ic_notification_shuffle,
                 title = getString(R.string.notification_action_shuffle)
             )
@@ -333,7 +361,7 @@ class PlaybackService : MediaLibraryService() {
             )
 
             else -> MediaButtonPlaybackModeAction(
-                icon = R.drawable.ic_repeat,
+                icon = R.drawable.ic_playback_order,
                 title = getString(R.string.notification_action_order)
             )
         }
@@ -341,27 +369,46 @@ class PlaybackService : MediaLibraryService() {
 
     private fun Player.cycleNotificationPlaybackMode() {
         when {
-            shuffleModeEnabled -> {
+            appShuffleEnabled -> {
+                appShuffleEnabled = false
+                persistAppShuffleEnabled(false)
                 shuffleModeEnabled = false
                 repeatMode = Player.REPEAT_MODE_OFF
             }
 
             repeatMode == Player.REPEAT_MODE_OFF -> {
+                appShuffleEnabled = false
+                persistAppShuffleEnabled(false)
                 shuffleModeEnabled = false
                 repeatMode = Player.REPEAT_MODE_ALL
             }
 
             repeatMode == Player.REPEAT_MODE_ALL -> {
+                appShuffleEnabled = false
+                persistAppShuffleEnabled(false)
                 shuffleModeEnabled = false
                 repeatMode = Player.REPEAT_MODE_ONE
             }
 
             else -> {
+                appShuffleEnabled = true
+                persistAppShuffleEnabled(true)
                 repeatMode = Player.REPEAT_MODE_ALL
-                shuffleModeEnabled = true
+                shuffleModeEnabled = false
             }
         }
     }
+
+    private fun persistAppShuffleEnabled(enabled: Boolean) {
+        getSharedPreferences(PLAYBACK_PREFS, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_APP_SHUFFLE, enabled)
+            .apply()
+    }
+
+    private fun loadAppShuffleEnabled(): Boolean =
+        getSharedPreferences(PLAYBACK_PREFS, MODE_PRIVATE)
+            .getBoolean(KEY_APP_SHUFFLE, appShuffleEnabled)
 
     private fun currentWebDavConfig(settingsManager: SettingsManager): WebDavConfig {
         return runBlocking(Dispatchers.IO) {
@@ -765,9 +812,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         private fun Player.playbackModeAction(): PlaybackModeAction {
+            service.appShuffleEnabled = service.loadAppShuffleEnabled()
             return when {
-                shuffleModeEnabled -> PlaybackModeAction(
-                icon = R.drawable.ic_notification_shuffle,
+                service.appShuffleEnabled -> PlaybackModeAction(
+                    icon = R.drawable.ic_notification_shuffle,
                     title = service.getString(R.string.notification_action_shuffle)
                 )
 
@@ -782,7 +830,7 @@ class PlaybackService : MediaLibraryService() {
                 )
 
                 else -> PlaybackModeAction(
-                    icon = R.drawable.ic_repeat,
+                    icon = R.drawable.ic_playback_order,
                     title = service.getString(R.string.notification_action_order)
                 )
             }

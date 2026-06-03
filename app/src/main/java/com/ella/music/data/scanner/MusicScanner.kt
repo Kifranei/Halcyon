@@ -4,21 +4,18 @@ import android.content.ContentUris
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
-import androidx.documentfile.provider.DocumentFile
+import com.ella.music.data.metadata.AudioTagInfo
+import com.ella.music.data.metadata.LyricoAudioTagReaderWriter
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.looksLikeNeteaseKeyValue
 import com.ella.music.data.parser.LrcParser
-import com.kyant.taglib.TagLib
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import org.jaudiotagger.audio.AudioFile
-import org.jaudiotagger.audio.AudioFileIO
-import org.jaudiotagger.tag.FieldKey
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
@@ -42,6 +39,7 @@ data class MediaStoreAudioItem(
 )
 
 class MusicScanner(private val context: Context) {
+    private val audioTagReader = LyricoAudioTagReaderWriter()
 
     companion object {
         private const val TAG = "MusicScanner"
@@ -52,75 +50,68 @@ class MusicScanner(private val context: Context) {
         excludeFolders: List<String> = emptyList()
     ): List<MediaStoreAudioItem> = withContext(Dispatchers.IO) {
         val items = mutableListOf<MediaStoreAudioItem>()
-        val safIncludeFolders = includeFolders.filter { it.isSafTreeUri() }
-        val localIncludeFolders = includeFolders.filterNot { it.isSafTreeUri() }
-        val normalizedIncludeFolders = localIncludeFolders.mapNotNull { it.normalizedFolderPath() }
+        val normalizedIncludeFolders = includeFolders.mapNotNull { it.normalizedFolderPath() }
         val normalizedExcludeFolders = excludeFolders.mapNotNull { it.normalizedFolderPath() }
-        if (includeFolders.isEmpty() || localIncludeFolders.isNotEmpty()) {
-            val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST,
-                MediaStore.Audio.Media.ALBUM,
-                MediaStore.Audio.Media.ALBUM_ID,
-                MediaStore.Audio.Media.DURATION,
-                MediaStore.Audio.Media.DATA,
-                MediaStore.Audio.Media.DISPLAY_NAME,
-                MediaStore.Audio.Media.SIZE,
-                MediaStore.Audio.Media.MIME_TYPE,
-                MediaStore.Audio.Media.DATE_ADDED,
-                MediaStore.Audio.Media.DATE_MODIFIED,
-                MediaStore.Audio.Media.TRACK
-            )
-            val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
+        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.DATE_MODIFIED,
+            MediaStore.Audio.Media.TRACK
+        )
+        val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 
-            context.contentResolver.query(
-                collection, projection, null, null, sortOrder
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-                val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
-                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
-                val dateAddedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
-                val dateModifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
-                val trackCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
+        context.contentResolver.query(
+            collection, projection, null, null, sortOrder
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+            val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+            val dateAddedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+            val dateModifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
+            val trackCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
 
-                while (cursor.moveToNext()) {
-                    val path = cursor.getString(dataCol).orEmpty()
-                    if (path.isEmpty()) continue
-                    if (!path.isAllowedByFolderFilters(normalizedIncludeFolders, normalizedExcludeFolders)) continue
-                    val file = File(path)
-                    if (!file.exists()) continue
+            while (cursor.moveToNext()) {
+                val path = cursor.getString(dataCol).orEmpty()
+                if (path.isEmpty()) continue
+                if (!path.isAllowedByFolderFilters(normalizedIncludeFolders, normalizedExcludeFolders)) continue
+                val file = File(path)
+                if (!file.exists()) continue
 
-                    val rawTrackNumber = cursor.getInt(trackCol)
-                    items += MediaStoreAudioItem(
-                        id = cursor.getLong(idCol),
-                        title = cursor.getString(titleCol).orEmpty(),
-                        artist = cursor.getString(artistCol).orEmpty(),
-                        album = cursor.getString(albumCol).orEmpty(),
-                        albumId = cursor.getLong(albumIdCol),
-                        duration = cursor.getLong(durationCol),
-                        path = path,
-                        fileName = cursor.getString(nameCol).orEmpty(),
-                        fileSize = cursor.getLong(sizeCol),
-                        mimeType = cursor.getString(mimeCol).orEmpty(),
-                        dateAdded = cursor.getLong(dateAddedCol) * 1000L,
-                        dateModified = cursor.getLong(dateModifiedCol) * 1000L,
-                        trackNumber = rawTrackNumber.normalizedTrackNumber(),
-                        discNumber = rawTrackNumber.normalizedDiscNumber()
-                    )
-                }
+                val rawTrackNumber = cursor.getInt(trackCol)
+                items += MediaStoreAudioItem(
+                    id = cursor.getLong(idCol),
+                    title = cursor.getString(titleCol).orEmpty(),
+                    artist = cursor.getString(artistCol).orEmpty(),
+                    album = cursor.getString(albumCol).orEmpty(),
+                    albumId = cursor.getLong(albumIdCol),
+                    duration = cursor.getLong(durationCol),
+                    path = path,
+                    fileName = cursor.getString(nameCol).orEmpty(),
+                    fileSize = cursor.getLong(sizeCol),
+                    mimeType = cursor.getString(mimeCol).orEmpty(),
+                    dateAdded = cursor.getLong(dateAddedCol) * 1000L,
+                    dateModified = cursor.getLong(dateModifiedCol) * 1000L,
+                    trackNumber = rawTrackNumber.normalizedTrackNumber(),
+                    discNumber = rawTrackNumber.normalizedDiscNumber()
+                )
             }
-        }
-        safIncludeFolders.forEach { folderUri ->
-            items += enumerateSafAudioFiles(Uri.parse(folderUri))
         }
         items
     }
@@ -140,13 +131,6 @@ class MusicScanner(private val context: Context) {
         var lyricist = ""
         var duration = item.duration
         var discNumber = item.discNumber
-        if (item.path.isContentUri()) {
-            return@withContext scanContentAudioItem(
-                item = item,
-                minDurationMs = minDurationMs,
-                deepMetadata = deepMetadata
-            )
-        }
         val file = File(item.path)
         if (!file.exists()) return@withContext null
 
@@ -156,71 +140,26 @@ class MusicScanner(private val context: Context) {
             isMissingTag(album) ||
             duration <= 0
 
-        val audioFile = if (shouldDeepRead) readAudioFile(file) else null
-        val tag = audioFile?.safeTag(file)
+        val tagInfo = if (shouldDeepRead) readTagsBlocking(item.path) else null
 
-        if (tag != null) {
-            if (isMissingTag(title, file.name)) title = tag.safeFirst(file, FieldKey.TITLE)
-            if (isMissingTag(artist)) artist = tag.safeFirst(file, FieldKey.ARTIST)
-            if (isMissingTag(album)) album = tag.safeFirst(file, FieldKey.ALBUM)
-            albumArtist = tag.safeFirst(file, FieldKey.ALBUM_ARTIST)
-            genre = tag.safeFirst(file, FieldKey.GENRE)
-            year = tag.safeFirst(file, FieldKey.YEAR).normalizeYear()
-            composer = tag.safeFirst(file, FieldKey.COMPOSER)
+        if (tagInfo != null) {
+            if (isMissingTag(title, file.name)) title = tagInfo.title.orEmpty()
+            if (isMissingTag(artist)) artist = tagInfo.artist.orEmpty()
+            if (isMissingTag(album)) album = tagInfo.album.orEmpty()
+            albumArtist = tagInfo.albumArtist.orEmpty()
+            genre = tagInfo.genre.orEmpty()
+            year = tagInfo.year.orEmpty().normalizeYear()
+            composer = tagInfo.composer.orEmpty()
             lyricist = firstNonBlank(
-                tag.safeFirst(file, "LYRICIST"),
-                tag.safeFirst(file, "TEXT"),
-                tag.safeFirst(file, "WRITER")
+                tagInfo.lyricist,
+                tagInfo.customTagValue("TEXT"),
+                tagInfo.customTagValue("WRITER")
             ).orEmpty()
             discNumber = discNumber.takeIf { it > 0 } ?: firstNonBlank(
-                tag.safeFirst(file, "DISCNUMBER"),
-                tag.safeFirst(file, "DISC"),
-                tag.safeFirst(file, "TPOS")
+                tagInfo.discNumber?.toString(),
+                tagInfo.customTagValue("DISC"),
+                tagInfo.customTagValue("TPOS")
             ).orEmpty().normalizedDiscNumberFromTag()
-            if (duration <= 0) duration = (audioFile.audioHeader?.trackLength ?: 0) * 1000L
-        }
-
-        if (shouldReadTagsWithTagLib(file, title, artist, album, duration, deepMetadata)) {
-            try {
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                    val audioProps = TagLib.getAudioProperties(fd.dup().detachFd())
-                    val metadata = TagLib.getMetadata(fd.dup().detachFd(), false)
-                    val props = metadata?.propertyMap
-
-                    if (isMissingTag(title, file.name)) {
-                        title = props.firstValue("TITLE", "INAM", "NAME", "TIT2")
-                    }
-                    if (isMissingTag(artist)) {
-                        artist = props.firstValue("ARTIST", "ALBUMARTIST", "ALBUM ARTIST", "IART", "PERFORMER", "TPE1")
-                    }
-                    if (isMissingTag(album)) {
-                        album = props.firstValue("ALBUM", "IPRD", "PRODUCT", "WM/ALBUMTITLE", "TALB")
-                    }
-                    if (albumArtist.isBlank()) {
-                        albumArtist = props.firstValue("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "WM/ALBUMARTIST", "TPE2")
-                    }
-                    if (genre.isBlank()) {
-                        genre = props.firstValue("GENRE", "TCON")
-                    }
-                    if (year.isBlank()) {
-                        year = props.firstValue("DATE", "YEAR", "TYER", "TDRC").normalizeYear()
-                    }
-                    if (composer.isBlank()) {
-                        composer = props.firstValue("COMPOSER", "TCOM", "WM/COMPOSER")
-                    }
-                    if (lyricist.isBlank()) {
-                        lyricist = props.firstValue("LYRICIST", "TEXT", "WRITER", "AUTHOR", "WM/WRITER")
-                    }
-                    if (discNumber <= 0) {
-                        discNumber = props.firstValue("DISCNUMBER", "DISC", "TPOS").normalizedDiscNumberFromTag()
-                    }
-                    if (duration <= 0) {
-                        duration = ((audioProps?.length ?: 0) * 1000L)
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "TagLib metadata extraction failed for ${item.path}", e)
-            }
         }
 
         if (shouldDeepRead || deepMetadata) file.readWavInfoTags()?.let { wavInfo ->
@@ -275,161 +214,6 @@ class MusicScanner(private val context: Context) {
             composer = composer,
             lyricist = lyricist
         )
-    }
-
-    private fun scanContentAudioItem(
-        item: MediaStoreAudioItem,
-        minDurationMs: Long,
-        deepMetadata: Boolean
-    ): Song? {
-        var title = item.title
-        var artist = item.artist
-        var album = item.album
-        var albumArtist = ""
-        var genre = ""
-        var year = ""
-        var composer = ""
-        var lyricist = ""
-        var duration = item.duration
-        var discNumber = item.discNumber
-        val fallbackName = item.fileName.ifBlank { item.path.substringAfterLast('/') }
-        val uri = Uri.parse(item.path)
-        val shouldDeepRead = deepMetadata ||
-            isMissingTag(title, fallbackName) ||
-            isMissingTag(artist) ||
-            isMissingTag(album) ||
-            duration <= 0
-
-        if (shouldDeepRead) {
-            runCatching {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
-                    val audioProps = TagLib.getAudioProperties(fd.dup().detachFd())
-                    val metadata = TagLib.getMetadata(fd.dup().detachFd(), false)
-                    val props = metadata?.propertyMap
-
-                    if (isMissingTag(title, fallbackName)) {
-                        title = props.firstValue("TITLE", "INAM", "NAME", "TIT2")
-                    }
-                    if (isMissingTag(artist)) {
-                        artist = props.firstValue("ARTIST", "ALBUMARTIST", "ALBUM ARTIST", "IART", "PERFORMER", "TPE1")
-                    }
-                    if (isMissingTag(album)) {
-                        album = props.firstValue("ALBUM", "IPRD", "PRODUCT", "WM/ALBUMTITLE", "TALB")
-                    }
-                    if (albumArtist.isBlank()) {
-                        albumArtist = props.firstValue("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "WM/ALBUMARTIST", "TPE2")
-                    }
-                    if (genre.isBlank()) {
-                        genre = props.firstValue("GENRE", "TCON")
-                    }
-                    if (year.isBlank()) {
-                        year = props.firstValue("DATE", "YEAR", "TYER", "TDRC").normalizeYear()
-                    }
-                    if (composer.isBlank()) {
-                        composer = props.firstValue("COMPOSER", "TCOM", "WM/COMPOSER")
-                    }
-                    if (lyricist.isBlank()) {
-                        lyricist = props.firstValue("LYRICIST", "TEXT", "WRITER", "AUTHOR", "WM/WRITER")
-                    }
-                    if (discNumber <= 0) {
-                        discNumber = props.firstValue("DISCNUMBER", "DISC", "TPOS").normalizedDiscNumberFromTag()
-                    }
-                    if (duration <= 0) {
-                        duration = ((audioProps?.length ?: 0) * 1000L)
-                    }
-                }
-            }.onFailure { error ->
-                Log.w(TAG, "TagLib metadata extraction failed for ${item.path}", error)
-            }
-        }
-
-        if (shouldDeepRead && (isMissingTag(title, fallbackName) || isMissingTag(artist) || isMissingTag(album) || duration <= 0)) {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, uri)
-                if (isMissingTag(title, fallbackName)) title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: ""
-                if (isMissingTag(artist)) artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: ""
-                if (isMissingTag(album)) album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: ""
-                if (duration <= 0) duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            } catch (e: Exception) {
-                Log.w(TAG, "Metadata extraction failed for ${item.path}", e)
-            } finally {
-                retriever.release()
-            }
-        }
-
-        if (isMissingTag(title, fallbackName)) title = fallbackName.substringBeforeLast('.')
-        if (isMissingTag(artist)) artist = "Unknown"
-        if (isMissingTag(album)) album = item.album.ifBlank { "Unknown" }
-
-        if (duration > 0L && duration < minDurationMs) return null
-
-        return Song(
-            id = item.id,
-            title = title,
-            artist = artist,
-            album = album,
-            albumId = item.albumId,
-            duration = duration,
-            path = item.path,
-            fileName = fallbackName,
-            fileSize = item.fileSize,
-            mimeType = item.mimeType,
-            dateAdded = item.dateAdded,
-            dateModified = item.dateModified,
-            trackNumber = item.trackNumber,
-            discNumber = discNumber,
-            albumArtist = albumArtist,
-            genre = genre,
-            year = year,
-            composer = composer,
-            lyricist = lyricist
-        )
-    }
-
-    private fun enumerateSafAudioFiles(treeUri: Uri): List<MediaStoreAudioItem> {
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
-        val rootName = root.name.orEmpty()
-        val discovered = mutableListOf<MediaStoreAudioItem>()
-        val now = System.currentTimeMillis()
-
-        fun walk(directory: DocumentFile, albumName: String) {
-            val children = runCatching { directory.listFiles() }
-                .onFailure { error -> Log.w(TAG, "Failed to list SAF folder ${directory.uri}", error) }
-                .getOrDefault(emptyArray())
-
-            children.forEach { child ->
-                when {
-                    child.isDirectory -> walk(
-                        child,
-                        child.name?.takeIf { it.isNotBlank() } ?: albumName
-                    )
-                    child.isAudioDocument() -> {
-                        val uriString = child.uri.toString()
-                        val fileName = child.name.orEmpty().ifBlank { uriString.substringAfterLast('/') }
-                        discovered += MediaStoreAudioItem(
-                            id = stableContentId(uriString),
-                            title = fileName.substringBeforeLast('.').ifBlank { fileName },
-                            artist = "",
-                            album = albumName.ifBlank { rootName.ifBlank { "Unknown Album" } },
-                            albumId = 0L,
-                            duration = 0L,
-                            path = uriString,
-                            fileName = fileName,
-                            fileSize = child.length().takeIf { it >= 0L } ?: 0L,
-                            mimeType = child.type.orEmpty(),
-                            dateAdded = now,
-                            dateModified = child.lastModified().takeIf { it > 0L } ?: now,
-                            trackNumber = 0,
-                            discNumber = 0
-                        )
-                    }
-                }
-            }
-        }
-
-        walk(root, rootName)
-        return discovered
     }
 
     suspend fun scanAllSongs(
@@ -511,71 +295,26 @@ class MusicScanner(private val context: Context) {
                     isMissingTag(album) ||
                     duration <= 0
 
-                val audioFile = if (shouldDeepRead) readAudioFile(file) else null
-                val tag = audioFile?.safeTag(file)
+                val tagInfo = if (shouldDeepRead) readTagsBlocking(path) else null
 
-                if (tag != null) {
-                    if (isMissingTag(title, file.name)) title = tag.safeFirst(file, FieldKey.TITLE)
-                    if (isMissingTag(artist)) artist = tag.safeFirst(file, FieldKey.ARTIST)
-                    if (isMissingTag(album)) album = tag.safeFirst(file, FieldKey.ALBUM)
-                    albumArtist = tag.safeFirst(file, FieldKey.ALBUM_ARTIST)
-                    genre = tag.safeFirst(file, FieldKey.GENRE)
-                    year = tag.safeFirst(file, FieldKey.YEAR).normalizeYear()
-                    composer = tag.safeFirst(file, FieldKey.COMPOSER)
+                if (tagInfo != null) {
+                    if (isMissingTag(title, file.name)) title = tagInfo.title.orEmpty()
+                    if (isMissingTag(artist)) artist = tagInfo.artist.orEmpty()
+                    if (isMissingTag(album)) album = tagInfo.album.orEmpty()
+                    albumArtist = tagInfo.albumArtist.orEmpty()
+                    genre = tagInfo.genre.orEmpty()
+                    year = tagInfo.year.orEmpty().normalizeYear()
+                    composer = tagInfo.composer.orEmpty()
                     lyricist = firstNonBlank(
-                        tag.safeFirst(file, "LYRICIST"),
-                        tag.safeFirst(file, "TEXT"),
-                        tag.safeFirst(file, "WRITER")
+                        tagInfo.lyricist,
+                        tagInfo.customTagValue("TEXT"),
+                        tagInfo.customTagValue("WRITER")
                     ).orEmpty()
                     discNumber = discNumber.takeIf { it > 0 } ?: firstNonBlank(
-                        tag.safeFirst(file, "DISCNUMBER"),
-                        tag.safeFirst(file, "DISC"),
-                        tag.safeFirst(file, "TPOS")
+                        tagInfo.discNumber?.toString(),
+                        tagInfo.customTagValue("DISC"),
+                        tagInfo.customTagValue("TPOS")
                     ).orEmpty().normalizedDiscNumberFromTag()
-                    if (duration <= 0) duration = (audioFile.audioHeader?.trackLength ?: 0) * 1000L
-                }
-
-                if (shouldReadTagsWithTagLib(file, title, artist, album, duration, deepMetadata)) {
-                    try {
-                        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                            val audioProps = TagLib.getAudioProperties(fd.dup().detachFd())
-                            val metadata = TagLib.getMetadata(fd.dup().detachFd(), false)
-                            val props = metadata?.propertyMap
-
-                            if (isMissingTag(title, file.name)) {
-                                title = props.firstValue("TITLE", "INAM", "NAME", "TIT2")
-                            }
-                            if (isMissingTag(artist)) {
-                                artist = props.firstValue("ARTIST", "ALBUMARTIST", "ALBUM ARTIST", "IART", "PERFORMER", "TPE1")
-                            }
-                            if (isMissingTag(album)) {
-                                album = props.firstValue("ALBUM", "IPRD", "PRODUCT", "WM/ALBUMTITLE", "TALB")
-                            }
-                            if (albumArtist.isBlank()) {
-                                albumArtist = props.firstValue("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "WM/ALBUMARTIST", "TPE2")
-                            }
-                            if (genre.isBlank()) {
-                                genre = props.firstValue("GENRE", "TCON")
-                            }
-                            if (year.isBlank()) {
-                                year = props.firstValue("DATE", "YEAR", "TYER", "TDRC").normalizeYear()
-                            }
-                            if (composer.isBlank()) {
-                                composer = props.firstValue("COMPOSER", "TCOM", "WM/COMPOSER")
-                            }
-                            if (lyricist.isBlank()) {
-                                lyricist = props.firstValue("LYRICIST", "TEXT", "WRITER", "AUTHOR", "WM/WRITER")
-                            }
-                            if (discNumber <= 0) {
-                                discNumber = props.firstValue("DISCNUMBER", "DISC", "TPOS").normalizedDiscNumberFromTag()
-                            }
-                            if (duration <= 0) {
-                                duration = ((audioProps?.length ?: 0) * 1000L)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "TagLib metadata extraction failed for $path", e)
-                    }
                 }
 
                 if (shouldDeepRead || deepMetadata) file.readWavInfoTags()?.let { wavInfo ->
@@ -655,7 +394,7 @@ class MusicScanner(private val context: Context) {
                     cursor.getString(1) ?: "Unknown",
                     cursor.getString(2) ?: "Unknown",
                     cursor.getInt(3),
-                    cursor.getInt(4)
+                    cursor.getInt(4).takeIf { it > 0 }?.toString() ?: ""
                 ))
             }
         }
@@ -666,22 +405,12 @@ class MusicScanner(private val context: Context) {
         val file = File(path)
         if (!file.exists()) return null
 
-        val preferTagLib = prefersTagLibEmbeddedMetadata(file)
-        if (preferTagLib) {
-            readTagLibEmbeddedLyrics(file)?.let { return it }
-        }
-
-        val audioFileLyrics = readAudioFile(file)
-            ?.safeTag(file)
-            ?.safeFirst(file, FieldKey.LYRICS)
+        val audioFileLyrics = readTagsBlocking(path)
+            ?.lyrics
             ?.takeIf { it.isUsableSynchronizedLyrics() }
         if (!audioFileLyrics.isNullOrBlank()) {
-            Log.d(TAG, "Found jaudiotagger lyrics (${audioFileLyrics.length} chars) for ${file.name}")
+            Log.d(TAG, "Found embedded lyrics (${audioFileLyrics.length} chars) for ${file.name}")
             return audioFileLyrics
-        }
-
-        if (!preferTagLib) {
-            readTagLibEmbeddedLyrics(file)?.let { return it }
         }
 
         return runCatching {
@@ -702,19 +431,8 @@ class MusicScanner(private val context: Context) {
         val file = File(path)
         if (!file.exists()) return null
 
-        val preferTagLib = prefersTagLibEmbeddedMetadata(file)
-        if (preferTagLib) {
-            readTagLibCoverArt(file)?.let { return it }
-        }
-
-        val audioFileArt = readAudioFile(file)
-            ?.safeTag(file)
-            ?.safeFirstArtworkData(file)
+        val audioFileArt = readEmbeddedCoverBlocking(path)
         if (audioFileArt != null) return audioFileArt
-
-        if (!preferTagLib) {
-            readTagLibCoverArt(file)?.let { return it }
-        }
 
         return runCatching {
             MediaMetadataRetriever().useCompat { retriever ->
@@ -726,65 +444,20 @@ class MusicScanner(private val context: Context) {
         }.getOrNull()
     }
 
-    private fun prefersTagLibEmbeddedMetadata(file: File): Boolean =
-        file.extension.lowercase() in setOf("wav", "wave", "flac", "m4a", "mp4", "alac", "aif", "aiff")
-
-    private fun readTagLibEmbeddedLyrics(file: File): String? {
-        return runCatching {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                selectBestLyrics(
-                    collectMetadataValues(
-                        fd,
-                        "SYNCEDLYRICS",
-                        "UNSYNCEDLYRICS",
-                        "UNSYNCED LYRICS",
-                        "LYRICS",
-                        "USLT",
-                        "SYLT",
-                        "©lyr",
-                        "\u00a9lyr",
-                        "LYRIC"
-                    )
-                )
-            }?.also {
-                Log.d(TAG, "Found TagLib lyrics (${it.length} chars) for ${file.name}")
-            }
-        }.onFailure {
-            Log.w(TAG, "TagLib lyrics extraction failed for ${file.path}", it)
-        }.getOrNull()
-    }
-
-    private fun readTagLibCoverArt(file: File): ByteArray? {
-        return runCatching {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                val pictures = TagLib.getPictures(fd.dup().detachFd())
-                val frontCover = pictures.firstOrNull { it.pictureType == "Front Cover" } ?: pictures.firstOrNull()
-                frontCover?.data
-            }
-        }.onFailure {
-            Log.w(TAG, "TagLib cover art extraction failed for ${file.path}", it)
-        }.getOrNull()
-    }
-
     fun extractReplayGain(path: String): Float? {
         return try {
             val file = File(path)
             if (!file.exists()) return null
-            readAudioFile(file)
-                ?.safeTag(file)
-                ?.let { tag ->
+            readTagsBlocking(path)
+                ?.let { tagInfo ->
                     firstNonBlank(
-                        tag.safeFirst(file, "REPLAYGAIN_TRACK_GAIN"),
-                        tag.safeFirst(file, "R128_TRACK_GAIN")
+                        tagInfo.replayGainTrackGain,
+                        tagInfo.customTagValue("R128_TRACK_GAIN")
                     )
                 }
                 ?.parseReplayGain()
                 ?.let { return it }
-
-            val gainStr = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                firstMetadataValue(fd, "REPLAYGAIN_TRACK_GAIN", "R128_TRACK_GAIN")
-            }
-            gainStr?.parseReplayGain()
+            null
         } catch (e: Exception) {
             Log.w(TAG, "ReplayGain extraction failed for $path", e)
             null
@@ -795,119 +468,31 @@ class MusicScanner(private val context: Context) {
         val file = File(path)
         if (!file.exists() || !file.isFile) return SongTagInfo()
 
-        val jaudioValues = runCatching {
-            readAudioFile(file)?.safeTag(file)?.let { tag ->
-                mapOf(
-                    "title" to tag.safeFirst(file, FieldKey.TITLE),
-                    "artist" to tag.safeFirst(file, FieldKey.ARTIST),
-                    "album" to tag.safeFirst(file, FieldKey.ALBUM),
-                    "albumArtist" to tag.safeFirst(file, FieldKey.ALBUM_ARTIST),
-                    "genre" to tag.safeFirst(file, FieldKey.GENRE),
-                    "year" to tag.safeFirst(file, FieldKey.YEAR),
-                    "composer" to tag.safeFirst(file, FieldKey.COMPOSER),
-                    "lyricist" to firstNonBlank(
-                        tag.safeFirst(file, "LYRICIST"),
-                        tag.safeFirst(file, "TEXT"),
-                        tag.safeFirst(file, "WRITER")
-                    ).orEmpty(),
-                    "track" to tag.safeFirst(file, FieldKey.TRACK),
-                    "comment" to tag.safeFirst(file, FieldKey.COMMENT),
-                    "neteaseKey" to firstNonBlank(
-                        tag.safeFirst(file, "163KEY"),
-                        tag.safeFirst(file, "163 KEY"),
-                        tag.safeFirst(file, "NETEASEKEY"),
-                        tag.safeFirst(file, "NETEASE_KEY"),
-                        tag.safeFirst(file, "NETEASE_CLOUD_MUSIC_KEY"),
-                        tag.safeFirst(file, "CLOUDMUSICKEY"),
-                        tag.safeFirst(file, "CLOUDMUSIC_KEY"),
-                        tag.safeFirst(file, "MUSIC163KEY")
-                    ).orEmpty(),
-                    "copyright" to firstNonBlank(
-                        tag.safeFirst(file, "COPYRIGHT"),
-                        tag.safeFirst(file, "COPYRIGHTMESSAGE"),
-                        tag.safeFirst(file, "TCOP"),
-                        tag.safeFirst(file, "\u00a9cpy")
-                    ).orEmpty(),
-                    "rating" to listOf(
-                        tag.safeFirst(file, "RATING"),
-                        tag.safeFirst(file, "RATE"),
-                        tag.safeFirst(file, "POPM"),
-                        tag.safeFirst(file, "POPULARIMETER"),
-                        tag.safeFirst(file, "WM/RATING"),
-                        tag.safeFirst(file, "WM/POPULARITY")
-                    )
-                        .filter { it.isNotBlank() }
-                        .joinToString(";")
-                )
-            }.orEmpty()
-        }.getOrElse {
-            Log.d(TAG, "jaudiotagger details unavailable for ${file.path}", it)
-            emptyMap()
-        }
-
-        val tagLibValues: Map<String, List<String>> = runCatching {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                TagLib.getMetadata(fd.dup().detachFd(), false)
-                    ?.propertyMap
-                    .orEmpty()
-                    .mapValues { (_, values) -> values.toList() }
-            }
-        }.getOrElse {
-            Log.d(TAG, "TagLib details unavailable for ${file.path}", it)
-            emptyMap()
-        }
+        val tagInfo = readTagsBlocking(path) ?: AudioTagInfo()
 
         return SongTagInfo(
-            title = jaudioValues["title"].orEmpty().ifBlank { tagLibValues.firstTagValue("TITLE") },
-            artist = jaudioValues["artist"].orEmpty().ifBlank { tagLibValues.firstTagValue("ARTIST") },
-            album = jaudioValues["album"].orEmpty().ifBlank { tagLibValues.firstTagValue("ALBUM") },
-            albumArtist = jaudioValues["albumArtist"].orEmpty().ifBlank {
-                tagLibValues.firstTagValue("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST")
-            },
-            genre = jaudioValues["genre"].orEmpty().ifBlank { tagLibValues.firstTagValue("GENRE") },
-            year = jaudioValues["year"].orEmpty().ifBlank { tagLibValues.firstTagValue("DATE", "YEAR") },
-            composer = jaudioValues["composer"].orEmpty().ifBlank {
-                tagLibValues.firstTagValue("COMPOSER", "TCOM", "WM/COMPOSER")
-            },
-            lyricist = jaudioValues["lyricist"].orEmpty().ifBlank {
-                tagLibValues.firstTagValue("LYRICIST", "TEXT", "WRITER", "AUTHOR", "WM/WRITER")
-            },
-            track = jaudioValues["track"].orEmpty().ifBlank { tagLibValues.firstTagValue("TRACKNUMBER", "TRACK") },
-            comment = jaudioValues["comment"].orEmpty().ifBlank {
-                tagLibValues.firstTagValue("COMMENT", "DESCRIPTION", "SUBTITLE")
-            }.cleanTagText(),
-            copyright = jaudioValues["copyright"].orEmpty().ifBlank {
-                tagLibValues.firstTagValue(
-                    "COPYRIGHT",
-                    "COPYRIGHTMESSAGE",
-                    "COPYRIGHT MESSAGE",
-                    "TCOP",
-                    "\u00a9cpy",
-                    "©cpy",
-                    "WCOP"
-                )
-            }.cleanTagText(),
-            neteaseKey = jaudioValues["neteaseKey"].orEmpty()
+            title = tagInfo.title.orEmpty().cleanTagText(),
+            artist = tagInfo.artist.orEmpty().cleanTagText(),
+            album = tagInfo.album.orEmpty().cleanTagText(),
+            albumArtist = tagInfo.albumArtist.orEmpty().cleanTagText(),
+            genre = tagInfo.genre.orEmpty().cleanTagText(),
+            year = tagInfo.year.orEmpty().cleanTagText(),
+            composer = tagInfo.composer.orEmpty().cleanTagText(),
+            lyricist = firstNonBlank(
+                tagInfo.lyricist,
+                tagInfo.customTagValue("TEXT"),
+                tagInfo.customTagValue("WRITER")
+            ).orEmpty().cleanTagText(),
+            track = tagInfo.trackNumber?.toString().orEmpty().cleanTagText(),
+            comment = tagInfo.comment.orEmpty().cleanTagText(),
+            copyright = tagInfo.copyright.orEmpty().cleanTagText(),
+            neteaseKey = tagInfo.neteaseKey.orEmpty()
                 .takeIf { it.looksLikeNeteaseKeyValue() }
                 .orEmpty()
-                .ifBlank { jaudioValues["comment"].orEmpty().extractPrefixedNeteaseCommentKey() }
-                .ifBlank { tagLibValues.findNeteaseKey() }
-                .ifBlank { tagLibValues.findPrefixedNeteaseCommentKey() }
+                .ifBlank { tagInfo.comment.orEmpty().extractPrefixedNeteaseCommentKey() }
                 .cleanTagText(),
-            rating = ratingStarsFromTagValues(
-                jaudioValues["rating"],
-                tagLibValues.allTagValues(
-                    "RATING",
-                    "RATE",
-                    "POPM",
-                    "POPULARIMETER",
-                    "POPULARITY",
-                    "WM/RATING",
-                    "WM/POPULARITY",
-                    "RATING WMP",
-                    "FMPS_RATING"
-                )
-            )
+            rating = ratingStarsFromTagValues(tagInfo.rating?.toString()),
+            customTagText = tagInfo.customTags.flattenForSearch()
         )
     }
 
@@ -925,62 +510,68 @@ class MusicScanner(private val context: Context) {
         return fileName != null && normalized == fileName.substringBeforeLast('.')
     }
 
-    private fun shouldReadTagsWithTagLib(
-        file: File,
-        title: String,
-        artist: String,
-        album: String,
-        duration: Long,
-        deepMetadata: Boolean
-    ): Boolean {
-        return deepMetadata ||
-            isMissingTag(title, file.name) ||
-            isMissingTag(artist) ||
-            isMissingTag(album) ||
-            duration <= 0
-    }
-
-    private fun readAudioFile(file: File): AudioFile? {
-        return try {
-            AudioFileIO.read(file)
-        } catch (e: Exception) {
-            Log.d(TAG, "jaudiotagger read failed for ${file.path}", e)
-            null
+    private fun readTagsBlocking(path: String): AudioTagInfo? =
+        runBlocking(Dispatchers.IO) {
+            runCatching { audioTagReader.readTags(path) }
+                .onFailure { Log.d(TAG, "lyrico-audiotag tag read failed for $path", it) }
+                .getOrNull()
         }
-    }
 
-    private fun AudioFile.safeTag(file: File) = runCatching {
-        tagOrCreateDefault
-    }.onFailure {
-        Log.d(TAG, "jaudiotagger tag read failed for ${file.path}", it)
-    }.getOrNull()
-
-    private fun org.jaudiotagger.tag.Tag.safeFirst(file: File, key: FieldKey): String {
-        return runCatching {
-            getFirst(key).orEmpty()
-        }.onFailure {
-            Log.d(TAG, "jaudiotagger field $key unavailable for ${file.path}", it)
-        }.getOrDefault("")
-    }
-
-    private fun org.jaudiotagger.tag.Tag.safeFirst(file: File, key: String): String {
-        return runCatching {
-            getFirst(key).orEmpty()
-        }.onFailure {
-            Log.d(TAG, "jaudiotagger field $key unavailable for ${file.path}", it)
-        }.getOrDefault("")
-    }
-
-    private fun org.jaudiotagger.tag.Tag.safeFirstArtworkData(file: File): ByteArray? {
-        return runCatching {
-            firstArtwork?.binaryData
-        }.onFailure {
-            Log.d(TAG, "jaudiotagger artwork unavailable for ${file.path}", it)
-        }.getOrNull()
-    }
+    private fun readEmbeddedCoverBlocking(path: String): ByteArray? =
+        runBlocking(Dispatchers.IO) {
+            runCatching { audioTagReader.readEmbeddedCover(path)?.bytes }
+                .onFailure { Log.d(TAG, "lyrico-audiotag artwork unavailable for $path", it) }
+                .getOrNull()
+        }
 
     private fun firstNonBlank(vararg values: String?): String? =
         values.firstOrNull { !it.isNullOrBlank() }
+
+    private fun AudioTagInfo.customTagValue(vararg keys: String): String? {
+        keys.forEach { key ->
+            customTags.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }
+                ?.value
+                ?.firstOrNull { it.isNotBlank() }
+                ?.let { return it }
+        }
+        return null
+    }
+
+    private fun Map<String, List<String>>.flattenForSearch(): String =
+        entries.asSequence()
+            .filterNot { (key, _) -> key.isIgnoredSearchTagKey() }
+            .flatMap { (key, values) ->
+                sequence {
+                    yield(key)
+                    values.forEach { value ->
+                        val text = value.cleanTagText()
+                        if (text.isNotBlank() && !text.looksLikeNeteaseKeyValue()) yield(text)
+                    }
+                }
+            }
+            .distinct()
+            .take(80)
+            .joinToString(" ")
+
+    private fun String.isIgnoredSearchTagKey(): Boolean {
+        val normalized = trim().lowercase()
+        return normalized in setOf(
+            "apic",
+            "covr",
+            "picture",
+            "metadata_block_picture",
+            "unsyncedlyrics",
+            "uslt",
+            "lyrics",
+            "lyric",
+            "syncedlyrics",
+            "replaygain_track_gain",
+            "replaygain_track_peak",
+            "replaygain_album_gain",
+            "replaygain_album_peak",
+            "replaygain_reference_loudness"
+        )
+    }
 
     private fun String.parseReplayGain(): Float? {
         return Regex("([+-]?[0-9]+(?:\\.[0-9]+)?)")
@@ -1025,25 +616,7 @@ class MusicScanner(private val context: Context) {
 
     private fun String.isUsableSynchronizedLyrics(): Boolean {
         if (isBlank()) return false
-        return LrcParser.parse(this).lyrics.any { !it.text.isMusicSymbolOnly() }
-    }
-
-    private fun Map<String, Array<String>>?.firstValue(vararg keys: String): String {
-        if (this == null) return ""
-
-        for (key in keys) {
-            val value = this[key]?.firstOrNull()?.trim()
-            if (!value.isNullOrBlank()) return value
-        }
-
-        val normalizedKeys = keys.map { it.normalizedPropertyKey() }.toSet()
-        for ((propertyKey, values) in this) {
-            if (propertyKey.normalizedPropertyKey() in normalizedKeys) {
-                val value = values.firstOrNull()?.trim()
-                if (!value.isNullOrBlank()) return value
-            }
-        }
-        return ""
+        return LrcParser.parse(this).lyrics.any { it.text.trim().isNotBlank() }
     }
 
     private data class WavInfoTags(
@@ -1159,102 +732,6 @@ class MusicScanner(private val context: Context) {
         return null
     }
 
-    private fun firstMetadataValue(fd: ParcelFileDescriptor, vararg keys: String): String? {
-        for (key in keys) {
-            val value = TagLib.getMetadataPropertyValues(fd.dup().detachFd(), key)
-                ?.firstOrNull()
-                ?.trim()
-            if (!value.isNullOrBlank()) return value
-        }
-
-        val props = TagLib.getMetadata(fd.dup().detachFd(), false)?.propertyMap
-        return props.firstValue(*keys).ifBlank { null }
-    }
-
-    private fun collectMetadataValues(fd: ParcelFileDescriptor, vararg keys: String): List<String> {
-        val values = linkedSetOf<String>()
-        for (key in keys) {
-            TagLib.getMetadataPropertyValues(fd.dup().detachFd(), key)
-                ?.map { it.trim() }
-                ?.filter { it.isNotBlank() }
-                ?.forEach { values.add(it) }
-        }
-
-        val props = TagLib.getMetadata(fd.dup().detachFd(), false)?.propertyMap
-        for (key in keys) {
-            props?.get(key)
-                ?.map { it.trim() }
-                ?.filter { it.isNotBlank() }
-                ?.forEach { values.add(it) }
-        }
-
-        val normalizedKeys = keys.map { it.normalizedPropertyKey() }.toSet()
-        props?.forEach { (propertyKey, propertyValues) ->
-            if (propertyKey.normalizedPropertyKey() in normalizedKeys) {
-                propertyValues
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .forEach { values.add(it) }
-            }
-        }
-        return values.toList()
-    }
-
-    private fun Map<String, List<String>>.firstTagValue(vararg keys: String): String {
-        val normalizedKeys = keys.map { it.normalizedPropertyKey() }.toSet()
-        for (key in keys) {
-            get(key)?.firstNotBlank()?.let { return it.cleanTagText() }
-        }
-        for ((key, values) in this) {
-            if (key.normalizedPropertyKey() in normalizedKeys) {
-                values.firstNotBlank()?.let { return it.cleanTagText() }
-            }
-        }
-        return ""
-    }
-
-    private fun Map<String, List<String>>.allTagValues(vararg keys: String): String {
-        val normalizedKeys = keys.map { it.normalizedPropertyKey() }.toSet()
-        val values = linkedSetOf<String>()
-        for (key in keys) {
-            get(key)
-                ?.map { it.cleanTagText() }
-                ?.filter { it.isNotBlank() }
-                ?.forEach(values::add)
-        }
-        for ((key, propertyValues) in this) {
-            if (key.normalizedPropertyKey() in normalizedKeys) {
-                propertyValues
-                    .map { it.cleanTagText() }
-                    .filter { it.isNotBlank() }
-                    .forEach(values::add)
-            }
-        }
-        return values.joinToString(";")
-    }
-
-    private fun Map<String, List<String>>.findNeteaseKey(): String {
-        for ((key, values) in this) {
-            if (!key.isNeteaseKeyPropertyName()) continue
-            values.asSequence()
-                .map { it.cleanTagText() }
-                .firstOrNull { it.looksLikeNeteaseKeyValue() }
-                ?.let { return it }
-        }
-        return ""
-    }
-
-    private fun Map<String, List<String>>.findPrefixedNeteaseCommentKey(): String {
-        for ((key, values) in this) {
-            if (key.normalizedPropertyKey() != "comment") continue
-            values.asSequence()
-                .map { it.extractPrefixedNeteaseCommentKey() }
-                .firstOrNull { it.isNotBlank() }
-                ?.let { return it }
-        }
-        return ""
-    }
-
     private fun String.extractPrefixedNeteaseCommentKey(): String {
         val text = cleanTagText()
         return text.takeIf {
@@ -1263,62 +740,10 @@ class MusicScanner(private val context: Context) {
         }.orEmpty()
     }
 
-    private fun String.isNeteaseKeyPropertyName(): Boolean {
-        val normalized = normalizedPropertyKey()
-        return normalized in explicitNeteaseKeyProperties ||
-            normalized.startsWith("163KEY") ||
-            normalized.startsWith("NETEASEKEY") ||
-            normalized.startsWith("CLOUDMUSICKEY")
-    }
-
-    private val explicitNeteaseKeyProperties = setOf(
-        "163KEY",
-        "NETEASEKEY",
-        "NETEASECLOUDMUSICKEY",
-        "CLOUDMUSICKEY",
-        "MUSIC163KEY"
-    )
-
     private val neteaseCommentPrefixRegex = Regex(
         """^\s*163\s+key\s*\(\s*don't\s+modify\s*\)\s*:""",
         RegexOption.IGNORE_CASE
     )
-
-    private fun List<String>.firstNotBlank(): String? =
-        firstOrNull { it.trim().isNotBlank() }?.trim()
-
-    private fun String.cleanTagText(): String =
-        trim('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
-            .replace(Regex("""\s+"""), " ")
-
-    private fun selectBestLyrics(candidates: List<String>): String? {
-        return candidates
-            .map { it to scoreLyrics(it) }
-            .filter { (_, score) -> score > 0 }
-            .maxByOrNull { (_, score) -> score }
-            ?.first
-    }
-
-    private fun scoreLyrics(candidate: String): Int {
-        val parsed = LrcParser.parse(candidate).lyrics
-        val usefulLines = parsed.count { !it.text.isMusicSymbolOnly() }
-        if (usefulLines == 0) return 0
-
-        val timedScore = usefulLines * 10
-        val translationBonus = parsed.count { !it.translation.isNullOrBlank() }
-        val plainTextPenalty = if (parsed.isEmpty() && candidate.lines().size > 1) -5 else 0
-        return timedScore + translationBonus + plainTextPenalty
-    }
-
-    private fun String.isMusicSymbolOnly(): Boolean {
-        val content = trim()
-        if (content.isBlank()) return true
-        return content.all { char ->
-            char.isWhitespace() ||
-                char in setOf('♪', '♫', '♬', '♩', '♭', '♯', '♮') ||
-                Character.UnicodeBlock.of(char) == Character.UnicodeBlock.MUSICAL_SYMBOLS
-        }
-    }
 
     private fun String.normalizedPropertyKey(): String =
         lowercase().replace(" ", "").replace("_", "")
@@ -1347,23 +772,6 @@ class MusicScanner(private val context: Context) {
         return normalized.takeIf { it.isNotBlank() }?.lowercase()
     }
 
-    private fun String.isContentUri(): Boolean =
-        startsWith("content://", ignoreCase = true)
-
-    private fun String.isSafTreeUri(): Boolean =
-        isContentUri() && contains("/tree/", ignoreCase = true)
-
-    private fun DocumentFile.isAudioDocument(): Boolean {
-        if (!isFile) return false
-        val mime = type.orEmpty().lowercase()
-        if (mime.startsWith("audio/")) return true
-        val extension = name.orEmpty().substringAfterLast('.', "").lowercase()
-        return extension in setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "ape", "wv", "mp4", "3gp", "amr")
-    }
-
-    private fun stableContentId(value: String): Long =
-        -(kotlin.math.abs(value.hashCode().toLong()).coerceAtLeast(1L))
-
     private fun String.isAllowedByFolderFilters(
         includeFolders: List<String>,
         excludeFolders: List<String>
@@ -1386,4 +794,8 @@ class MusicScanner(private val context: Context) {
             release()
         }
     }
+
+    private fun String.cleanTagText(): String =
+        trim('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
+            .replace(Regex("""\s+"""), " ")
 }

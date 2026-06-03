@@ -19,6 +19,7 @@ import com.ella.music.player.DesktopLyricBridge
 import com.ella.music.player.ExoPlayerManager
 import com.ella.music.player.LyricGetterBridge
 import com.ella.music.player.LyriconBridge
+import com.ella.music.player.PlaybackService
 import com.ella.music.player.SuperLyricBridge
 import com.ella.music.player.TickerBridge
 import kotlinx.coroutines.Job
@@ -104,7 +105,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lastStatsTickMs = 0L
 
     private var bluetoothLyricEnabled = false
-    private var bluetoothLyricTranslationEnabled = false
+    private var bluetoothLyricTranslationEnabled = true
     private var bluetoothLyricPronunciationEnabled = false
     private var lyriconTranslationEnabled = true
     private var lyriconPronunciationEnabled = false
@@ -145,6 +146,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         initDecoderMode()
         initAudioFocusMode()
         initLyricSourceMode()
+        initBluetoothAutoPlay()
         observeLazyOnlineQueue()
     }
 
@@ -188,9 +190,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun initTicker() {
         viewModelScope.launch {
             val enabled = settingsManager.tickerEnabled.first()
-            val hideNotification = settingsManager.tickerHideNotification.first()
+            val hideNotification = true
+            if (settingsManager.tickerHideNotification.first() != hideNotification) {
+                settingsManager.setTickerHideNotification(hideNotification)
+            }
             tickerHideNotificationEnabled = hideNotification
-            samsungFloatingLyricTranslationEnabled = settingsManager.samsungFloatingLyricTranslation.first() && !hideNotification
+            samsungFloatingLyricTranslationEnabled = settingsManager.samsungFloatingLyricTranslation.first()
             statusBarAllowPhoneticEnabled = settingsManager.statusBarAllowPhonetic.first()
             tickerBridge.setHideNotification(hideNotification)
             tickerBridge.setHeadsUpLyricsEnabled(settingsManager.tickerHeadsUpLyrics.first())
@@ -199,12 +204,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             settingsManager.tickerHideNotification.distinctUntilChanged().collect { enabled ->
-                tickerHideNotificationEnabled = enabled
-                tickerBridge.setHideNotification(enabled)
-                if (enabled && samsungFloatingLyricTranslationEnabled) {
-                    samsungFloatingLyricTranslationEnabled = false
-                    settingsManager.setSamsungFloatingLyricTranslation(false)
+                if (!enabled) {
+                    settingsManager.setTickerHideNotification(true)
+                    return@collect
                 }
+                tickerHideNotificationEnabled = true
+                tickerBridge.setHideNotification(true)
                 lastTickerPayload = null
                 if (tickerBridge.isEnabled()) resendTickerLyric(force = true)
             }
@@ -218,7 +223,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             settingsManager.samsungFloatingLyricTranslation.distinctUntilChanged().collect { enabled ->
-                samsungFloatingLyricTranslationEnabled = enabled && !tickerHideNotificationEnabled
+                samsungFloatingLyricTranslationEnabled = enabled
                 if (samsungFloatingLyricTranslationEnabled && statusBarAllowPhoneticEnabled) {
                     statusBarAllowPhoneticEnabled = false
                     settingsManager.setStatusBarAllowPhonetic(false)
@@ -432,6 +437,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun initBluetoothAutoPlay() {
+        viewModelScope.launch {
+            PlaybackService.bluetoothConnectEvent.collect {
+                if (currentSong.value != null && !isPlaying.value) {
+                    playerManager.play()
+                    AppLogStore.info(getApplication(), "BtAutoPlay", "Resumed existing queue on Bluetooth connect")
+                } else if (currentSong.value == null && playerManager.hasSavedQueue()) {
+                    playerManager.play()
+                    AppLogStore.info(getApplication(), "BtAutoPlay", "Restored saved queue on Bluetooth connect")
+                }
+            }
+        }
+    }
+
     private fun sendBluetoothLyric(index: Int, lyrics: List<LyricLine>) {
         if (!bluetoothLyricEnabled) return
         if (!playerManager.isPlaying.value) return
@@ -477,7 +496,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             playerManager.currentSong.collectLatest { song ->
                 if (song != null) {
-                    prefetchRemoteMetadataAround(song)
                     val songKey = song.lyricIdentityKey()
                     if (loadedLyricSongKey == songKey) {
                         updateCurrentLyricIndex()
@@ -509,15 +527,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
-    }
-
-    private fun prefetchRemoteMetadataAround(song: Song) {
-        repository.prefetchRemoteMetadata(song)
-        val queue = playlist.value
-        val currentIndex = queue.indexOfFirst { it.id == song.id && it.path == song.path }
-        if (currentIndex < 0) return
-        queue.getOrNull(currentIndex + 1)?.let(repository::prefetchRemoteMetadata)
-        queue.getOrNull(currentIndex + 2)?.let(repository::prefetchRemoteMetadata)
     }
 
     private fun observePlayState() {
@@ -839,6 +848,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun playQueueIndex(index: Int) {
         if (!playLazyOnlineIndex(index)) playerManager.playQueueIndex(index)
     }
+
+    fun removeFromPlaylist(index: Int) {
+        lazyOnlineQueue = null
+        playerManager.removeFromPlaylist(index)
+    }
+
     fun clearPlaylist() {
         lazyOnlineQueue = null
         playerManager.clearPlaylist()
@@ -1040,7 +1055,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setTickerEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsManager.setTickerEnabled(enabled)
-            tickerBridge.setHideNotification(settingsManager.tickerHideNotification.first())
+            if (enabled) {
+                settingsManager.setTickerHideNotification(true)
+                tickerHideNotificationEnabled = true
+            }
+            tickerBridge.setHideNotification(true)
             tickerBridge.setHeadsUpLyricsEnabled(settingsManager.tickerHeadsUpLyrics.first())
             tickerBridge.setEnabled(enabled)
             lastTickerPayload = null
@@ -1050,13 +1069,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setTickerHideNotification(enabled: Boolean) {
         viewModelScope.launch {
-            settingsManager.setTickerHideNotification(enabled)
-            tickerHideNotificationEnabled = enabled
-            tickerBridge.setHideNotification(enabled)
-            if (enabled && samsungFloatingLyricTranslationEnabled) {
-                settingsManager.setSamsungFloatingLyricTranslation(false)
-                samsungFloatingLyricTranslationEnabled = false
-            }
+            settingsManager.setTickerHideNotification(true)
+            tickerHideNotificationEnabled = true
+            tickerBridge.setHideNotification(true)
             lastTickerPayload = null
             if (tickerBridge.isEnabled()) resendTickerLyric(force = true)
         }
@@ -1073,7 +1088,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSamsungFloatingLyricTranslation(enabled: Boolean) {
         viewModelScope.launch {
-            val safeEnabled = enabled && !tickerHideNotificationEnabled
+            val safeEnabled = enabled
             settingsManager.setSamsungFloatingLyricTranslation(safeEnabled)
             samsungFloatingLyricTranslationEnabled = safeEnabled
             if (safeEnabled && statusBarAllowPhoneticEnabled) {

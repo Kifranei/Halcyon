@@ -71,13 +71,22 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_PAGE_TRANSLATION = booleanPreferencesKey("lyric_page_translation")
         val KEY_LYRIC_PAGE_KEEP_SCREEN_ON = booleanPreferencesKey("lyric_page_keep_screen_on")
         val KEY_MINI_PLAYER_LYRIC_TRANSLATION = booleanPreferencesKey("mini_player_lyric_translation")
+        val KEY_MINI_PLAYER_LYRIC_SECONDARY = intPreferencesKey("mini_player_lyric_secondary")
         val KEY_MINI_PLAYER_COVER_ROTATION = booleanPreferencesKey("mini_player_cover_rotation")
         val KEY_MINI_PLAYER_LYRICS_ENABLED = booleanPreferencesKey("mini_player_lyrics_enabled")
+        val KEY_MINI_PLAYER_RIGHT_BUTTON = intPreferencesKey("mini_player_right_button")
+        val KEY_TRANSPORT_BUTTON_OUTLINES = booleanPreferencesKey("transport_button_outlines")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
         val KEY_PLAYER_IMMERSIVE_COVER = booleanPreferencesKey("player_immersive_cover")
         val KEY_PLAYER_DYNAMIC_FLOW_ENABLED = booleanPreferencesKey("player_dynamic_flow_enabled")
         val KEY_AUDIO_VISUALIZER_ENABLED = booleanPreferencesKey("audio_visualizer_enabled")
         val KEY_DYNAMIC_COVER_ENABLED = booleanPreferencesKey("dynamic_cover_enabled")
+        val KEY_STARTUP_POSTER_ENABLED = booleanPreferencesKey("startup_poster_enabled")
+        val KEY_STARTUP_POSTER_URI = stringPreferencesKey("startup_poster_uri")
+        val KEY_APP_WALLPAPER_ENABLED = booleanPreferencesKey("app_wallpaper_enabled")
+        val KEY_APP_WALLPAPER_URI = stringPreferencesKey("app_wallpaper_uri")
+        val KEY_HI_RES_LOGO_ENABLED = booleanPreferencesKey("hi_res_logo_enabled")
+        val KEY_HI_RES_LOGO_URI = stringPreferencesKey("hi_res_logo_uri")
         val KEY_SHOW_PLAY_NEXT_IN_LISTS = booleanPreferencesKey("show_play_next_in_lists")
         val KEY_LYRIC_SHARE_CUSTOM_INFO = stringPreferencesKey("lyric_share_custom_info")
         val KEY_SHOW_ALBUM_ARTISTS = booleanPreferencesKey("show_album_artists")
@@ -103,6 +112,7 @@ class SettingsManager(private val context: Context) {
         val KEY_OPEN_PLAYER_ON_PLAY = booleanPreferencesKey("online_auto_open_player")
         val KEY_STARTUP_AUTO_PLAY = booleanPreferencesKey("startup_auto_play")
         val KEY_STARTUP_PLAY_MODE = intPreferencesKey("startup_play_mode")
+        val KEY_BLUETOOTH_AUTO_PLAY = booleanPreferencesKey("bluetooth_auto_play")
         val KEY_LYRIC_FONT_NAME = stringPreferencesKey("lyric_font_name")
         val KEY_LYRIC_FONT_PATH = stringPreferencesKey("lyric_font_path")
         val KEY_LYRIC_FONT_WEIGHT = intPreferencesKey("lyric_font_weight")
@@ -163,6 +173,11 @@ class SettingsManager(private val context: Context) {
         const val DESKTOP_LYRIC_STATUS_SECONDARY_OFF = 0
         const val DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION = 1
         const val DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION = 2
+        const val LYRIC_SECONDARY_OFF = 0
+        const val LYRIC_SECONDARY_TRANSLATION = 1
+        const val LYRIC_SECONDARY_PRONUNCIATION = 2
+        const val MINI_PLAYER_RIGHT_NEXT = 0
+        const val MINI_PLAYER_RIGHT_QUEUE = 1
 
         const val DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
         const val DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
@@ -196,9 +211,9 @@ class SettingsManager(private val context: Context) {
     val bottomBarGlassEffect: Flow<BottomBarGlassEffect> = context.dataStore.data.map { preferences ->
         runCatching {
             BottomBarGlassEffect.valueOf(
-                preferences[KEY_BOTTOM_BAR_GLASS_EFFECT] ?: BottomBarGlassEffect.Blur.name
+                preferences[KEY_BOTTOM_BAR_GLASS_EFFECT] ?: BottomBarGlassEffect.LiquidGlass.name
             )
-        }.getOrDefault(BottomBarGlassEffect.Blur)
+        }.getOrDefault(BottomBarGlassEffect.LiquidGlass)
     }
     val tickerEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_ENABLED] ?: false }
     val tickerHideNotification: Flow<Boolean> = context.dataStore.data.map { it[KEY_TICKER_HIDE_NOTIFICATION] ?: true }
@@ -246,11 +261,23 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_LYRIC_PAGE_KEEP_SCREEN_ON] ?: false }
     val miniPlayerLyricTranslation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_MINI_PLAYER_LYRIC_TRANSLATION] ?: true }
+    val miniPlayerLyricSecondary: Flow<Int> = context.dataStore.data.map {
+        (it[KEY_MINI_PLAYER_LYRIC_SECONDARY]
+            ?: if (it[KEY_MINI_PLAYER_LYRIC_TRANSLATION] == false) {
+                LYRIC_SECONDARY_OFF
+            } else {
+                LYRIC_SECONDARY_TRANSLATION
+            }).coerceIn(LYRIC_SECONDARY_OFF, LYRIC_SECONDARY_PRONUNCIATION)
+    }
     val miniPlayerCoverRotation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_MINI_PLAYER_COVER_ROTATION] ?: true }
 
     val miniPlayerLyricsEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_MINI_PLAYER_LYRICS_ENABLED] ?: true }
+    val miniPlayerRightButton: Flow<Int> =
+        context.dataStore.data.map { it[KEY_MINI_PLAYER_RIGHT_BUTTON] ?: MINI_PLAYER_RIGHT_NEXT }
+    val transportButtonOutlines: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_TRANSPORT_BUTTON_OUTLINES] ?: false }
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
     val playerImmersiveCover: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_IMMERSIVE_COVER] ?: true }
@@ -260,8 +287,20 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_AUDIO_VISUALIZER_ENABLED] ?: false }
     val dynamicCoverEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_DYNAMIC_COVER_ENABLED] ?: false }
+    val startupPosterEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_STARTUP_POSTER_ENABLED] ?: false }
+    val startupPosterUri: Flow<String> =
+        context.dataStore.data.map { it[KEY_STARTUP_POSTER_URI] ?: "" }
+    val appWallpaperEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_APP_WALLPAPER_ENABLED] ?: false }
+    val appWallpaperUri: Flow<String> =
+        context.dataStore.data.map { it[KEY_APP_WALLPAPER_URI] ?: "" }
+    val hiResLogoEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_HI_RES_LOGO_ENABLED] ?: false }
+    val hiResLogoUri: Flow<String> =
+        context.dataStore.data.map { it[KEY_HI_RES_LOGO_URI] ?: "" }
     val showPlayNextInLists: Flow<Boolean> =
-        context.dataStore.data.map { it[KEY_SHOW_PLAY_NEXT_IN_LISTS] ?: true }
+        context.dataStore.data.map { it[KEY_SHOW_PLAY_NEXT_IN_LISTS] ?: false }
     val lyricShareCustomInfo: Flow<String> =
         context.dataStore.data.map { it[KEY_LYRIC_SHARE_CUSTOM_INFO] ?: "" }
     val showAlbumArtists: Flow<Boolean> =
@@ -301,6 +340,7 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_OPENAI_MODEL] ?: DEFAULT_OPENAI_MODEL }
     val openPlayerOnPlay: Flow<Boolean> = context.dataStore.data.map { it[KEY_OPEN_PLAYER_ON_PLAY] ?: true }
     val startupAutoPlay: Flow<Boolean> = context.dataStore.data.map { it[KEY_STARTUP_AUTO_PLAY] ?: false }
+    val bluetoothAutoPlay: Flow<Boolean> = context.dataStore.data.map { it[KEY_BLUETOOTH_AUTO_PLAY] ?: false }
     val startupPlayMode: Flow<Int> = context.dataStore.data.map {
         it[KEY_STARTUP_PLAY_MODE]
             ?: if (it[KEY_STARTUP_AUTO_PLAY] == true) STARTUP_PLAY_RANDOM else STARTUP_PLAY_OFF
@@ -332,7 +372,12 @@ class SettingsManager(private val context: Context) {
     val playlistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_LIST] ?: 2 }
     val playlistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_DETAIL_SONG] ?: 2 }
     val categoryGridColumns: Flow<Int> = context.dataStore.data.map {
-        (it[KEY_CATEGORY_GRID_COLUMNS] ?: 2).coerceIn(1, 4)
+        val tablet = context.resources.configuration.smallestScreenWidthDp >= 600
+        if (tablet) {
+            (it[KEY_CATEGORY_GRID_COLUMNS] ?: 5).coerceIn(5, 8)
+        } else {
+            (it[KEY_CATEGORY_GRID_COLUMNS] ?: 2).coerceIn(1, 4)
+        }
     }
     val homeDailyMixVisible: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_HOME_DAILY_MIX_VISIBLE] ?: true }
@@ -356,7 +401,7 @@ class SettingsManager(private val context: Context) {
     val bluetoothLyricEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_ENABLED] ?: false }
     val bluetoothLyricTranslation: Flow<Boolean> =
-        context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_TRANSLATION] ?: false }
+        context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_TRANSLATION] ?: true }
     val bluetoothLyricPronunciation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_PRONUNCIATION] ?: false }
     suspend fun setLyriconEnabled(enabled: Boolean) {
@@ -548,12 +593,28 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_MINI_PLAYER_LYRIC_TRANSLATION] = enabled }
     }
 
+    suspend fun setMiniPlayerLyricSecondary(mode: Int) {
+        context.dataStore.edit {
+            val safeMode = mode.coerceIn(LYRIC_SECONDARY_OFF, LYRIC_SECONDARY_PRONUNCIATION)
+            it[KEY_MINI_PLAYER_LYRIC_SECONDARY] = safeMode
+            it[KEY_MINI_PLAYER_LYRIC_TRANSLATION] = safeMode == LYRIC_SECONDARY_TRANSLATION
+        }
+    }
+
     suspend fun setMiniPlayerCoverRotation(enabled: Boolean) {
         context.dataStore.edit { it[KEY_MINI_PLAYER_COVER_ROTATION] = enabled }
     }
 
     suspend fun setMiniPlayerLyricsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_MINI_PLAYER_LYRICS_ENABLED] = enabled }
+    }
+
+    suspend fun setMiniPlayerRightButton(mode: Int) {
+        context.dataStore.edit { it[KEY_MINI_PLAYER_RIGHT_BUTTON] = mode.coerceIn(MINI_PLAYER_RIGHT_NEXT, MINI_PLAYER_RIGHT_QUEUE) }
+    }
+
+    suspend fun setTransportButtonOutlines(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_TRANSPORT_BUTTON_OUTLINES] = enabled }
     }
 
     suspend fun setPlayerHdrGlow(enabled: Boolean) {
@@ -574,6 +635,39 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setDynamicCoverEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_DYNAMIC_COVER_ENABLED] = enabled }
+    }
+
+    suspend fun setStartupPosterEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_STARTUP_POSTER_ENABLED] = enabled }
+    }
+
+    suspend fun setStartupPosterUri(uri: String) {
+        context.dataStore.edit {
+            val safeUri = uri.trim()
+            if (safeUri.isBlank()) it.remove(KEY_STARTUP_POSTER_URI) else it[KEY_STARTUP_POSTER_URI] = safeUri
+        }
+    }
+
+    suspend fun setAppWallpaperEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_APP_WALLPAPER_ENABLED] = enabled }
+    }
+
+    suspend fun setAppWallpaperUri(uri: String) {
+        context.dataStore.edit {
+            val safeUri = uri.trim()
+            if (safeUri.isBlank()) it.remove(KEY_APP_WALLPAPER_URI) else it[KEY_APP_WALLPAPER_URI] = safeUri
+        }
+    }
+
+    suspend fun setHiResLogoEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_HI_RES_LOGO_ENABLED] = enabled }
+    }
+
+    suspend fun setHiResLogoUri(uri: String) {
+        context.dataStore.edit {
+            val safeUri = uri.trim()
+            if (safeUri.isBlank()) it.remove(KEY_HI_RES_LOGO_URI) else it[KEY_HI_RES_LOGO_URI] = safeUri
+        }
     }
 
     suspend fun setShowPlayNextInLists(enabled: Boolean) {
@@ -748,6 +842,10 @@ class SettingsManager(private val context: Context) {
         setStartupPlayMode(if (enabled) STARTUP_PLAY_RANDOM else STARTUP_PLAY_OFF)
     }
 
+    suspend fun setBluetoothAutoPlay(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_BLUETOOTH_AUTO_PLAY] = enabled }
+    }
+
     suspend fun setStartupPlayMode(mode: Int) {
         val safeMode = mode.coerceIn(STARTUP_PLAY_OFF, STARTUP_PLAY_RESUME)
         context.dataStore.edit {
@@ -815,7 +913,8 @@ class SettingsManager(private val context: Context) {
     }
 
     suspend fun setCategoryGridColumns(columns: Int) {
-        context.dataStore.edit { it[KEY_CATEGORY_GRID_COLUMNS] = columns.coerceIn(1, 4) }
+        val tablet = context.resources.configuration.smallestScreenWidthDp >= 600
+        context.dataStore.edit { it[KEY_CATEGORY_GRID_COLUMNS] = columns.coerceIn(if (tablet) 5 else 1, if (tablet) 8 else 4) }
     }
 
     suspend fun setHomeDailyMixVisible(visible: Boolean) {
@@ -928,10 +1027,14 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_LYRIC_PAGE_KEEP_SCREEN_ON)
             setBoolean(KEY_LYRIC_PERSPECTIVE_EFFECT)
             setBoolean(KEY_MINI_PLAYER_LYRIC_TRANSLATION)
+            setInt(KEY_MINI_PLAYER_RIGHT_BUTTON)
             setBoolean(KEY_PLAYER_HDR_GLOW)
             setBoolean(KEY_PLAYER_IMMERSIVE_COVER)
             setBoolean(KEY_AUDIO_VISUALIZER_ENABLED)
             setBoolean(KEY_DYNAMIC_COVER_ENABLED)
+            setBoolean(KEY_STARTUP_POSTER_ENABLED)
+            setBoolean(KEY_APP_WALLPAPER_ENABLED)
+            setBoolean(KEY_HI_RES_LOGO_ENABLED)
             setBoolean(KEY_SHOW_PLAY_NEXT_IN_LISTS)
             setBoolean(KEY_SHOW_ALBUM_ARTISTS)
             setBoolean(KEY_USE_ANDROID_MEDIA_LIBRARY)
@@ -940,6 +1043,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_BLUETOOTH_LYRIC_ENABLED)
             setBoolean(KEY_BLUETOOTH_LYRIC_TRANSLATION)
             setBoolean(KEY_BLUETOOTH_LYRIC_PRONUNCIATION)
+            setBoolean(KEY_BLUETOOTH_AUTO_PLAY)
             setBoolean(KEY_OPEN_PLAYER_ON_PLAY)
             setBoolean(KEY_STARTUP_AUTO_PLAY)
             setBoolean(KEY_HOME_DAILY_MIX_VISIBLE)
@@ -999,6 +1103,9 @@ class SettingsManager(private val context: Context) {
             setString(KEY_LYRIC_FONT_NAME)
             setString(KEY_LYRIC_FONT_PATH)
             setString(KEY_LYRIC_SHARE_CUSTOM_INFO)
+            setString(KEY_STARTUP_POSTER_URI)
+            setString(KEY_APP_WALLPAPER_URI)
+            setString(KEY_HI_RES_LOGO_URI)
             setString(KEY_METADATA_EDITOR_ID)
             setString(KEY_LYRIC_TIMING_EDITOR_ID)
             setString(KEY_SHORTCUT_LIBRARY_LABEL)

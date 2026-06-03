@@ -8,8 +8,6 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.LruCache
 import com.ella.music.data.looksLikeNeteaseKeyValue
-import com.ella.music.data.model.SongTagInfo
-import com.ella.music.data.scanner.MusicScanner
 import com.lonx.audiotag.model.AudioPicture
 import com.lonx.audiotag.rw.AudioTagReader as LyricoReader
 import com.lonx.audiotag.rw.AudioTagWriter as LyricoWriter
@@ -71,13 +69,14 @@ interface AudioTagReader {
 
 interface AudioTagWriter {
     suspend fun writeTags(path: String, tags: AudioTagInfo): Result<Unit>
+    suspend fun writeTags(pfd: ParcelFileDescriptor, tags: AudioTagInfo): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Writing tags through a file descriptor is not supported"))
     suspend fun writeEmbeddedCover(path: String, cover: AudioCoverInfo): Result<Unit>
     suspend fun removeEmbeddedCover(path: String): Result<Unit>
 }
 
 class AudioTagRepository(
     private val primary: AudioTagReader,
-    private val legacy: AudioTagReader,
     private val writer: AudioTagWriter? = primary as? AudioTagWriter
 ) {
     private val coverDataCache = object : LruCache<String, AudioCoverInfo>(8 * 1024) {
@@ -113,6 +112,9 @@ class AudioTagRepository(
 
     suspend fun writeTags(path: String, tags: AudioTagInfo): Result<Unit> =
         writer?.writeTags(path, tags)?.onSuccess { clear(path) } ?: Result.failure(UnsupportedOperationException("No audio tag writer"))
+
+    suspend fun writeTags(pfd: ParcelFileDescriptor, tags: AudioTagInfo): Result<Unit> =
+        writer?.writeTags(pfd, tags) ?: Result.failure(UnsupportedOperationException("No audio tag writer"))
 
     suspend fun writeEmbeddedCover(path: String, cover: AudioCoverInfo): Result<Unit> =
         writer?.writeEmbeddedCover(path, cover)?.onSuccess { clear(path) } ?: Result.failure(UnsupportedOperationException("No audio tag writer"))
@@ -182,12 +184,8 @@ class AudioTagRepository(
         path: String,
         block: suspend (AudioTagReader) -> T?
     ): T? {
-        val primaryResult = runCatching { block(primary) }
+        return runCatching { block(primary) }
             .onFailure { Log.d(TAG, "lyrico-audiotag $label failed for $path", it) }
-            .getOrNull()
-        if (primaryResult != null) return primaryResult
-        return runCatching { block(legacy) }
-            .onFailure { Log.d(TAG, "legacy $label failed for $path", it) }
             .getOrNull()
     }
 
@@ -290,13 +288,33 @@ class LyricoAudioTagReaderWriter : AudioTagReader, AudioTagWriter {
     override suspend fun readEmbeddedLyrics(path: String): String? =
         readTags(path)?.lyrics?.takeIf { it.isNotBlank() }
 
-    override suspend fun writeTags(path: String, tags: AudioTagInfo): Result<Unit> = runCatching {
-        val updates = tags.toWritableMap()
-        if (updates.isEmpty()) return@runCatching
-        val ok = withPfd(path, ParcelFileDescriptor.MODE_READ_WRITE) { pfd ->
-            LyricoWriter.writeTags(pfd, updates, preserveOldTags = true)
-        } ?: false
-        check(ok) { "lyrico-audiotag writeTags returned false" }
+    override suspend fun writeTags(path: String, tags: AudioTagInfo): Result<Unit> {
+        return try {
+            val ok = withPfd(path, ParcelFileDescriptor.MODE_READ_WRITE) { pfd ->
+                writeTags(pfd, tags).getOrThrow()
+                true
+            } ?: false
+            check(ok) { "lyrico-audiotag writeTags returned false" }
+            Result.success(Unit)
+        } catch (e: SecurityException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun writeTags(pfd: ParcelFileDescriptor, tags: AudioTagInfo): Result<Unit> {
+        return try {
+            val updates = tags.toWritableMap()
+            if (updates.isEmpty()) return Result.success(Unit)
+            val ok = LyricoWriter.writeTags(pfd, updates, preserveOldTags = true)
+            check(ok) { "lyrico-audiotag writeTags returned false" }
+            Result.success(Unit)
+        } catch (e: SecurityException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     override suspend fun writeEmbeddedCover(path: String, cover: AudioCoverInfo): Result<Unit> = runCatching {
@@ -339,51 +357,11 @@ class LyricoAudioTagReaderWriter : AudioTagReader, AudioTagWriter {
         discNumber?.let { put("DISCNUMBER", it.toString()) }
         comment?.let { put("COMMENT", it) }
         lyrics?.let { put("LYRICS", it) }
+        rating?.let { put("RATING", it.coerceIn(0, 5).toString()) }
         customTags.forEach { (key, values) ->
             if (key.isNotBlank() && values.isNotEmpty()) put(key, values.joinToString("; "))
         }
     }
-}
-
-class LegacyAudioTagReader(
-    private val scanner: MusicScanner
-) : AudioTagReader {
-    override suspend fun readTags(path: String): AudioTagInfo? = withContext(Dispatchers.IO) {
-        scanner.extractSongTagInfo(path).toAudioTagInfo().takeIf { it.hasLegacyTagData() }
-    }
-
-    override suspend fun readEmbeddedCover(path: String): AudioCoverInfo? = withContext(Dispatchers.IO) {
-        scanner.extractCoverArt(path)?.let { AudioCoverInfo(bytes = it, mimeType = sniffImageMimeType(it)) }
-    }
-
-    override suspend fun readEmbeddedLyrics(path: String): String? = withContext(Dispatchers.IO) {
-        scanner.extractEmbeddedLyrics(path)
-    }
-
-    private fun SongTagInfo.toAudioTagInfo(): AudioTagInfo {
-        val resolvedComment = comment.cleanTagValue()
-        val resolvedNeteaseKey = neteaseKey.cleanTagValue()?.extractNeteaseKeyCandidate()
-            ?: resolvedComment?.extractNeteaseKeyCandidate()
-        return AudioTagInfo(
-            title = title.takeIf { it.isNotBlank() },
-            artist = artist.takeIf { it.isNotBlank() },
-            album = album.takeIf { it.isNotBlank() },
-            albumArtist = albumArtist.takeIf { it.isNotBlank() },
-            composer = composer.takeIf { it.isNotBlank() },
-            lyricist = lyricist.takeIf { it.isNotBlank() },
-            genre = genre.takeIf { it.isNotBlank() },
-            year = year.takeIf { it.isNotBlank() },
-            trackNumber = track.substringBefore('/').toIntOrNull(),
-            comment = resolvedComment,
-            copyright = copyright.takeIf { it.isNotBlank() },
-            neteaseKey = resolvedNeteaseKey,
-            rating = rating.takeIf { it > 0 }
-        )
-    }
-
-    private fun AudioTagInfo.hasLegacyTagData(): Boolean =
-        listOf(title, artist, album, albumArtist, composer, lyricist, genre, year, comment, copyright, neteaseKey)
-            .any { !it.isNullOrBlank() } || trackNumber != null || rating != null
 }
 
 private fun Map<String, List<String>>.bestLyrics(): String? =
@@ -419,11 +397,6 @@ private fun Map<String, List<String>>.bestNeteaseKey(comment: String?): String? 
         value?.extractNeteaseKeyCandidate()?.let { return it }
     }
 
-    values.asSequence()
-        .flatMap { it.asSequence() }
-        .forEach { value ->
-            value.extractNeteaseKeyCandidate()?.let { return it }
-        }
     return null
 }
 

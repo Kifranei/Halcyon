@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -49,31 +52,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ella.music.R
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.UserPlaylist
 import com.ella.music.data.model.albumIdentityId
+import com.ella.music.data.model.formatPlaybackDuration
+import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.MetadataCategoryItem
 import com.ella.music.viewmodel.PlayerViewModel
 import com.ella.music.ui.components.ConfirmDangerDialog
-import com.ella.music.ui.components.AlbumCard
+import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.EllaSearchBar
+import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.components.EllaMiuixSheetActions
+import com.ella.music.ui.components.EllaMiuixTextField
 import com.ella.music.ui.components.FolderOutlineIcon
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.DefaultAlbumCover
@@ -82,14 +90,12 @@ import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.requestPinnedEllaShortcut
-import com.ella.music.ui.components.rememberAlbumGridColumns
 import com.ella.music.ui.navigation.Screen
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Add
@@ -136,7 +142,14 @@ fun MetadataCategoryScreen(
         }
     }
     val gridColumns by mainViewModel.settingsManager.categoryGridColumns.collectAsState(initial = 2)
-    val safeGridColumns = if (type.usesSingleColumnCategory()) 1 else gridColumns.coerceIn(1, 4)
+    val configuration = LocalConfiguration.current
+    val safeGridColumns = if (type.usesSingleColumnCategory()) {
+        1
+    } else if (configuration.smallestScreenWidthDp >= 600) {
+        gridColumns.coerceIn(5, 8)
+    } else {
+        gridColumns.coerceIn(1, 4)
+    }
     val pageBackground = ellaPageBackground()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -308,6 +321,7 @@ fun MetadataCategoryDetailScreen(
     onBack: () -> Unit,
     onAlbumClick: (Long) -> Unit = {},
     onArtistClick: (String) -> Unit = {},
+    onMetadataCategoryClick: (String, String) -> Unit = { _, _ -> },
     onNavigateToPlayer: () -> Unit
 ) {
     val context = LocalContext.current
@@ -315,6 +329,7 @@ fun MetadataCategoryDetailScreen(
     val libraryAlbums by mainViewModel.albums.collectAsState()
     val playlists by mainViewModel.playlists.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
+    val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = true)
     val songs = remember(type, name, librarySongs) { mainViewModel.getSongsForMetadataCategory(type, name) }
@@ -343,9 +358,14 @@ fun MetadataCategoryDetailScreen(
     val sortedAlbums = remember(detailAlbums, albumSortMode, albumDurations) {
         detailAlbums.sortedForMetadataAlbumDetail(albumSortMode, albumDurations)
     }
-    val albumGridColumns = rememberAlbumGridColumns(phoneColumns = 2)
     val hasSameNameArtist = remember(type, name, librarySongs) {
         (type == "composer" || type == "lyricist") && mainViewModel.getSongsForArtist(name).isNotEmpty()
+    }
+    val hasSameNameComposer = remember(type, name, librarySongs) {
+        type == "lyricist" && mainViewModel.getSongsForMetadataCategory("composer", name).isNotEmpty()
+    }
+    val hasSameNameLyricist = remember(type, name, librarySongs) {
+        type == "composer" && mainViewModel.getSongsForMetadataCategory("lyricist", name).isNotEmpty()
     }
     val pageBackground = ellaPageBackground()
     val listState = rememberLazyListState()
@@ -514,20 +534,41 @@ fun MetadataCategoryDetailScreen(
             ) {
                 item {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(
-                            text = if (selectionMode) {
-                                "已选择 ${selectedIds.size} 首"
-                            } else if (selectedTab == MetadataDetailTab.Albums) {
-                                "${sortedAlbums.size} 张专辑 · ${type.categoryTitle()} · ${albumSortMode.label}"
-                            } else {
-                                "${sortedSongs.size} 首歌曲 · ${type.categoryTitle()} · ${sortMode.label}"
-                            },
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
+                        val summaryText = if (selectionMode) {
+                            "已选择 ${selectedIds.size} 首"
+                        } else if (selectedTab == MetadataDetailTab.Albums) {
+                            "${sortedAlbums.size} 张专辑 · ${type.categoryTitle()} · ${albumSortMode.label}"
+                        } else {
+                            "${sortedSongs.size} 首歌曲 · ${type.categoryTitle()} · ${sortMode.label}"
+                        }
+                        if (type == "composer" || type == "lyricist") {
+                            Row(
+                                modifier = Modifier.padding(bottom = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (hasSameNameArtist) {
+                                    MetadataDetailLinkChip(
+                                        text = "艺术家页",
+                                        onClick = { onArtistClick(name) }
+                                    )
+                                }
+                                if (hasSameNameComposer) {
+                                    MetadataDetailLinkChip(
+                                        text = "作曲家页",
+                                        onClick = { onMetadataCategoryClick("composer", name) }
+                                    )
+                                }
+                                if (hasSameNameLyricist) {
+                                    MetadataDetailLinkChip(
+                                        text = "作词家页",
+                                        onClick = { onMetadataCategoryClick("lyricist", name) }
+                                    )
+                                }
+                            }
+                        }
                         if (showAlbumTab) {
                             Row(
-                                modifier = Modifier.padding(top = 10.dp),
+                                modifier = Modifier.padding(bottom = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 MetadataDetailTab.entries.forEach { tab ->
@@ -548,57 +589,21 @@ fun MetadataCategoryDetailScreen(
                                 }
                             }
                         }
-                        if (hasSameNameArtist) {
-                            Text(
-                                text = "艺术家页",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(top = 8.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                    .clickable { onArtistClick(name) }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
+                        Text(
+                            text = summaryText,
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
                     }
                 }
                 if (selectedTab == MetadataDetailTab.Albums) {
-                    if (albumGridColumns > 4) {
-                        items(
-                            items = sortedAlbums.chunked(albumGridColumns),
-                            key = { row -> row.joinToString("_") { it.id.toString() } }
-                        ) { rowAlbums ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(0.dp)
-                            ) {
-                                rowAlbums.forEach { album ->
-                                    AlbumCard(
-                                        album = album,
-                                        albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
-                                        summary = "${album.songCount} 首歌曲 · ${(albumDurations[album.id] ?: 0L).formatDuration()}",
-                                        onClick = { onAlbumClick(album.id) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(albumGridColumns - rowAlbums.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    } else {
-                        items(sortedAlbums, key = { it.id }) { album ->
-                            MetadataAlbumRow(
-                                album = album,
-                                duration = albumDurations[album.id] ?: 0L,
-                                albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
-                                onClick = { onAlbumClick(album.id) }
-                            )
-                        }
+                    items(sortedAlbums, key = { it.id }) { album ->
+                        MetadataAlbumRow(
+                            album = album,
+                            duration = albumDurations[album.id] ?: 0L,
+                            albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
+                            onClick = { onAlbumClick(album.id) }
+                        )
                     }
                 } else {
                     itemsIndexed(sortedSongs, key = { _, song -> song.id }) { index, song ->
@@ -607,9 +612,11 @@ fun MetadataCategoryDetailScreen(
                             song = song,
                             isCurrent = currentSong?.id == song.id,
                             albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
-                            loadCoverArt = mainViewModel::getCoverArtBitmap,
-                            loadAudioInfo = mainViewModel::getAudioInfo,
-                            selectionMode = selectionMode,
+                                loadCoverArt = mainViewModel::getCoverArtBitmap,
+                                loadAudioInfo = mainViewModel::getAudioInfo,
+                                isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
+                                loadSongRating = mainViewModel::getSongRating,
+                                selectionMode = selectionMode,
                             selected = selected,
                             onLongClick = {
                                 selectionMode = true
@@ -656,10 +663,9 @@ fun MetadataCategoryDetailScreen(
                     title = "添加到歌单",
                     onDismissRequest = { playlistPickerSongs = null }
                 ) {
-                    CategoryAddSelectedSongsToPlaylistSheet(
+                    AddToPlaylistSheet(
                         playlists = playlists
-                            .filterNot { it.id == FAVORITES_PLAYLIST_ID }
-                            .sortedByDescending { it.createdAt },
+                            .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
                         songCount = songsToAdd.size,
                         onDismiss = { playlistPickerSongs = null },
                         onCreatePlaylist = {
@@ -724,8 +730,12 @@ private fun CategoryAddSelectedSongsToPlaylistSheet(
 ) {
     var selectedPlaylistIds by remember(playlists) { mutableStateOf(emptySet<String>()) }
     val selectedPlaylists = playlists.filter { it.id in selectedPlaylistIds }
+    val scrollState = rememberScrollState()
     Column(
-        modifier = Modifier.padding(bottom = 18.dp),
+        modifier = Modifier
+            .padding(bottom = 18.dp)
+            .heightIn(max = 400.dp)
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
@@ -779,9 +789,9 @@ private fun CategoryCreatePlaylistAndAddSelectedSheet(
         focusRequester.requestFocus()
         keyboardController?.show()
     }
-    WindowBottomSheet(
+    EllaMiuixBottomSheet(
         show = true,
-        title = "新建歌单",
+        title = stringResource(R.string.playlist_create_title),
         onDismissRequest = onDismiss
     ) {
         Column(
@@ -789,34 +799,42 @@ private fun CategoryCreatePlaylistAndAddSelectedSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "将添加 $songCount 首歌曲",
+                text = stringResource(R.string.library_create_playlist_add_count, songCount),
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
-            TextField(
+            EllaMiuixTextField(
                 value = playlistName,
                 onValueChange = { playlistName = it },
-                label = "歌单名称",
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                insideMargin = DpSize(12.dp, 10.dp),
-                backgroundColor = MiuixTheme.colorScheme.surfaceContainer,
-                cornerRadius = 12.dp,
-                textStyle = TextStyle(
-                    color = MiuixTheme.colorScheme.onSurface,
-                    fontSize = 15.sp
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
+                label = stringResource(R.string.playlist_name_label),
+                focusRequester = focusRequester
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(onClick = onDismiss) { Text("取消") }
-                Spacer(modifier = Modifier.size(8.dp))
-                Button(onClick = { onCreate(playlistName) }) { Text("创建") }
-            }
+            EllaMiuixSheetActions(
+                cancelText = stringResource(R.string.common_cancel),
+                confirmText = stringResource(R.string.common_create),
+                onCancel = onDismiss,
+                onConfirm = { onCreate(playlistName) }
+            )
         }
     }
+}
+
+@Composable
+private fun MetadataDetailLinkChip(
+    text: String,
+    onClick: () -> Unit
+) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = MiuixTheme.colorScheme.primary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    )
 }
 
 @Composable
@@ -893,6 +911,7 @@ private fun MetadataCategoryCard(
     val cardColor = remember(item.name) { item.name.categoryCardColor() }
     val hasCover = coverModel != null
     val isGenreCard = type == "genre"
+    val useSmallCover = type == "genre" || type == "year"
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -922,11 +941,11 @@ private fun MetadataCategoryCard(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 2.dp)
-                    .size(if (isGenreCard) 54.dp else 78.dp)
+                    .size(if (useSmallCover) 54.dp else 78.dp)
                     .graphicsLayer {
                         rotationZ = 13f
-                        translationX = if (isGenreCard) 9.dp.toPx() else 16.dp.toPx()
-                        translationY = if (isGenreCard) 3.dp.toPx() else 6.dp.toPx()
+                        translationX = if (useSmallCover) 9.dp.toPx() else 16.dp.toPx()
+                        translationY = if (useSmallCover) 3.dp.toPx() else 6.dp.toPx()
                     }
                     .clip(RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
@@ -935,7 +954,7 @@ private fun MetadataCategoryCard(
                     model = coverModel,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
-                    sizePx = 220
+                    sizePx = if (useSmallCover) 128 else 220
                 )
             }
             Box(
@@ -955,7 +974,7 @@ private fun MetadataCategoryCard(
                     start = 14.dp,
                     top = if (isGenreCard) 12.dp else 13.dp,
                     end = if (hasCover) {
-                        if (isGenreCard) 54.dp else 72.dp
+                        if (useSmallCover) 54.dp else 72.dp
                     } else {
                         14.dp
                     },
@@ -1268,8 +1287,8 @@ private fun List<Album>.sortedForMetadataAlbumDetail(
     durations: Map<Long, Long>
 ): List<Album> {
     return when (mode) {
-        MetadataDetailAlbumSortMode.YearAsc -> sortedWith(compareBy<Album> { it.year <= 0 }.thenBy { it.year }.thenBy { it.name.lowercase(Locale.ROOT) })
-        MetadataDetailAlbumSortMode.YearDesc -> sortedWith(compareBy<Album> { it.year <= 0 }.thenByDescending { it.year }.thenBy { it.name.lowercase(Locale.ROOT) })
+        MetadataDetailAlbumSortMode.YearAsc -> sortedWith(compareBy<Album> { it.yearInt <= 0 }.thenBy { it.yearInt }.thenBy { it.name.lowercase(Locale.ROOT) })
+        MetadataDetailAlbumSortMode.YearDesc -> sortedWith(compareBy<Album> { it.yearInt <= 0 }.thenByDescending { it.yearInt }.thenBy { it.name.lowercase(Locale.ROOT) })
         MetadataDetailAlbumSortMode.SongCount -> sortedByDescending { it.songCount }
         MetadataDetailAlbumSortMode.Duration -> sortedByDescending { durations[it.id] ?: 0L }
         MetadataDetailAlbumSortMode.Name -> sortedBy { it.name.lowercase(Locale.ROOT) }
@@ -1285,7 +1304,7 @@ private fun List<Song>.toMetadataAlbums(libraryAlbums: List<Album>): List<Album>
                 name = albumSongs.firstOrNull()?.album.orEmpty().ifBlank { "未知专辑" },
                 artist = albumSongs.firstOrNull()?.artist.orEmpty(),
                 songCount = albumSongs.size,
-                year = albumSongs.mapNotNull { it.releaseYearOrNull() }.minOrNull() ?: 0,
+                year = albumSongs.mapNotNull { s -> s.year.takeIf { it.isNotBlank() } }.minByOrNull { it } ?: "",
                 artAlbumId = albumSongs.firstOrNull()?.albumId ?: albumId,
                 albumArtist = albumSongs.firstOrNull()?.albumArtist.orEmpty()
             )
@@ -1299,6 +1318,12 @@ private fun MetadataAlbumRow(
     albumArtUri: android.net.Uri?,
     onClick: () -> Unit
 ) {
+    val summary = buildList {
+        add("${album.songCount} 首歌曲")
+        if (album.year.isNotBlank()) add(album.year)
+        add(duration.formatDuration())
+    }.joinToString(" · ")
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1336,7 +1361,7 @@ private fun MetadataAlbumRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${album.songCount} 首歌曲 · ${duration.formatDuration()}",
+                text = summary,
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 maxLines = 1,
@@ -1393,11 +1418,7 @@ private fun String.usesSingleColumnCategory(): Boolean {
 }
 
 private fun Long.formatDuration(): String {
-    if (this <= 0L) return "00:00"
-    val totalSeconds = this / 1000L
-    val hours = totalSeconds / 3600L
-    val minutes = (totalSeconds % 3600L) / 60L
-    return if (hours > 0) "${hours}小时${minutes}分" else "${minutes}分钟"
+    return formatPlaybackDuration()
 }
 
 private fun Long.formatDateText(): String {

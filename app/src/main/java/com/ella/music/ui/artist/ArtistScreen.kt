@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -48,33 +49,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import com.ella.music.data.detailedAudioInfo
 import com.ella.music.data.model.AudioInfo
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.ella.music.R
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.UserPlaylist
 import com.ella.music.data.model.albumIdentityId
+import com.ella.music.data.model.formatPlaybackDuration
+import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.ui.LibrarySortUiState
-import com.ella.music.ui.components.AlbumCard
 import com.ella.music.ui.components.AppleStylePlayButton
 import com.ella.music.ui.components.DefaultAlbumCover
 import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.SafeCoverImage
+import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.components.EllaMiuixSheetActions
+import com.ella.music.ui.components.EllaMiuixTextField
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.buildTagEditorOptions
 import com.ella.music.ui.components.TagEditorOptionKind
@@ -85,14 +89,12 @@ import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
-import com.ella.music.ui.components.rememberAlbumGridColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.icon.extended.Back
@@ -120,6 +122,7 @@ fun ArtistScreen(
     val albums by mainViewModel.albums.collectAsState()
     val playlists by mainViewModel.playlists.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
+    val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = true)
     val showAlbumArtists by mainViewModel.settingsManager.showAlbumArtists.collectAsState(initial = false)
@@ -159,7 +162,6 @@ fun ArtistScreen(
     val sortedReleaseAlbums = remember(releaseAlbums, albumSortMode, albumDurations) {
         releaseAlbums.sortedForArtistAlbumDetail(albumSortMode, albumDurations)
     }
-    val albumGridColumns = rememberAlbumGridColumns(phoneColumns = 2)
     val hasComposerCategory = remember(songs, artistName) {
         mainViewModel.hasMetadataCategory("composer", artistName)
     }
@@ -266,6 +268,8 @@ fun ArtistScreen(
                             albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
                             loadCoverArt = mainViewModel::getCoverArtBitmap,
                             loadAudioInfo = mainViewModel::getAudioInfo,
+                            isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
+                            loadSongRating = mainViewModel::getSongRating,
                             onClick = {
                                 playerViewModel.setPlaylist(sortedArtistSongs, index)
                                 if (openPlayerOnPlay) onNavigateToPlayer()
@@ -285,42 +289,16 @@ fun ArtistScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
-                    if (albumGridColumns > 4) {
-                        items(
-                            items = sortedParticipatedAlbums.chunked(albumGridColumns),
-                            key = { row -> row.joinToString("_") { it.id.toString() } }
-                        ) { rowAlbums ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp)
-                            ) {
-                                rowAlbums.forEach { album ->
-                                    AlbumCard(
-                                        album = album,
-                                        albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
-                                        summary = "${album.songCount} 首歌曲 · ${(albumDurations[album.id] ?: 0L).formatArtistDetailDuration()}",
-                                        onClick = { onAlbumClick(album.id) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(albumGridColumns - rowAlbums.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    } else {
-                        items(
-                            items = sortedParticipatedAlbums,
-                            key = { it.id }
-                        ) { album ->
-                            ArtistAlbumRow(
-                                album = album,
-                                duration = albumDurations[album.id] ?: 0L,
-                                albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
-                                onClick = { onAlbumClick(album.id) }
-                            )
-                        }
+                    items(
+                        items = sortedParticipatedAlbums,
+                        key = { it.id }
+                    ) { album ->
+                        ArtistAlbumRow(
+                            album = album,
+                            duration = albumDurations[album.id] ?: 0L,
+                            albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
+                            onClick = { onAlbumClick(album.id) }
+                        )
                     }
                 }
 
@@ -333,42 +311,16 @@ fun ArtistScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
-                    if (albumGridColumns > 4) {
-                        items(
-                            items = sortedReleaseAlbums.chunked(albumGridColumns),
-                            key = { row -> row.joinToString("_") { it.id.toString() } }
-                        ) { rowAlbums ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp)
-                            ) {
-                                rowAlbums.forEach { album ->
-                                    AlbumCard(
-                                        album = album,
-                                        albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
-                                        summary = "${album.songCount} 首歌曲 · ${(albumDurations[album.id] ?: 0L).formatArtistDetailDuration()}",
-                                        onClick = { onAlbumClick(album.id) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(albumGridColumns - rowAlbums.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    } else {
-                        items(
-                            items = sortedReleaseAlbums,
-                            key = { it.id }
-                        ) { album ->
-                            ArtistAlbumRow(
-                                album = album,
-                                duration = albumDurations[album.id] ?: 0L,
-                                albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
-                                onClick = { onAlbumClick(album.id) }
-                            )
-                        }
+                    items(
+                        items = sortedReleaseAlbums,
+                        key = { it.id }
+                    ) { album ->
+                        ArtistAlbumRow(
+                            album = album,
+                            duration = albumDurations[album.id] ?: 0L,
+                            albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
+                            onClick = { onAlbumClick(album.id) }
+                        )
                     }
                 }
             }
@@ -513,8 +465,7 @@ fun ArtistScreen(
             ) {
                 ArtistAddToPlaylistMenu(
                     playlists = playlists
-                        .filterNot { it.id == FAVORITES_PLAYLIST_ID }
-                        .sortedByDescending { it.createdAt },
+                        .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
                     onDismiss = { playlistPickerSong = null },
                     onCreatePlaylist = {
                         createPlaylistSong = song
@@ -754,37 +705,27 @@ private fun ArtistCreatePlaylistSheet(
         focusRequester.requestFocus()
         keyboardController?.show()
     }
-    WindowBottomSheet(
+    EllaMiuixBottomSheet(
         show = true,
-        title = "新建歌单",
+        title = stringResource(R.string.playlist_create_title),
         onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier.padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            TextField(
+            EllaMiuixTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = "歌单名称",
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                insideMargin = DpSize(12.dp, 10.dp),
-                backgroundColor = MiuixTheme.colorScheme.surfaceContainer,
-                cornerRadius = 12.dp,
-                textStyle = TextStyle(
-                    color = MiuixTheme.colorScheme.onSurface,
-                    fontSize = 15.sp
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
+                label = stringResource(R.string.playlist_name_label),
+                focusRequester = focusRequester
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(onClick = onDismiss) { Text("取消") }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(onClick = { onCreate(name) }) { Text("创建") }
-            }
+            EllaMiuixSheetActions(
+                cancelText = stringResource(R.string.common_cancel),
+                confirmText = stringResource(R.string.common_create),
+                onCancel = onDismiss,
+                onConfirm = { onCreate(name) }
+            )
         }
     }
 }
@@ -900,6 +841,7 @@ private fun ArtistSheetColumn(content: @Composable ColumnScope.() -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
             .background(MiuixTheme.colorScheme.background.copy(alpha = 0.98f))
+            .heightIn(max = 400.dp)
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 16.dp),
@@ -1142,8 +1084,8 @@ private fun List<Album>.sortedForArtistAlbumDetail(
     durations: Map<Long, Long>
 ): List<Album> {
     return when (mode) {
-        ArtistDetailAlbumSortMode.YearAsc -> sortedWith(compareBy<Album> { it.year <= 0 }.thenBy { it.year }.thenBy { it.name.lowercase(Locale.ROOT) })
-        ArtistDetailAlbumSortMode.YearDesc -> sortedWith(compareBy<Album> { it.year <= 0 }.thenByDescending { it.year }.thenBy { it.name.lowercase(Locale.ROOT) })
+        ArtistDetailAlbumSortMode.YearAsc -> sortedWith(compareBy<Album> { it.yearInt <= 0 }.thenBy { it.yearInt }.thenBy { it.name.lowercase(Locale.ROOT) })
+        ArtistDetailAlbumSortMode.YearDesc -> sortedWith(compareBy<Album> { it.yearInt <= 0 }.thenByDescending { it.yearInt }.thenBy { it.name.lowercase(Locale.ROOT) })
         ArtistDetailAlbumSortMode.SongCount -> sortedByDescending { it.songCount }
         ArtistDetailAlbumSortMode.Duration -> sortedByDescending { durations[it.id] ?: 0L }
         ArtistDetailAlbumSortMode.Name -> sortedBy { it.name.lowercase(Locale.ROOT) }
@@ -1177,6 +1119,12 @@ private fun ArtistAlbumRow(
     albumArtUri: Uri?,
     onClick: () -> Unit
 ) {
+    val summary = buildList {
+        add("${album.songCount} 首歌曲")
+        if (album.year.isNotBlank()) add(album.year)
+        add(duration.formatArtistDetailDuration())
+    }.joinToString(" · ")
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1213,7 +1161,7 @@ private fun ArtistAlbumRow(
                 color = MiuixTheme.colorScheme.onSurface
             )
             Text(
-                text = "${album.songCount} 首歌曲 · ${duration.formatArtistDetailDuration()}",
+                text = summary,
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
@@ -1229,9 +1177,5 @@ private fun ArtistAlbumRow(
 }
 
 private fun Long.formatArtistDetailDuration(): String {
-    if (this <= 0L) return "00:00"
-    val totalMinutes = this / 60_000L
-    val hours = totalMinutes / 60L
-    val minutes = totalMinutes % 60L
-    return if (hours > 0) "${hours}小时${minutes}分" else "${minutes}分钟"
+    return formatPlaybackDuration()
 }

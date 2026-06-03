@@ -83,6 +83,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -91,7 +92,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -150,6 +150,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
 import androidx.media3.common.Player
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -164,10 +165,12 @@ import com.ella.music.data.neteaseSongUrl
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.tagIdentityKey
 import com.ella.music.data.model.AudioInfo
+import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.albumIdentityId
+import com.ella.music.data.model.formatPlaybackDuration
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.player.PlaybackAudioSession
 import com.ella.music.ui.components.ArtistPickerSheet
@@ -179,12 +182,16 @@ import com.ella.music.ui.components.LyricSharePicker
 import com.ella.music.ui.components.TagEditorOption
 import com.ella.music.ui.components.TagEditorOptionIds
 import com.ella.music.ui.components.TagEditorOptionKind
+import com.ella.music.ui.components.AddToPlaylistSheet
+import com.ella.music.ui.components.CreatePlaylistAndAddSheet
 import com.ella.music.ui.components.buildTagEditorOptions
 import com.ella.music.ui.components.launchTagEditorOption
 import com.ella.music.ui.components.SongInfoSheet
 import com.ella.music.ui.components.shareLyricCard
 import com.ella.music.ui.components.shareLocalSong
+import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -202,6 +209,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
+import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Music
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -212,7 +220,7 @@ private fun rememberThrottledPlayerPosition(
     isPlaying: Boolean,
     anchorKey: Any?,
     intervalMs: Long = 250L
-): State<Long> {
+): Long {
     val latestPlaying by rememberUpdatedState(isPlaying)
     return produceState(initialValue = positionFlow.value, positionFlow, anchorKey) {
         var lastUiTickMs = 0L
@@ -232,11 +240,12 @@ private fun rememberThrottledPlayerPosition(
                 lastLoggedTickMs = now
             }
         }
-    }
+    }.value
 }
 
 @Composable
 fun PlayerScreen(
+    mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
     onBack: () -> Unit,
     onNavigateToAlbum: (Long) -> Unit = {},
@@ -254,8 +263,8 @@ fun PlayerScreen(
     val lyricFontPath by settingsManager.lyricFontPath.collectAsState(initial = "")
     val lyricFontWeightValue by settingsManager.lyricFontWeight.collectAsState(initial = 800)
     val lyricFontScaleValue by settingsManager.lyricFontScale.collectAsState(initial = 100)
-    val lyricPerspectiveEffect by settingsManager.lyricPerspectiveEffect.collectAsState(initial = false)
     val lyricSourceMode by settingsManager.lyricSourceMode.collectAsState(initial = SettingsManager.LYRIC_SOURCE_AUTO)
+    val transportButtonOutlines by settingsManager.transportButtonOutlines.collectAsState(initial = false)
     val lyricFontFamily = remember(lyricFontPath, lyricFontWeightValue) {
         lyricFontPath.toPlayerLyricFontFamily(lyricFontWeightValue)
     }
@@ -263,12 +272,11 @@ fun PlayerScreen(
     val lyricFontScale = remember(lyricFontScaleValue) { lyricFontScaleValue.coerceIn(75, 130) / 100f }
     val currentSong by playerViewModel.currentSong.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
-    val currentPositionState = rememberThrottledPlayerPosition(
+    val currentPosition = rememberThrottledPlayerPosition(
         positionFlow = playerViewModel.currentPosition,
         isPlaying = isPlaying,
         anchorKey = currentSong?.id
     )
-    val currentPositionProvider = remember(currentPositionState) { { currentPositionState.value } }
     val duration by playerViewModel.duration.collectAsState()
     val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsState()
     val repeatMode by playerViewModel.repeatMode.collectAsState()
@@ -278,12 +286,14 @@ fun PlayerScreen(
     val audioVisualizerEnabled by settingsManager.audioVisualizerEnabled.collectAsState(initial = false)
     val dynamicCoverEnabled by settingsManager.dynamicCoverEnabled.collectAsState(initial = false)
     val immersiveAlbumCover by settingsManager.playerImmersiveCover.collectAsState(initial = true)
-    val playerDynamicFlowEnabled by settingsManager.playerDynamicFlowEnabled.collectAsState(initial = false)
+    val hiResLogoEnabled by settingsManager.hiResLogoEnabled.collectAsState(initial = false)
+    val hiResLogoUri by settingsManager.hiResLogoUri.collectAsState(initial = "")
     val lyricShareCustomInfo by settingsManager.lyricShareCustomInfo.collectAsState(initial = "")
     val metadataEditorId by settingsManager.metadataEditorId.collectAsState(initial = TagEditorOptionIds.ASK_EACH_TIME)
     val lyricTimingEditorId by settingsManager.lyricTimingEditorId.collectAsState(initial = TagEditorOptionIds.ASK_EACH_TIME)
     val sleepTimerCustomMinutes by settingsManager.sleepTimerCustomMinutes.collectAsState(initial = 45)
     val sleepTimerStopAfterCurrent by settingsManager.sleepTimerStopAfterCurrent.collectAsState(initial = false)
+    val playlists by mainViewModel.playlists.collectAsState()
     val playlist by playerViewModel.playlist.collectAsState()
     val lyrics by playerViewModel.lyrics.collectAsState()
     val currentLyricIndex by playerViewModel.currentLyricIndex.collectAsState()
@@ -291,6 +301,7 @@ fun PlayerScreen(
     val showLyricTranslation by playerViewModel.showLyricTranslation.collectAsState()
     val showLyricPronunciation by playerViewModel.showLyricPronunciation.collectAsState()
     val lyricPageKeepScreenOn by settingsManager.lyricPageKeepScreenOn.collectAsState(initial = false)
+    val lyricPerspectiveEffect by settingsManager.lyricPerspectiveEffect.collectAsState(initial = false)
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val sleepTimerEndRealtimeMs by playerViewModel.sleepTimerEndRealtimeMs.collectAsState()
     val stopAfterCurrentEnabled by playerViewModel.stopAfterCurrentEnabled.collectAsState()
@@ -302,7 +313,10 @@ fun PlayerScreen(
     var songInfoExpanded by remember { mutableStateOf(false) }
     var queueExpanded by remember { mutableStateOf(false) }
     var artistChoices by remember { mutableStateOf<List<String>>(emptyList()) }
+    var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
+    var createPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var landscapeExpanded by rememberSaveable { mutableStateOf(false) }
+    var landscapeCoverMode by rememberSaveable { mutableStateOf(false) }
     var dynamicCoverFailedPath by remember { mutableStateOf<String?>(null) }
     var hasVisualizerPermission by remember {
         mutableStateOf(
@@ -488,15 +502,17 @@ fun PlayerScreen(
             dynamicCoverFailedPath = dynamicCoverFailedPath,
             dynamicCoverEnabled = dynamicCoverEnabled,
             immersiveAlbumCover = immersiveAlbumCover,
+            hiResLogoEnabled = hiResLogoEnabled,
+            hiResLogoUri = hiResLogoUri,
             isPlaying = isPlaying,
-            currentPositionProvider = currentPositionProvider,
+            currentPosition = currentPosition,
             duration = duration,
             shuffleEnabled = shuffleEnabled,
             repeatMode = repeatMode,
             audioInfo = audioInfo,
             palette = palette,
             flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
-            dynamicFlowEnabled = playerDynamicFlowEnabled,
+            dynamicFlowEnabled = false,
             lyrics = lyrics,
             currentLyricIndex = currentLyricIndex,
             miniLyricLine = miniLyricLine,
@@ -532,6 +548,9 @@ fun PlayerScreen(
                 queueExpanded = false
                 playerViewModel.playQueueIndex(index)
             },
+            onRemoveQueueSong = { index ->
+                playerViewModel.removeFromPlaylist(index)
+            },
             onClearQueue = {
                 queueExpanded = false
                 playerViewModel.clearPlaylist()
@@ -556,11 +575,21 @@ fun PlayerScreen(
             },
             onLandscape = {
                 menuExpanded = false
+                landscapeCoverMode = false
                 landscapeExpanded = true
             },
             onSongInfo = {
                 menuExpanded = false
                 songInfoExpanded = true
+            },
+            onAddToPlaylist = {
+                val current = song
+                if (current != null) {
+                    menuExpanded = false
+                    playlistPickerSong = current
+                } else {
+                    Toast.makeText(context, context.getString(R.string.player_no_song_playing), Toast.LENGTH_SHORT).show()
+                }
             },
             onShareSong = {
                 val current = song
@@ -638,7 +667,7 @@ fun PlayerScreen(
             annotation = songAnnotation,
             lyrics = lyrics,
             currentLyricIndex = currentLyricIndex,
-            currentPositionProvider = currentPositionProvider,
+            currentPosition = currentPosition,
             showTranslation = showLyricTranslation,
             showPronunciation = showLyricPronunciation,
             keepScreenOn = lyricPageKeepScreenOn,
@@ -649,6 +678,7 @@ fun PlayerScreen(
             perspectiveEffect = lyricPerspectiveEffect,
             palette = palette,
             flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
+            currentPositionMs = currentPosition,
             isPlaying = isPlaying,
             isFavorite = isCurrentSongFavorite,
             audioSessionId = audioSessionId,
@@ -809,24 +839,10 @@ fun PlayerScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                PlayerFlowBackground(
+                ImmersiveCoverBackground(
                     palette = palette,
                     flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
-                    animate = playerDynamicFlowEnabled && !dismissInProgress && !isPlaying,
                     modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.08f),
-                                    0.42f to Color.Black.copy(alpha = 0.18f),
-                                    1.0f to Color.Black.copy(alpha = 0.34f)
-                                )
-                            )
-                        )
                 )
             }
 
@@ -903,36 +919,161 @@ fun PlayerScreen(
             }
 
             if (landscapeExpanded) {
-                LandscapeLyricsOverlay(
-                    song = song,
-                    embeddedCover = embeddedCover,
-                    annotation = songAnnotation,
-                    lyrics = lyrics,
-                    currentLyricIndex = currentLyricIndex,
-                    currentPositionProvider = currentPositionProvider,
-                    duration = duration,
-                    shuffleEnabled = shuffleEnabled,
-                    repeatMode = repeatMode,
-                    showTranslation = showLyricTranslation,
-                    showPronunciation = showLyricPronunciation,
-                    fontFamily = lyricFontFamily,
-                    fontWeight = lyricFontWeight,
-                    palette = palette,
-                    flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
-                    isPlaying = isPlaying,
-                    audioSessionId = audioSessionId,
-                    visualizerEnabled = effectiveAudioVisualizerEnabled,
-                    onLineClick = { line -> playerViewModel.seekTo(line.timeMs) },
-                    onLineLongClick = ::openLyricSharePicker,
-                    onSeek = { progress ->
-                        if (duration > 0L) playerViewModel.seekTo((duration * progress).toLong())
-                    },
-                    onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
-                    onPrevious = { playerViewModel.skipToPrevious() },
-                    onPlayPause = { playerViewModel.togglePlayPause() },
-                    onNext = { playerViewModel.skipToNext() },
-                    onDismiss = { landscapeExpanded = false },
-                    modifier = Modifier.fillMaxSize()
+                ForceLandscapePlayerBars(
+                    onDismiss = {
+                        landscapeExpanded = false
+                        landscapeCoverMode = false
+                    }
+                )
+                if (landscapeCoverMode) {
+                    val landscapeDynamicCoverFile = if (dynamicCoverEnabled) {
+                        song
+                            ?.dynamicCoverVideoFile(context)
+                            ?.takeUnless { it.absolutePath == dynamicCoverFailedPath }
+                    } else {
+                        null
+                    }
+                    LandscapeCoverPlaybackOverlay(
+                        song = song,
+                        embeddedCover = embeddedCover,
+                        annotation = songAnnotation,
+                        dynamicCoverFile = landscapeDynamicCoverFile,
+                        isPlaying = isPlaying,
+                        currentPosition = currentPosition,
+                        duration = duration,
+                        shuffleEnabled = shuffleEnabled,
+                        repeatMode = repeatMode,
+                        audioInfo = audioInfo,
+                        palette = palette,
+                        lyrics = lyrics,
+                        currentLyricIndex = currentLyricIndex,
+                        showTranslation = showLyricTranslation,
+                        showPronunciation = showLyricPronunciation,
+                        fontFamily = lyricFontFamily,
+                        fontWeight = lyricFontWeight,
+                        queueExpanded = queueExpanded,
+                        playlist = playlist,
+                        audioSessionId = audioSessionId,
+                        visualizerEnabled = effectiveAudioVisualizerEnabled,
+                        flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
+                        onDynamicCoverFailed = { dynamicCoverFailedPath = it },
+                        isFavorite = isCurrentSongFavorite,
+                        onToggleFavorite = { playerViewModel.toggleCurrentSongFavorite() },
+                        onToggleQueue = { queueExpanded = !queueExpanded },
+                        onDismissQueue = { queueExpanded = false },
+                        onShowLyrics = { landscapeCoverMode = false },
+                        onLyricLineClick = { line -> playerViewModel.seekTo(line.timeMs) },
+                        onLyricLineLongClick = ::openLyricSharePicker,
+                        onSeek = { progress ->
+                            if (duration > 0L) playerViewModel.seekTo((duration * progress).toLong())
+                        },
+                        onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
+                        onPrevious = { playerViewModel.skipToPrevious() },
+                        onPlayPause = { playerViewModel.togglePlayPause() },
+                        onNext = { playerViewModel.skipToNext() },
+                        onQueueSongClick = { index ->
+                            queueExpanded = false
+                            playerViewModel.playQueueIndex(index)
+                        },
+                        onRemoveQueueSong = { index -> playerViewModel.removeFromPlaylist(index) },
+                        onClearQueue = {
+                            queueExpanded = false
+                            playerViewModel.clearPlaylist()
+                        },
+                        onArtist = {
+                            navigateToArtistOrChoose(song?.artist.orEmpty())
+                        },
+                        onDismiss = {
+                            landscapeExpanded = false
+                            landscapeCoverMode = false
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    LandscapeLyricsOverlay(
+                        song = song,
+                        embeddedCover = embeddedCover,
+                        annotation = songAnnotation,
+                        lyrics = lyrics,
+                        currentLyricIndex = currentLyricIndex,
+                        currentPosition = currentPosition,
+                        duration = duration,
+                        shuffleEnabled = shuffleEnabled,
+                        repeatMode = repeatMode,
+                        showTranslation = showLyricTranslation,
+                        showPronunciation = showLyricPronunciation,
+                        fontFamily = lyricFontFamily,
+                        fontWeight = lyricFontWeight,
+                        palette = palette,
+                        flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
+                        isPlaying = isPlaying,
+                        audioSessionId = audioSessionId,
+                        visualizerEnabled = effectiveAudioVisualizerEnabled,
+                        onLineClick = { line -> playerViewModel.seekTo(line.timeMs) },
+                        onLineLongClick = ::openLyricSharePicker,
+                        onSeek = { progress ->
+                            if (duration > 0L) playerViewModel.seekTo((duration * progress).toLong())
+                        },
+                        onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
+                        onPrevious = { playerViewModel.skipToPrevious() },
+                        onPlayPause = { playerViewModel.togglePlayPause() },
+                        onNext = { playerViewModel.skipToNext() },
+                        onShowCoverPlayer = { landscapeCoverMode = true },
+                        onDismiss = {
+                            landscapeExpanded = false
+                            landscapeCoverMode = false
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            playlistPickerSong?.let { currentSong ->
+                WindowBottomSheet(
+                    show = true,
+                    enableNestedScroll = false,
+                    title = stringResource(R.string.player_add_to_playlist),
+                    onDismissRequest = { playlistPickerSong = null }
+                ) {
+                    AddToPlaylistSheet(
+                        playlists = playlists
+                            .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
+                        onDismiss = { playlistPickerSong = null },
+                        onCreatePlaylist = {
+                            createPlaylistSong = currentSong
+                            playlistPickerSong = null
+                        },
+                        onPlaylistsConfirm = { selectedPlaylists ->
+                            selectedPlaylists.forEach { playlist ->
+                                mainViewModel.addSongsToPlaylist(playlist.id, listOf(currentSong))
+                            }
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            playlistPickerSong = null
+                        }
+                    )
+                }
+            }
+
+            createPlaylistSong?.let { currentSong ->
+                CreatePlaylistAndAddSheet(
+                    onDismiss = { createPlaylistSong = null },
+                    onCreate = { name ->
+                        mainViewModel.createPlaylist(name) { playlist ->
+                            if (playlist != null) {
+                                mainViewModel.addSongsToPlaylist(playlist.id, listOf(currentSong))
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.player_added_to_playlist_named, playlist.name),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                        createPlaylistSong = null
+                    }
                 )
             }
         }
@@ -962,8 +1103,10 @@ private fun CoverPlayerPage(
     dynamicCoverFailedPath: String?,
     dynamicCoverEnabled: Boolean,
     immersiveAlbumCover: Boolean,
+    hiResLogoEnabled: Boolean,
+    hiResLogoUri: String,
     isPlaying: Boolean,
-    currentPositionProvider: () -> Long,
+    currentPosition: Long,
     duration: Long,
     shuffleEnabled: Boolean,
     repeatMode: Int,
@@ -1008,12 +1151,14 @@ private fun CoverPlayerPage(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onQueueSongClick: (Int) -> Unit,
+    onRemoveQueueSong: (Int) -> Unit,
     onClearQueue: () -> Unit,
     onAlbum: () -> Unit,
     onArtist: () -> Unit,
     onDownload: () -> Unit,
     onLandscape: () -> Unit,
     onSongInfo: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onShareSong: () -> Unit,
     onOpenTimer: () -> Unit,
     onOpenMetadataEditor: () -> Unit,
@@ -1037,6 +1182,9 @@ private fun CoverPlayerPage(
 
     BoxWithConstraints(modifier = modifier) {
         val useWidePlayer = maxWidth > maxHeight && maxWidth >= 700.dp
+        val isSmallWindow = maxWidth < 300.dp || (maxWidth < 420.dp && maxHeight < 560.dp)
+        val effectiveMiniLyricLine = miniLyricLine.takeUnless { isSmallWindow }
+        val showHiResLogo = hiResLogoEnabled && audioInfo?.isHiResLogoTrack() == true
         if (useWidePlayer) {
             LandscapeCoverPlayerPage(
                 song = song,
@@ -1044,7 +1192,7 @@ private fun CoverPlayerPage(
                 annotation = annotation,
                 dynamicCoverFile = dynamicCoverFile,
                 isPlaying = isPlaying,
-                currentPositionProvider = currentPositionProvider,
+                currentPosition = currentPosition,
                 duration = duration,
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode,
@@ -1063,7 +1211,9 @@ private fun CoverPlayerPage(
                 audioSessionId = audioSessionId,
                 visualizerEnabled = visualizerEnabled,
                 onDynamicCoverFailed = onDynamicCoverFailed,
+                isFavorite = isFavorite,
                 onToggleMenu = onToggleMenu,
+                onToggleFavorite = onToggleFavorite,
                 onToggleQueue = onToggleQueue,
                 onDismissQueue = onDismissQueue,
                 onShowLyrics = onShowLyrics,
@@ -1075,6 +1225,7 @@ private fun CoverPlayerPage(
                 onPlayPause = onPlayPause,
                 onNext = onNext,
                 onQueueSongClick = onQueueSongClick,
+                onRemoveQueueSong = onRemoveQueueSong,
                 onClearQueue = onClearQueue,
                 onLineClick = onShowLyrics,
                 onArtist = onArtist,
@@ -1167,28 +1318,28 @@ private fun CoverPlayerPage(
                             PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = onToggleMenu)
                         }
 
-                        if (miniLyricLine != null) {
+                        if (effectiveMiniLyricLine != null) {
                             Spacer(modifier = Modifier.height(8.dp))
                             MiniLyricsPreview(
                                 lyrics = lyrics,
                                 currentIndex = currentLyricIndex,
                                 showTranslation = showTranslation,
                                 showPronunciation = showPronunciation,
-                                currentPositionProvider = currentPositionProvider,
+                                currentPositionMs = currentPosition,
                                 isPlaying = isPlaying,
                                 fontFamily = fontFamily,
                                 fontWeight = fontWeight,
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(miniLyricsPreviewHeight(miniLyricLine, showTranslation, showPronunciation))
+                                    .height(miniLyricsPreviewHeight(effectiveMiniLyricLine, showTranslation, showPronunciation))
                                     .padding(vertical = 2.dp)
                             )
                         }
 
                         Spacer(modifier = Modifier.weight(1f))
                         PlayerProgressBlock(
-                            currentPositionProvider = currentPositionProvider,
+                            currentPosition = currentPosition,
                             duration = duration,
                             audioInfo = audioInfo,
                             bluetoothDeviceName = bluetoothDeviceName,
@@ -1211,14 +1362,15 @@ private fun CoverPlayerPage(
                             onToggleQueue = onToggleQueue,
                             onDismissQueue = onDismissQueue,
                             onQueueSongClick = onQueueSongClick,
+                            onRemoveQueueSong = onRemoveQueueSong,
                             onClearQueue = onClearQueue,
                             modifier = Modifier.height(76.dp)
                         )
-                        PositionedAudioVisualizer(
+                        AudioVisualizer(
                             enabled = visualizerEnabled,
                             audioSessionId = audioSessionId,
                             isPlaying = isPlaying,
-                            currentPositionProvider = currentPositionProvider,
+                            positionMs = currentPosition,
                             accent = Color.White.copy(alpha = 0.86f),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1254,6 +1406,8 @@ private fun CoverPlayerPage(
                                     song = song,
                                     embeddedCover = embeddedCover,
                                     cornerRadius = 24.dp,
+                                    showHiResLogo = showHiResLogo,
+                                    hiResLogoUri = hiResLogoUri,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1280,21 +1434,21 @@ private fun CoverPlayerPage(
                             )
                         }
 
-                        if (miniLyricLine != null) {
+                        if (effectiveMiniLyricLine != null) {
                             Spacer(modifier = Modifier.height(10.dp))
                             MiniLyricsPreview(
                                 lyrics = lyrics,
                                 currentIndex = currentLyricIndex,
                                 showTranslation = showTranslation,
                                 showPronunciation = showPronunciation,
-                                currentPositionProvider = currentPositionProvider,
+                                currentPositionMs = currentPosition,
                                 isPlaying = isPlaying,
                                 fontFamily = fontFamily,
                                 fontWeight = fontWeight,
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(miniLyricsPreviewHeight(miniLyricLine, showTranslation, showPronunciation))
+                                    .height(miniLyricsPreviewHeight(effectiveMiniLyricLine, showTranslation, showPronunciation))
                                     .padding(vertical = 2.dp)
                             )
                         } else {
@@ -1312,7 +1466,7 @@ private fun CoverPlayerPage(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         PlayerProgressBlock(
-                            currentPositionProvider = currentPositionProvider,
+                            currentPosition = currentPosition,
                             duration = duration,
                             audioInfo = audioInfo,
                             bluetoothDeviceName = bluetoothDeviceName,
@@ -1335,6 +1489,7 @@ private fun CoverPlayerPage(
                             onToggleQueue = onToggleQueue,
                             onDismissQueue = onDismissQueue,
                             onQueueSongClick = onQueueSongClick,
+                            onRemoveQueueSong = onRemoveQueueSong,
                             onClearQueue = onClearQueue,
                             modifier = Modifier.height(92.dp)
                         )
@@ -1370,6 +1525,7 @@ private fun CoverPlayerPage(
                     onDownload = onDownload,
                     onLandscape = onLandscape,
                     onSongInfo = onSongInfo,
+                    onAddToPlaylist = onAddToPlaylist,
                     onStopAfterCurrent = onStopAfterCurrent,
                     onTimer = onTimer,
                     onCustomTimerMinutes = onCustomTimerMinutes,
@@ -1391,7 +1547,7 @@ private fun LandscapeCoverPlayerPage(
     annotation: String,
     dynamicCoverFile: File?,
     isPlaying: Boolean,
-    currentPositionProvider: () -> Long,
+    currentPosition: Long,
     duration: Long,
     shuffleEnabled: Boolean,
     repeatMode: Int,
@@ -1410,7 +1566,9 @@ private fun LandscapeCoverPlayerPage(
     flowEffectMode: Int,
     dynamicFlowEnabled: Boolean,
     onDynamicCoverFailed: (String) -> Unit,
+    isFavorite: Boolean,
     onToggleMenu: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onToggleQueue: () -> Unit,
     onDismissQueue: () -> Unit,
     onShowLyrics: () -> Unit,
@@ -1422,6 +1580,7 @@ private fun LandscapeCoverPlayerPage(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onQueueSongClick: (Int) -> Unit,
+    onRemoveQueueSong: (Int) -> Unit,
     onClearQueue: () -> Unit,
     onLineClick: () -> Unit,
     onArtist: () -> Unit,
@@ -1438,6 +1597,7 @@ private fun LandscapeCoverPlayerPage(
         if (dynamicFlowEnabled) {
             FluidLyricBackground(
                 palette = palette,
+                positionMs = currentPosition,
                 isPlaying = isPlaying,
                 flowEffectMode = flowEffectMode,
                 animate = dynamicFlowEnabled && !isPlaying && !visualizerEnabled,
@@ -1501,13 +1661,18 @@ private fun LandscapeCoverPlayerPage(
                         onArtistClick = onArtist,
                         modifier = Modifier.weight(1f)
                     )
+                    PlayerHeaderAction(
+                        kind = PlayerHeaderActionKind.Favorite,
+                        selected = isFavorite,
+                        onClick = onToggleFavorite
+                    )
                     PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = onToggleMenu)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 WordLyricView(
                     lyrics = lyrics,
                     currentIndex = currentLyricIndex,
-                    currentPositionMs = currentPositionProvider(),
+                    currentPositionMs = currentPosition,
                     isPlaying = isPlaying,
                     showTranslation = showTranslation,
                     showPronunciation = showPronunciation,
@@ -1524,7 +1689,7 @@ private fun LandscapeCoverPlayerPage(
                         .weight(1f)
                 )
                 PlayerProgressBlock(
-                    currentPositionProvider = currentPositionProvider,
+                    currentPosition = currentPosition,
                     duration = duration,
                     audioInfo = audioInfo,
                     bluetoothDeviceName = bluetoothDeviceName,
@@ -1547,15 +1712,16 @@ private fun LandscapeCoverPlayerPage(
                     onToggleQueue = onToggleQueue,
                     onDismissQueue = onDismissQueue,
                     onQueueSongClick = onQueueSongClick,
+                    onRemoveQueueSong = onRemoveQueueSong,
                     onClearQueue = onClearQueue
                 )
             }
         }
-        PositionedAudioVisualizer(
+        AudioVisualizer(
             enabled = visualizerEnabled,
             audioSessionId = audioSessionId,
             isPlaying = isPlaying,
-            currentPositionProvider = currentPositionProvider,
+            positionMs = currentPosition,
             accent = Color.White.copy(alpha = 0.72f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1567,12 +1733,279 @@ private fun LandscapeCoverPlayerPage(
 }
 
 @Composable
+private fun LandscapeCoverPlaybackOverlay(
+    song: Song?,
+    embeddedCover: Bitmap?,
+    annotation: String,
+    dynamicCoverFile: File?,
+    isPlaying: Boolean,
+    currentPosition: Long,
+    duration: Long,
+    shuffleEnabled: Boolean,
+    repeatMode: Int,
+    audioInfo: AudioInfo?,
+    palette: PlayerPalette,
+    lyrics: List<com.ella.music.data.model.LyricLine>,
+    currentLyricIndex: Int,
+    showTranslation: Boolean,
+    showPronunciation: Boolean,
+    fontFamily: FontFamily?,
+    fontWeight: FontWeight,
+    queueExpanded: Boolean,
+    playlist: List<Song>,
+    audioSessionId: Int,
+    visualizerEnabled: Boolean,
+    flowEffectMode: Int,
+    onDynamicCoverFailed: (String) -> Unit,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onToggleQueue: () -> Unit,
+    onDismissQueue: () -> Unit,
+    onShowLyrics: () -> Unit,
+    onLyricLineClick: (com.ella.music.data.model.LyricLine) -> Unit,
+    onLyricLineLongClick: (com.ella.music.data.model.LyricLine) -> Unit,
+    onSeek: (Float) -> Unit,
+    onCyclePlaybackMode: () -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onQueueSongClick: (Int) -> Unit,
+    onRemoveQueueSong: (Int) -> Unit,
+    onClearQueue: () -> Unit,
+    onArtist: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val coverItems = remember(playlist, song?.id) {
+        val source = playlist.takeIf { it.isNotEmpty() } ?: listOfNotNull(song)
+        val centerIndex = source.indexOfFirst { it.id == song?.id }.takeIf { it >= 0 } ?: 0
+        listOf(-3, -2, -1, 0, 1, 2, 3)
+            .mapNotNull { offset -> source.getOrNull(centerIndex + offset)?.let { offset to it } }
+            .ifEmpty { listOfNotNull(song?.let { 0 to it }) }
+    }
+    val swipeThresholdPx = with(LocalDensity.current) { 92.dp.toPx() }
+    var swipeDragX by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = modifier
+            .background(palette.middle)
+            .pointerInput(onPrevious, onNext) {
+                detectDragGestures(
+                    onDragStart = { swipeDragX = 0f },
+                    onDragCancel = { swipeDragX = 0f },
+                    onDragEnd = {
+                        when {
+                            swipeDragX > swipeThresholdPx -> onPrevious()
+                            swipeDragX < -swipeThresholdPx -> onNext()
+                        }
+                        swipeDragX = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (abs(dragAmount.x) > abs(dragAmount.y)) {
+                            swipeDragX += dragAmount.x
+                            change.consume()
+                        }
+                    }
+                )
+            }
+    ) {
+        PlayerFlowBackground(
+            palette = palette,
+            flowEffectMode = flowEffectMode,
+            animate = false,
+            modifier = Modifier.fillMaxSize()
+        )
+        FluidLyricBackground(
+            palette = palette,
+            positionMs = currentPosition,
+            isPlaying = isPlaying,
+            flowEffectMode = flowEffectMode,
+            animate = false,
+            modifier = Modifier.fillMaxSize()
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 34.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                LandscapeCoverStack(
+                    currentSong = song,
+                    embeddedCover = embeddedCover,
+                    dynamicCoverFile = dynamicCoverFile,
+                    isPlaying = isPlaying,
+                    coverItems = coverItems,
+                    onDynamicCoverFailed = onDynamicCoverFailed,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = song?.title?.takeIf { it.isNotBlank() } ?: "Ella Music",
+                color = Color.White.copy(alpha = 0.96f),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = song?.artist?.takeIf { it.isNotBlank() } ?: stringResource(R.string.player_unknown_artist),
+                color = Color.White.copy(alpha = 0.52f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = 26.dp, end = 92.dp)
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+                .clickable(onClick = onShowLyrics),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = MiuixIcons.Regular.Music,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(26.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = 26.dp, end = 28.dp)
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            CloseIcon(
+                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(26.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LandscapeCoverStack(
+    currentSong: Song?,
+    embeddedCover: Bitmap?,
+    dynamicCoverFile: File?,
+    isPlaying: Boolean,
+    coverItems: List<Pair<Int, Song>>,
+    onDynamicCoverFailed: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val visibleItems = remember(coverItems) {
+        coverItems.sortedByDescending { abs(it.first) }
+    }
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        val coverSize = minOf(maxHeight * 0.84f, maxWidth * 0.30f).coerceAtLeast(118.dp)
+        visibleItems.forEach { (offsetIndex, itemSong) ->
+            val distance = abs(offsetIndex)
+            val isCenter = offsetIndex == 0
+            val xOffset = 126.dp * offsetIndex
+            val scale = (1f - distance * 0.13f).coerceAtLeast(0.58f)
+            val cardAlpha = (1f - distance * 0.14f).coerceAtLeast(0.34f)
+            val rotation = -offsetIndex * 13f
+            val coverModifier = Modifier
+                .size(coverSize)
+                .offset(x = xOffset, y = (distance * 8).dp)
+                .zIndex(10f - distance)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = cardAlpha
+                    rotationY = rotation
+                    cameraDistance = 18f * density
+                }
+                .clip(RoundedCornerShape(if (isCenter) 14.dp else 10.dp))
+                .background(Color.White.copy(alpha = 0.10f))
+
+            Box(
+                modifier = coverModifier,
+                contentAlignment = Alignment.Center
+            ) {
+                if (isCenter && dynamicCoverFile != null) {
+                    DynamicCoverVideo(
+                        file = dynamicCoverFile,
+                        isPlaying = isPlaying,
+                        onPlaybackError = { onDynamicCoverFailed(dynamicCoverFile.absolutePath) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    LandscapeStackCoverImage(
+                        song = itemSong,
+                        embeddedCover = embeddedCover.takeIf { isCenter && itemSong.id == currentSong?.id },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (!isCenter) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.16f + distance * 0.05f))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LandscapeStackCoverImage(
+    song: Song,
+    embeddedCover: Bitmap?,
+    modifier: Modifier = Modifier
+) {
+    val uri = if (song.albumId > 0L) {
+        Uri.parse("content://media/external/audio/albumart/${song.albumId}")
+    } else {
+        null
+    }
+    val coverModel = embeddedCover ?: song.coverUrl.takeIf { it.isNotBlank() } ?: uri
+    if (coverModel != null) {
+        SafeCoverImage(
+            model = coverModel,
+            contentDescription = null,
+            modifier = modifier,
+            contentScale = ContentScale.Crop,
+            sizePx = 512
+        )
+    } else {
+        DefaultAlbumCover(modifier = modifier)
+    }
+}
+
+@Composable
 private fun LyricsPlayerPage(
     song: Song?,
     embeddedCover: Bitmap?,
     annotation: String,
     lyrics: List<com.ella.music.data.model.LyricLine>,
     currentLyricIndex: Int,
+    currentPosition: Long,
     showTranslation: Boolean,
     showPronunciation: Boolean,
     keepScreenOn: Boolean,
@@ -1583,7 +2016,7 @@ private fun LyricsPlayerPage(
     perspectiveEffect: Boolean,
     palette: PlayerPalette,
     flowEffectMode: Int,
-    currentPositionProvider: () -> Long,
+    currentPositionMs: Long,
     isPlaying: Boolean,
     isFavorite: Boolean,
     audioSessionId: Int,
@@ -1691,7 +2124,7 @@ private fun LyricsPlayerPage(
                 WordLyricView(
                     lyrics = lyrics,
                     currentIndex = currentLyricIndex,
-                    currentPositionMs = currentPositionProvider(),
+                    currentPositionMs = currentPositionMs,
                     isPlaying = isPlaying,
                     showTranslation = showTranslation,
                     showPronunciation = showPronunciation,
@@ -1711,11 +2144,11 @@ private fun LyricsPlayerPage(
             }
         }
 
-        PositionedAudioVisualizer(
+        AudioVisualizer(
             enabled = visualizerEnabled,
             audioSessionId = audioSessionId,
             isPlaying = isPlaying,
-            currentPositionProvider = currentPositionProvider,
+            positionMs = currentPositionMs,
             accent = Color.White.copy(alpha = 0.86f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1798,7 +2231,7 @@ private fun PlayerDetailPage(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "选择网易云歌手",
+                    text = stringResource(R.string.player_choose_netease_artist),
                     color = MiuixTheme.colorScheme.onSurface,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -1826,25 +2259,25 @@ private fun PlayerDetailPage(
     ) {
         item {
             Text(
-                text = "歌曲详情",
+                text = stringResource(R.string.player_song_details),
                 color = Color.White,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(14.dp))
-            PlayerDetailInfoLine("歌曲", song?.title.orEmpty().ifBlank { "未知歌曲" })
-            PlayerDetailInfoLine("歌手", song?.artist.orEmpty().ifBlank { "未知歌手" })
-            PlayerDetailInfoLine("专辑", song?.album.orEmpty().ifBlank { "未知专辑" })
+            PlayerDetailInfoLine(stringResource(R.string.player_detail_song), song?.title.orEmpty().ifBlank { stringResource(R.string.player_unknown_song) })
+            PlayerDetailInfoLine(stringResource(R.string.player_detail_artist), song?.artist.orEmpty().ifBlank { stringResource(R.string.player_unknown_artist) })
+            PlayerDetailInfoLine(stringResource(R.string.player_detail_album), song?.album.orEmpty().ifBlank { stringResource(R.string.player_unknown_album) })
             tagInfo?.displayComment?.takeIf { it.isNotBlank() }?.let {
-                PlayerDetailInfoLine("注释", it)
+                PlayerDetailInfoLine(stringResource(R.string.player_detail_comment), it)
             }
             Spacer(modifier = Modifier.height(18.dp))
         }
 
         item {
             PlayerDetailActionRow(
-                title = "专辑",
-                summary = song?.album.orEmpty().ifBlank { "无专辑信息" },
+                title = stringResource(R.string.player_detail_album_section),
+                summary = song?.album.orEmpty().ifBlank { stringResource(R.string.player_no_album_info) },
                 enabled = (song?.albumIdentityId() ?: 0L) > 0L,
                 onClick = onAlbum
             )
@@ -1853,7 +2286,7 @@ private fun PlayerDetailPage(
         composerNames.forEach { composer ->
             item(key = "composer_$composer") {
                 PlayerDetailActionRow(
-                    title = "作曲家",
+                    title = stringResource(R.string.player_detail_composer),
                     summary = composer,
                     enabled = composer.isNotBlank(),
                     onClick = { onComposer(composer) }
@@ -1864,7 +2297,7 @@ private fun PlayerDetailPage(
         lyricistNames.forEach { lyricist ->
             item(key = "lyricist_$lyricist") {
                 PlayerDetailActionRow(
-                    title = "作词家",
+                    title = stringResource(R.string.player_detail_lyricist),
                     summary = lyricist,
                     enabled = lyricist.isNotBlank(),
                     onClick = { onLyricist(lyricist) }
@@ -1876,7 +2309,7 @@ private fun PlayerDetailPage(
             item {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "网易云",
+                    text = stringResource(R.string.player_netease_section),
                     color = Color.White.copy(alpha = 0.72f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
@@ -1885,7 +2318,7 @@ private fun PlayerDetailPage(
             if (neteaseInfo.musicId.isNotBlank()) {
                 item {
                     PlayerDetailActionRow(
-                        title = "网易云歌曲页",
+                        title = stringResource(R.string.player_netease_song_page),
                         summary = neteaseInfo.musicName.ifBlank { neteaseInfo.musicId },
                         onClick = onNeteaseSong
                     )
@@ -1897,7 +2330,7 @@ private fun PlayerDetailPage(
                 ?.let { artistSummary ->
                     item(key = "netease_artists") {
                         PlayerDetailActionRow(
-                            title = "网易云歌手页",
+                            title = stringResource(R.string.player_netease_artist_page),
                             summary = artistSummary,
                             enabled = neteaseArtists.isNotEmpty(),
                             onClick = {
@@ -1913,7 +2346,7 @@ private fun PlayerDetailPage(
             if (neteaseInfo.albumId.isNotBlank()) {
                 item {
                     PlayerDetailActionRow(
-                        title = "网易云专辑页",
+                        title = stringResource(R.string.player_netease_album_page),
                         summary = neteaseInfo.albumName.ifBlank { neteaseInfo.albumId },
                         onClick = onNeteaseAlbum
                     )
@@ -1968,7 +2401,7 @@ private fun PlayerDetailActionRow(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = summary.ifBlank { "无可用信息" },
+                text = summary.ifBlank { stringResource(R.string.player_no_info) },
                 color = Color.White.copy(alpha = if (enabled) 0.58f else 0.30f),
                 fontSize = 12.sp,
                 maxLines = 2,
@@ -2012,7 +2445,7 @@ private fun LandscapeLyricsOverlay(
     annotation: String,
     lyrics: List<com.ella.music.data.model.LyricLine>,
     currentLyricIndex: Int,
-    currentPositionProvider: () -> Long,
+    currentPosition: Long,
     duration: Long,
     shuffleEnabled: Boolean,
     repeatMode: Int,
@@ -2032,27 +2465,14 @@ private fun LandscapeLyricsOverlay(
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
+    onShowCoverPlayer: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activity = LocalContext.current.findActivity()
-    val view = LocalView.current
-    DisposableEffect(activity) {
-        val oldOrientation = activity?.requestedOrientation
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        setPlayerSystemBars(activity, view)
-        onDispose {
-            if (oldOrientation != null) {
-                activity.requestedOrientation = oldOrientation
-            }
-            setPlayerSystemBars(activity, view)
-            view.post { setPlayerSystemBars(activity, view) }
-        }
-    }
-    BackHandler(onBack = onDismiss)
     Box(modifier = modifier.background(palette.middle)) {
         FluidLyricBackground(
             palette = palette,
+            positionMs = currentPosition,
             isPlaying = isPlaying,
             flowEffectMode = flowEffectMode,
             modifier = Modifier.fillMaxSize()
@@ -2096,7 +2516,7 @@ private fun LandscapeLyricsOverlay(
                     LandscapeLyricShowcase(
                         lyrics = lyrics,
                         currentIndex = currentLyricIndex,
-                        currentPositionProvider = currentPositionProvider,
+                        currentPositionMs = currentPosition,
                         showTranslation = showTranslation,
                         showPronunciation = showPronunciation,
                         fontFamily = fontFamily,
@@ -2108,7 +2528,7 @@ private fun LandscapeLyricsOverlay(
                             .weight(1f)
                     )
                     LandscapeProgressRow(
-                        currentPositionProvider = currentPositionProvider,
+                        currentPosition = currentPosition,
                         duration = duration,
                         palette = palette,
                         onSeek = onSeek
@@ -2130,6 +2550,24 @@ private fun LandscapeLyricsOverlay(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = 26.dp, end = 92.dp)
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+                .clickable(onClick = onShowCoverPlayer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = MiuixIcons.Regular.Music,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(26.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(top = 26.dp, end = 28.dp)
                 .size(56.dp)
                 .clip(CircleShape)
@@ -2144,6 +2582,25 @@ private fun LandscapeLyricsOverlay(
         }
     }
 
+}
+
+@Composable
+private fun ForceLandscapePlayerBars(onDismiss: () -> Unit) {
+    val activity = LocalContext.current.findActivity()
+    val view = LocalView.current
+    DisposableEffect(activity) {
+        val oldOrientation = activity?.requestedOrientation
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        setPlayerSystemBars(activity, view)
+        onDispose {
+            if (oldOrientation != null) {
+                activity.requestedOrientation = oldOrientation
+            }
+            setPlayerSystemBars(activity, view)
+            view.post { setPlayerSystemBars(activity, view) }
+        }
+    }
+    BackHandler(onBack = onDismiss)
 }
 
 @Composable
@@ -2171,7 +2628,7 @@ private fun PlayerSongMetaText(
     artistFontSize: TextUnit,
     artistAlpha: Float,
     modifier: Modifier = Modifier,
-    fallbackTitle: String = "未在播放",
+    fallbackTitle: String? = null,
     onArtistClick: (() -> Unit)? = null
 ) {
     val artist = song?.artist.orEmpty()
@@ -2185,7 +2642,9 @@ private fun PlayerSongMetaText(
     }
     Column(modifier = modifier) {
         PlayerSongTitleText(
-            text = song?.title ?: fallbackTitle,
+            text = song?.title?.takeIf { it.isNotBlank() }
+                ?: fallbackTitle?.takeIf { it.isNotBlank() }
+                ?: stringResource(R.string.player_not_playing),
             fontSize = titleFontSize,
             fontWeight = FontWeight.ExtraBold,
             color = Color.White.copy(alpha = 0.96f),
@@ -2361,7 +2820,7 @@ private fun lyriconMarqueeOffsetPx(
 private fun LandscapeLyricShowcase(
     lyrics: List<com.ella.music.data.model.LyricLine>,
     currentIndex: Int,
-    currentPositionProvider: () -> Long,
+    currentPositionMs: Long,
     showTranslation: Boolean,
     showPronunciation: Boolean,
     fontFamily: FontFamily?,
@@ -2377,7 +2836,7 @@ private fun LandscapeLyricShowcase(
         ) {
             LandscapeLyricLine(
                 line = null,
-                currentPositionProvider = currentPositionProvider,
+                currentPositionMs = currentPositionMs,
                 showTranslation = showTranslation,
                 showPronunciation = showPronunciation,
                 fontFamily = fontFamily,
@@ -2411,7 +2870,7 @@ private fun LandscapeLyricShowcase(
             val distance = abs(index - safeIndex)
             LandscapeLyricLine(
                 line = line,
-                currentPositionProvider = currentPositionProvider,
+                currentPositionMs = currentPositionMs,
                 showTranslation = showTranslation,
                 showPronunciation = showPronunciation,
                 fontFamily = fontFamily,
@@ -2439,7 +2898,7 @@ private fun LandscapeLyricShowcase(
 @Composable
 private fun LandscapeLyricLine(
     line: com.ella.music.data.model.LyricLine?,
-    currentPositionProvider: () -> Long,
+    currentPositionMs: Long,
     showTranslation: Boolean,
     showPronunciation: Boolean,
     fontFamily: FontFamily?,
@@ -2450,10 +2909,9 @@ private fun LandscapeLyricLine(
     onLineClick: (com.ella.music.data.model.LyricLine) -> Unit,
     onLineLongClick: (com.ella.music.data.model.LyricLine) -> Unit
 ) {
-    val currentPositionMs = currentPositionProvider()
     if (line == null) {
         Text(
-            text = "暂无歌词",
+                    text = stringResource(R.string.player_no_lyrics),
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White.copy(alpha = alpha),
@@ -2512,12 +2970,11 @@ private fun LandscapeLyricLine(
 
 @Composable
 private fun LandscapeProgressRow(
-    currentPositionProvider: () -> Long,
+    currentPosition: Long,
     duration: Long,
     palette: PlayerPalette,
     onSeek: (Float) -> Unit
 ) {
-    val currentPosition = currentPositionProvider()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2580,7 +3037,6 @@ private fun LandscapeTransportControls(
             modifier = Modifier
                 .size(54.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.15f))
                 .playerNoIndicationClick(onPlayPause),
             contentAlignment = Alignment.Center
         ) {
@@ -2611,7 +3067,7 @@ private fun FullBleedCover(
     val coverModel = embeddedCover ?: song?.coverUrl?.takeIf { it.isNotBlank() } ?: uri
     Box(modifier = modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         if (coverModel != null) {
-            SafeCoverImage(
+            PlayerCoverImage(
                 model = coverModel,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
@@ -2634,13 +3090,42 @@ private fun SmallCover(song: Song?, embeddedCover: Bitmap?, modifier: Modifier =
     )
 }
 
+@Composable
+private fun PlayerCoverImage(
+    model: Any?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    sizePx: Int = 1200
+) {
+    val context = LocalContext.current
+    val request = remember(context, model, sizePx) {
+        if (model is Uri || model is String) {
+            coil3.request.ImageRequest.Builder(context)
+                .data(model)
+                .size(sizePx)
+                .build()
+        } else {
+            model
+        }
+    }
+    if (request != null) {
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale
+        )
+    }
+}
+
 private enum class PlayerHeaderActionKind {
     Favorite,
     More
 }
 
 @Composable
-private fun Modifier.playerNoIndicationClick(onClick: () -> Unit): Modifier =
+internal fun Modifier.playerNoIndicationClick(onClick: () -> Unit): Modifier =
     clickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
@@ -2661,11 +3146,11 @@ private fun PlayerQuickActionRow(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PlayerQuickAction("信息", PlayerQuickActionKind.Info, onSongInfo)
-        PlayerQuickAction("分享", PlayerQuickActionKind.Share, onShareSong)
-        PlayerQuickAction("定时", PlayerQuickActionKind.Timer, onTimer)
-        PlayerQuickAction("编辑", PlayerQuickActionKind.Edit, onEditMetadata)
-        PlayerQuickAction("更多", PlayerQuickActionKind.More, onMore)
+        PlayerQuickAction(stringResource(R.string.player_quick_info), PlayerQuickActionKind.Info, onSongInfo)
+        PlayerQuickAction(stringResource(R.string.player_quick_share), PlayerQuickActionKind.Share, onShareSong)
+        PlayerQuickAction(stringResource(R.string.player_quick_timer), PlayerQuickActionKind.Timer, onTimer)
+        PlayerQuickAction(stringResource(R.string.player_quick_edit), PlayerQuickActionKind.Edit, onEditMetadata)
+        PlayerQuickAction(stringResource(R.string.player_quick_more), PlayerQuickActionKind.More, onMore)
     }
 }
 
@@ -2683,6 +3168,9 @@ private fun PlayerQuickAction(
     kind: PlayerQuickActionKind,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    val settingsManager = remember { SettingsManager(context) }
+    val showOutlines by settingsManager.transportButtonOutlines.collectAsState(initial = false)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -2693,7 +3181,7 @@ private fun PlayerQuickAction(
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f)),
+                .then(if (showOutlines) Modifier.background(Color.White.copy(alpha = 0.18f)) else Modifier),
             contentAlignment = Alignment.Center
         ) {
             QuickActionIcon(
@@ -2761,9 +3249,17 @@ private fun PlayerHeaderAction(
         contentAlignment = Alignment.Center
     ) {
         when (kind) {
-            PlayerHeaderActionKind.Favorite -> HeartIcon(
-                color = if (selected) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.92f),
-                filled = selected,
+            PlayerHeaderActionKind.Favorite -> Icon(
+                painter = painterResource(
+                    id = if (selected) R.drawable.ic_notification_favorite_filled
+                    else R.drawable.ic_notification_favorite
+                ),
+                contentDescription = if (selected) {
+                    stringResource(R.string.common_unfavorite)
+                } else {
+                    stringResource(R.string.common_favorite)
+                },
+                tint = if (selected) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.92f),
                 modifier = Modifier.size(25.dp)
             )
             PlayerHeaderActionKind.More -> MoreIcon(
@@ -2844,7 +3340,7 @@ private fun CloseIcon(
 
 @Composable
 private fun PlayerProgressBlock(
-    currentPositionProvider: () -> Long,
+    currentPosition: Long,
     duration: Long,
     audioInfo: AudioInfo?,
     bluetoothDeviceName: String?,
@@ -2852,7 +3348,6 @@ private fun PlayerProgressBlock(
     onSeek: (Float) -> Unit
 ) {
     val context = LocalContext.current
-    val currentPosition = currentPositionProvider()
     var infoMode by remember(audioInfo, bluetoothDeviceName) { mutableStateOf(0) }
     val infoLabels = remember(audioInfo, bluetoothDeviceName) {
         buildList {
@@ -2945,9 +3440,13 @@ private fun PlayerTransportControls(
     onToggleQueue: () -> Unit,
     onDismissQueue: () -> Unit,
     onQueueSongClick: (Int) -> Unit,
+    onRemoveQueueSong: (Int) -> Unit,
     onClearQueue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val settingsManager = remember { SettingsManager(context) }
+    val showOutlines by settingsManager.transportButtonOutlines.collectAsState(initial = false)
     val density = LocalDensity.current
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -2969,7 +3468,7 @@ private fun PlayerTransportControls(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.18f))
+                .then(if (showOutlines) Modifier.background(Color.White.copy(alpha = 0.18f)) else Modifier)
                 .playerNoIndicationClick(onPlayPause),
             contentAlignment = Alignment.Center
         ) {
@@ -2998,13 +3497,14 @@ private fun PlayerTransportControls(
                 WindowBottomSheet(
                     show = true,
                     enableNestedScroll = false,
-                    title = "当前播放列表",
+                    title = stringResource(R.string.player_queue_title),
                     onDismissRequest = onDismissQueue
                 ) {
                     PlayerQueueMenu(
                         playlist = playlist,
                         currentSongId = currentSongId,
                         onSongClick = onQueueSongClick,
+                        onRemoveSong = onRemoveQueueSong,
                         onClearQueue = onClearQueue,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3107,20 +3607,20 @@ private fun LyricActionMenu(
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         PlayerActionMenuItem(
-            text = if (showPronunciation) "隐藏注音" else "显示注音",
+            text = stringResource(if (showPronunciation) R.string.player_hide_pronunciation else R.string.player_show_pronunciation),
             onClick = onTogglePronunciation
         )
         PlayerActionMenuItem(
-            text = if (showTranslation) "隐藏翻译" else "显示翻译",
+            text = stringResource(if (showTranslation) R.string.player_hide_translation else R.string.player_show_translation),
             onClick = onToggleTranslation
         )
         PlayerActionMenuItem(
-            text = if (keepScreenOn) "关闭歌词页常亮" else "开启歌词页常亮",
+            text = stringResource(if (keepScreenOn) R.string.player_disable_keep_screen_on else R.string.player_enable_keep_screen_on),
             onClick = onToggleKeepScreenOn
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "歌词字号",
+            text = stringResource(R.string.player_lyric_font_size),
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -3138,7 +3638,7 @@ private fun LyricActionMenu(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "歌词来源",
+            text = stringResource(R.string.player_lyric_source),
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -3149,19 +3649,19 @@ private fun LyricActionMenu(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LyricSourceChip(
-                text = "自动",
+                text = stringResource(R.string.player_lyric_source_auto),
                 selected = lyricSourceMode == SettingsManager.LYRIC_SOURCE_AUTO,
                 onClick = { onLyricSourceMode(SettingsManager.LYRIC_SOURCE_AUTO) },
                 modifier = Modifier.weight(1f)
             )
             LyricSourceChip(
-                text = "外置",
+                text = stringResource(R.string.player_lyric_source_external),
                 selected = lyricSourceMode == SettingsManager.LYRIC_SOURCE_EXTERNAL,
                 onClick = { onLyricSourceMode(SettingsManager.LYRIC_SOURCE_EXTERNAL) },
                 modifier = Modifier.weight(1f)
             )
             LyricSourceChip(
-                text = "内嵌",
+                text = stringResource(R.string.player_lyric_source_embedded),
                 selected = lyricSourceMode == SettingsManager.LYRIC_SOURCE_EMBEDDED,
                 onClick = { onLyricSourceMode(SettingsManager.LYRIC_SOURCE_EMBEDDED) },
                 modifier = Modifier.weight(1f)
@@ -3207,19 +3707,19 @@ private fun PlaybackModeIcon(
     val iconRes = when {
         shuffleEnabled -> R.drawable.ic_shuffle
         repeatMode == Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one
-        else -> R.drawable.ic_repeat
+        repeatMode == Player.REPEAT_MODE_ALL -> R.drawable.ic_repeat
+        else -> R.drawable.ic_playback_order
     }
     val label = when {
-        shuffleEnabled -> "随机播放"
-        repeatMode == Player.REPEAT_MODE_ONE -> "单曲循环"
-        repeatMode == Player.REPEAT_MODE_ALL -> "列表循环"
-        else -> "顺序播放"
+        shuffleEnabled -> stringResource(R.string.player_playback_mode_shuffle)
+        repeatMode == Player.REPEAT_MODE_ONE -> stringResource(R.string.player_playback_mode_repeat_one)
+        repeatMode == Player.REPEAT_MODE_ALL -> stringResource(R.string.player_playback_mode_repeat_all)
+        else -> stringResource(R.string.player_playback_mode_in_order)
     }
     Box(
         modifier = Modifier
             .size(28.dp)
-            .clip(CircleShape)
-            .background((if (active) accent else Color.White).copy(alpha = if (active) 0.28f else 0.10f)),
+            .clip(CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -3410,6 +3910,7 @@ private fun Bitmap.scaledForPalette(): Bitmap {
 @Composable
 private fun FluidLyricBackground(
     palette: PlayerPalette,
+    positionMs: Long,
     isPlaying: Boolean,
     flowEffectMode: Int = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
     animate: Boolean = false,
@@ -3434,17 +3935,7 @@ private fun FluidLyricBackground(
         0.36f
     }
     val pulse = if (animate && isPlaying) {
-        val transition = rememberInfiniteTransition(label = "fluid_lyric_background_pulse")
-        val value by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1_800, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "fluid_lyric_background_pulse"
-        )
-        0.5f + 0.5f * kotlin.math.sin(value * kotlin.math.PI.toFloat() * 2f)
+        0.5f + 0.5f * kotlin.math.sin(positionMs / 900.0).toFloat()
     } else {
         0.28f
     }
@@ -3519,7 +4010,7 @@ private fun PlayerBlurBackground(
 
     Box(modifier = modifier.background(palette.middle)) {
         if (coverModel != null) {
-            SafeCoverImage(
+            PlayerCoverImage(
                 model = coverModel,
                 contentDescription = null,
                 modifier = Modifier
@@ -3568,10 +4059,11 @@ private fun PlayerBlurBackground(
 }
 
 @Composable
-private fun PlayerQueueMenu(
+internal fun PlayerQueueMenu(
     playlist: List<Song>,
     currentSongId: Long?,
     onSongClick: (Int) -> Unit,
+    onRemoveSong: (Int) -> Unit,
     onClearQueue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -3612,7 +4104,7 @@ private fun PlayerQueueMenu(
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_my_location),
-                        contentDescription = "定位当前歌曲",
+                        contentDescription = stringResource(R.string.player_locate_current_song),
                         tint = MiuixTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -3626,7 +4118,7 @@ private fun PlayerQueueMenu(
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_delete),
-                        contentDescription = "清空播放列表",
+                        contentDescription = stringResource(R.string.player_clear_queue),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -3635,7 +4127,7 @@ private fun PlayerQueueMenu(
         }
         if (playlist.isEmpty()) {
             Text(
-                text = "暂无歌曲",
+                text = stringResource(R.string.player_queue_empty),
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 18.dp)
@@ -3645,8 +4137,8 @@ private fun PlayerQueueMenu(
                 state = listState,
                 modifier = Modifier.heightIn(max = 420.dp)
             ) {
-                itemsIndexed(playlist, key = { _, item -> item.id }) { index, item ->
-                    Column(
+                itemsIndexed(playlist, key = { index, item -> "${item.id}:${item.path}:$index" }) { index, item ->
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
@@ -3655,23 +4147,48 @@ private fun PlayerQueueMenu(
                                 else Color.Transparent
                             )
                             .clickable { onSongClick(index) }
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = item.title,
-                            fontSize = 13.sp,
-                            fontWeight = if (item.id == currentSongId) FontWeight.Bold else FontWeight.Medium,
-                            color = if (item.id == currentSongId) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        AlbumArtView(
+                            song = item,
+                            embeddedCover = null,
+                            cornerRadius = 10.dp,
+                            modifier = Modifier.size(40.dp)
                         )
-                        Text(
-                            text = item.artist,
-                            fontSize = 11.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                fontSize = 13.sp,
+                                fontWeight = if (item.id == currentSongId) FontWeight.Bold else FontWeight.Medium,
+                                color = if (item.id == currentSongId) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.artist,
+                                fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .playerNoIndicationClick { onRemoveSong(index) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_delete),
+                                contentDescription = stringResource(R.string.player_remove_from_queue),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -3696,14 +4213,13 @@ private fun MiniLyricsPreview(
     currentIndex: Int,
     showTranslation: Boolean,
     showPronunciation: Boolean,
-    currentPositionProvider: () -> Long,
+    currentPositionMs: Long,
     isPlaying: Boolean,
     fontFamily: FontFamily? = null,
     fontWeight: FontWeight = FontWeight.ExtraBold,
     onLineClick: (com.ella.music.data.model.LyricLine) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val currentPositionMs = currentPositionProvider()
     val safeIndex = currentIndex.takeIf { it in lyrics.indices }
         ?: lyrics.indexOfFirst { it.hasMiniLyric() }.takeIf { it >= 0 }
         ?: return
@@ -4267,6 +4783,7 @@ private fun PlayerActionMenu(
     onDownload: () -> Unit,
     onLandscape: () -> Unit,
     onSongInfo: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onStopAfterCurrent: (Boolean) -> Unit,
     onTimer: (Int) -> Unit,
     onCustomTimerMinutes: (Int) -> Unit,
@@ -4321,6 +4838,7 @@ private fun PlayerActionMenu(
                 PlayerActionMenuItem(stringResource(R.string.player_landscape_lyrics), onLandscape)
                 PlayerActionMenuItem(stringResource(R.string.player_view_album), onAlbum)
                 PlayerActionMenuItem(stringResource(R.string.player_view_artist), onArtist)
+                PlayerActionMenuItem(stringResource(R.string.player_add_to_playlist), onAddToPlaylist)
                 PlayerActionMenuItem(stringResource(R.string.player_song_info), onSongInfo)
                 PlayerActionMenuItem(stringResource(R.string.player_edit_metadata), { openEditorPage(TagEditorOptionKind.Metadata, metadataEditorId) })
                 PlayerActionMenuItem(stringResource(R.string.player_lyric_timing), { openEditorPage(TagEditorOptionKind.LyricTiming, lyricTimingEditorId) })
@@ -4365,7 +4883,7 @@ private fun PlayerActionMenu(
             PlayerActionSheetPage.MetadataEditor -> {
                 TagEditorSheetContent(
                     song = song,
-                    title = "选择元数据编辑器",
+                    title = stringResource(R.string.player_choose_metadata_editor),
                     kind = TagEditorOptionKind.Metadata,
                     onBack = { page = PlayerActionSheetPage.Main },
                     onClose = onClose
@@ -4374,7 +4892,7 @@ private fun PlayerActionMenu(
             PlayerActionSheetPage.LyricTimingEditor -> {
                 TagEditorSheetContent(
                     song = song,
-                    title = "选择歌词打轴工具",
+                    title = stringResource(R.string.player_choose_lyric_timing_editor),
                     kind = TagEditorOptionKind.LyricTiming,
                     onBack = { page = PlayerActionSheetPage.Main },
                     onClose = onClose
@@ -4421,13 +4939,13 @@ private fun TimerSheetContent(
         }
     }
 
-    HalfSheetTitle(title = "定时关闭", onBack = onBack)
+    HalfSheetTitle(title = stringResource(R.string.player_sleep_timer_title), onBack = onBack)
     Spacer(modifier = Modifier.height(18.dp))
 
     if (timerActive) {
         TimerStatusCard(
-            title = "定时播放中",
-            subtitle = "剩余 ${formatTimerRemaining(remainingMs)} 后暂停"
+            title = stringResource(R.string.player_sleep_timer_running),
+            subtitle = stringResource(R.string.player_sleep_timer_remaining, formatTimerRemaining(remainingMs))
         )
         Spacer(modifier = Modifier.height(12.dp))
     } else {
@@ -4435,7 +4953,7 @@ private fun TimerSheetContent(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 row.forEach { minutes ->
                     HalfSheetPill(
-                        text = "$minutes 分钟",
+                        text = stringResource(R.string.player_minutes_value, minutes),
                         onClick = { onTimer(minutes) },
                         modifier = Modifier.weight(1f)
                     )
@@ -4446,7 +4964,7 @@ private fun TimerSheetContent(
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "自定义时长",
+            text = stringResource(R.string.player_custom_duration),
             fontSize = 16.sp,
             fontWeight = FontWeight.ExtraBold,
             color = MiuixTheme.colorScheme.onSurface
@@ -4455,7 +4973,7 @@ private fun TimerSheetContent(
             value = customMinutes,
             valueRange = 5f..120f,
             steps = 23,
-            label = "${customMinutes.toInt()} 分钟",
+            label = stringResource(R.string.player_minutes_value, customMinutes.toInt()),
             onValueChange = {
                 customMinutes = it
                 onCustomTimerMinutes(it.toInt().coerceIn(5, 120))
@@ -4465,7 +4983,7 @@ private fun TimerSheetContent(
                 .height(92.dp)
         )
         HalfSheetPill(
-            text = "开始计时: ${customMinutes.toInt()} 分钟",
+            text = stringResource(R.string.player_start_timer_minutes, customMinutes.toInt()),
             selected = true,
             onClick = { onTimer(customMinutes.toInt().coerceAtLeast(1)) },
             modifier = Modifier.fillMaxWidth()
@@ -4479,7 +4997,7 @@ private fun TimerSheetContent(
     )
     if (timerActive) {
         Spacer(modifier = Modifier.height(8.dp))
-        PlayerActionMenuItem("取消定时播放", onCancelTimer)
+        PlayerActionMenuItem(stringResource(R.string.player_cancel_sleep_timer), onCancelTimer)
     }
 }
 
@@ -4545,7 +5063,7 @@ private fun StopAfterCurrentRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
-            text = "播放完当前歌曲后暂停",
+            text = stringResource(R.string.player_pause_after_current_song),
             fontSize = 14.sp,
             color = MiuixTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f)
@@ -4561,9 +5079,9 @@ private fun SpeedPitchSheetContent(
     onSpeed: (Float) -> Unit,
     onPitch: (Float) -> Unit
 ) {
-    HalfSheetTitle(title = "变速变调", onBack = onBack)
+    HalfSheetTitle(title = stringResource(R.string.player_speed_pitch), onBack = onBack)
     Spacer(modifier = Modifier.height(22.dp))
-    SpeedPitchHeader(title = "变速播放")
+    SpeedPitchHeader(title = stringResource(R.string.player_speed_playback))
     DottedValueSlider(
         value = speed,
         valueRange = 0.5f..2f,
@@ -4574,7 +5092,7 @@ private fun SpeedPitchSheetContent(
             .fillMaxWidth()
             .height(100.dp)
     )
-    SpeedPitchHeader(title = "变调播放")
+    SpeedPitchHeader(title = stringResource(R.string.player_pitch_playback))
     DottedValueSlider(
         value = pitch,
         valueRange = 0.5f..2f,
@@ -4609,7 +5127,7 @@ private fun VisualizerSheetContent(
     onBack: () -> Unit,
     onEnabledChange: (Boolean) -> Unit
 ) {
-    HalfSheetTitle(title = "可视化设置", onBack = onBack)
+    HalfSheetTitle(title = stringResource(R.string.player_visualizer_settings), onBack = onBack)
     Spacer(modifier = Modifier.height(22.dp))
     Row(
         modifier = Modifier
@@ -4621,7 +5139,7 @@ private fun VisualizerSheetContent(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "音乐可视化(Visualizer)",
+            text = stringResource(R.string.player_music_visualizer),
             fontSize = 16.sp,
             fontWeight = FontWeight.ExtraBold,
             color = MiuixTheme.colorScheme.onSurface,
@@ -4649,7 +5167,7 @@ private fun VisualizerSheetContent(
     }
     Spacer(modifier = Modifier.height(20.dp))
     Text(
-        text = "开启时会请求录音权限，用来读取当前播放音频的频谱。",
+        text = stringResource(R.string.player_visualizer_permission_summary),
         fontSize = 13.sp,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         modifier = Modifier.padding(horizontal = 4.dp)
@@ -4675,21 +5193,21 @@ private fun TagEditorSheetContent(
     Spacer(modifier = Modifier.height(18.dp))
 
     if (song == null) {
-        TagEditorEmptyState("当前没有正在播放的歌曲")
+        TagEditorEmptyState(stringResource(R.string.player_no_song_playing))
         return
     }
 
     if (song.path.startsWith("http://") || song.path.startsWith("https://")) {
-        TagEditorEmptyState("在线 / WebDAV 歌曲暂不支持外部编辑")
+        TagEditorEmptyState(stringResource(R.string.player_external_editor_not_supported_for_remote))
         return
     }
 
     if (options.isEmpty()) {
         TagEditorEmptyState(
             if (kind == TagEditorOptionKind.Metadata) {
-                "未找到 Lyrico、LunaBeat 或音乐标签，请先安装后再试"
+                stringResource(R.string.player_no_metadata_editor_found)
             } else {
-                "未找到 LunaBeat 歌词打轴，请先安装后再试"
+                stringResource(R.string.player_no_lyric_timing_editor_found)
             }
         )
         return
@@ -4707,7 +5225,7 @@ private fun TagEditorSheetContent(
     }
 
     Text(
-        text = "会把当前歌曲路径传给所选应用，并在返回后刷新这首歌。",
+        text = stringResource(R.string.player_editor_launch_hint),
         fontSize = 13.sp,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
@@ -4936,25 +5454,6 @@ private fun PlayerActionMenuItem(
 }
 
 @Composable
-private fun PositionedAudioVisualizer(
-    enabled: Boolean,
-    audioSessionId: Int,
-    isPlaying: Boolean,
-    currentPositionProvider: () -> Long,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    AudioVisualizer(
-        enabled = enabled,
-        audioSessionId = audioSessionId,
-        isPlaying = isPlaying,
-        positionMs = currentPositionProvider(),
-        accent = accent,
-        modifier = modifier
-    )
-}
-
-@Composable
 private fun AudioVisualizer(
     enabled: Boolean,
     audioSessionId: Int,
@@ -5087,10 +5586,12 @@ private fun mapFftToLogBars(
 }
 
 @Composable
-private fun AlbumArtView(
+internal fun AlbumArtView(
     song: Song?,
     embeddedCover: Bitmap?,
     cornerRadius: androidx.compose.ui.unit.Dp = 20.dp,
+    showHiResLogo: Boolean = false,
+    hiResLogoUri: String = "",
     modifier: Modifier = Modifier
 ) {
     val uri = if ((song?.albumId ?: 0L) > 0) {
@@ -5117,6 +5618,54 @@ private fun AlbumArtView(
         } else {
             DefaultAlbumCover(modifier = Modifier.fillMaxSize())
         }
+        if (showHiResLogo) {
+            HiResLogoBadge(
+                logoUri = hiResLogoUri,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HiResLogoBadge(
+    logoUri: String,
+    modifier: Modifier = Modifier
+) {
+    if (logoUri.isNotBlank()) {
+        AsyncImage(
+            model = Uri.parse(logoUri),
+            contentDescription = null,
+            modifier = modifier
+                .size(34.dp),
+            contentScale = ContentScale.Fit,
+        )
+        return
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color.Black.copy(alpha = 0.58f))
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "Hi-Res",
+            color = Color(0xFFFFD45A),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1
+        )
+        Text(
+            text = "AUDIO",
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
     }
 }
 
@@ -5213,13 +5762,8 @@ private fun GlowSeekBar(
                 }
             },
             update = { view ->
-                if (view.progressFraction != displayProgress) {
-                    view.progressFraction = displayProgress
-                }
-                val progressColor = accent.copy(alpha = 0.82f).toArgb()
-                if (view.fallbackProgressColor != progressColor) {
-                    view.fallbackProgressColor = progressColor
-                }
+                view.progressFraction = displayProgress
+                view.fallbackProgressColor = accent.copy(alpha = 0.82f).toArgb()
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -5461,23 +6005,11 @@ private fun rememberBluetoothOutputName(): String? {
 }
 
 private fun formatTime(ms: Long): String {
-    if (ms <= 0) return "00:00"
-    val totalSeconds = ms / 1000
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    return "%02d:%02d".format(minutes, seconds)
+    return ms.formatPlaybackDuration()
 }
 
 private fun formatTimerRemaining(ms: Long): String {
-    val totalSeconds = (ms / 1000).coerceAtLeast(0L)
-    val hours = totalSeconds / 3600
-    val minutes = (totalSeconds % 3600) / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) {
-        "%d:%02d:%02d".format(hours, minutes, seconds)
-    } else {
-        "%02d:%02d".format(minutes, seconds)
-    }
+    return ms.formatPlaybackDuration()
 }
 
 private fun com.ella.music.data.AudioQualitySummary.playerCompactText(): String {
@@ -5486,6 +6018,12 @@ private fun com.ella.music.data.AudioQualitySummary.playerCompactText(): String 
         showMobius -> "∞ $compactLabel"
         else -> compactLabel
     }
+}
+
+private fun AudioInfo.isHiResLogoTrack(): Boolean {
+    val summary = audioQualitySummary(this)
+    return summary.listTag in setOf("HR", "MQ") ||
+        summary.compactLabel.equals("Hi-Res", ignoreCase = true)
 }
 
 private fun Float.nextPlaybackStep(): Float {

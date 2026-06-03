@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,17 +28,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
@@ -78,6 +72,7 @@ fun AboutScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
     var logoHeightPx by remember { mutableIntStateOf(0) }
+    val isDark = colorScheme.background.luminance() < 0.5f
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -95,7 +90,11 @@ fun AboutScreen(
             EllaSmallTopAppBar(
                 title = stringResource(R.string.about),
                 scrollBehavior = scrollBehavior,
-                color = colorScheme.surface.copy(alpha = if (scrollProgress == 1f) 1f else 0f),
+                color = if (isDark) {
+                    Color.Black.copy(alpha = scrollProgress.coerceIn(0f, 1f))
+                } else {
+                    colorScheme.surface.copy(alpha = scrollProgress.coerceIn(0f, 1f))
+                },
                 titleColor = colorScheme.onSurface.copy(alpha = scrollProgress),
                 defaultWindowInsetsPadding = false,
                 navigationIcon = {
@@ -168,14 +167,14 @@ private fun AboutContent(
     }
 
     BgEffectBackground(
-        dynamicBackground = shaderSupported,
+        dynamicBackground = true,
         modifier = Modifier.fillMaxSize(),
         bgModifier = Modifier.layerBackdrop(backdrop),
-        effectBackground = shaderSupported,
+        effectBackground = true,
         isDarkTheme = isDark,
         alpha = {
             val fade = 1f - scrollProgress
-            if (isDark) 0.42f + 0.40f * fade else fade
+            if (isDark) 0.48f + 0.36f * fade else fade
         },
     ) {
         Column(
@@ -185,21 +184,13 @@ private fun AboutContent(
                     alpha = (1f - scrollProgress * 1.35f).coerceIn(0f, 1f)
                     translationY = -logoLiftPx * scrollProgress
                 }
-                .padding(top = padding.calculateTopPadding() + 120.dp)
+                .padding(top = padding.calculateTopPadding() + 72.dp)
                 .onSizeChanged { size -> with(density) { logoHeightDp = size.height.toDp() } },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_flyme_ticker),
-                contentDescription = null,
-                tint = colorScheme.primary.copy(alpha = if (isDark) 0.72f else 0.58f),
-                modifier = Modifier
-                    .size(112.dp)
-                    .padding(bottom = 18.dp)
-            )
             Text(
                 modifier = Modifier
-                    .padding(bottom = 5.dp)
+                    .padding(top = 0.dp, bottom = 5.dp)
                     .then(
                         if (blurEnable && !isDark) Modifier.textureBlur(
                             backdrop = backdrop,
@@ -246,14 +237,14 @@ private fun AboutContent(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(logoHeightDp + 218.dp)
+                        .height(logoHeightDp + 72.dp + padding.calculateTopPadding() + 98.dp)
                         .onSizeChanged { size -> onLogoHeightChanged(size.height) },
                 )
             }
 
             item {
                 SmallTitle(text = stringResource(R.string.about_project))
-                FrostedCard(backdrop = backdrop, blurEnable = blurEnable, cardBlendColors = cardBlendColors) {
+                FrostedCard(backdrop = backdrop, blurEnable = blurEnable, cardBlendColors = cardBlendColors, scrollProgress = scrollProgress) {
                     BasicComponent(
                         title = stringResource(R.string.about_update),
                         summary = stringResource(R.string.about_update_summary),
@@ -269,11 +260,7 @@ private fun AboutContent(
 
             item {
                 SmallTitle(text = stringResource(R.string.about_acknowledgements))
-                FrostedCard(backdrop = backdrop, blurEnable = blurEnable, cardBlendColors = cardBlendColors) {
-                    BasicComponent(
-                        title = "Codex (GPT-5.5)",
-                        summary = "1.0.2 至今主要开发与代码协作",
-                    )
+                FrostedCard(backdrop = backdrop, blurEnable = blurEnable, cardBlendColors = cardBlendColors, scrollProgress = scrollProgress) {
                     BasicComponent(
                         title = "BetterLyrics",
                         summary = "播放页封面模糊背景和歌词视觉效果参考",
@@ -290,11 +277,6 @@ private fun AboutContent(
                         onClick = { uriHandler.openUri("https://coneplayer.trantor.ink/") },
                     )
                     BasicComponent(
-                        title = "Lyrico",
-                        summary = "外部标签编辑器适配与日志页面交互参考",
-                        onClick = { uriHandler.openUri("https://github.com/Replica0110/Lyrico") },
-                    )
-                    BasicComponent(
                         title = "Mimo-V2.5-Pro",
                         summary = "1.0.0 至 1.0.1 早期版本主要开发",
                     )
@@ -303,7 +285,7 @@ private fun AboutContent(
 
             item {
                 SmallTitle(text = stringResource(R.string.about_open_source_projects))
-                FrostedCard(backdrop = backdrop, blurEnable = blurEnable, cardBlendColors = cardBlendColors) {
+                FrostedCard(backdrop = backdrop, blurEnable = blurEnable, cardBlendColors = cardBlendColors, scrollProgress = scrollProgress) {
                     BasicComponent(
                         title = "Miuix",
                         summary = "MIUI/HyperOS 风格 Compose UI 组件库（Apache-2.0）",
@@ -318,11 +300,6 @@ private fun AboutContent(
                         title = "FFmpeg",
                         summary = "ALAC 等音频格式软件解码（LGPL-2.1）",
                         onClick = { uriHandler.openUri("https://ffmpeg.org") },
-                    )
-                    BasicComponent(
-                        title = "Kyant TagLib",
-                        summary = "Android/Kotlin TagLib 绑定（Apache-2.0）",
-                        onClick = { uriHandler.openUri("https://github.com/Kyant0/TagLib") },
                     )
                     BasicComponent(
                         title = "Lyricon",
@@ -343,6 +320,11 @@ private fun AboutContent(
                         title = "Lyrico",
                         summary = "歌曲标签读取与应用日志页面参考（Apache-2.0）",
                         onClick = { uriHandler.openUri("https://github.com/Replica0110/Lyrico") },
+                    )
+                    BasicComponent(
+                        title = "Accompanist Lyrics UI",
+                        summary = "逐字卡拉OK歌词渲染与动画效果（Apache-2.0）",
+                        onClick = { uriHandler.openUri("https://github.com/6xingyv/accompanist-lyrics-ui") },
                     )
                     BasicComponent(
                         title = "163KeyDecrypter",
@@ -393,6 +375,7 @@ private fun FrostedCard(
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     blurEnable: Boolean,
     cardBlendColors: List<BlendColorEntry>,
+    scrollProgress: Float,
     content: @Composable () -> Unit,
 ) {
     val isDark = colorScheme.background.luminance() < 0.5f
@@ -413,7 +396,7 @@ private fun FrostedCard(
             ),
         colors = CardDefaults.defaultColors(
             if (isDark) {
-                colorScheme.surfaceContainer
+                colorScheme.surfaceContainer.copy(alpha = 0.66f + 0.26f * scrollProgress.coerceIn(0f, 1f))
             } else if (blurEnable) {
                 Color.Transparent
             } else {

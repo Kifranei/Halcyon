@@ -28,6 +28,7 @@ import com.ella.music.data.model.Artist
 import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
+import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.model.UserPlaylist
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.model.toSong
@@ -71,6 +72,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val playlists: StateFlow<List<UserPlaylist>> = playlistStore.playlists
     private val _libraryCacheLoaded = MutableStateFlow(false)
     val libraryCacheLoaded: StateFlow<Boolean> = _libraryCacheLoaded.asStateFlow()
+    private val _ratingRevision = MutableStateFlow(0)
+    val ratingRevision: StateFlow<Int> = _ratingRevision.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
@@ -188,7 +191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (includeAlbumArtists) {
             currentAlbums.forEach { album ->
-                splitArtistNames(album.albumArtist.ifBlank { album.artist }).forEach { rawName ->
+                splitArtistNames(album.albumArtist).forEach { rawName ->
                     val key = rawName.tagIdentityKey()
                     counts.getOrPut(key) { ArtistAccumulator(rawName) }
                     if (album.id > 0L) {
@@ -342,6 +345,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         songs.value.filter { repository.getSongRating(it) >= 5 }
     }
 
+    fun getSongRating(song: Song): Int = repository.getSongRating(song)
+
+    suspend fun writeSongRating(song: Song, rating: Int): Result<Song?> {
+        val result = repository.writeSongRating(song, rating)
+        if (result.isSuccess) {
+            _ratingRevision.value += 1
+        }
+        return result
+    }
+
+    suspend fun writeSongCustomTag(song: Song, key: String, value: String): Result<Song?> =
+        repository.writeSongCustomTag(song, key, value)
+
+    suspend fun writeSongMetadata(song: Song, tags: AudioTagInfo): Result<Song?> {
+        val result = repository.writeSongMetadata(song, tags)
+        if (result.isSuccess && tags.rating != null) {
+            _ratingRevision.value += 1
+        }
+        return result
+    }
+
+    fun getFullAudioTagInfo(song: Song): AudioTagInfo? =
+        repository.getFullAudioTagInfo(song)
+
     suspend fun interpretSongWithOpenAi(song: Song): String = withContext(Dispatchers.IO) {
         val lyricSourceMode = settingsManager.lyricSourceMode.first()
         val tagInfo = repository.getSongTagInfo(song)
@@ -395,6 +422,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addSongsToPlaylist(playlistId: String, songs: Collection<Song>) {
         if (songs.isEmpty()) return
         viewModelScope.launch { playlistStore.addSongsToPlaylist(playlistId, songs) }
+    }
+
+    fun reorderPlaylistSongs(playlistId: String, orderedKeys: List<String>) {
+        if (orderedKeys.isEmpty()) return
+        viewModelScope.launch { playlistStore.reorderPlaylistSongs(playlistId, orderedKeys) }
     }
 
     fun importLocalPlaylist(uri: Uri, onResult: (Result<PlaylistImportResult>) -> Unit) {

@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +106,11 @@ fun LyricSharePicker(
                     )
                 )
             )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -119,7 +125,7 @@ fun LyricSharePicker(
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = MiuixIcons.Regular.Back,
-                        contentDescription = "返回",
+                        contentDescription = stringResource(R.string.common_back),
                         tint = Color.White
                     )
                 }
@@ -151,7 +157,7 @@ fun LyricSharePicker(
                 ) {
                     Icon(
                         imageVector = MiuixIcons.Regular.Share,
-                        contentDescription = "分享",
+                        contentDescription = stringResource(R.string.common_share),
                         tint = if (selectedIndexes.isEmpty()) Color.White.copy(alpha = 0.34f) else Color.White
                     )
                 }

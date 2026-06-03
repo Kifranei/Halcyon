@@ -62,7 +62,7 @@ class ExoPlayerManager(private val context: Context) {
     private val _shuffleEnabled = MutableStateFlow(false)
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
-    private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
+    private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_ALL)
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
 
     private val _playbackSpeed = MutableStateFlow(1f)
@@ -81,7 +81,8 @@ class ExoPlayerManager(private val context: Context) {
     private var virtualPlaylistCurrentIndex: Int? = null
     private var playWhenConnected = false
     private var pendingPlaylist: PendingPlaylist? = null
-    private var restoringSavedQueue = false
+    private var reorderingPlaylistForShuffle = false
+    private var playlistBeforeShuffle: List<Song>? = null
 
     private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val artworkRepository = MusicRepository(context)
@@ -168,7 +169,6 @@ class ExoPlayerManager(private val context: Context) {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 Log.d(TIMING_TAG, "controller media transition reason=$reason mediaId=${mediaItem?.mediaId}")
-                if (restoringSavedQueue) return
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && shouldUseTrueRandomShuffle()) {
                     if (playTrueRandomItem()) return
                 }
@@ -176,18 +176,30 @@ class ExoPlayerManager(private val context: Context) {
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                if (restoringSavedQueue) return
+                if (reorderingPlaylistForShuffle) return
                 refreshStateFromController()
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-                if (restoringSavedQueue) return
-                _shuffleEnabled.value = shuffleModeEnabled
+                if (shuffleModeEnabled) {
+                    _shuffleEnabled.value = true
+                    persistAppShuffleEnabled(true)
+                    shufflePlaylistKeepingCurrent()
+                    mediaController?.shuffleModeEnabled = false
+                }
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
-                if (restoringSavedQueue) return
                 _repeatMode.value = repeatMode
+                val appShuffleEnabled = loadAppShuffleEnabled()
+                if (_shuffleEnabled.value != appShuffleEnabled) {
+                    _shuffleEnabled.value = appShuffleEnabled
+                    if (appShuffleEnabled) {
+                        shufflePlaylistKeepingCurrent()
+                    } else {
+                        restorePlaylistOrderAfterShuffle()
+                    }
+                }
             }
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
@@ -226,6 +238,7 @@ class ExoPlayerManager(private val context: Context) {
         if (songs.isEmpty()) return
         AppLogStore.debug(context, "PlayerQueue", "setPlaylist size=${songs.size} start=$startIndex")
         virtualPlaylistCurrentIndex = null
+        playlistBeforeShuffle = null
         notificationArtworkJob?.cancel()
         notificationArtworkJob = null
         sessionMetadataSongId = null
@@ -243,11 +256,15 @@ class ExoPlayerManager(private val context: Context) {
             pendingPlaylist = PendingPlaylist(songs.toList(), safeIndex)
             _currentSong.value = songs.getOrNull(safeIndex)
             _duration.value = songs.getOrNull(safeIndex)?.duration ?: 0L
+            _repeatMode.value = Player.REPEAT_MODE_ALL
             savePlaybackQueue(force = true)
             return
         }
 
         controller.apply {
+            if (repeatMode == Player.REPEAT_MODE_OFF) {
+                repeatMode = Player.REPEAT_MODE_ALL
+            }
             setMediaItems(mediaItems, safeIndex, 0L)
             prepare()
             play()
@@ -283,6 +300,7 @@ class ExoPlayerManager(private val context: Context) {
 
     fun addToPlaylist(song: Song) {
         virtualPlaylistCurrentIndex = null
+        playlistBeforeShuffle = null
         AppLogStore.debug(context, "PlayerQueue", "add title=${song.title}")
         val item = songToMediaItem(song)
         playlist.add(song)
@@ -297,6 +315,7 @@ class ExoPlayerManager(private val context: Context) {
     fun addToPlaylist(songs: List<Song>) {
         if (songs.isEmpty()) return
         virtualPlaylistCurrentIndex = null
+        playlistBeforeShuffle = null
         AppLogStore.debug(context, "PlayerQueue", "addMany size=${songs.size}")
         playlist.addAll(songs)
         _playlist.value = playlist.toList()
@@ -309,6 +328,7 @@ class ExoPlayerManager(private val context: Context) {
 
     fun playNext(song: Song) {
         virtualPlaylistCurrentIndex = null
+        playlistBeforeShuffle = null
         val controller = mediaController
         val insertIndex = ((controller?.currentMediaItemIndex ?: playlist.indexOfFirst { it.id == _currentSong.value?.id }) + 1)
             .coerceIn(0, playlist.size)
@@ -330,8 +350,36 @@ class ExoPlayerManager(private val context: Context) {
         savePlaybackQueue(force = true)
     }
 
+    fun removeFromPlaylist(index: Int) {
+        if (index !in playlist.indices) return
+        virtualPlaylistCurrentIndex = null
+        playlistBeforeShuffle = null
+        AppLogStore.debug(context, "PlayerQueue", "remove index=$index title=${playlist[index].title}")
+        if (playlist.size == 1) {
+            clearPlaylist()
+            return
+        }
+
+        playlist.removeAt(index)
+        _playlist.value = playlist.toList()
+        mediaController?.let { controller ->
+            if (index < controller.mediaItemCount) {
+                controller.removeMediaItem(index)
+            }
+            if (controller.mediaItemCount > 0 && controller.currentMediaItemIndex == C.INDEX_UNSET) {
+                controller.seekToDefaultPosition(index.coerceAtMost(controller.mediaItemCount - 1))
+            }
+            updateCurrentSong()
+        } ?: run {
+            _currentSong.value = playlist.firstOrNull()
+            _duration.value = _currentSong.value?.duration ?: 0L
+        }
+        savePlaybackQueue(force = true)
+    }
+
     fun clearPlaylist() {
         virtualPlaylistCurrentIndex = null
+        playlistBeforeShuffle = null
         playlist.clear()
         _playlist.value = emptyList()
         _currentSong.value = null
@@ -453,13 +501,21 @@ class ExoPlayerManager(private val context: Context) {
     }
 
     fun toggleShuffle() {
-        mediaController?.let { controller ->
-            val enableShuffle = !controller.shuffleModeEnabled
-            controller.shuffleModeEnabled = enableShuffle
-            if (enableShuffle && controller.repeatMode != Player.REPEAT_MODE_ALL) {
-                controller.repeatMode = Player.REPEAT_MODE_ALL
+        val enableShuffle = !_shuffleEnabled.value
+        if (enableShuffle) {
+            shufflePlaylistKeepingCurrent()
+            mediaController?.let { controller ->
+                controller.shuffleModeEnabled = false
+                if (controller.repeatMode != Player.REPEAT_MODE_ALL) {
+                    controller.repeatMode = Player.REPEAT_MODE_ALL
+                }
             }
+        } else {
+            mediaController?.shuffleModeEnabled = false
+            restorePlaylistOrderAfterShuffle()
         }
+        _shuffleEnabled.value = enableShuffle
+        persistAppShuffleEnabled(enableShuffle)
         savePlaybackQueue(force = true)
     }
 
@@ -480,6 +536,11 @@ class ExoPlayerManager(private val context: Context) {
         if (next != Player.REPEAT_MODE_ALL && mediaController?.shuffleModeEnabled == true) {
             mediaController?.shuffleModeEnabled = false
         }
+        if (next != Player.REPEAT_MODE_ALL) {
+            _shuffleEnabled.value = false
+            persistAppShuffleEnabled(false)
+            restorePlaylistOrderAfterShuffle()
+        }
         mediaController?.repeatMode = next
         savePlaybackQueue(force = true)
     }
@@ -487,24 +548,34 @@ class ExoPlayerManager(private val context: Context) {
     fun cyclePlaybackMode() {
         val controller = mediaController ?: return
         when {
-            controller.shuffleModeEnabled -> {
+            _shuffleEnabled.value -> {
+                _shuffleEnabled.value = false
+                persistAppShuffleEnabled(false)
                 controller.shuffleModeEnabled = false
+                restorePlaylistOrderAfterShuffle()
                 controller.repeatMode = Player.REPEAT_MODE_OFF
             }
 
             controller.repeatMode == Player.REPEAT_MODE_OFF -> {
+                _shuffleEnabled.value = false
+                persistAppShuffleEnabled(false)
                 controller.shuffleModeEnabled = false
                 controller.repeatMode = Player.REPEAT_MODE_ALL
             }
 
             controller.repeatMode == Player.REPEAT_MODE_ALL -> {
+                _shuffleEnabled.value = false
+                persistAppShuffleEnabled(false)
                 controller.shuffleModeEnabled = false
                 controller.repeatMode = Player.REPEAT_MODE_ONE
             }
 
             else -> {
+                _shuffleEnabled.value = true
+                persistAppShuffleEnabled(true)
                 controller.repeatMode = Player.REPEAT_MODE_ALL
-                controller.shuffleModeEnabled = true
+                shufflePlaylistKeepingCurrent()
+                controller.shuffleModeEnabled = false
             }
         }
         savePlaybackQueue(force = true)
@@ -584,7 +655,6 @@ class ExoPlayerManager(private val context: Context) {
         val controller = mediaController ?: return
         _isPlaying.value = controller.isPlaying
         _playbackState.value = controller.playbackState
-        _shuffleEnabled.value = controller.shuffleModeEnabled
         _repeatMode.value = controller.repeatMode
         _playbackSpeed.value = controller.playbackParameters.speed
         _playbackPitch.value = controller.playbackParameters.pitch
@@ -650,13 +720,7 @@ class ExoPlayerManager(private val context: Context) {
             )
 
         if (song.mimeType.isNotBlank()) {
-            val cleanMime = song.mimeType
-                .substringBefore(';')  // 去掉 "; charset=utf-8" 这类参数
-                .trim()
-                .lowercase()
-            if (cleanMime.isNotBlank()) {
-                builder.setMimeType(cleanMime)
-            }
+            builder.setMimeType(song.mimeType)
         }
 
         return builder.build()
@@ -741,6 +805,100 @@ class ExoPlayerManager(private val context: Context) {
         }
         savePlaybackState(force = true)
         refreshCurrentNotificationArtwork(restoredSong)
+    }
+
+    private fun shufflePlaylistKeepingCurrent() {
+        val controller = mediaController ?: return
+        if (reorderingPlaylistForShuffle) return
+        if (virtualPlaylistCurrentIndex != null || playlist.size <= 1) return
+        if (playlistBeforeShuffle == null) {
+            playlistBeforeShuffle = playlist.toList()
+        }
+
+        val currentIndex = controller.currentMediaItemIndex
+            .takeIf { it in playlist.indices }
+            ?: playlist.indexOfFirst { it.isSamePlaybackIdentity(_currentSong.value) }
+                .takeIf { it >= 0 }
+            ?: return
+        val current = playlist[currentIndex]
+        val shuffled = playlist
+            .filterIndexed { index, _ -> index != currentIndex }
+            .shuffled(Random(SystemClock.elapsedRealtimeNanos()))
+        val newPlaylist = listOf(current) + shuffled
+        val positionMs = controller.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = controller.isPlaying
+
+        reorderingPlaylistForShuffle = true
+        try {
+            applyControllerPlaylistOrder(
+                controller = controller,
+                targetOrder = newPlaylist,
+                targetIndex = 0,
+                positionMs = positionMs,
+                wasPlaying = wasPlaying
+            )
+            playlist.clear()
+            playlist.addAll(newPlaylist)
+            _playlist.value = newPlaylist
+            updateCurrentSong()
+        } finally {
+            reorderingPlaylistForShuffle = false
+        }
+    }
+
+    private fun restorePlaylistOrderAfterShuffle() {
+        val original = playlistBeforeShuffle ?: return
+        if (original.isEmpty()) {
+            playlistBeforeShuffle = null
+            return
+        }
+        val controller = mediaController ?: run {
+            playlist.clear()
+            playlist.addAll(original)
+            _playlist.value = original
+            playlistBeforeShuffle = null
+            return
+        }
+        if (reorderingPlaylistForShuffle) return
+
+        val current = _currentSong.value ?: controller.currentMediaItem?.toSong()
+        val targetIndex = original.indexOfFirst { it.isSamePlaybackIdentity(current) }
+            .takeIf { it >= 0 }
+            ?: controller.currentMediaItemIndex.coerceIn(0, original.lastIndex)
+        val positionMs = controller.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = controller.isPlaying
+
+        reorderingPlaylistForShuffle = true
+        try {
+            applyControllerPlaylistOrder(
+                controller = controller,
+                targetOrder = original,
+                targetIndex = targetIndex,
+                positionMs = positionMs,
+                wasPlaying = wasPlaying
+            )
+            playlist.clear()
+            playlist.addAll(original)
+            _playlist.value = original
+            updateCurrentSong()
+            playlistBeforeShuffle = null
+        } finally {
+            reorderingPlaylistForShuffle = false
+        }
+    }
+
+    private fun applyControllerPlaylistOrder(
+        controller: MediaController,
+        targetOrder: List<Song>,
+        targetIndex: Int,
+        positionMs: Long,
+        wasPlaying: Boolean
+    ) {
+        if (targetOrder.isEmpty()) return
+        val safeIndex = targetIndex.coerceIn(targetOrder.indices)
+        controller.setMediaItems(targetOrder.map(::songToMediaItem), safeIndex, positionMs)
+        if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+        if (wasPlaying) controller.play()
     }
 
     private fun refreshCurrentSessionMetadata(controller: MediaController, song: Song) {
@@ -884,7 +1042,14 @@ class ExoPlayerManager(private val context: Context) {
         val itemCount = controller.mediaItemCount
         if (itemCount <= 0) return false
 
-        val randomIndex = Random.nextInt(itemCount)
+        val currentIndex = controller.currentMediaItemIndex
+        val randomIndex = if (itemCount > 1 && currentIndex in 0 until itemCount) {
+            var nextIndex = Random.nextInt(itemCount - 1)
+            if (nextIndex >= currentIndex) nextIndex += 1
+            nextIndex
+        } else {
+            Random.nextInt(itemCount)
+        }
         controller.seekToDefaultPosition(randomIndex)
         controller.play()
         updateCurrentSong()
@@ -917,36 +1082,19 @@ class ExoPlayerManager(private val context: Context) {
         _playlist.value = playlist.toList()
 
         val index = saved.index.coerceIn(0, playlist.lastIndex)
-        val positionMs = saved.positionMs.coerceAtLeast(0L)
-        val repeatMode = normalizedSavedRepeatMode(saved.repeatMode, saved.shuffle)
-        restoringSavedQueue = true
-        try {
-            controller.playWhenReady = false
-            controller.pause()
-            controller.setMediaItems(playlist.map(::songToMediaItem), index, positionMs)
-            controller.shuffleModeEnabled = saved.shuffle
-            controller.repeatMode = repeatMode
-            controller.playbackParameters = PlaybackParameters(saved.speed.coerceIn(0.5f, 2f), saved.pitch.coerceIn(0.5f, 2f))
-            controller.prepare()
-            controller.seekTo(index, positionMs)
-            controller.playWhenReady = false
-            controller.pause()
-        } finally {
-            restoringSavedQueue = false
-        }
+        controller.setMediaItems(playlist.map(::songToMediaItem), index, saved.positionMs.coerceAtLeast(0L))
+        controller.repeatMode = saved.repeatMode
+        controller.shuffleModeEnabled = false
+        controller.playbackParameters = PlaybackParameters(saved.speed.coerceIn(0.5f, 2f), saved.pitch.coerceIn(0.5f, 2f))
+        controller.prepare()
 
         _currentSong.value = playlist.getOrNull(index)
-        _currentPosition.value = positionMs
-        _repeatMode.value = repeatMode
+        _currentPosition.value = saved.positionMs.coerceAtLeast(0L)
+        _repeatMode.value = saved.repeatMode
         _shuffleEnabled.value = saved.shuffle
+        persistAppShuffleEnabled(saved.shuffle)
         _playbackSpeed.value = saved.speed
         _playbackPitch.value = saved.pitch
-        _isPlaying.value = false
-        AppLogStore.debug(
-            context,
-            "PlayerRestore",
-            "restored queue size=${playlist.size} index=$index position=$positionMs repeat=$repeatMode shuffle=${saved.shuffle} playWhenReady=${controller.playWhenReady}"
-        )
     }
 
     private fun savePlaybackQueue(force: Boolean = false) {
@@ -979,7 +1127,6 @@ class ExoPlayerManager(private val context: Context) {
     }
 
     private fun savePlaybackState(force: Boolean = false) {
-        if (restoringSavedQueue) return
         if (playlist.isEmpty()) return
         val now = System.currentTimeMillis()
         if (!force && now - lastStateSaveMs < 2_500L) return
@@ -1002,7 +1149,7 @@ class ExoPlayerManager(private val context: Context) {
             index = index.coerceAtLeast(0),
             positionMs = controller?.currentPosition?.coerceAtLeast(0) ?: _currentPosition.value,
             repeatMode = controller?.repeatMode ?: _repeatMode.value,
-            shuffle = controller?.shuffleModeEnabled ?: _shuffleEnabled.value,
+            shuffle = _shuffleEnabled.value,
             speed = controller?.playbackParameters?.speed ?: _playbackSpeed.value,
             pitch = controller?.playbackParameters?.pitch ?: _playbackPitch.value
         )
@@ -1013,8 +1160,20 @@ class ExoPlayerManager(private val context: Context) {
             .edit()
             .remove(KEY_QUEUE)
             .remove(KEY_STATE)
+            .remove(KEY_APP_SHUFFLE)
             .apply()
     }
+
+    private fun persistAppShuffleEnabled(enabled: Boolean) {
+        context.getSharedPreferences(PLAYBACK_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_APP_SHUFFLE, enabled)
+            .apply()
+    }
+
+    private fun loadAppShuffleEnabled(): Boolean =
+        context.getSharedPreferences(PLAYBACK_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_APP_SHUFFLE, _shuffleEnabled.value)
 
     private fun loadSavedQueue(): SavedQueue? {
         val raw = context.getSharedPreferences(PLAYBACK_PREFS, Context.MODE_PRIVATE)
@@ -1040,16 +1199,6 @@ class ExoPlayerManager(private val context: Context) {
                 pitch = (state?.optDouble("pitch", 1.0) ?: payload.optDouble("pitch", 1.0)).toFloat()
             )
         }.getOrNull()
-    }
-
-    private fun normalizedSavedRepeatMode(repeatMode: Int, shuffle: Boolean): Int {
-        val safeRepeat = when (repeatMode) {
-            Player.REPEAT_MODE_OFF,
-            Player.REPEAT_MODE_ALL,
-            Player.REPEAT_MODE_ONE -> repeatMode
-            else -> Player.REPEAT_MODE_OFF
-        }
-        return if (shuffle && safeRepeat != Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else safeRepeat
     }
 
     private fun Song.toJson(): JSONObject = JSONObject()
@@ -1173,5 +1322,6 @@ class ExoPlayerManager(private val context: Context) {
         const val PLAYBACK_PREFS = "ella_playback_state"
         const val KEY_QUEUE = "queue"
         const val KEY_STATE = "state"
+        const val KEY_APP_SHUFFLE = "app_shuffle_enabled"
     }
 }

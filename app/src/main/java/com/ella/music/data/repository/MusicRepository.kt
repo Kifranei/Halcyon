@@ -8,14 +8,16 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaScannerConnection
 import android.net.Uri
-import android.os.SystemClock
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import android.util.LruCache
+import com.ella.music.data.exception.WritePermissionRequiredException
 import com.ella.music.data.AppLogStore
 import com.ella.music.data.AppLogType
 import com.ella.music.data.AppNetworkLoggingInterceptor
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.looksLikeNeteaseKeyValue
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.LyricLine
@@ -24,7 +26,6 @@ import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.metadata.AudioTagRepository
-import com.ella.music.data.metadata.LegacyAudioTagReader
 import com.ella.music.data.metadata.LyricoAudioTagReaderWriter
 import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.scanner.MediaStoreAudioItem
@@ -33,17 +34,13 @@ import com.ella.music.data.webdav.WebDavClient
 import com.ella.music.data.webdav.WebDavConfig
 import java.io.File
 import java.security.MessageDigest
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -68,15 +65,11 @@ private sealed class CoverDataState {
     data class Error(val message: String?) : CoverDataState()
 }
 
-private const val SCAN_PROGRESS_BATCH = 100
-private const val TAG_ENRICHMENT_BATCH = 200
-
 class MusicRepository(private val context: Context) {
 
     private val scanner = MusicScanner(context)
     private val audioTagRepository = AudioTagRepository(
-        primary = LyricoAudioTagReaderWriter(),
-        legacy = LegacyAudioTagReader(scanner)
+        primary = LyricoAudioTagReaderWriter()
     )
     private val settingsManager = SettingsManager(context)
     private val httpClient = OkHttpClient.Builder()
@@ -111,9 +104,6 @@ class MusicRepository(private val context: Context) {
     private val coverDataStates = ConcurrentHashMap<String, CoverDataState>()
     private val libraryCacheFile = File(context.filesDir, "music_library_cache.json")
     private val remoteAudioCacheDir = File(context.cacheDir, "webdav_audio")
-    private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var libraryEnrichmentJob: Job? = null
-    private var pendingLibraryEnrichmentItems: List<MediaStoreAudioItem> = emptyList()
 
     suspend fun scanMusic(
         minDurationMs: Long = 0,
@@ -132,19 +122,24 @@ class MusicRepository(private val context: Context) {
                 "Start scan mode=$mode minDuration=${minDurationMs}ms include=${includeFolders.size} exclude=${excludeFolders.size} fullRescan=$fullRescan deepRescan=$deepRescan",
                 AppLogType.LIBRARY
             )
-            libraryEnrichmentJob?.cancel()
-            val scannedSongs = synchronizeLibrary(
-                minDurationMs = minDurationMs,
-                includeFolders = includeFolders,
-                excludeFolders = excludeFolders,
-                forceRefreshAll = fullRescan || deepRescan
-            )
+            val scannedSongs = if (fullRescan || deepRescan) {
+                scanner.scanAllSongs(
+                    minDurationMs = minDurationMs,
+                    includeFolders = includeFolders,
+                    excludeFolders = excludeFolders,
+                    deepMetadata = true
+                ) { count -> _scanProgress.value = count }
+                    .map { song -> song.withRepositoryTags() }
+            } else {
+                synchronizeLibrary(
+                    minDurationMs = minDurationMs,
+                    includeFolders = includeFolders,
+                    excludeFolders = excludeFolders
+                )
+            }
             _songs.value = scannedSongs
             _albums.value = scannedSongs.toAlbums()
             saveLibraryCache(scannedSongs, _albums.value)
-            val enrichmentItems = pendingLibraryEnrichmentItems
-            pendingLibraryEnrichmentItems = emptyList()
-            scheduleLibraryTagEnrichment(enrichmentItems)
             AppLogStore.info(
                 context,
                 "MusicScanner",
@@ -169,41 +164,34 @@ class MusicRepository(private val context: Context) {
     private suspend fun synchronizeLibrary(
         minDurationMs: Long,
         includeFolders: List<String>,
-        excludeFolders: List<String>,
-        forceRefreshAll: Boolean
+        excludeFolders: List<String>
     ): List<Song> = withContext(Dispatchers.IO) {
-        val startedAt = SystemClock.elapsedRealtime()
         val cachedSongs = _songs.value.takeIf { it.isNotEmpty() } ?: readCachedSongs()
         val cachedBySyncKey = cachedSongs.associateBy { it.librarySyncKey() }
         val cachedByPath = cachedSongs.associateBy { it.path }
-        val enumerateStartedAt = SystemClock.elapsedRealtime()
         val currentItems = scanner.enumerateAudioFiles(
             includeFolders = includeFolders,
             excludeFolders = excludeFolders
         )
-        val enumerateElapsed = SystemClock.elapsedRealtime() - enumerateStartedAt
         val currentKeys = currentItems.map { it.librarySyncKey() }.toSet()
         val currentPaths = currentItems.map { it.path }.toSet()
         val mergedSongs = ArrayList<Song>(currentItems.size)
-        val enrichmentItems = ArrayList<MediaStoreAudioItem>()
         var addedCount = 0
         var updatedCount = 0
         var reusedCount = 0
         var failedCount = 0
-        var lastProgress = 0
 
         currentItems.forEachIndexed { index, item ->
             val cached = cachedBySyncKey[item.librarySyncKey()] ?: cachedByPath[item.path]
             val mediaStoreSaysTooShort = item.duration > 0L && item.duration < minDurationMs
             if (mediaStoreSaysTooShort) {
-                lastProgress = publishScanProgress(index + 1, lastProgress)
+                _scanProgress.value = index + 1
                 return@forEachIndexed
             }
 
             val currentInfo = item.toLibrarySyncInfo()
             val cachedInfo = cached?.toLibrarySyncInfo()
-            val needsUpdate = forceRefreshAll ||
-                cachedInfo == null ||
+            val needsUpdate = cachedInfo == null ||
                 cachedInfo.key != currentInfo.key ||
                 cachedInfo.path != currentInfo.path ||
                 cachedInfo.fileSize != currentInfo.fileSize ||
@@ -211,13 +199,17 @@ class MusicRepository(private val context: Context) {
 
             if (needsUpdate) {
                 val scanned = runCatching {
-                    item.toFastLibrarySong(cached, minDurationMs)
+                    scanner.scanAudioItem(
+                        item = item,
+                        minDurationMs = minDurationMs,
+                        deepMetadata = true
+                    )?.withRepositoryTags()
                 }.onFailure { error ->
                     failedCount++
                     AppLogStore.warn(
                         context,
                         "MusicScanner",
-                        "Fast item scan failed path=${item.path}: ${error.message ?: error.javaClass.name}",
+                        "Incremental item failed path=${item.path}: ${error.message ?: error.javaClass.name}",
                         type = AppLogType.LIBRARY
                     )
                 }.getOrNull()
@@ -226,7 +218,6 @@ class MusicRepository(private val context: Context) {
                     cached?.let(::clearMetadataCache)
                     clearMetadataCache(scanned)
                     mergedSongs += scanned
-                    enrichmentItems += item
                     if (cached == null) addedCount++ else updatedCount++
                 } else if (cached != null) {
                     mergedSongs += cached
@@ -239,15 +230,14 @@ class MusicRepository(private val context: Context) {
                     dateAdded = item.dateAdded.takeIf { it > 0L } ?: cached.dateAdded,
                     trackNumber = item.trackNumber.takeIf { it > 0 } ?: cached.trackNumber,
                     discNumber = item.discNumber.takeIf { it > 0 } ?: cached.discNumber
-                )
+                ).withRepositoryTags()
                 if (reused.duration >= minDurationMs) {
                     mergedSongs += reused
                     if (cached.hasSameLibraryTags(reused)) reusedCount++ else updatedCount++
                 }
             }
-            lastProgress = publishScanProgress(index + 1, lastProgress)
+            _scanProgress.value = index + 1
         }
-        if (lastProgress != currentItems.size) _scanProgress.value = currentItems.size
 
         val deletedSongs = cachedSongs.filter { song ->
             song.librarySyncKey() !in currentKeys && song.path !in currentPaths
@@ -263,76 +253,9 @@ class MusicRepository(private val context: Context) {
         )
         Log.d(
             "MusicScanner",
-            "Incremental scan finished total=${currentItems.size} added=$addedCount updated=$updatedCount reused=$reusedCount deleted=$deletedCount failed=$failedCount enumerate=${enumerateElapsed}ms elapsed=${SystemClock.elapsedRealtime() - startedAt}ms"
+            "Incremental scan finished total=${currentItems.size} added=$addedCount updated=$updatedCount reused=$reusedCount deleted=$deletedCount failed=$failedCount"
         )
-        pendingLibraryEnrichmentItems = enrichmentItems
         mergedSongs
-    }
-
-    private fun publishScanProgress(value: Int, previous: Int): Int {
-        return if (value == previous || (value < previous + SCAN_PROGRESS_BATCH && value % SCAN_PROGRESS_BATCH != 0)) {
-            previous
-        } else {
-            _scanProgress.value = value
-            value
-        }
-    }
-
-    private fun scheduleLibraryTagEnrichment(items: List<MediaStoreAudioItem>) {
-        if (items.isEmpty()) return
-        libraryEnrichmentJob?.cancel()
-        libraryEnrichmentJob = repositoryScope.launch {
-            val startedAt = SystemClock.elapsedRealtime()
-            val updates = LinkedHashMap<String, Song>()
-            var successCount = 0
-            var failedCount = 0
-
-            items.forEachIndexed { index, item ->
-                val enriched = runCatching {
-                    scanner.scanAudioItem(
-                        item = item,
-                        minDurationMs = 0L,
-                        deepMetadata = true
-                    )?.withRepositoryTags()
-                }.onFailure { error ->
-                    failedCount++
-                    AppLogStore.warn(
-                        context,
-                        "MusicScanner",
-                        "Background tag enrichment failed path=${item.path}: ${error.message ?: error.javaClass.name}",
-                        type = AppLogType.LIBRARY
-                    )
-                }.getOrNull()
-
-                if (enriched != null) {
-                    successCount++
-                    updates[enriched.librarySyncKey()] = enriched
-                    updates[enriched.path] = enriched
-                }
-
-                if (updates.size >= TAG_ENRICHMENT_BATCH || index == items.lastIndex) {
-                    applyEnrichedSongs(updates)
-                    updates.clear()
-                }
-            }
-
-            AppLogStore.info(
-                context,
-                "MusicScanner",
-                "Background tag enrichment finished total=${items.size} updated=$successCount failed=$failedCount elapsed=${SystemClock.elapsedRealtime() - startedAt}ms",
-                AppLogType.LIBRARY
-            )
-        }
-    }
-
-    private suspend fun applyEnrichedSongs(updates: Map<String, Song>) {
-        if (updates.isEmpty()) return
-        val nextSongs = _songs.value.map { song ->
-            updates[song.librarySyncKey()] ?: updates[song.path] ?: song
-        }
-        _songs.value = nextSongs
-        _albums.value = nextSongs.toAlbums()
-        saveLibraryCache(nextSongs, _albums.value)
     }
 
     suspend fun refreshSongAfterExternalEdit(song: Song): Song? = withContext(Dispatchers.IO) {
@@ -397,8 +320,7 @@ class MusicRepository(private val context: Context) {
             }
         }
 
-        val effectivePath = song.effectiveLocalPathForMetadata(requireFullDownload = true)
-            ?: return@withContext emptyList()
+        val effectivePath = song.effectiveLocalPathForMetadata()
         if (safeMode != SettingsManager.LYRIC_SOURCE_EXTERNAL) {
             loadEmbeddedLyrics(song, effectivePath)?.let { embeddedLyrics ->
                 lyricsCache[cacheKey] = embeddedLyrics
@@ -487,18 +409,14 @@ class MusicRepository(private val context: Context) {
 
     fun getReplayGain(song: Song): Float? {
         replayGainCache[song.id]?.let { return it }
-        val metadataPath = song.effectiveLocalPathForMetadata(allowPartialCache = true)
-        val gain = metadataPath?.let(scanner::extractReplayGain)
+        val gain = scanner.extractReplayGain(song.effectiveLocalPathForMetadata())
         replayGainCache[song.id] = gain
         return gain
     }
 
     fun getAudioInfo(song: Song): AudioInfo {
         audioInfoCache[song.id]?.let { return it }
-        val metadataPath = song.effectiveLocalPathForMetadata(allowPartialCache = true)
-        runCatching {
-            metadataPath?.let(audioTagRepository::readQualityInfoBlocking)
-        }.getOrNull()?.let { quality ->
+        audioTagRepository.readQualityInfoBlocking(song.effectiveLocalPathForMetadata())?.let { quality ->
             val info = AudioInfo(
                 format = song.audioFormatLabel(quality.mimeType),
                 bitRate = quality.bitRate.takeIf { it > 0 } ?: song.estimatedBitRate(),
@@ -510,10 +428,9 @@ class MusicRepository(private val context: Context) {
             return info
         }
         val info = runCatching {
-            val extractorPath = metadataPath ?: return@runCatching AudioInfo(format = song.audioFormatLabel(null))
             val extractor = MediaExtractor()
             try {
-                extractor.setDataSource(extractorPath)
+                extractor.setDataSource(song.effectiveLocalPathForMetadata())
                 var audioFormat: MediaFormat? = null
                 for (index in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(index)
@@ -550,10 +467,7 @@ class MusicRepository(private val context: Context) {
         val cacheKey = "${song.id}:${song.dateModified}:${song.fileSize}"
         tagInfoCache[cacheKey]?.let { return it }
         val info = runCatching {
-            song.effectiveLocalPathForMetadata(allowPartialCache = true)
-                ?.let(audioTagRepository::readTagsBlocking)
-                ?.toSongTagInfo()
-                ?: SongTagInfo()
+            audioTagRepository.readTagsBlocking(song.effectiveLocalPathForMetadata())?.toSongTagInfo() ?: SongTagInfo()
         }.getOrElse {
             Log.w("MusicRepo", "Failed to read tag info for ${song.path}", it)
             SongTagInfo()
@@ -564,6 +478,158 @@ class MusicRepository(private val context: Context) {
 
     fun getSongRating(song: Song): Int {
         return getSongTagInfo(song).rating
+    }
+
+    suspend fun writeSongRating(song: Song, rating: Int): Result<Song?> = withContext(Dispatchers.IO) {
+        val safeRating = rating.coerceIn(0, 5)
+        val result = try {
+            writeSongTags(
+                song,
+                AudioTagInfo(rating = safeRating)
+            )
+        } catch (e: SecurityException) {
+            val sender = createWritePermissionIntentSender(song)
+                ?: return@withContext Result.failure(e)
+            return@withContext Result.failure(WritePermissionRequiredException(sender))
+        }
+        result.writePermissionRequestIfNeeded(song)?.let { return@withContext it }
+        result.map {
+            val immediate = updateSongAfterLocalTagWrite(song)
+            refreshSongAfterExternalEdit(immediate) ?: immediate
+        }
+    }
+
+    suspend fun writeSongCustomTag(song: Song, key: String, value: String): Result<Song?> = withContext(Dispatchers.IO) {
+        val tagKey = key.trim()
+        if (tagKey.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Tag name is blank"))
+        }
+        val result = try {
+            writeSongTags(
+                song,
+                AudioTagInfo(customTags = mapOf(tagKey to listOf(value)))
+            )
+        } catch (e: SecurityException) {
+            val sender = createWritePermissionIntentSender(song)
+                ?: return@withContext Result.failure(e)
+            return@withContext Result.failure(WritePermissionRequiredException(sender))
+        }
+        result.writePermissionRequestIfNeeded(song)?.let { return@withContext it }
+        result.map {
+            val immediate = updateSongAfterLocalTagWrite(song)
+            refreshSongAfterExternalEdit(immediate) ?: immediate
+        }
+    }
+
+    suspend fun writeSongMetadata(song: Song, tags: AudioTagInfo): Result<Song?> = withContext(Dispatchers.IO) {
+        val result = try {
+            writeSongTags(song, tags)
+        } catch (e: SecurityException) {
+            val sender = createWritePermissionIntentSender(song)
+                ?: return@withContext Result.failure(e)
+            return@withContext Result.failure(WritePermissionRequiredException(sender))
+        }
+        result.writePermissionRequestIfNeeded(song)?.let { return@withContext it }
+        result.map {
+            val immediate = updateSongAfterLocalTagWrite(song)
+            refreshSongAfterExternalEdit(immediate) ?: immediate
+        }
+    }
+
+    private suspend fun updateSongAfterLocalTagWrite(song: Song): Song = withContext(Dispatchers.IO) {
+        clearMetadataCache(song)
+        val updated = song.withCurrentFileSnapshot()
+        val currentSongs = _songs.value
+        if (currentSongs.isNotEmpty()) {
+            val nextSongs = currentSongs.map { existing ->
+                if (existing.id == song.id || existing.path == song.path) updated else existing
+            }
+            _songs.value = nextSongs
+            _albums.value = nextSongs.toAlbums()
+            saveLibraryCache(nextSongs, _albums.value)
+        }
+        updated
+    }
+
+    private fun Song.withCurrentFileSnapshot(): Song {
+        if (path.startsWith("http://") || path.startsWith("https://")) return this
+        val file = File(path)
+        if (!file.exists()) return copy(dateModified = System.currentTimeMillis())
+        return copy(
+            fileSize = file.length().takeIf { it > 0L } ?: fileSize,
+            dateModified = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+    }
+
+    private suspend fun writeSongTags(song: Song, tags: AudioTagInfo): Result<Unit> {
+        val path = song.effectiveLocalPathForMetadata()
+        val writableUri = song.writableAudioUri()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && writableUri != null) {
+            val uriResult = runCatching {
+                val pfd = context.contentResolver.openFileDescriptor(writableUri, "rw")
+                    ?: error("Unable to open audio file for editing")
+                pfd.use { descriptor ->
+                    audioTagRepository.writeTags(descriptor, tags).getOrThrow()
+                }
+            }
+            if (uriResult.isSuccess) {
+                audioTagRepository.clear(path)
+                return Result.success(Unit)
+            }
+
+            val error = uriResult.exceptionOrNull()
+            if (error is SecurityException || error?.isWritePermissionError() == true) {
+                return Result.failure(error)
+            }
+            Log.w("MusicRepo", "MediaStore tag write failed for ${song.path}, falling back to file path", error)
+        }
+        return audioTagRepository.writeTags(path, tags)
+    }
+
+    fun getFullAudioTagInfo(song: Song): AudioTagInfo? {
+        return runCatching {
+            audioTagRepository.readTagsBlocking(song.effectiveLocalPathForMetadata())
+        }.getOrNull()
+    }
+
+    private fun createWritePermissionIntentSender(song: Song): android.content.IntentSender? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val uri = song.writableAudioUri() ?: return null
+        return runCatching {
+            MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender
+        }.getOrNull()
+    }
+
+    private fun Song.writableAudioUri(): Uri? {
+        if (path.startsWith("content://", ignoreCase = true)) return Uri.parse(path)
+        if (id > 0L) return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+        return null
+    }
+
+    private fun Result<Unit>.writePermissionRequestIfNeeded(song: Song): Result<Song?>? {
+        val error = exceptionOrNull() ?: return null
+        if (!error.isWritePermissionError()) return null
+        val sender = createWritePermissionIntentSender(song) ?: return null
+        return Result.failure(WritePermissionRequiredException(sender))
+    }
+
+    private fun Throwable.isWritePermissionError(): Boolean {
+        var current: Throwable? = this
+        while (current != null) {
+            if (current is SecurityException) return true
+            val message = current.message.orEmpty()
+            if (
+                message.contains("permission", ignoreCase = true) ||
+                message.contains("denied", ignoreCase = true) ||
+                message.contains("EACCES", ignoreCase = true) ||
+                message.contains("EPERM", ignoreCase = true) ||
+                message.contains("Operation not permitted", ignoreCase = true)
+            ) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     private fun Song.estimatedBitRate(): Int {
@@ -583,8 +649,7 @@ class MusicRepository(private val context: Context) {
         synchronized(coverArtLock) {
             coverArtCache.get(cacheKey)?.let { return it }
             val art = try {
-                song.effectiveLocalPathForMetadata(requireFullDownload = true)
-                    ?.let(audioTagRepository::readEmbeddedCoverDataBlocking)
+                audioTagRepository.readEmbeddedCoverDataBlocking(song.effectiveLocalPathForMetadata())
             } catch (error: Throwable) {
                 if (error is OutOfMemoryError) {
                     coverArtCache.evictAll()
@@ -717,7 +782,7 @@ class MusicRepository(private val context: Context) {
         audioInfoCache.remove(song.id)
         tagInfoCache.keys.removeAll { it.startsWith("${song.id}:") }
         replayGainCache.remove(song.id)
-        song.cachedMetadataPathCandidates().forEach(audioTagRepository::clear)
+        audioTagRepository.clear(song.effectiveLocalPathForMetadata())
         val keyPrefix = song.coverCacheKey()
         coverDataStates.keys.removeAll { it.startsWith(keyPrefix) }
         coverArtCache.remove(song.coverDataCacheKey())
@@ -742,52 +807,22 @@ class MusicRepository(private val context: Context) {
         }
     }
 
-    fun prefetchRemoteMetadata(song: Song) {
-        if (!song.shouldUseRemoteMetadataCache()) return
-        repositoryScope.launch {
-            val metadataPath = song.effectiveLocalPathForMetadata(allowPartialCache = true)
-                ?: return@launch
-            runCatching { audioTagRepository.readQualityInfoBlocking(metadataPath) }
-                .onFailure { Log.w("MusicRepo", "Failed to prefetch quality info for ${song.path}", it) }
-            runCatching { audioTagRepository.readTagsBlocking(metadataPath) }
-                .onFailure { Log.w("MusicRepo", "Failed to prefetch tag info for ${song.path}", it) }
-        }
-    }
-
-    private fun Song.effectiveLocalPathForMetadata(
-        allowPartialCache: Boolean = false,
-        requireFullDownload: Boolean = false
-    ): String? {
-        if (!shouldUseRemoteMetadataCache()) return path.takeIf { it.isNotBlank() }
-        val remoteTargets = remoteMetadataTargets()
-        remoteTargets.full.takeIf { it.exists() && it.length() > 0L }?.let { return it.absolutePath }
-        if (!requireFullDownload && allowPartialCache) {
-            remoteTargets.partial.takeIf { it.exists() && it.length() > 0L }?.let { return it.absolutePath }
-        }
-        val config = currentWebDavConfigFor(path) ?: return null
-        if (!requireFullDownload && allowPartialCache) {
-            val partialBytes = runCatching {
-                WebDavClient.downloadHeaderBytes(path, config)
-            }.getOrElse {
-                Log.w("MusicRepo", "Failed to prefetch remote metadata bytes for $path", it)
-                null
-            }
-            if (partialBytes != null && partialBytes.isNotEmpty()) {
-                runCatching {
-                    remoteTargets.partial.parentFile?.mkdirs()
-                    remoteTargets.partial.writeBytes(partialBytes)
-                    remoteTargets.partial.absolutePath
-                }.onFailure {
-                    Log.w("MusicRepo", "Failed to persist remote metadata header for $path", it)
-                }.getOrNull()?.let { return it }
-            }
-        }
+    private fun Song.effectiveLocalPathForMetadata(): String {
+        if (!path.startsWith("http://") && !path.startsWith("https://")) return path
+        val target = File(remoteAudioCacheDir, "${path.sha256()}.${fileName.substringAfterLast('.', "audio")}")
+        if (target.exists() && target.length() > 0L) return target.absolutePath
         return runCatching {
-            remoteTargets.full.parentFile?.mkdirs()
-            WebDavClient.downloadToFile(path, config, remoteTargets.full).absolutePath
+            val config = runBlocking(Dispatchers.IO) {
+                WebDavConfig(
+                    url = settingsManager.webDavUrl.first(),
+                    username = settingsManager.webDavUsername.first(),
+                    password = settingsManager.webDavPassword.first()
+                )
+            }
+            WebDavClient.downloadToFile(path, config, target).absolutePath
         }.getOrElse {
             Log.w("MusicRepo", "Failed to cache remote metadata file for $path", it)
-            null
+            path
         }
     }
 
@@ -835,14 +870,13 @@ class MusicRepository(private val context: Context) {
                 val first = albumSongs.first()
                 val albumOwner = first.albumArtist
                     .takeIf { it.isUsableTagText() && !it.isUnknownArtistValue() }
-                    ?: first.artist.takeIf { it.isUsableTagText() }
-                    ?: "Unknown Artist"
+                    ?: ""
                 Album(
                     id = albumIdentityId,
                     name = first.album.takeIf { it.isUsableAlbumText() } ?: "Unknown Album",
                     artist = albumOwner,
                     songCount = albumSongs.size,
-                    year = albumSongs.mapNotNull { it.year.extractYearInt() }.minOrNull() ?: 0,
+                    year = albumSongs.mapNotNull { s -> s.year.takeIf { it.isNotBlank() } }.minByOrNull { it } ?: "",
                     artAlbumId = first.albumId,
                     albumArtist = first.albumArtist.takeIf { it.isUsableTagText() }.orEmpty()
                 )
@@ -855,9 +889,8 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun Song.withRepositoryTags(): Song {
-        val metadataPath = effectiveLocalPathForMetadata(allowPartialCache = true)
         val tagInfo = runCatching {
-            metadataPath?.let(audioTagRepository::readTagsBlocking)
+            audioTagRepository.readTagsBlocking(effectiveLocalPathForMetadata())
         }.getOrElse { error ->
             Log.w("MusicRepo", "Failed to refresh library tags for $path", error)
             null
@@ -872,7 +905,7 @@ class MusicRepository(private val context: Context) {
             ?: "Unknown Album"
         val mergedAlbumArtist = tagInfo.albumArtist.takeIf { it.isUsableTagText() }
             ?: albumArtist.takeIf { it.isUsableTagText() && !it.isUnknownArtistValue() }
-            ?: mergedArtist
+            ?: ""
 
         return copy(
             title = tagInfo.title.takeIf { it.isUsableTagText() }
@@ -890,48 +923,6 @@ class MusicRepository(private val context: Context) {
         ).withFinalLibraryFallbacks()
     }
 
-    private fun MediaStoreAudioItem.toFastLibrarySong(cached: Song?, minDurationMs: Long): Song? {
-        if (duration > 0L && duration < minDurationMs) return null
-        val displayName = fileName.ifBlank { path.substringAfterLast('/') }
-        val fastArtist = artist.takeIf { it.isUsableTagText() }
-            ?: cached?.artist?.takeIf { it.isUsableTagText() }
-            ?: "Unknown Artist"
-        val fastAlbum = album.takeIf { it.isUsableAlbumText() }
-            ?: cached?.album?.takeIf { it.isUsableAlbumText() }
-            ?: path.parentFolderName().takeIf { it.isUsableAlbumText() }
-            ?: "Unknown Album"
-        val fastAlbumArtist = cached?.albumArtist?.takeIf { it.isUsableTagText() && !it.isUnknownArtistValue() }
-            ?: fastArtist
-        return Song(
-            id = id,
-            title = title.takeIf { it.isUsableTagText() }
-                ?: cached?.title?.takeIf { it.isUsableTagText() }
-                ?: displayName.substringBeforeLast('.').ifBlank { path.substringAfterLast('/') },
-            artist = fastArtist,
-            album = fastAlbum,
-            albumId = albumId,
-            duration = duration,
-            path = path,
-            fileName = displayName,
-            fileSize = fileSize,
-            mimeType = mimeType,
-            dateAdded = dateAdded,
-            dateModified = dateModified,
-            trackNumber = trackNumber.takeIf { it > 0 } ?: cached?.trackNumber ?: 0,
-            discNumber = discNumber.takeIf { it > 0 } ?: cached?.discNumber ?: 0,
-            albumArtist = fastAlbumArtist,
-            genre = cached?.genre.orEmpty(),
-            year = cached?.year.orEmpty(),
-            composer = cached?.composer.orEmpty(),
-            lyricist = cached?.lyricist.orEmpty(),
-            coverUrl = cached?.coverUrl.orEmpty(),
-            onlineSource = cached?.onlineSource.orEmpty(),
-            onlineId = cached?.onlineId.orEmpty(),
-            onlineLyrics = cached?.onlineLyrics.orEmpty(),
-            onlineLyricTranslation = cached?.onlineLyricTranslation.orEmpty()
-        ).withFinalLibraryFallbacks()
-    }
-
     private fun Song.withFinalLibraryFallbacks(): Song {
         val fallbackArtist = artist.takeIf { it.isUsableTagText() } ?: "Unknown Artist"
         val fallbackAlbum = album.takeIf { it.isUsableAlbumText() && !it.looksLikeLastFolderName(path) }
@@ -941,7 +932,7 @@ class MusicRepository(private val context: Context) {
             title = title.takeIf { it.isUsableTagText() } ?: fileName.substringBeforeLast('.').ifBlank { path.substringAfterLast('/') },
             artist = fallbackArtist,
             album = fallbackAlbum,
-            albumArtist = albumArtist.takeIf { it.isUsableTagText() && !it.isUnknownArtistValue() } ?: fallbackArtist
+            albumArtist = albumArtist.takeIf { it.isUsableTagText() && !it.isUnknownArtistValue() }.orEmpty()
         )
     }
 
@@ -1048,7 +1039,7 @@ class MusicRepository(private val context: Context) {
                 name = item.optString("name"),
                 artist = item.optString("artist"),
                 songCount = item.optInt("songCount"),
-                year = item.optInt("year"),
+                year = item.optString("year", "").ifBlank { item.optInt("year").takeIf { it > 0 }?.toString() ?: "" },
                 artAlbumId = item.optLong("artAlbumId", item.optLong("id")),
                 albumArtist = item.optString("albumArtist")
             )
@@ -1097,9 +1088,8 @@ class MusicRepository(private val context: Context) {
 
         return context.contentResolver.query(uri, projection, selection, selectionArgs, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
-            val metadataPath = song.effectiveLocalPathForMetadata(allowPartialCache = true)
             val tagInfo = runCatching {
-                metadataPath?.let(audioTagRepository::readTagsBlocking)?.toSongTagInfo()
+                audioTagRepository.readTagsBlocking(song.effectiveLocalPathForMetadata())?.toSongTagInfo()
             }.getOrNull() ?: SongTagInfo()
             Song(
                 id = cursor.getLong(0),
@@ -1147,40 +1137,6 @@ class MusicRepository(private val context: Context) {
 
     private fun Song.coverDataCacheKey(): String =
         "${coverCacheKey()}:$dateModified:$fileSize"
-
-    private fun Song.shouldUseRemoteMetadataCache(): Boolean =
-        onlineSource.isBlank() && (path.startsWith("http://") || path.startsWith("https://"))
-
-    private fun Song.cachedMetadataPathCandidates(): List<String> =
-        if (!shouldUseRemoteMetadataCache()) {
-            listOfNotNull(path.takeIf { it.isNotBlank() })
-        } else {
-            remoteMetadataTargets().let { targets ->
-                listOf(targets.full, targets.partial)
-                    .filter { it.exists() && it.length() > 0L }
-                    .map(File::getAbsolutePath)
-            }
-        }
-
-    private fun Song.remoteMetadataTargets(): RemoteMetadataTargets {
-        val extension = fileName.substringAfterLast('.', "audio").lowercase()
-        val hash = path.sha256()
-        return RemoteMetadataTargets(
-            full = File(remoteAudioCacheDir, "${hash}.${extension}"),
-            partial = File(remoteAudioCacheDir, "${hash}.header.${extension}")
-        )
-    }
-
-    private fun currentWebDavConfigFor(url: String): WebDavConfig? {
-        val config = runBlocking(Dispatchers.IO) {
-            WebDavConfig(
-                url = settingsManager.webDavUrl.first(),
-                username = settingsManager.webDavUsername.first(),
-                password = settingsManager.webDavPassword.first()
-            )
-        }
-        return config.takeIf { it.url.isNotBlank() && url.startsWith(it.url.trimEnd('/'), ignoreCase = true) }
-    }
 
     private fun Song.librarySyncKey(): String =
         if (id > 0L) {
@@ -1261,18 +1217,50 @@ class MusicRepository(private val context: Context) {
             comment = comment.orEmpty(),
             copyright = copyright.orEmpty(),
             neteaseKey = neteaseKey.orEmpty(),
-            rating = rating ?: 0
+            rating = rating ?: 0,
+            customTagText = customTags.flattenForSearch()
         )
+
+    private fun Map<String, List<String>>.flattenForSearch(): String =
+        entries.asSequence()
+            .filterNot { (key, _) -> key.isIgnoredSearchTagKey() }
+            .flatMap { (key, values) ->
+                sequence {
+                    yield(key)
+                    values.forEach { value ->
+                        val text = value.trim()
+                        if (text.isNotBlank() && !text.looksLikeNeteaseKeyValue()) yield(text)
+                    }
+                }
+            }
+            .distinct()
+            .take(80)
+            .joinToString(" ")
+
+    private fun String.isIgnoredSearchTagKey(): Boolean {
+        val normalized = trim().lowercase()
+        return normalized in setOf(
+            "apic",
+            "covr",
+            "picture",
+            "metadata_block_picture",
+            "unsyncedlyrics",
+            "uslt",
+            "lyrics",
+            "lyric",
+            "syncedlyrics",
+            "replaygain_track_gain",
+            "replaygain_track_peak",
+            "replaygain_album_gain",
+            "replaygain_album_peak",
+            "replaygain_reference_loudness"
+        )
+    }
 
     private data class LibrarySyncInfo(
         val key: String,
         val path: String,
         val fileSize: Long,
         val dateModified: Long
-    )
-
-    private data class RemoteMetadataTargets(
-        val full: File,
-        val partial: File
     )
 }

@@ -64,10 +64,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -96,7 +99,9 @@ import com.ella.music.ui.components.GlassPill
 import com.ella.music.ui.components.LiquidGlassBottomBar
 import com.ella.music.ui.components.LiquidGlassBottomBarItem
 import com.ella.music.ui.components.MiniPlayer
+import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.TagEditorEditTracker
+import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import com.ella.music.ui.components.updateEllaDynamicShortcuts
 import com.ella.music.ui.navigation.AppNavigation
 import com.ella.music.ui.navigation.EXTRA_SHORTCUT_ROUTE
@@ -110,7 +115,6 @@ import com.ella.music.viewmodel.PlayerViewModel
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Music
@@ -144,6 +148,7 @@ class MainActivity : ComponentActivity() {
     ) {}
 
     private var mainViewModel: MainViewModel? = null
+    private var appliedLanguageTag: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applySavedAppLanguage()
@@ -170,7 +175,9 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(appLanguage) {
-                applyAppLanguage(appLanguage)
+                if (applyAppLanguage(appLanguage)) {
+                    recreate()
+                }
             }
 
             val view = LocalView.current
@@ -253,15 +260,19 @@ class MainActivity : ComponentActivity() {
         applyAppLanguage(language)
     }
 
-    private fun applyAppLanguage(languageTag: String) {
+    private fun applyAppLanguage(languageTag: String): Boolean {
+        if (appliedLanguageTag == languageTag) return false
         val locales = when (languageTag) {
             SettingsManager.APP_LANGUAGE_ZH_CN -> LocaleListCompat.forLanguageTags("zh-CN")
             SettingsManager.APP_LANGUAGE_EN -> LocaleListCompat.forLanguageTags("en")
             else -> LocaleListCompat.getEmptyLocaleList()
         }
+        appliedLanguageTag = languageTag
         if (AppCompatDelegate.getApplicationLocales() != locales) {
             AppCompatDelegate.setApplicationLocales(locales)
+            return true
         }
+        return false
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -340,14 +351,18 @@ fun EllaApp(
         }.recoverCatching {
             context.contentResolver.takePersistableUriPermission(uri, readOnly)
         }
-        val folderPath = uri.toScanFolderSetting()
-        scope.launch {
-            settingsManager.setUseAndroidMediaLibrary(false)
-            settingsManager.setScanIncludeFolders(folderPath)
-            settingsManager.setAutoScan(true)
-            mainViewModel.scanMusic()
+        val folderPath = uri.toPrimaryStoragePath()
+        if (folderPath == null) {
+            Toast.makeText(context, context.getString(R.string.unsupported_system_folder_path), Toast.LENGTH_SHORT).show()
+        } else {
+            scope.launch {
+                settingsManager.setUseAndroidMediaLibrary(false)
+                settingsManager.setScanIncludeFolders(folderPath)
+                settingsManager.setAutoScan(true)
+                mainViewModel.scanMusic()
+            }
+            Toast.makeText(context, context.getString(R.string.scan_folder_added), Toast.LENGTH_SHORT).show()
         }
-        Toast.makeText(context, context.getString(R.string.scan_folder_added), Toast.LENGTH_SHORT).show()
     }
 
     LaunchedEffect(isPlayerVisible, isDarkTheme) {
@@ -409,10 +424,23 @@ fun EllaApp(
     val duration by playerViewModel.duration.collectAsState()
     val lyrics by playerViewModel.lyrics.collectAsState()
     val currentLyricIndex by playerViewModel.currentLyricIndex.collectAsState()
-    val miniPlayerShowTranslation by settingsManager.miniPlayerLyricTranslation.collectAsState(initial = true)
+    val miniPlayerLyricSecondary by settingsManager.miniPlayerLyricSecondary.collectAsState(initial = SettingsManager.LYRIC_SECONDARY_TRANSLATION)
     val miniPlayerCoverRotation by settingsManager.miniPlayerCoverRotation.collectAsState(initial = true)
     val miniPlayerLyricsEnabled by settingsManager.miniPlayerLyricsEnabled.collectAsState(initial = true)
-    val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectAsState(initial = BottomBarGlassEffect.Blur)
+    val miniPlayerRightButton by settingsManager.miniPlayerRightButton.collectAsState(initial = 0)
+    val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectAsState(initial = BottomBarGlassEffect.LiquidGlass)
+    val appWallpaperEnabled by settingsManager.appWallpaperEnabled.collectAsState(initial = false)
+    val appWallpaperUri by settingsManager.appWallpaperUri.collectAsState(initial = "")
+    val startupPosterEnabled by settingsManager.startupPosterEnabled.collectAsState(initial = false)
+    val startupPosterUri by settingsManager.startupPosterUri.collectAsState(initial = "")
+    var showStartupPoster by rememberSaveable { mutableStateOf(true) }
+
+    LaunchedEffect(startupPosterEnabled, startupPosterUri) {
+        if (startupPosterEnabled && startupPosterUri.isNotBlank() && showStartupPoster) {
+            kotlinx.coroutines.delay(3_000L)
+            showStartupPoster = false
+        }
+    }
 
     val currentLyricLine = lyrics.getOrNull(currentLyricIndex)
     val miniPlayerLyricText = if (isPlaying && miniPlayerLyricsEnabled) {
@@ -420,8 +448,12 @@ fun EllaApp(
     } else {
         null
     }
-    val miniPlayerLyricTranslation = if (isPlaying && miniPlayerLyricsEnabled && miniPlayerShowTranslation) {
-        currentLyricLine?.translation?.takeIf { it.isNotBlank() }
+    val miniPlayerLyricSecondaryText = if (isPlaying && miniPlayerLyricsEnabled) {
+        when (miniPlayerLyricSecondary) {
+            SettingsManager.LYRIC_SECONDARY_TRANSLATION -> currentLyricLine?.translation?.takeIf { it.isNotBlank() }
+            SettingsManager.LYRIC_SECONDARY_PRONUNCIATION -> currentLyricLine?.pronunciation?.takeIf { it.isNotBlank() }
+            else -> null
+        }
     } else {
         null
     }
@@ -470,139 +502,196 @@ fun EllaApp(
     val currentTabRoute = currentRoute.toCurrentTabRoute()
     val currentTab = tabs.firstOrNull { it.first == currentTabRoute } ?: tabs.first()
 
+    val wallpaperVisible = appWallpaperEnabled && appWallpaperUri.isNotBlank()
+    val startupPosterVisible = startupPosterEnabled && startupPosterUri.isNotBlank() && showStartupPoster
     val contentModifier = Modifier
         .fillMaxSize()
-        .background(MiuixTheme.colorScheme.background)
+        .then(if (wallpaperVisible) Modifier else Modifier.background(MiuixTheme.colorScheme.background))
         .layerBackdrop(backdrop)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MiuixTheme.colorScheme.background)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-        ) {
-            AppNavigation(
-                navController = navController,
-                mainViewModel = mainViewModel,
-                playerViewModel = playerViewModel,
-                modifier = contentModifier.nestedScroll(dockScrollConnection),
-                onNavigateToPlayer = {
-                    playerDismissProgress = 0f
-                    playerOverlayOpenToken++
-                    showPlayerOverlay = true
-                }
-            )
-            FloatingBottomControls(
-                showMiniPlayer = showMiniPlayer,
-                showBottomBar = showBottomBar,
-                currentSong = currentSong,
-                isPlaying = isPlaying,
-                coverRotationEnabled = miniPlayerCoverRotation,
-                currentPosition = currentPosition,
-                duration = duration,
-                lyricText = miniPlayerLyricText,
-                lyricTranslation = miniPlayerLyricTranslation,
-                tabs = tabs,
-                currentTab = currentTab,
-                currentRoute = currentRoute,
-                bottomDockMode = bottomDockMode,
-                canCompact = canCompactBottomDock,
-                backdrop = backdrop,
-                glassEffect = bottomBarGlassEffect,
-                lyricProgress = miniPlayerLyricProgress,
-                mainViewModel = mainViewModel,
-                playerViewModel = playerViewModel,
-                onNavigate = { route ->
-                    bottomDockMode = BottomDockMode.Expanded
-                    if (currentRoute != route) {
-                        navController.navigate(route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = false
+        if (startupPosterVisible) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ComposeColor.Black)
+            ) {
+                SafeCoverImage(
+                    model = Uri.parse(startupPosterUri),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    sizePx = 1800,
+                    showDefaultPlaceholder = false
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ComposeColor.Black.copy(alpha = 0.10f))
+                )
+            }
+        } else {
+            if (wallpaperVisible) {
+                SafeCoverImage(
+                    model = Uri.parse(appWallpaperUri),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    sizePx = 1600,
+                    showDefaultPlaceholder = false
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = if (isDarkTheme) {
+                                    listOf(
+                                        ComposeColor.Black.copy(alpha = 0.62f),
+                                        ComposeColor.Black.copy(alpha = 0.46f),
+                                        ComposeColor.Black.copy(alpha = 0.68f)
+                                    )
+                                } else {
+                                    listOf(
+                                        ComposeColor.White.copy(alpha = 0.54f),
+                                        ComposeColor.White.copy(alpha = 0.42f),
+                                        ComposeColor.White.copy(alpha = 0.62f)
+                                    )
+                                }
+                            )
+                        )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+            ) {
+                AppNavigation(
+                    navController = navController,
+                    mainViewModel = mainViewModel,
+                    playerViewModel = playerViewModel,
+                    modifier = contentModifier.nestedScroll(dockScrollConnection),
+                    onNavigateToPlayer = {
+                        playerDismissProgress = 0f
+                        playerOverlayOpenToken++
+                        showPlayerOverlay = true
+                    }
+                )
+                FloatingBottomControls(
+                    showMiniPlayer = showMiniPlayer,
+                    showBottomBar = showBottomBar,
+                    currentSong = currentSong,
+                    isPlaying = isPlaying,
+                    coverRotationEnabled = miniPlayerCoverRotation,
+                    currentPosition = currentPosition,
+                    duration = duration,
+                    lyricText = miniPlayerLyricText,
+                    lyricTranslation = miniPlayerLyricSecondaryText,
+                    lyricProgress = miniPlayerLyricProgress,
+                    miniPlayerRightButton = miniPlayerRightButton,
+                    tabs = tabs,
+                    currentTab = currentTab,
+                    currentRoute = currentRoute,
+                    bottomDockMode = bottomDockMode,
+                    canCompact = canCompactBottomDock,
+                    backdrop = backdrop,
+                    glassEffect = bottomBarGlassEffect,
+                    mainViewModel = mainViewModel,
+                    playerViewModel = playerViewModel,
+                    onNavigate = { route ->
+                        bottomDockMode = BottomDockMode.Expanded
+                        if (currentRoute != route) {
+                            navController.navigate(route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = false
+                                }
+                                launchSingleTop = true
+                                restoreState = false
                             }
-                            launchSingleTop = true
-                            restoreState = false
                         }
+                    },
+                    onNavigatePlayer = {
+                        playerDismissProgress = 0f
+                        playerOverlayOpenToken++
+                        showPlayerOverlay = true
+                    },
+                    onExpand = {
+                        bottomDockMode = BottomDockMode.Expanded
+                    },
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                )
+            }
+            AnimatedVisibility(
+                visible = showPlayerOverlay,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = ExitTransition.None,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                PlayerScreen(
+                    mainViewModel = mainViewModel,
+                    playerViewModel = playerViewModel,
+                    onBack = {
+                        playerViewModel.setShowLyrics(false)
+                        showPlayerOverlay = false
+                        playerDismissProgress = 0f
+                    },
+                    onNavigateToAlbum = { albumId ->
+                        playerViewModel.setShowLyrics(false)
+                        showPlayerOverlay = false
+                        playerDismissProgress = 0f
+                        navController.navigate(Screen.AlbumDetail.createRoute(albumId))
+                    },
+                    onNavigateToArtist = { artistName ->
+                        playerViewModel.setShowLyrics(false)
+                        showPlayerOverlay = false
+                        playerDismissProgress = 0f
+                        navController.navigate(Screen.ArtistDetail.createRoute(artistName))
+                    },
+                    onNavigateToMetadataCategory = { type, name ->
+                        playerViewModel.setShowLyrics(false)
+                        showPlayerOverlay = false
+                        playerDismissProgress = 0f
+                        navController.navigate(Screen.MetadataCategoryDetail.createRoute(type, name))
+                    },
+                    onDismissProgressChange = { progress ->
+                        playerDismissProgress = progress
+                    },
+                    openToken = playerOverlayOpenToken
+                )
+            }
+
+            InitialScanPromptDialog(
+                show = showInitialScanPrompt,
+                onDismiss = {
+                    showInitialScanPrompt = false
+                    scope.launch {
+                        settingsManager.setInitialScanPromptHandled(true)
+                        settingsManager.setAutoScan(false)
                     }
                 },
-                onNavigatePlayer = {
-                    playerDismissProgress = 0f
-                    playerOverlayOpenToken++
-                    showPlayerOverlay = true
+                onCustomFolderScan = {
+                    showInitialScanPrompt = false
+                    scope.launch {
+                        settingsManager.setInitialScanPromptHandled(true)
+                        settingsManager.setUseAndroidMediaLibrary(false)
+                        settingsManager.setAutoScan(false)
+                    }
+                    initialScanFolderPicker.launch(null)
                 },
-                onExpand = {
-                    bottomDockMode = BottomDockMode.Expanded
-                },
-                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                onMediaLibraryScan = {
+                    showInitialScanPrompt = false
+                    scope.launch {
+                        settingsManager.setInitialScanPromptHandled(true)
+                        settingsManager.setUseAndroidMediaLibrary(true)
+                        settingsManager.setAutoScan(true)
+                        mainViewModel.scanMusic()
+                    }
+                }
             )
         }
-        AnimatedVisibility(
-            visible = showPlayerOverlay,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = ExitTransition.None,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            PlayerScreen(
-                playerViewModel = playerViewModel,
-                onBack = {
-                    playerViewModel.setShowLyrics(false)
-                    showPlayerOverlay = false
-                    playerDismissProgress = 0f
-                },
-                onNavigateToAlbum = { albumId ->
-                    playerViewModel.setShowLyrics(false)
-                    showPlayerOverlay = false
-                    playerDismissProgress = 0f
-                    navController.navigate(Screen.AlbumDetail.createRoute(albumId))
-                },
-                onNavigateToArtist = { artistName ->
-                    playerViewModel.setShowLyrics(false)
-                    showPlayerOverlay = false
-                    playerDismissProgress = 0f
-                    navController.navigate(Screen.ArtistDetail.createRoute(artistName))
-                },
-                onNavigateToMetadataCategory = { type, name ->
-                    playerViewModel.setShowLyrics(false)
-                    showPlayerOverlay = false
-                    playerDismissProgress = 0f
-                    navController.navigate(Screen.MetadataCategoryDetail.createRoute(type, name))
-                },
-                onDismissProgressChange = { progress ->
-                    playerDismissProgress = progress
-                },
-                openToken = playerOverlayOpenToken
-            )
-        }
-
-        InitialScanPromptDialog(
-            show = showInitialScanPrompt,
-            onDismiss = {
-                showInitialScanPrompt = false
-                scope.launch {
-                    settingsManager.setInitialScanPromptHandled(true)
-                    settingsManager.setAutoScan(false)
-                }
-            },
-            onCustomFolderScan = {
-                showInitialScanPrompt = false
-                scope.launch {
-                    settingsManager.setInitialScanPromptHandled(true)
-                    settingsManager.setUseAndroidMediaLibrary(false)
-                    settingsManager.setAutoScan(false)
-                }
-                initialScanFolderPicker.launch(null)
-            },
-            onMediaLibraryScan = {
-                showInitialScanPrompt = false
-                scope.launch {
-                    settingsManager.setInitialScanPromptHandled(true)
-                    settingsManager.setUseAndroidMediaLibrary(true)
-                    settingsManager.setAutoScan(true)
-                    mainViewModel.scanMusic()
-                }
-            }
-        )
     }
 }
 
@@ -619,7 +708,7 @@ private fun InitialScanPromptDialog(
         onDismissRequest = onDismiss
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
+            top.yukonga.miuix.kmp.basic.Text(
                 text = stringResource(R.string.initial_scan_message),
                 color = MiuixTheme.colorScheme.onSurface,
                 fontSize = 15.sp,
@@ -676,6 +765,7 @@ private fun FloatingBottomControls(
     lyricText: String?,
     lyricTranslation: String?,
     lyricProgress: Float,
+    miniPlayerRightButton: Int = 0,
     tabs: List<Triple<String, String, ImageVector>>,
     currentTab: Triple<String, String, ImageVector>,
     currentRoute: String?,
@@ -691,6 +781,9 @@ private fun FloatingBottomControls(
     modifier: Modifier = Modifier,
     useGlass: Boolean = true
 ) {
+    var queueSheetExpanded by remember { mutableStateOf(false) }
+    val playlist by playerViewModel.playlist.collectAsState()
+    val currentSongId = currentSong?.id
     val effectiveMode = if (showMiniPlayer && canCompact) bottomDockMode else BottomDockMode.Expanded
     AnimatedContent(
         targetState = effectiveMode,
@@ -742,10 +835,12 @@ private fun FloatingBottomControls(
                             backdrop = if (useGlass) backdrop else null,
                             liquidGlass = useGlass,
                             glassEffect = glassEffect,
+                            showQueueButton = miniPlayerRightButton == SettingsManager.MINI_PLAYER_RIGHT_QUEUE,
                             onClick = onNavigatePlayer,
                             onPlayPause = { playerViewModel.togglePlayPause() },
                             onSkipNext = { playerViewModel.skipToNext() },
                             onSkipPrevious = { playerViewModel.skipToPrevious() },
+                            onShowQueue = { queueSheetExpanded = true },
                             lyricProgress = lyricProgress,
                         )
                     }
@@ -774,7 +869,7 @@ private fun FloatingBottomControls(
                                         )
                                     },
                                     label = {
-                                        Text(
+                                        top.yukonga.miuix.kmp.basic.Text(
                                             text = label,
                                             fontSize = 11.sp,
                                             color = if (currentTab.first == route) MiuixTheme.colorScheme.primary
@@ -787,6 +882,30 @@ private fun FloatingBottomControls(
                     }
                 }
             }
+        }
+    }
+
+    if (queueSheetExpanded) {
+        WindowBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = stringResource(R.string.player_queue_title),
+            onDismissRequest = { queueSheetExpanded = false }
+        ) {
+            com.ella.music.ui.player.PlayerQueueMenu(
+                playlist = playlist,
+                currentSongId = currentSongId,
+                onSongClick = { index ->
+                    queueSheetExpanded = false
+                    playerViewModel.playQueueIndex(index)
+                },
+                onRemoveSong = { index -> playerViewModel.removeFromPlaylist(index) },
+                onClearQueue = {
+                    queueSheetExpanded = false
+                    playerViewModel.clearPlaylist()
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -928,6 +1047,3 @@ private fun Uri.toPrimaryStoragePath(): String? {
         else -> null
     }
 }
-
-private fun Uri.toScanFolderSetting(): String =
-    toPrimaryStoragePath() ?: toString()

@@ -1,11 +1,19 @@
 package com.ella.music.ui.components
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -30,16 +38,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ella.music.R
 import com.ella.music.data.decodeNeteaseKey
+import com.ella.music.data.exception.WritePermissionRequiredException
+import com.ella.music.data.metadata.AudioTagInfo
+import com.lonx.audiotag.model.AudioTagKeys
 import com.ella.music.data.detailedAudioInfo
 import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
@@ -61,7 +71,6 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import java.text.SimpleDateFormat
@@ -85,26 +94,61 @@ fun SongMoreActionHost(
     onDeleteSong: ((Song) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val defaultDangerText = stringResource(R.string.common_delete)
+    val actionSheetTitle = stringResource(R.string.song_more_actions_title)
+    val addToPlaylistFailed = stringResource(R.string.song_more_add_to_playlist_failed)
+    val addToQueueFailed = stringResource(R.string.song_more_add_to_queue_failed)
+    val playNextFailed = stringResource(R.string.song_more_play_next_failed)
+    val shareFailed = stringResource(R.string.song_more_share_failed)
+    val addedToPlayNext = stringResource(R.string.song_more_added_to_play_next)
+    val addedToQueue = stringResource(R.string.song_more_added_to_queue)
+    val noArtistJump = stringResource(R.string.song_more_no_artist_jump)
+    val noAlbumJump = stringResource(R.string.song_more_no_album_jump)
+    val selectArtistTitle = stringResource(R.string.song_more_select_artist)
+    val addToPlaylistTitle = stringResource(R.string.song_more_add_to_playlist_title)
+    val editTagTitle = stringResource(R.string.song_more_edit_tags_title)
+    val lyricTimingTitle = stringResource(R.string.song_more_lyric_timing)
+    val aiInterpretTitle = stringResource(R.string.song_more_ai_title)
     val playlists by mainViewModel.playlists.collectAsState(initial = emptyList())
     val metadataEditorId by mainViewModel.settingsManager.metadataEditorId.collectAsState(initial = TagEditorOptionIds.ASK_EACH_TIME)
+    val lyricTimingEditorId by mainViewModel.settingsManager.lyricTimingEditorId.collectAsState(initial = TagEditorOptionIds.ASK_EACH_TIME)
     val scope = rememberCoroutineScope()
     var playlistSong by remember { mutableStateOf<Song?>(null) }
     var createPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var tagEditorSong by remember { mutableStateOf<Song?>(null) }
+    var tagEditorKind by remember { mutableStateOf(TagEditorOptionKind.Metadata) }
+    var metadataEditorSong by remember { mutableStateOf<Song?>(null) }
+    var ratingSong by remember { mutableStateOf<Song?>(null) }
     var infoSong by remember { mutableStateOf<Song?>(null) }
     var aiSong by remember { mutableStateOf<Song?>(null) }
     var artistChoices by remember { mutableStateOf<List<String>>(emptyList()) }
     var dangerConfirmTitle by remember { mutableStateOf("") }
     var dangerConfirmMessage by remember { mutableStateOf("") }
-    var dangerConfirmText by remember { mutableStateOf("删除") }
+    var dangerConfirmText by remember { mutableStateOf("") }
     var dangerConfirmAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingWriteRetry by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
+    val writePermissionNeeded = stringResource(R.string.song_more_metadata_write_permission_needed)
+
+    val writePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            pendingWriteRetry?.let { retry ->
+                scope.launch { retry() }
+                pendingWriteRetry = null
+            }
+        } else {
+            pendingWriteRetry = null
+            Toast.makeText(context, writePermissionNeeded, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun closeAction() = onDismissAction()
 
     fun requestDangerConfirm(
         title: String,
         message: String,
-        confirmText: String = "删除",
+        confirmText: String,
         action: () -> Unit
     ) {
         dangerConfirmTitle = title
@@ -133,7 +177,7 @@ fun SongMoreActionHost(
         WindowBottomSheet(
             show = true,
             enableNestedScroll = false,
-            title = song.title.ifBlank { "歌曲操作" },
+            title = song.title.ifBlank { actionSheetTitle },
             onDismissRequest = ::closeAction
         ) {
             SongMoreActionSheet(
@@ -141,20 +185,27 @@ fun SongMoreActionHost(
                 onDismiss = ::closeAction,
                 onAddToPlaylist = {
                     closeAction()
-                    runResolvedSongAction(song, "添加到歌单失败") { resolvedSong ->
+                    runResolvedSongAction(song, addToPlaylistFailed) { resolvedSong ->
                         playlistSong = resolvedSong
+                    }
+                },
+                onAddToQueue = {
+                    closeAction()
+                    runResolvedSongAction(song, addToQueueFailed) { resolvedSong ->
+                        playerViewModel.addToPlaylist(resolvedSong)
+                        Toast.makeText(context, addedToQueue, Toast.LENGTH_SHORT).show()
                     }
                 },
                 onPlayNext = {
                     closeAction()
-                    runResolvedSongAction(song, "添加到下一首播放失败") { resolvedSong ->
+                    runResolvedSongAction(song, playNextFailed) { resolvedSong ->
                         playerViewModel.playNext(resolvedSong)
-                        Toast.makeText(context, "已添加到下一首播放", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, addedToPlayNext, Toast.LENGTH_SHORT).show()
                     }
                 },
                 onShare = {
                     closeAction()
-                    runResolvedSongAction(song, "分享失败") { resolvedSong ->
+                    runResolvedSongAction(song, shareFailed) { resolvedSong ->
                         shareLocalSong(context, resolvedSong)
                     }
                 },
@@ -166,6 +217,10 @@ fun SongMoreActionHost(
                     infoSong = song
                     closeAction()
                 },
+                onRating = {
+                    ratingSong = song
+                    closeAction()
+                },
                 onAiInterpret = {
                     aiSong = song
                     closeAction()
@@ -175,7 +230,7 @@ fun SongMoreActionHost(
                         .filterNot { it.equals("Unknown", ignoreCase = true) }
                         .distinctBy { it.tagIdentityKey() }
                     when (artists.size) {
-                        0 -> Toast.makeText(context, "这首歌没有可跳转的歌手信息", Toast.LENGTH_SHORT).show()
+                        0 -> Toast.makeText(context, noArtistJump, Toast.LENGTH_SHORT).show()
                         1 -> onNavigateToArtist(artists.first())
                         else -> artistChoices = artists
                     }
@@ -186,12 +241,20 @@ fun SongMoreActionHost(
                     if (albumId > 0L) {
                         onNavigateToAlbum(albumId)
                     } else {
-                        Toast.makeText(context, "这首歌没有可跳转的专辑信息", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, noAlbumJump, Toast.LENGTH_SHORT).show()
                     }
                     closeAction()
                 },
                 onEditTag = if (showLocalFileActions) {
                     {
+                        tagEditorKind = TagEditorOptionKind.Metadata
+                        tagEditorSong = song
+                        closeAction()
+                    }
+                } else null,
+                onLyricTiming = if (showLocalFileActions) {
+                    {
+                        tagEditorKind = TagEditorOptionKind.LyricTiming
                         tagEditorSong = song
                         closeAction()
                     }
@@ -200,9 +263,12 @@ fun SongMoreActionHost(
                     {
                         closeAction()
                         requestDangerConfirm(
-                            title = "从歌单移除",
-                            message = "确定要从当前歌单移除《${song.title.ifBlank { song.fileName.ifBlank { "这首歌" } }}》吗？不会删除本地文件。",
-                            confirmText = "移除"
+                            title = context.getString(R.string.playlist_remove_song_title),
+                            message = context.getString(
+                                R.string.song_more_remove_from_playlist_message,
+                                song.title.ifBlank { song.fileName.ifBlank { context.getString(R.string.common_this_song) } }
+                            ),
+                            confirmText = context.getString(R.string.common_remove)
                         ) {
                             it(song)
                         }
@@ -212,13 +278,27 @@ fun SongMoreActionHost(
                     {
                         closeAction()
                         requestDangerConfirm(
-                            title = if (deleteFromLibrary) "永久删除歌曲" else "从音乐库移除",
-                            message = if (deleteFromLibrary) {
-                                "确定要永久删除《${song.title.ifBlank { song.fileName.ifBlank { "这首歌" } }}》吗？此操作可能会删除本地音频文件。"
+                            title = if (deleteFromLibrary) {
+                                context.getString(R.string.song_more_delete_song_title)
                             } else {
-                                "确定要从音乐库移除《${song.title.ifBlank { song.fileName.ifBlank { "这首歌" } }}》吗？本地文件不会被删除。"
+                                context.getString(R.string.song_more_remove_from_library_title)
                             },
-                            confirmText = if (deleteFromLibrary) "永久删除" else "移除"
+                            message = if (deleteFromLibrary) {
+                                context.getString(
+                                    R.string.song_more_delete_song_message,
+                                    song.title.ifBlank { song.fileName.ifBlank { context.getString(R.string.common_this_song) } }
+                                )
+                            } else {
+                                context.getString(
+                                    R.string.song_more_remove_from_library_message,
+                                    song.title.ifBlank { song.fileName.ifBlank { context.getString(R.string.common_this_song) } }
+                                )
+                            },
+                            confirmText = if (deleteFromLibrary) {
+                                context.getString(R.string.song_more_delete_permanently)
+                            } else {
+                                context.getString(R.string.common_remove)
+                            }
                         ) {
                             if (onDeleteSong != null) {
                                 onDeleteSong(song)
@@ -252,7 +332,7 @@ fun SongMoreActionHost(
         WindowBottomSheet(
             show = true,
             enableNestedScroll = false,
-            title = "选择歌手",
+            title = selectArtistTitle,
             onDismissRequest = { artistChoices = emptyList() }
         ) {
             ArtistPickerContent(
@@ -270,13 +350,12 @@ fun SongMoreActionHost(
         WindowBottomSheet(
             show = true,
             enableNestedScroll = false,
-            title = "添加到歌单",
+            title = addToPlaylistTitle,
             onDismissRequest = { playlistSong = null }
         ) {
             AddToPlaylistSheet(
                 playlists = playlists
-                    .filterNot { it.id == FAVORITES_PLAYLIST_ID }
-                    .sortedByDescending { it.createdAt },
+                    .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
                 onDismiss = { playlistSong = null },
                 onCreatePlaylist = {
                     createPlaylistSong = song
@@ -286,7 +365,11 @@ fun SongMoreActionHost(
                     selectedPlaylists.forEach { playlist ->
                         mainViewModel.addSongsToPlaylist(playlist.id, listOf(song))
                     }
-                    Toast.makeText(context, "已添加到 ${selectedPlaylists.size} 个歌单", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
+                        Toast.LENGTH_SHORT
+                    ).show()
                     playlistSong = null
                 }
             )
@@ -300,7 +383,11 @@ fun SongMoreActionHost(
                 mainViewModel.createPlaylist(name) { playlist ->
                     if (playlist != null) {
                         mainViewModel.addSongsToPlaylist(playlist.id, listOf(song))
-                        Toast.makeText(context, "已添加到 ${playlist.name}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.player_added_to_playlist_named, playlist.name),
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
                 createPlaylistSong = null
@@ -309,23 +396,43 @@ fun SongMoreActionHost(
     }
 
     tagEditorSong?.let { song ->
-        val tagOptions = remember(song.id, song.path, song.mimeType) {
-            buildTagEditorOptions(context, song)
-                .filter { it.kind == TagEditorOptionKind.Metadata }
+        val builtinOption = remember(song.id, tagEditorKind) {
+            TagEditorOption(
+                id = TagEditorOptionIds.BUILTIN_CUSTOM_TAG,
+                label = context.getString(R.string.settings_editor_builtin_custom_tag),
+                summary = context.getString(R.string.tag_editor_builtin_custom_tag_summary),
+                kind = TagEditorOptionKind.Metadata,
+                intents = emptyList(),
+                sourceSong = song
+            )
         }
-        val preferredOption = remember(tagOptions, metadataEditorId) {
-            tagOptions.firstOrNull { it.id == metadataEditorId }
+        val tagOptions = remember(song.id, song.path, song.mimeType, tagEditorKind, builtinOption) {
+            val external = buildTagEditorOptions(context, song)
+                .filter { it.kind == tagEditorKind }
+            if (tagEditorKind == TagEditorOptionKind.Metadata) listOf(builtinOption) + external else external
         }
-        LaunchedEffect(song.id, metadataEditorId, preferredOption) {
-            if (metadataEditorId.isNotBlank() && preferredOption != null) {
-                launchTagEditorOption(context, preferredOption)
+        val preferredEditorId = if (tagEditorKind == TagEditorOptionKind.LyricTiming) {
+            lyricTimingEditorId
+        } else {
+            metadataEditorId
+        }
+        val preferredOption = remember(tagOptions, preferredEditorId) {
+            tagOptions.firstOrNull { it.id == preferredEditorId }
+        }
+        LaunchedEffect(song.id, preferredEditorId, preferredOption, tagEditorKind) {
+            if (preferredEditorId.isNotBlank() && preferredOption != null) {
+                if (preferredOption.id == TagEditorOptionIds.BUILTIN_CUSTOM_TAG) {
+                    metadataEditorSong = song
+                } else {
+                    launchTagEditorOption(context, preferredOption)
+                }
                 tagEditorSong = null
             }
         }
         WindowBottomSheet(
             show = true,
             enableNestedScroll = false,
-            title = "编辑歌曲标签信息",
+            title = if (tagEditorKind == TagEditorOptionKind.LyricTiming) lyricTimingTitle else editTagTitle,
             onDismissRequest = { tagEditorSong = null }
         ) {
             SongTagEditorSheet(
@@ -333,8 +440,95 @@ fun SongMoreActionHost(
                 options = tagOptions,
                 onDismiss = { tagEditorSong = null },
                 onOptionClick = { option ->
-                    launchTagEditorOption(context, option)
+                    if (option.id == TagEditorOptionIds.BUILTIN_CUSTOM_TAG) {
+                        metadataEditorSong = song
+                    } else {
+                        launchTagEditorOption(context, option)
+                    }
                     tagEditorSong = null
+                }
+            )
+        }
+    }
+
+    metadataEditorSong?.let { song ->
+        WindowBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = stringResource(R.string.song_more_metadata_editor_title),
+            onDismissRequest = { metadataEditorSong = null }
+        ) {
+            SongMetadataEditorSheet(
+                song = song,
+                mainViewModel = mainViewModel,
+                onDismiss = { metadataEditorSong = null },
+                onSave = { tags ->
+                    scope.launch {
+                        val result = mainViewModel.writeSongMetadata(song, tags)
+                        if (result.isSuccess) {
+                            Toast.makeText(context, context.getString(R.string.song_more_metadata_saved), Toast.LENGTH_SHORT).show()
+                            metadataEditorSong = null
+                        } else {
+                            val error = result.exceptionOrNull()
+                            if (error is WritePermissionRequiredException) {
+                                pendingWriteRetry = {
+                                    val retryResult = mainViewModel.writeSongMetadata(song, tags)
+                                    if (retryResult.isSuccess) {
+                                        Toast.makeText(context, context.getString(R.string.song_more_metadata_saved), Toast.LENGTH_SHORT).show()
+                                        metadataEditorSong = null
+                                    } else {
+                                        Toast.makeText(context, retryResult.exceptionOrNull()?.localizedMessage ?: context.getString(R.string.song_more_metadata_save_failed), Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                writePermissionLauncher.launch(
+                                    IntentSenderRequest.Builder(error.intentSender).build()
+                                )
+                            } else {
+                                Toast.makeText(context, error?.localizedMessage ?: context.getString(R.string.song_more_metadata_save_failed), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    ratingSong?.let { song ->
+        WindowBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = stringResource(R.string.song_more_rating_title),
+            onDismissRequest = { ratingSong = null }
+        ) {
+            RatingSheet(
+                currentRating = mainViewModel.getSongRating(song),
+                onDismiss = { ratingSong = null },
+                onRatingSelected = { rating ->
+                    scope.launch {
+                        val result = mainViewModel.writeSongRating(song, rating)
+                        if (result.isSuccess) {
+                            Toast.makeText(context, context.getString(R.string.song_more_rating_saved), Toast.LENGTH_SHORT).show()
+                            ratingSong = null
+                        } else {
+                            val error = result.exceptionOrNull()
+                            if (error is WritePermissionRequiredException) {
+                                pendingWriteRetry = {
+                                    val retryResult = mainViewModel.writeSongRating(song, rating)
+                                    if (retryResult.isSuccess) {
+                                        Toast.makeText(context, context.getString(R.string.song_more_rating_saved), Toast.LENGTH_SHORT).show()
+                                        ratingSong = null
+                                    } else {
+                                        Toast.makeText(context, retryResult.exceptionOrNull()?.localizedMessage ?: context.getString(R.string.song_more_rating_failed), Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                writePermissionLauncher.launch(
+                                    IntentSenderRequest.Builder(error.intentSender).build()
+                                )
+                            } else {
+                                Toast.makeText(context, error?.localizedMessage ?: context.getString(R.string.song_more_rating_failed), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
                 }
             )
         }
@@ -344,7 +538,7 @@ fun SongMoreActionHost(
         WindowBottomSheet(
             show = true,
             enableNestedScroll = false,
-            title = "歌曲信息",
+            title = stringResource(R.string.player_song_details),
             onDismissRequest = { infoSong = null }
         ) {
             SongInfoSheet(
@@ -360,7 +554,7 @@ fun SongMoreActionHost(
         WindowBottomSheet(
             show = true,
             enableNestedScroll = false,
-            title = "AI 解读歌曲",
+            title = aiInterpretTitle,
             onDismissRequest = { aiSong = null }
         ) {
             SongAiInterpretationSheet(
@@ -377,45 +571,66 @@ private fun SongMoreActionSheet(
     song: Song,
     onDismiss: () -> Unit,
     onAddToPlaylist: () -> Unit,
+    onAddToQueue: () -> Unit,
     onPlayNext: () -> Unit,
     onShare: () -> Unit,
     onSpectrum: () -> Unit,
     onInfo: () -> Unit,
+    onRating: () -> Unit,
     onAiInterpret: () -> Unit,
     onArtist: () -> Unit,
     onAlbum: () -> Unit,
     onEditTag: (() -> Unit)?,
+    onLyricTiming: (() -> Unit)?,
     onRemoveFromPlaylist: (() -> Unit)?,
     onDelete: (() -> Unit)?,
     showSpectrum: Boolean
 ) {
     SongSheetColumn {
-        SongMenuItem("添加到歌单", onAddToPlaylist)
-        SongMenuItem("下一首播放", onPlayNext)
-        SongMenuItem("分享", onShare)
+        SongMenuItem(stringResource(R.string.song_more_add_to_playlist), onAddToPlaylist)
+        SongMenuItem(stringResource(R.string.common_add_to_queue), onAddToQueue)
+        SongMenuItem(stringResource(R.string.song_more_play_next), onPlayNext)
+        SongMenuItem(stringResource(R.string.common_share), onShare)
         if (showSpectrum) {
-            SongMenuItem("查看频谱", onSpectrum)
+            SongMenuItem(stringResource(R.string.song_more_view_spectrum), onSpectrum)
         }
-        SongMenuItem("AI 解读歌曲", onAiInterpret)
-        SongMenuItem("查看歌曲信息", onInfo)
-        SongMenuItem("艺术家：${song.artist.ifBlank { "未知艺术家" }}", onArtist)
-        SongMenuItem("专辑：${song.album.ifBlank { "未知专辑" }}", onAlbum)
+        SongMenuItem(stringResource(R.string.song_more_ai_title), onAiInterpret)
+        SongMenuItem(stringResource(R.string.song_more_view_song_info), onInfo)
+        SongMenuItem(stringResource(R.string.song_more_set_rating), onRating)
+        SongMenuItem(
+            stringResource(
+                R.string.song_more_artist_entry,
+                song.artist.ifBlank { stringResource(R.string.player_unknown_artist) }
+            ),
+            onArtist
+        )
+        SongMenuItem(
+            stringResource(
+                R.string.song_more_album_entry,
+                song.album.ifBlank { stringResource(R.string.player_unknown_album) }
+            ),
+            onAlbum
+        )
         if (onEditTag != null) {
-            SongMenuItem("编辑歌曲标签信息", onEditTag)
+            SongMenuItem(stringResource(R.string.song_more_edit_tags_title), onEditTag)
+        }
+        if (onLyricTiming != null) {
+            SongMenuItem(stringResource(R.string.song_more_lyric_timing), onLyricTiming)
         }
         if (onRemoveFromPlaylist != null) {
-            SongMenuItem("从歌单移除", onRemoveFromPlaylist, danger = true)
+            SongMenuItem(stringResource(R.string.playlist_remove_song_title), onRemoveFromPlaylist, danger = true)
         }
         if (onDelete != null) {
-            SongMenuItem("永久删除", onDelete, danger = true)
+            SongMenuItem(stringResource(R.string.song_more_delete_permanently), onDelete, danger = true)
         }
-        SongMenuItem("取消", onDismiss)
+        SongMenuItem(stringResource(R.string.common_cancel), onDismiss)
     }
 }
 
 @Composable
-private fun AddToPlaylistSheet(
+fun AddToPlaylistSheet(
     playlists: List<UserPlaylist>,
+    songCount: Int? = null,
     onDismiss: () -> Unit,
     onCreatePlaylist: () -> Unit,
     onPlaylistsConfirm: (List<UserPlaylist>) -> Unit
@@ -423,10 +638,18 @@ private fun AddToPlaylistSheet(
     var selectedIds by remember(playlists) { mutableStateOf(emptySet<String>()) }
     val selectedPlaylists = playlists.filter { it.id in selectedIds }
     SongSheetColumn {
-        SongMenuItem("新建歌单", onCreatePlaylist)
+        songCount?.let { count ->
+            Text(
+                text = stringResource(R.string.library_selected_count, count),
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+        SongMenuItem(stringResource(R.string.song_more_create_playlist), onCreatePlaylist)
         if (playlists.isEmpty()) {
             Text(
-                text = "暂无自定义歌单",
+                text = stringResource(R.string.song_more_no_custom_playlists),
                 fontSize = 14.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 18.dp)
@@ -435,7 +658,12 @@ private fun AddToPlaylistSheet(
             playlists.forEach { playlist ->
                 val selected = playlist.id in selectedIds
                 SongMenuItem(
-                    "${if (selected) "✓ " else ""}${playlist.name} · ${playlist.songs.size} 首",
+                    stringResource(
+                        R.string.song_more_playlist_item_summary,
+                        if (selected) "\u2713 " else "",
+                        playlist.name,
+                        playlist.songs.size
+                    ),
                     onClick = {
                         selectedIds = if (selected) {
                             selectedIds - playlist.id
@@ -448,7 +676,7 @@ private fun AddToPlaylistSheet(
         }
         if (playlists.isNotEmpty()) {
             SongMenuItem(
-                "完成（${selectedIds.size}）",
+                stringResource(R.string.song_more_done_selected, selectedIds.size),
                 onClick = {
                     if (selectedPlaylists.isNotEmpty()) {
                         onPlaylistsConfirm(selectedPlaylists)
@@ -456,7 +684,7 @@ private fun AddToPlaylistSheet(
                 }
             )
         }
-        SongMenuItem("取消", onDismiss)
+        SongMenuItem(stringResource(R.string.common_cancel), onDismiss)
     }
 }
 
@@ -474,14 +702,14 @@ private fun ArtistPickerContent(
             )
         }
         BasicComponent(
-            title = "取消",
+            title = stringResource(R.string.common_cancel),
             onClick = onDismiss
         )
     }
 }
 
 @Composable
-private fun CreatePlaylistAndAddSheet(
+fun CreatePlaylistAndAddSheet(
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit
 ) {
@@ -493,31 +721,29 @@ private fun CreatePlaylistAndAddSheet(
         focusRequester.requestFocus()
         keyboardController?.show()
     }
-    WindowBottomSheet(
+    EllaMiuixBottomSheet(
         show = true,
-        title = "新建歌单",
+        title = stringResource(R.string.playlist_create_title),
         onDismissRequest = onDismiss
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            TextField(
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            EllaMiuixTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = "歌单名称",
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                insideMargin = DpSize(12.dp, 10.dp),
-                backgroundColor = MiuixTheme.colorScheme.surfaceContainer,
-                cornerRadius = 12.dp,
-                textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 15.sp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
+                label = stringResource(R.string.playlist_name_label),
+                focusRequester = focusRequester
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(onClick = onDismiss) { Text("取消") }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(onClick = { onCreate(name) }) { Text("创建") }
-            }
+            EllaMiuixSheetActions(
+                cancelText = stringResource(R.string.common_cancel),
+                confirmText = stringResource(R.string.common_create),
+                onCancel = onDismiss,
+                onConfirm = { onCreate(name) }
+            )
         }
     }
 }
@@ -539,8 +765,319 @@ private fun SongTagEditorSheet(
             modifier = Modifier.padding(horizontal = 8.dp)
         )
         options.forEach { option -> SongMenuItem(option.label, onClick = { onOptionClick(option) }) }
-        SongMenuItem("取消", onDismiss)
+        SongMenuItem(stringResource(R.string.common_cancel), onDismiss)
     }
+}
+
+@Composable
+private fun RatingSheet(
+    currentRating: Int,
+    onDismiss: () -> Unit,
+    onRatingSelected: (Int) -> Unit
+) {
+    SongSheetColumn {
+        SongMenuItem(
+            title = if (currentRating <= 0) {
+                "\u2713 ${stringResource(R.string.song_more_rating_none)}"
+            } else {
+                stringResource(R.string.song_more_rating_none)
+            },
+            onClick = { onRatingSelected(0) }
+        )
+        (1..5).forEach { rating ->
+            val stars = "\u2605".repeat(rating) + "\u2606".repeat(5 - rating)
+            SongMenuItem(
+                title = if (currentRating == rating) "\u2713 $stars" else stars,
+                onClick = { onRatingSelected(rating) }
+            )
+        }
+        SongMenuItem(stringResource(R.string.common_cancel), onDismiss)
+    }
+}
+
+@Composable
+private fun BuiltInCustomTagSheet(
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var key by remember { mutableStateOf("") }
+    var value by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        delay(220L)
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .background(MiuixTheme.colorScheme.background)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        EllaMiuixTextField(
+            value = key,
+            onValueChange = { key = it },
+            label = stringResource(R.string.song_more_custom_tag_name),
+            focusRequester = focusRequester
+        )
+        EllaMiuixTextField(
+            value = value,
+            onValueChange = { value = it },
+            label = stringResource(R.string.song_more_custom_tag_value),
+            singleLine = false,
+            modifier = Modifier.fillMaxWidth()
+        )
+        EllaMiuixSheetActions(
+            cancelText = stringResource(R.string.common_cancel),
+            confirmText = stringResource(R.string.common_save),
+            onCancel = onDismiss,
+            onConfirm = { onSave(key, value) }
+        )
+    }
+}
+
+@Composable
+private fun SongMetadataEditorSheet(
+    song: Song,
+    mainViewModel: MainViewModel,
+    onDismiss: () -> Unit,
+    onSave: (AudioTagInfo) -> Unit
+) {
+    val tagInfo by produceState<SongTagInfo?>(initialValue = null, song.id, song.dateModified, song.fileSize) {
+        value = withContext(Dispatchers.IO) { mainViewModel.getSongTagInfo(song) }
+    }
+    val fullTagInfo by produceState<AudioTagInfo?>(initialValue = null, song.id, song.dateModified, song.fileSize) {
+        value = withContext(Dispatchers.IO) { mainViewModel.getFullAudioTagInfo(song) }
+    }
+
+    var title by remember(tagInfo) { mutableStateOf(tagInfo?.title.orEmpty()) }
+    var artist by remember(tagInfo) { mutableStateOf(tagInfo?.artist.orEmpty()) }
+    var album by remember(tagInfo) { mutableStateOf(tagInfo?.album.orEmpty()) }
+    var albumArtist by remember(tagInfo) { mutableStateOf(tagInfo?.albumArtist.orEmpty()) }
+    var genre by remember(tagInfo) { mutableStateOf(tagInfo?.genre.orEmpty()) }
+    var year by remember(tagInfo) { mutableStateOf(tagInfo?.year.orEmpty()) }
+    var trackNumber by remember(tagInfo) { mutableStateOf(tagInfo?.track.orEmpty()) }
+    var discNumber by remember(fullTagInfo) { mutableStateOf(fullTagInfo?.discNumber?.toString().orEmpty()) }
+    var composer by remember(tagInfo) { mutableStateOf(tagInfo?.composer.orEmpty()) }
+    var lyricist by remember(tagInfo) { mutableStateOf(tagInfo?.lyricist.orEmpty()) }
+    var copyright by remember(tagInfo) { mutableStateOf(tagInfo?.copyright.orEmpty()) }
+    var comment by remember(tagInfo) { mutableStateOf(tagInfo?.comment.orEmpty()) }
+    var rating by remember(tagInfo) { mutableStateOf(tagInfo?.rating ?: 0) }
+    var customTags: MutableList<Pair<String, String>> by remember(fullTagInfo) {
+        val initial: MutableList<Pair<String, String>> = fullTagInfo?.customTags
+            ?.filter { entry -> !AudioTagKeys.isReserved(entry.key) }
+            ?.map { entry -> entry.key to entry.value.joinToString("; ") }
+            ?.toMutableList()
+            ?: mutableListOf()
+        mutableStateOf(initial)
+    }
+    var showAddTag by remember { mutableStateOf(false) }
+
+    SongSheetColumn {
+        // Basic Info section
+        SectionHeader(stringResource(R.string.song_more_metadata_section_basic))
+        MetadataField(stringResource(R.string.song_more_metadata_title), title) { title = it }
+        MetadataField(stringResource(R.string.song_more_metadata_artist), artist) { artist = it }
+        MetadataField(stringResource(R.string.song_more_metadata_album), album) { album = it }
+        MetadataField(stringResource(R.string.song_more_metadata_album_artist), albumArtist) { albumArtist = it }
+        MetadataField(stringResource(R.string.song_more_metadata_genre), genre) { genre = it }
+        MetadataField(stringResource(R.string.song_more_metadata_year), year) { year = it }
+
+        // Track Details section
+        SectionHeader(stringResource(R.string.song_more_metadata_section_track))
+        MetadataField(stringResource(R.string.song_more_metadata_track_number), trackNumber) { trackNumber = it }
+        MetadataField(stringResource(R.string.song_more_metadata_disc_number), discNumber) { discNumber = it }
+
+        // Credits section
+        SectionHeader(stringResource(R.string.song_more_metadata_section_credits))
+        MetadataField(stringResource(R.string.song_more_metadata_composer), composer) { composer = it }
+        MetadataField(stringResource(R.string.song_more_metadata_lyricist), lyricist) { lyricist = it }
+        MetadataField(stringResource(R.string.song_more_metadata_copyright), copyright) { copyright = it }
+        MetadataField(stringResource(R.string.song_more_metadata_comment), comment) { comment = it }
+
+        // Rating section
+        SectionHeader(stringResource(R.string.song_more_metadata_section_rating))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            (1..5).forEach { star ->
+                val starChar = if (star <= rating) "★" else "☆"
+                Text(
+                    text = starChar,
+                    fontSize = 28.sp,
+                    color = if (star <= rating) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { rating = if (rating == star) 0 else star }
+                        .padding(4.dp)
+                )
+            }
+            if (rating > 0) {
+                Text(
+                    text = "✕",
+                    fontSize = 16.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier
+                        .padding(start = 8.dp, top = 8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { rating = 0 }
+                        .padding(4.dp)
+                )
+            }
+        }
+
+        // Custom Tags section
+        SectionHeader(stringResource(R.string.song_more_metadata_section_custom_tags))
+        for (index in customTags.indices) {
+            val pair = customTags[index]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EllaMiuixTextField(
+                    value = pair.first,
+                    onValueChange = { newKey -> customTags = customTags.toMutableList().apply { set(index, newKey to pair.second) } },
+                    label = stringResource(R.string.song_more_custom_tag_name),
+                    modifier = Modifier.weight(1f)
+                )
+                EllaMiuixTextField(
+                    value = pair.second,
+                    onValueChange = { newValue -> customTags = customTags.toMutableList().apply { set(index, pair.first to newValue) } },
+                    label = stringResource(R.string.song_more_custom_tag_value),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "✕",
+                    fontSize = 16.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier
+                        .padding(top = 14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { customTags = customTags.toMutableList().apply { removeAt(index) } }
+                        .padding(4.dp)
+                )
+            }
+        }
+        if (showAddTag) {
+            var newKey by remember { mutableStateOf("") }
+            var newValue by remember { mutableStateOf("") }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EllaMiuixTextField(
+                    value = newKey,
+                    onValueChange = { newKey = it },
+                    label = stringResource(R.string.song_more_custom_tag_name),
+                    modifier = Modifier.weight(1f)
+                )
+                EllaMiuixTextField(
+                    value = newValue,
+                    onValueChange = { newValue = it },
+                    label = stringResource(R.string.song_more_custom_tag_value),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "✓",
+                    fontSize = 16.sp,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(top = 14.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable {
+                            if (newKey.isNotBlank()) {
+                                customTags = customTags.toMutableList().apply { add(newKey to newValue) }
+                                newKey = ""
+                                newValue = ""
+                                showAddTag = false
+                            }
+                        }
+                        .padding(4.dp)
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 4.dp)
+        ) {
+            Button(onClick = { showAddTag = !showAddTag }) {
+                Text(stringResource(R.string.song_more_metadata_add_custom_tag))
+            }
+        }
+
+        // Save / Cancel buttons
+        Spacer(modifier = Modifier.padding(vertical = 8.dp))
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.End) {
+            Button(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(onClick = {
+                val ctMap: MutableMap<String, MutableList<String>> = mutableMapOf()
+                for (pair in customTags) {
+                    if (pair.first.isNotBlank()) {
+                        ctMap.getOrPut(pair.first) { mutableListOf() }.add(pair.second)
+                    }
+                }
+                val tags = AudioTagInfo(
+                    title = title.takeIf { v -> v != tagInfo?.title },
+                    artist = artist.takeIf { v -> v != tagInfo?.artist },
+                    album = album.takeIf { v -> v != tagInfo?.album },
+                    albumArtist = albumArtist.takeIf { v -> v != tagInfo?.albumArtist },
+                    genre = genre.takeIf { v -> v != tagInfo?.genre },
+                    year = year.takeIf { v -> v != tagInfo?.year },
+                    trackNumber = trackNumber.toIntOrNull()?.takeIf { v -> v.toString() != tagInfo?.track },
+                    discNumber = discNumber.toIntOrNull()?.takeIf { v -> v != fullTagInfo?.discNumber },
+                    composer = composer.takeIf { v -> v != tagInfo?.composer },
+                    lyricist = lyricist.takeIf { v -> v != tagInfo?.lyricist },
+                    copyright = copyright.takeIf { v -> v != tagInfo?.copyright },
+                    comment = comment.takeIf { v -> v != tagInfo?.comment },
+                    rating = rating.takeIf { v -> v != tagInfo?.rating },
+                    customTags = ctMap
+                )
+                onSave(tags)
+            }) {
+                Text(stringResource(R.string.common_save))
+            }
+        }
+        Spacer(modifier = Modifier.padding(bottom = 16.dp))
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun MetadataField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit
+) {
+    EllaMiuixTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = label,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 2.dp)
+    )
 }
 
 @Composable
@@ -567,7 +1104,7 @@ fun SongInfoSheet(
     if (showNeteaseArtistPicker && neteaseArtists.isNotEmpty()) {
         SongSheetColumn {
             Text(
-                text = "选择网易云歌手",
+                text = stringResource(R.string.player_choose_netease_artist),
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MiuixTheme.colorScheme.onSurface,
@@ -578,7 +1115,7 @@ fun SongInfoSheet(
                     openUrl(context, neteaseArtistUrl(artist.id))
                 })
             }
-            SongMenuItem("返回 163 key", onClick = { showNeteaseArtistPicker = false })
+            SongMenuItem(stringResource(R.string.song_more_back_to_netease_key), onClick = { showNeteaseArtistPicker = false })
         }
         return
     }
@@ -586,29 +1123,29 @@ fun SongInfoSheet(
     if (showNeteaseKeyInfo && neteaseInfo != null) {
         SongSheetColumn {
             Text(
-                text = "163 key",
+                text = stringResource(R.string.song_more_netease_key),
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
             )
-            neteaseInfo.musicName.takeIf { it.isNotBlank() }?.let { SongInfoRow("歌曲", it) }
+            neteaseInfo.musicName.takeIf { it.isNotBlank() }?.let { SongInfoRow(stringResource(R.string.player_detail_song), it) }
             neteaseInfo.aliases
                 .joinToString(" / ")
                 .takeIf { it.isNotBlank() }
-                ?.let { SongInfoRow("别名", it) }
+                ?.let { SongInfoRow(stringResource(R.string.song_more_alias), it) }
             neteaseInfo.artists
                 .joinToString(" / ") { it.name.ifBlank { it.id } }
                 .takeIf { it.isNotBlank() }
-                ?.let { SongInfoRow("歌手", it) }
-            neteaseInfo.albumName.takeIf { it.isNotBlank() }?.let { SongInfoRow("专辑", it) }
-            neteaseInfo.comment.takeIf { it.isNotBlank() }?.let { SongInfoRow("注释", it) }
+                ?.let { SongInfoRow(stringResource(R.string.player_detail_artist), it) }
+            neteaseInfo.albumName.takeIf { it.isNotBlank() }?.let { SongInfoRow(stringResource(R.string.player_detail_album), it) }
+            neteaseInfo.comment.takeIf { it.isNotBlank() }?.let { SongInfoRow(stringResource(R.string.player_detail_comment), it) }
             neteaseInfo.musicId.takeIf { it.isNotBlank() }?.let { id ->
-                SongMenuItem("网易云歌曲页", onClick = { openUrl(context, neteaseSongUrl(id)) })
+                SongMenuItem(stringResource(R.string.player_netease_song_page), onClick = { openUrl(context, neteaseSongUrl(id)) })
             }
             if (neteaseArtists.isNotEmpty()) {
                 SongMenuItem(
-                    title = "网易云歌手页",
+                    title = stringResource(R.string.player_netease_artist_page),
                     onClick = {
                         if (neteaseArtists.size == 1) {
                             openUrl(context, neteaseArtistUrl(neteaseArtists.first().id))
@@ -619,40 +1156,42 @@ fun SongInfoSheet(
                 )
             }
             neteaseInfo.albumId.takeIf { it.isNotBlank() }?.let { id ->
-                SongMenuItem("网易云专辑页", onClick = { openUrl(context, neteaseAlbumUrl(id)) })
+                SongMenuItem(stringResource(R.string.player_netease_album_page), onClick = { openUrl(context, neteaseAlbumUrl(id)) })
             }
-            SongInfoRow("原始 163 key", neteaseInfo.raw)
-            SongMenuItem("返回", onClick = { showNeteaseKeyInfo = false })
+            SongInfoRow(stringResource(R.string.song_more_raw_netease_key), neteaseInfo.raw)
+            SongMenuItem(stringResource(R.string.common_back), onClick = { showNeteaseKeyInfo = false })
         }
         return
     }
 
     SongSheetColumn {
-        SongInfoRow("标题", tagInfo?.title?.ifBlank { song.title } ?: song.title)
-        SongInfoRow("艺术家", tagInfo?.artist?.ifBlank { song.artist } ?: song.artist)
-        SongInfoRow("专辑", tagInfo?.album?.ifBlank { song.album } ?: song.album)
-        SongInfoRow("专辑艺术家", tagInfo?.albumArtist?.ifBlank { song.albumArtist }.orEmpty())
-        SongInfoRow("流派", tagInfo?.genre?.ifBlank { song.genre }.orEmpty())
-        SongInfoRow("年份", tagInfo?.year?.ifBlank { song.year }.orEmpty())
-        SongInfoRow("作曲家", tagInfo?.composer?.ifBlank { song.composer }.orEmpty())
-        SongInfoRow("作词家", tagInfo?.lyricist?.ifBlank { song.lyricist }.orEmpty())
-        SongInfoRow("注释", tagInfo?.displayComment.orEmpty())
+        SongInfoRow(stringResource(R.string.player_detail_song), tagInfo?.title?.ifBlank { song.title } ?: song.title)
+        SongInfoRow(stringResource(R.string.player_detail_artist), tagInfo?.artist?.ifBlank { song.artist } ?: song.artist)
+        SongInfoRow(stringResource(R.string.player_detail_album), tagInfo?.album?.ifBlank { song.album } ?: song.album)
+        SongInfoRow(stringResource(R.string.song_more_detail_album_artist), tagInfo?.albumArtist?.ifBlank { song.albumArtist }.orEmpty())
+        SongInfoRow(stringResource(R.string.song_more_detail_genre), tagInfo?.genre?.ifBlank { song.genre }.orEmpty())
+        SongInfoRow(stringResource(R.string.song_more_detail_year), tagInfo?.year?.ifBlank { song.year }.orEmpty())
+        SongInfoRow(stringResource(R.string.player_detail_composer), tagInfo?.composer?.ifBlank { song.composer }.orEmpty())
+        SongInfoRow(stringResource(R.string.player_detail_lyricist), tagInfo?.lyricist?.ifBlank { song.lyricist }.orEmpty())
+        SongInfoRow(stringResource(R.string.player_detail_comment), tagInfo?.displayComment.orEmpty())
         if (!tagInfo?.neteaseKey.isNullOrBlank()) {
             SongInfoActionRow(
-                label = "163 key",
+                label = stringResource(R.string.song_more_netease_key),
                 value = neteaseInfo?.musicName?.ifBlank { null }
-                    ?: neteaseInfo?.musicId?.takeIf { it.isNotBlank() }?.let { "网易云歌曲 ID：$it" }
-                    ?: "点击查看网易云关联信息",
+                    ?: neteaseInfo?.musicId?.takeIf { it.isNotBlank() }?.let {
+                        context.getString(R.string.song_more_netease_song_id, it)
+                    }
+                    ?: stringResource(R.string.song_more_view_netease_info),
                 onClick = { showNeteaseKeyInfo = true }
             )
         }
-        SongInfoRow("格式", audioInfo?.let { detailedAudioInfo(it) }.orEmpty())
-        SongInfoRow("时长", song.durationText)
-        SongInfoRow("大小", formatFileSize(song.fileSize))
-        SongInfoRow("修改时间", song.dateModified.formatSongDateTime())
-        SongInfoRow("添加时间", song.dateAdded.formatSongDateTime())
-        SongInfoRow("文件名", song.fileName.ifBlank { song.path.substringAfterLast('/') })
-        SongInfoRow("路径", song.path)
+        SongInfoRow(stringResource(R.string.song_more_detail_format), audioInfo?.let { detailedAudioInfo(it) }.orEmpty())
+        SongInfoRow(stringResource(R.string.song_more_detail_duration), song.durationText)
+        SongInfoRow(stringResource(R.string.song_more_detail_size), formatFileSize(song.fileSize))
+        SongInfoRow(stringResource(R.string.song_more_detail_modified_time), song.dateModified.formatSongDateTime())
+        SongInfoRow(stringResource(R.string.song_more_detail_added_time), song.dateAdded.formatSongDateTime())
+        SongInfoRow(stringResource(R.string.song_more_detail_file_name), song.fileName.ifBlank { song.path.substringAfterLast('/') })
+        SongInfoRow(stringResource(R.string.song_more_detail_path), song.path)
     }
 }
 
@@ -668,9 +1207,9 @@ private fun SongAiInterpretationSheet(
     SongSheetColumn {
         Text(
             text = when {
-                result == null -> "正在读取歌曲信息和歌词..."
+                result == null -> stringResource(R.string.song_more_loading_ai)
                 result?.isSuccess == true -> result?.getOrNull().orEmpty()
-                else -> result?.exceptionOrNull()?.message ?: "AI 解读失败"
+                else -> result?.exceptionOrNull()?.message ?: stringResource(R.string.song_more_ai_failed)
             },
             fontSize = 14.sp,
             lineHeight = 22.sp,
@@ -681,7 +1220,7 @@ private fun SongAiInterpretationSheet(
                 .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         )
-        SongMenuItem("关闭", onDismiss)
+        SongMenuItem(stringResource(R.string.common_close), onDismiss)
     }
 }
 
@@ -690,6 +1229,8 @@ private fun SongSheetColumn(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .background(MiuixTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -720,11 +1261,16 @@ private fun SongMenuItem(
 @Composable
 private fun SongInfoRow(label: String, value: String) {
     if (value.isBlank()) return
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.38f))
+            .combinedClickable(
+                onClick = {},
+                onLongClick = { copySongInfoValue(context, label, value) }
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Text(
@@ -744,12 +1290,16 @@ private fun SongInfoRow(label: String, value: String) {
 
 @Composable
 private fun SongInfoActionRow(label: String, value: String, onClick: () -> Unit) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.18f))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { copySongInfoValue(context, label, value) }
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Text(
@@ -765,6 +1315,12 @@ private fun SongInfoActionRow(label: String, value: String, onClick: () -> Unit)
             color = MiuixTheme.colorScheme.onSurface
         )
     }
+}
+
+private fun copySongInfoValue(context: Context, label: String, value: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
+    Toast.makeText(context, "已复制 $label", Toast.LENGTH_SHORT).show()
 }
 
 private fun openUrl(context: Context, url: String) {

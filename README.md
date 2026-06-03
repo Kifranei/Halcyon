@@ -15,21 +15,22 @@
 </p>
 
 <p align="center">
-  <b>本地音乐 · 本地歌单 · WebDAV · 动态播放页 · 逐词歌词 · 桌面歌词 · 状态栏歌词</b>
+  <b>本地音乐 · 本地歌单 · WebDAV · 动态播放页 · 逐字歌词 · 桌面歌词 · 状态栏歌词</b>
 </p>
 
 ---
 
 ## Native 构建说明
 
-Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDebug` / `assembleFastRelease` 不会重新编译 FFmpeg 或 lyrico-audiotag native。
+Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDebug` / `assembleFastRelease` 不会重新编译 FFmpeg 或 lyrico-audiotag native。仓库默认不再直接保存完整 FFmpeg C 源码。
 
-如果需要更新 native 产物，请手动运行：
+如果需要恢复或更新 native 产物，请手动运行：
 
+- `.\scripts\download_ffmpeg_prebuilt.ps1`
 - `.\build_ffmpeg.ps1`
 - `.\build_lyrico_taglib.ps1`
 
-脚本会启用 `-PellaBuildNative=true` 重新生成 `.so`，并复制到对应模块的 `src/main/jniLibs/arm64-v8a/`。当前默认随包打包的 native 目标主要面向 `arm64-v8a`。
+其中 `.\scripts\download_ffmpeg_prebuilt.ps1` 用于恢复 FFmpeg 预编译输入，`.\build_ffmpeg.ps1` 会按需拉取临时源码重新生成静态库和 `libffmpegJNI.so`，结束后自动清理完整源码，仅保留 `include/android-libs` 预编译输入。当前默认随包打包的 native 目标主要面向 `arm64-v8a`。
 
 ---
 
@@ -37,7 +38,7 @@ Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDe
 
 **Ella Music** 是一款基于 **Jetpack Compose、Miuix 和 AndroidX Media3** 构建的 Android 音乐播放器。
 
-它以本地音乐播放为核心，同时集成了基础 i18n、本地歌单、WebDAV 远程曲库、LX Music API 在线音源、LRC / 增强 LRC / ELRC / TTML / Lyricify 歌词解析、动态播放页、沉浸式播放页、桌面歌词悬浮窗、Lyricon 集成、SuperLyricApi 歌词发布、Lyric Getter API 原文歌词传递、Flyme / AOSP 跑马灯歌词、蓝牙歌词、歌词卡片分享、AI 歌曲解读、FFmpeg 扩展解码、应用日志、备份恢复以及音乐库统计分析等能力。
+它以本地音乐播放为核心，同时集成了基础 i18n、本地歌单、WebDAV 远程曲库、LX Music API 在线音源、LRC / 增强 LRC / ELRC / TTML / Lyricify 歌词解析、动态播放页、沉浸式播放页、桌面歌词悬浮窗、Lyricon 集成、SuperLyricApi 歌词发布、Lyric Getter API 原文歌词传递、Flyme / AOSP 跑马灯歌词、媒体通知歌词、歌词卡片分享、AI 歌曲解读、FFmpeg 扩展解码、应用日志、备份恢复以及音乐库统计分析等能力。
 
 应用整体采用接近 **MIUI / HyperOS** 的视觉与交互风格，目标是在 Android 上提供轻量、现代、以歌词体验为重点的音乐播放体验。
 
@@ -48,6 +49,7 @@ Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDe
 ### 🎵 本地音乐播放
 
 - 支持本地音乐扫描、搜索、播放和文件夹浏览，可在 Android 媒体库与自定义文件夹扫描模式之间切换。
+- 音乐库提供独立搜索页，支持按歌曲、专辑、歌手筛选搜索结果，保存 / 删除搜索历史，并可一键查找同歌曲名、同专辑的重复歌曲。
 - 首页仪表盘、专辑、文件夹、艺术家页面支持搜索、排序、快速索引和多选管理。
 - 支持专辑页、艺术家页、歌曲列表、当前播放队列、迷你播放器和沉浸式播放页。
 - 支持本地歌单导入 / 导出，兼容 Salt Player 歌单、M3U、M3U8，并支持 TXT / M3U 导出。
@@ -71,6 +73,7 @@ Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDe
 - 提供封面页、歌词页和横屏歌词页。
 - 迷你歌词显示上一行、当前行和下一行，降低误判为无后续歌词的情况。
 - 支持底部操作菜单、播放队列面板、播放模式切换和进度控制。
+- 小窗模式下播放页会隐藏迷你歌词，避免压缩底部播放控制区域；正常尺寸播放页仍保留迷你歌词显示。
 - 歌词页面支持安全的景深效果，按距离缩放、淡化并轻微模糊非当前行，不再使用容易裁切单行歌词的强 3D 旋转。
 
 ### 🎤 歌词体验
@@ -83,7 +86,7 @@ Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDe
 - 逐字歌词会保持当前字清晰高亮，短字不使用会导致发虚的宽羽化扫光。
 - 改进 TTML / Lyricify 逐词尾部、空格、翻译、原文和注音识别，减少缺字与行位错乱。
 - ELRC V1/V2 对唱信息可传给 Lyricon / 词幕，实现左右显示。
-- 支持长按歌词选择多句生成歌词卡片，可在应用偏好里自定义 Via 信息。
+- 支持长按歌词选择多句生成歌词卡片，可在应用偏好里自定义 by 信息。
 - 歌词页字体支持从系统字体预览选择，也支持导入 TTF / OTF / TTC 字体文件。
 
 ### 🪟 桌面歌词与系统歌词
@@ -96,8 +99,8 @@ Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDe
 - 支持 词幕。
 - 支持通过 SuperLyricApi 向 SuperLyric 生态发布歌词数据。
 - 支持通过 Lyric Getter API 传递歌词原文。
-- 支持 Flyme / AOSP 跑马灯歌词通知和蓝牙歌词。
-- 支持三星悬浮歌词翻译传递，并尽量保留逐词空格、尾部词和双行显示结构。
+- 支持 Flyme / AOSP 跑马灯歌词通知和媒体通知歌词；Flyme 状态栏歌词默认隐藏额外歌词通知，非 Flyme 设备可使用浮动通知歌词。
+- 支持浮动通知歌词和媒体通知歌词副行内容配置，可在关闭、翻译、注音之间切换，并尽量保留逐词空格、尾部词和双行显示结构。
 
 ### 🌐 WebDAV 与 LX 在线音乐
 
@@ -110,12 +113,13 @@ Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDe
 
 ### 🎚 播放、解码与音质
 
-- 本地音频标签主路径迁移到 lyrico-audiotag，Kyant TagLib 作为 fallback；Jaudiotagger 仍仅保留在 legacy fallback 链路中，不再作为主路径。
+- 本地音频标签读取已迁移到 lyrico-audiotag 主路径。
 - 支持 WAV、FLAC、M4A、ALAC、MP3、OGG、OPUS 等格式的封面、基础标签和内嵌歌词读取，并对乱码标签提供回退修正。
 - 提供系统解码、FFmpeg 解码和自动解码模式，默认使用自动解码模式，如无法解码请切换 FFmpeg 解码器。
 - FFmpeg 扩展解码器可提高 ALAC / AAC 等 M4A 格式兼容性。
 - 支持 ReplayGain 音量标准化。
 - 支持睡眠定时、播完当前停止、播放速度、音调控制、队列清空、禁用音频焦点和随机播放设置。
+- 随机播放会保存原始队列顺序，退出随机播放后可恢复原列表顺序；从单曲循环切换到随机播放时优先原地重排队列以减少卡顿。
 - 支持音频输出切换器、上一曲按钮重放当前歌曲选项和按日期查看听歌历史。
 - 支持 Dolby Atmos、Master、Apple Lossless、Hi-Res、Lossless、HQ、LQ 等音质标签展示。
 - *音乐库列表中 24-bit / 96 kHz 等规格统一归入 Hi-Res（MQ）体系。*
@@ -131,7 +135,8 @@ Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDe
 - 底部栏和 MiniPlayer 支持高斯模糊 / 液态玻璃效果切换。
 - 音乐库搜索、排序和多选状态支持返回键优先关闭当前状态。
 - 所有主要歌曲列表使用统一的更多菜单、歌曲信息、添加到歌单、下一首播放、分享、编辑标签和删除操作。
-- MiniPlayer 封面会随播放而自动旋转，支持封面旋转开关、歌词显示开关、环形进度条和歌曲 / 歌词切换动画。
+- 多选歌曲和单曲“添加到歌单”使用统一弹窗样式；歌曲信息条目支持长按复制，内置歌曲元数据编辑支持写回常用标签。
+- MiniPlayer 封面会随播放而自动旋转，支持封面旋转开关、歌词显示开关、右侧按钮自定义、环形进度条、播放控制描边和歌曲 / 歌词切换动画。
 - 专辑与艺术家详情页提供大标题、渐变背景和统一信息布局。
 - 支持主题切换，以及常见播放、歌词、扫描、解码器、外部音乐标签刮削软件和歌词打轴软件设置。
 - 支持 GitHub 软件更新页、应用日志查看器、Logcat / 网络日志采集、复制 / 发送详细日志、自动日志保留、应用数据备份；已修复“已是最新版本”仍跳 APK 下载链接的问题。
@@ -170,10 +175,19 @@ Ella 默认打包仓库内预编译的 arm64-v8a native 库，普通 `assembleDe
 
 ## 🖼 动态视频封面
 
-动态视频封面用于沉浸式播放页顶部区域。推荐使用专辑级配置：
+动态视频封面用于播放页封面区域。推荐使用专辑级配置：
 
 ```text
-Music/专辑名称/
+Music/
+├── 专辑名.mp4
+├── 歌曲A.flac
+├── 歌曲B.flac
+└── 歌曲C.flac
+```
+
+或
+```text
+Music/专辑名文件夹/
 ├── cover.mp4
 ├── 歌曲A.flac
 ├── 歌曲B.flac
@@ -234,7 +248,7 @@ RELEASE_KEY_PASSWORD
 
 ---
 
-## 🎧 FFmpeg 与 native 库
+## 🎧 native 库
 
 预编译的 FFmpeg 与 lyrico-audiotag native 库默认位于：
 
@@ -243,7 +257,13 @@ ffmpeg-decoder/src/main/jniLibs/arm64-v8a/libffmpegJNI.so
 lyrico-audiotag/src/main/jniLibs/arm64-v8a/liblyrico_taglib.so
 ```
 
-如需在 Windows 上重新构建，请运行：
+如需在 fresh clone 后恢复 FFmpeg 预编译输入，请先运行：
+
+```powershell
+.\scripts\download_ffmpeg_prebuilt.ps1
+```
+
+如需在 Windows 上手动更新 FFmpeg native，请运行：
 
 ```powershell
 .\build_ffmpeg.ps1
@@ -255,7 +275,9 @@ lyrico-audiotag/src/main/jniLibs/arm64-v8a/liblyrico_taglib.so
 .\build_lyrico_taglib.ps1
 ```
 
-普通 `assembleDebug` 不会默认重新编译 native；发版前确认 APK 内包含所需 arm64-v8a `.so`。
+普通 `assembleDebug` 不会默认重新编译 native；发版前确认 APK 内包含所需 arm64-v8a `.so`。如果只需要日常构建，无需拉取完整 FFmpeg 源码。
+
+`liblyrico_taglib.so` 是 lyrico-audiotag 的 native 标签读写产物，用于本地音频文件的元数据读写。
 
 ---
 
@@ -268,9 +290,9 @@ lyrico-audiotag/src/main/jniLibs/arm64-v8a/liblyrico_taglib.so
 | 在线音乐 | LX Music API 音源导入、搜索、串流播放、下载                                |
 | 动态封面 | 专辑文件夹视频、专辑视频、歌曲视频、fallback 视频                                |
 | 歌词 | LRC、增强 LRC、ELRC、TTML、Lyricify、逐词歌词、翻译、罗马音、背景人声、对唱标签        |
-| 系统歌词 | 桌面歌词、词幕、SuperLyricApi、Lyric Getter API、FLYme 状态栏歌词（Ticker 通知）、蓝牙歌词 |
+| 系统歌词 | 桌面歌词、词幕、SuperLyricApi、Lyric Getter API、FLYme 状态栏歌词（Ticker 通知）、媒体通知歌词 |
 | 解码 | Media3、系统解码器、FFmpeg 扩展解码器                                    |
-| 音频元数据 | lyrico-audiotag 主路径、Kyant TagLib fallback、Jaudiotagger legacy fallback、读取内嵌和外置歌词、163 key 解密、alias / comment、显示音质标签 |
+| 音频元数据 | lyrico-audiotag 主路径、读取内嵌和外置歌词、163 key 解密、alias / comment、显示音质标签 |
 | 统计分析 | 格式分布、音质分布、播放次数排行、听歌时长排行、听歌历史                                |
 | UI | Jetpack Compose、Miuix、悬浮底部导航、首页仪表盘、更新页、沉浸式播放页、横屏歌词、歌词卡片分享  |
 
@@ -289,14 +311,12 @@ lyrico-audiotag/src/main/jniLibs/arm64-v8a/liblyrico_taglib.so
 | [lyrico-audiotag / Lyrico](https://github.com/Replica0110/Lyrico) | 本地标签读取 / 写入主路径与外部标签编辑器适配参考                  |
 | [TagLib](https://taglib.org/) | lyrico-audiotag 底层标签读写能力（LGPL/MPL）              |
 | [163KeyDecrypter](https://github.com/lycode404/163KeyDecrypter) | 网易云音乐 163 key 解密流程参考（MIT）                    |
-| [Kyant TagLib](https://github.com/Kyant0/TagLib) | Android / Kotlin TagLib 绑定，作为标签读取 fallback      |
 | [Kyant Backdrop](https://github.com/Kyant0/AndroidLiquidGlass) | 液态玻璃与背景模糊效果                                  |
 | [Coil](https://github.com/coil-kt/coil) | Compose 图片加载                                 |
 | [QuickJS wrapper Android](https://github.com/HarlonWang/quickjs-wrapper) | 运行 LX Music API JavaScript 音源                |
 | [LX Music Mobile](https://github.com/lyswhut/lx-music-mobile) | LX Music API 兼容实现与参考                         |
 | [accompanist-lyrics-core](https://github.com/6xingyv/accompanist-lyrics-core) | 歌词解析与 TTML / LRC 结构参考（Apache-2.0）            |
-
-MusicFree 相关代码已从当前项目中移除。Jaudiotagger 如仍存在于构建依赖中，仅作为 legacy fallback，不是当前本地标签读取主路径。
+| [accompanist-lyrics-ui](https://github.com/6xingyv/accompanist-lyrics-ui) | 逐字卡拉OK歌词渲染与动画效果参考（Apache-2.0）          |
 
 ---
 
@@ -308,14 +328,12 @@ Ella Music 主项目以 **Apache-2.0** 协议开源。第三方组件保留其�
 
 ## 👥 致谢
 
-- **Codex (GPT-5.5)** — 自 1.0.2 起至今的主要开发与代码协作。
-- **Mimo-V2.5-Pro** — 负责早期 1.0.0 到 1.0.1 版本的主要开发。
 - **BetterLyrics** — 为模糊封面背景和歌词展示提供视觉参考。
 - **SPlayer** — 为播放页动效和歌词体验提供视觉参考。
-- **Lyrico** — 为外部标签编辑器适配和日志页面交互提供参考。
+- **Lyrico** — 为外部标签编辑器适配、歌曲标签读取和日志页面交互提供参考。
 - **LX Music Mobile** — 提供 LX Music API 兼容实现与测试参考。
 - **光锥音乐** — 界面设计与功能实现参考。
-- 感谢 Ella Music 所使用的 Miuix、Media3、FFmpeg、Lyricon、SuperLyricApi、LyricGetter-API、Lyrico、163KeyDecrypter、Kyant TagLib、Backdrop、Coil、accompanist-lyrics-core 以及其它开源项目。
+- 感谢 Ella Music 所使用的 Miuix、Media3、FFmpeg、Lyricon、SuperLyricApi、LyricGetter-API、lyrico-audiotag / Lyrico、TagLib、163KeyDecrypter、Kyant Backdrop、Coil、OkHttp、accompanist-lyrics-core、accompanist-lyrics-ui 以及其它开源项目。
 
 ---
 
@@ -336,11 +354,5 @@ Ella Music 主项目以 **Apache-2.0** 协议开源。第三方组件保留其�
 ## 👀 访问统计
 
 <p align="center">
-  <img src="https://count.getloli.com/get/@kifranei_ella?theme=gelbooru-h" alt="Visitor Count" />
+  <img src="https://count.getloli.com/get/@kifranei_ella?theme=capoo-2" alt="Visitor Count" />
 </p>
-
----
-
-## 📄 许可证
-
-Ella Music 主项目以 **Apache-2.0** 协议开源。第三方组件保留其各自许可证，详见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

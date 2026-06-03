@@ -22,14 +22,15 @@
 
 ## Native Build Notes
 
-Ella packages prebuilt arm64-v8a native libraries by default. Normal `assembleDebug` / `assembleFastRelease` builds do not rebuild FFmpeg or lyrico-audiotag native code.
+Ella packages prebuilt arm64-v8a native libraries by default. Normal `assembleDebug` / `assembleFastRelease` builds do not rebuild FFmpeg or lyrico-audiotag native code. The repository no longer keeps the full FFmpeg C source tree by default.
 
-To refresh native outputs, run these scripts manually:
+To restore or refresh native outputs, run these scripts manually:
 
+- `.\scripts\download_ffmpeg_prebuilt.ps1`
 - `.\build_ffmpeg.ps1`
 - `.\build_lyrico_taglib.ps1`
 
-The scripts enable `-PellaBuildNative=true`, rebuild the `.so` files, and copy them into each module's `src/main/jniLibs/arm64-v8a/` directory. The bundled native target is currently focused on `arm64-v8a`.
+`.\scripts\download_ffmpeg_prebuilt.ps1` restores the FFmpeg prebuilt inputs. `.\build_ffmpeg.ps1` pulls temporary source code on demand, rebuilds the static libraries and `libffmpegJNI.so`, then cleans the full source tree back down to the `include/android-libs` prebuilt inputs. The bundled native target is currently focused on `arm64-v8a`.
 
 ---
 
@@ -37,7 +38,7 @@ The scripts enable `-PellaBuildNative=true`, rebuild the `.so` files, and copy t
 
 **Ella Music** is an Android music player built with **Jetpack Compose, Miuix, and AndroidX Media3**.
 
-It focuses on local music playback while integrating basic i18n, local playlists, WebDAV remote libraries, LX Music API online sources, LRC / Enhanced LRC / ELRC / TTML / Lyricify lyric parsing, dynamic playback pages, immersive player UI, floating desktop lyrics, Lyricon integration, SuperLyricApi lyric publishing, Lyric Getter API raw-lyric transmission, Flyme / AOSP ticker lyrics, Bluetooth lyrics, lyric card sharing, AI song interpretation, FFmpeg extended decoding, application logs, backup and restore, and music library analytics.
+It focuses on local music playback while integrating basic i18n, local playlists, WebDAV remote libraries, LX Music API online sources, LRC / Enhanced LRC / ELRC / TTML / Lyricify lyric parsing, dynamic playback pages, immersive player UI, floating desktop lyrics, Lyricon integration, SuperLyricApi lyric publishing, Lyric Getter API raw-lyric transmission, Flyme / AOSP ticker lyrics, media notification lyrics, lyric card sharing, AI song interpretation, FFmpeg extended decoding, application logs, backup and restore, and music library analytics.
 
 The overall UI and interaction design are inspired by **MIUI / HyperOS**, aiming to provide a lightweight, modern, lyric-focused music playback experience on Android.
 
@@ -48,6 +49,7 @@ The overall UI and interaction design are inspired by **MIUI / HyperOS**, aiming
 ### 🎵 Local Music Playback
 
 - Supports local music scanning, searching, playback, and folder browsing, with switching between Android media library scanning and custom folder scanning.
+- Provides a dedicated library search page with song / album / artist filters, saved and removable search history, and one-tap duplicate song lookup by matching title and album.
 - The home dashboard, albums, folders, and artists pages support searching, sorting, fast indexing, and multi-selection management.
 - Supports album pages, artist pages, song lists, the current playback queue, mini player, and immersive playback page.
 - Supports local playlist import / export and is compatible with Salt Player playlists, M3U, and M3U8, with TXT / M3U export support.
@@ -71,6 +73,7 @@ The overall UI and interaction design are inspired by **MIUI / HyperOS**, aiming
 - Provides a cover page, lyrics page, and landscape lyrics page.
 - Mini lyrics show the previous, current, and next lines to reduce cases where lyrics are incorrectly treated as having no following line.
 - Supports bottom action menus, playback queue panels, playback mode switching, and progress control.
+- In small-window playback layouts, mini lyrics are hidden to keep the bottom playback controls from being compressed; normal playback pages still show mini lyrics.
 - The lyrics page supports a safe depth effect: distant lines scale down, fade, and blur slightly without strong per-line 3D rotation that can clip text.
 
 ### 🎤 Lyric Experience
@@ -83,7 +86,7 @@ The overall UI and interaction design are inspired by **MIUI / HyperOS**, aiming
 - Word-by-word lyrics keep the current character clearly highlighted; short characters avoid wide feathered sweep effects that can cause blurring.
 - Improves TTML / Lyricify recognition for word-by-word endings, spaces, translations, original text, and annotations, reducing missing words and line-position mismatches.
 - ELRC V1/V2 duet information is passed to Lyricon / lyric barrage for left-right display.
-- Supports long-press lyric selection for generating lyric cards, with customizable Via information in app preferences.
+- Supports long-press lyric selection for generating lyric cards, with customizable by information in app preferences.
 - The lyrics page font can be selected from system font previews or imported from TTF / OTF / TTC font files.
 
 ### 🪟 Floating Lyrics & System Lyrics
@@ -96,8 +99,8 @@ The overall UI and interaction design are inspired by **MIUI / HyperOS**, aiming
 - Supports lyric barrage.
 - Supports publishing lyric data to the SuperLyric ecosystem through SuperLyricApi.
 - Supports passing raw lyric text through the Lyric Getter API.
-- Supports Flyme / AOSP ticker lyrics notifications and Bluetooth lyrics.
-- Supports passing translations to Samsung floating lyrics while preserving word-by-word spacing, trailing words, and dual-line display structure as much as possible.
+- Supports Flyme / AOSP ticker lyrics and media notification lyrics; Flyme status-bar lyrics hide the extra lyric notification by default, while non-Flyme devices can use heads-up lyric notifications.
+- Supports secondary-line configuration for heads-up lyric notifications and media notification lyrics, with off / translation / pronunciation modes while preserving word-by-word spacing, trailing words, and dual-line display structure as much as possible.
 
 ### 🌐 WebDAV & LX Online Music
 
@@ -110,12 +113,13 @@ The overall UI and interaction design are inspired by **MIUI / HyperOS**, aiming
 
 ### 🎚 Playback, Decoding & Audio Quality
 
-- Local audio tags now use lyrico-audiotag as the primary path, with Kyant TagLib as fallback. Jaudiotagger is retained only in the legacy fallback chain and is no longer the primary path.
+- Local audio tag reading now uses lyrico-audiotag as the primary path.
 - Supports reading covers, basic tags, and embedded lyrics from WAV, FLAC, M4A, ALAC, MP3, OGG, OPUS, and related formats, with fallback fixes for garbled tags.
 - Provides system decoding, FFmpeg decoding, and automatic decoding modes. Automatic decoding is used by default; switch to the FFmpeg decoder if a file cannot be decoded.
 - The FFmpeg extended decoder improves compatibility with ALAC / AAC and other M4A formats.
 - Supports ReplayGain volume normalization.
 - Supports sleep timer, stop after current track, playback speed, pitch control, queue clearing, disabling audio focus, and shuffle settings.
+- Shuffle playback preserves the original queue order and restores it after leaving shuffle; switching from repeat-one to shuffle now reorders the queue in place to reduce stutter.
 - Supports audio output switching, an option for the previous button to replay the current song, and listening history grouped by date.
 - Supports displaying Dolby Atmos, Master, Apple Lossless, Hi-Res, Lossless, HQ, LQ, and other quality labels.
 - *Specifications such as 24-bit / 96 kHz in music library lists are unified into the Hi-Res (MQ) system.*
@@ -131,7 +135,8 @@ The overall UI and interaction design are inspired by **MIUI / HyperOS**, aiming
 - The bottom dock and MiniPlayer can switch between Gaussian blur and Liquid Glass effects.
 - Music library search, sorting, and multi-selection states prioritize closing the current state when the Back button is pressed.
 - All major song lists use a unified more menu, song information, add to playlist, play next, share, edit tags, and delete actions.
-- MiniPlayer covers automatically rotate during playback and support a cover-rotation toggle, lyric-display toggle, circular progress, and song / lyric switching animations.
+- Multi-selection and single-song "Add to playlist" sheets now share one visual style; song information rows support long-press copy, and the built-in metadata editor can write common audio tags.
+- MiniPlayer covers automatically rotate during playback and support a cover-rotation toggle, lyric-display toggle, configurable right-side button, circular progress, outlined transport controls, and song / lyric switching animations.
 - Album and artist detail pages provide large titles, gradient backgrounds, and unified information layouts.
 - Supports theme switching and common playback, lyrics, scanning, decoder, external music tag scraping software, and lyric timing software settings.
 - Supports a GitHub software update page, app log viewer, Logcat / network log collection, copying / sending detailed logs, automatic log retention, and app data backup; the update page no longer opens APK downloads when already up to date.
@@ -170,17 +175,26 @@ Recommended first-time setup:
 
 ## 🖼 Dynamic Video Covers
 
-Dynamic video covers are used in the top area of the immersive playback page. Album-level configuration is recommended:
+Dynamic video covers are used in the playback page cover area. Album-level configuration is recommended:
 
 ```text
-Music/Album Name/
+Music/
+├── Album Name.mp4
+├── Song A.flac
+├── Song B.flac
+└── Song C.flac
+```
+
+or
+```text
+Music/Album Name Folder/
 ├── cover.mp4
 ├── Song A.flac
 ├── Song B.flac
 └── Song C.flac
 ```
 
-All songs in the same album can share one video, avoiding duplicate video files for each song.
+All songs in the same album can share the same video, avoiding duplicate video files for each song.
 
 Centralized management is supported:
 
@@ -194,13 +208,12 @@ Movies/Ella/DynamicCovers/
 ```
 
 Single-file configuration is also supported:
-
 ```text
 Music/Song File Name.m4a
 Music/Song File Name.mp4
 ```
 
-The actual matching order depends on the implementation. It typically checks the song's local folder first, then song / album videos under DynamicCovers, and finally uses the global fallback video.
+Actual matching order depends on the implementation: it usually checks the song's local folder first, then checks DynamicCovers for song/album videos, and finally uses the global fallback video.
 
 ---
 
@@ -235,7 +248,7 @@ For daily development, use `assembleDebug` for validation. `fastRelease` / relea
 
 ---
 
-## 🎧 FFmpeg & Native Libraries
+## 🎧 Native Libraries
 
 Prebuilt FFmpeg and lyrico-audiotag native libraries are located at:
 
@@ -244,7 +257,13 @@ ffmpeg-decoder/src/main/jniLibs/arm64-v8a/libffmpegJNI.so
 lyrico-audiotag/src/main/jniLibs/arm64-v8a/liblyrico_taglib.so
 ```
 
-To rebuild on Windows, run:
+To restore FFmpeg prebuilt inputs after a fresh clone, run:
+
+```powershell
+.\scripts\download_ffmpeg_prebuilt.ps1
+```
+
+To update FFmpeg native outputs manually on Windows, run:
 
 ```powershell
 .\build_ffmpeg.ps1
@@ -256,7 +275,9 @@ To update the lyrico-audiotag / TagLib native output, run:
 .\build_lyrico_taglib.ps1
 ```
 
-Normal `assembleDebug` builds do not rebuild native code by default. Before release, verify the APK contains the required arm64-v8a `.so` files.
+Normal `assembleDebug` builds do not rebuild native code by default. Before release, verify the APK contains the required arm64-v8a `.so` files. For routine builds, the full FFmpeg source tree is unnecessary.
+
+`liblyrico_taglib.so` is the native tag read/write output from lyrico-audiotag.
 
 ---
 
@@ -269,9 +290,9 @@ Normal `assembleDebug` builds do not rebuild native code by default. Before rele
 | Online Music | LX Music API source import, search, streaming playback, downloads                                                                              |
 | Dynamic Covers | Album folder videos, album videos, song videos, fallback videos                                                                                |
 | Lyrics | LRC, Enhanced LRC, ELRC, TTML, Lyricify, word-by-word lyrics, translation, romanization, background vocals, duet tags                         |
-| System Lyrics | Floating lyrics, lyric barrage, SuperLyricApi, Lyric Getter API, Flyme status bar lyrics (Ticker notification), Bluetooth lyrics               |
+| System Lyrics | Floating lyrics, lyric barrage, SuperLyricApi, Lyric Getter API, Flyme status bar lyrics (Ticker notification), media notification lyrics       |
 | Decoding | Media3, system decoder, FFmpeg extended decoder                                                                                                |
-| Audio Metadata | lyrico-audiotag primary path, Kyant TagLib fallback, Jaudiotagger legacy fallback, embedded and external lyrics, 163 key decryption, alias / comment, quality label display |
+| Audio Metadata | lyrico-audiotag primary path, embedded and external lyrics, 163 key decryption, alias / comment, quality label display |
 | Analytics | Format distribution, quality distribution, play count ranking, listening duration ranking, listening history                                   |
 | UI | Jetpack Compose, Miuix, floating bottom navigation, home dashboard, update page, immersive playback page, landscape lyrics, lyric card sharing |
 
@@ -290,14 +311,13 @@ Normal `assembleDebug` builds do not rebuild native code by default. Before rele
 | [lyrico-audiotag / Lyrico](https://github.com/Replica0110/Lyrico) | Primary local tag read/write path and external tag editor adaptation reference |
 | [TagLib](https://taglib.org/) | Underlying tag read/write capability for lyrico-audiotag (LGPL/MPL)             |
 | [163KeyDecrypter](https://github.com/lycode404/163KeyDecrypter) | NetEase Cloud Music 163 key decryption flow reference (MIT)                     |
-| [Kyant TagLib](https://github.com/Kyant0/TagLib) | Android / Kotlin TagLib bindings used as a tag-reading fallback                 |
 | [Kyant Backdrop](https://github.com/Kyant0/AndroidLiquidGlass) | Liquid glass and background blur effects                                        |
 | [Coil](https://github.com/coil-kt/coil) | Compose image loading                                                           |
 | [QuickJS wrapper Android](https://github.com/HarlonWang/quickjs-wrapper) | Runtime for LX Music API JavaScript sources                                     |
 | [LX Music Mobile](https://github.com/lyswhut/lx-music-mobile) | LX Music API compatibility implementation and reference                         |
 | [accompanist-lyrics-core](https://github.com/6xingyv/accompanist-lyrics-core) | Lyric parsing and TTML / LRC structure reference (Apache-2.0)                   |
+| [accompanist-lyrics-ui](https://github.com/6xingyv/accompanist-lyrics-ui) | Karaoke-style word-by-word lyric sweep and glow animation reference (Apache-2.0) |
 
-MusicFree-related code has been removed from the current project. If Jaudiotagger remains in build dependencies, it is legacy fallback only, not the primary local tag-reading path.
 
 ---
 
@@ -309,14 +329,12 @@ The Ella Music main project is open-sourced under **Apache-2.0**. Third-party co
 
 ## 👥 Credits
 
-- **Codex (GPT-5.5)** — Primary development and code collaboration since version 1.0.2.
-- **Mimo-V2.5-Pro** — Main development contributor for early versions 1.0.0 to 1.0.1.
 - **BetterLyrics** — Visual reference for blurred cover backgrounds and lyric display.
 - **SPlayer** — Visual reference for playback page animations and lyric experience.
 - **Lyrico** — Reference for external tag editor adaptation and log page interaction.
 - **LX Music Mobile** — Provides LX Music API compatibility implementation and testing reference.
 - **Light Cone Music** — Interface design and feature implementation reference.
-- Thanks to Miuix, Media3, FFmpeg, Lyricon, SuperLyricApi, LyricGetter-API, lyrico-audiotag / Lyrico, TagLib, 163KeyDecrypter, Jaudiotagger legacy fallback, Kyant TagLib, Backdrop, Coil, accompanist-lyrics-core, and other open source projects used by Ella Music.
+- Thanks to Miuix, Media3, FFmpeg, Lyricon, SuperLyricApi, LyricGetter-API, lyrico-audiotag / Lyrico, TagLib, 163KeyDecrypter, Kyant Backdrop, Coil, OkHttp, accompanist-lyrics-core, accompanist-lyrics-ui, and other open source projects used by Ella Music.
 
 ---
 
@@ -337,11 +355,5 @@ The Ella Music main project is open-sourced under **Apache-2.0**. Third-party co
 ## 👀 Visitor Count
 
 <p align="center">
-  <img src="https://count.getloli.com/get/@kifranei_ella?theme=gelbooru-h" alt="Visitor Count" />
+  <img src="https://count.getloli.com/get/@kifranei_ella?theme=capoo-2" alt="Visitor Count" />
 </p>
-
----
-
-## 📄 License
-
-The Ella Music main project is licensed under **Apache-2.0**. Third-party components retain their own licenses; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

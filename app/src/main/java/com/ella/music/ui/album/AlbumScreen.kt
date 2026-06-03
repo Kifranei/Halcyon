@@ -35,10 +35,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ella.music.R
 import com.ella.music.data.model.Album
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.AlbumCard
@@ -48,7 +51,6 @@ import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.LazyGridScrollIndicator
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.requestPinnedEllaShortcut
-import com.ella.music.ui.components.rememberAlbumGridColumns
 import com.ella.music.ui.navigation.Screen
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -65,6 +67,7 @@ import top.yukonga.miuix.kmp.icon.extended.Sort
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import android.icu.text.Transliterator
 import com.ella.music.data.model.albumIdentityId
+import com.ella.music.data.model.formatPlaybackDuration
 import java.util.Locale
 
 @Composable
@@ -83,8 +86,12 @@ fun AlbumScreen(
     val sortIndex by mainViewModel.settingsManager.albumListSortIndex.collectAsState(initial = LibrarySortUiState.albumListSortIndex)
     val sortMode = AlbumSortMode.entries.getOrElse(sortIndex) { AlbumSortMode.Name }
     val gridColumns by mainViewModel.settingsManager.categoryGridColumns.collectAsState(initial = 2)
-    val safeGridColumns = gridColumns.coerceIn(1, 4)
-    val albumGridColumns = rememberAlbumGridColumns(safeGridColumns)
+    val configuration = LocalConfiguration.current
+    val safeGridColumns = if (configuration.smallestScreenWidthDp >= 600) {
+        gridColumns.coerceIn(5, 8)
+    } else {
+        gridColumns.coerceIn(1, 4)
+    }
     val scope = rememberCoroutineScope()
     var scrollToTopRequest by remember { mutableStateOf(0) }
     val albumDurations = remember(songs) {
@@ -107,8 +114,8 @@ fun AlbumScreen(
             AlbumSortMode.Artist -> filteredAlbums.sortedBy { it.artist.musicSortKey() }
             AlbumSortMode.SongCount -> filteredAlbums.sortedByDescending { it.songCount }
             AlbumSortMode.Duration -> filteredAlbums.sortedByDescending { albumDurations[it.id] ?: 0L }
-            AlbumSortMode.YearAsc -> filteredAlbums.sortedWith(compareBy<Album> { it.year <= 0 }.thenBy { it.year }.thenBy { it.name.musicSortKey() })
-            AlbumSortMode.YearDesc -> filteredAlbums.sortedWith(compareBy<Album> { it.year <= 0 }.thenByDescending { it.year }.thenBy { it.name.musicSortKey() })
+            AlbumSortMode.YearAsc -> filteredAlbums.sortedWith(compareBy<Album> { it.yearInt <= 0 }.thenBy { it.yearInt }.thenBy { it.name.musicSortKey() })
+            AlbumSortMode.YearDesc -> filteredAlbums.sortedWith(compareBy<Album> { it.yearInt <= 0 }.thenByDescending { it.yearInt }.thenBy { it.name.musicSortKey() })
         }
     }
 
@@ -130,13 +137,13 @@ fun AlbumScreen(
     ) {
         Box {
             EllaSmallTopAppBar(
-                title = "专辑",
+                title = stringResource(R.string.tab_album),
                 color = ellaPageBackground(),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = MiuixIcons.Regular.Back,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
                         )
@@ -146,7 +153,7 @@ fun AlbumScreen(
                     IconButton(onClick = { sortExpanded = !sortExpanded }) {
                         Icon(
                             imageVector = MiuixIcons.Regular.Sort,
-                            contentDescription = "排序",
+                            contentDescription = stringResource(R.string.common_sort),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
                         )
@@ -154,7 +161,7 @@ fun AlbumScreen(
                     IconButton(onClick = { searchExpanded = !searchExpanded }) {
                         Icon(
                             imageVector = MiuixIcons.Basic.Search,
-                            contentDescription = "搜索",
+                            contentDescription = stringResource(R.string.common_search),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
                         )
@@ -194,7 +201,7 @@ fun AlbumScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = mode.label,
+                            text = stringResource(mode.labelRes),
                             fontSize = 14.sp,
                             fontWeight = if (sortMode == mode) FontWeight.Bold else FontWeight.Normal,
                             color = if (sortMode == mode) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
@@ -209,7 +216,7 @@ fun AlbumScreen(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
                 onSearch = { searchExpanded = false },
-                placeholder = "搜索专辑或艺术家",
+                placeholder = stringResource(R.string.album_search_placeholder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -222,14 +229,14 @@ fun AlbumScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "未找到专辑",
+                    text = stringResource(R.string.album_empty),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
             }
         } else {
             val gridState = rememberLazyGridState()
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
-            LaunchedEffect(sortMode, searchQuery, albumGridColumns) {
+            LaunchedEffect(sortMode, searchQuery, safeGridColumns) {
                 gridState.scrollToItem(0)
             }
             LaunchedEffect(scrollToTopRequest) {
@@ -245,14 +252,18 @@ fun AlbumScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Text(
-                        text = "${sortedAlbums.size} 张专辑 · ${sortMode.label}",
+                        text = stringResource(
+                            R.string.album_list_summary,
+                            sortedAlbums.size,
+                            stringResource(sortMode.labelRes)
+                        ),
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
 
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(albumGridColumns),
+                        columns = GridCells.Fixed(safeGridColumns),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 160.dp)
@@ -266,7 +277,7 @@ fun AlbumScreen(
                                 albumArtUri = mainViewModel.getAlbumArtUri(album.artAlbumId),
                                 representativeSong = mainViewModel.getSongsForAlbum(album.id).firstOrNull(),
                                 loadCoverArt = mainViewModel::getAlbumCoverArtBitmap,
-                                summary = album.summaryForSort(sortMode, albumDurations[album.id] ?: 0L),
+                                summary = album.summaryForSort(context, sortMode, albumDurations[album.id] ?: 0L),
                                 onClick = { onAlbumClick(album.id) },
                                 onLongClick = {
                                     val ok = requestPinnedEllaShortcut(
@@ -277,7 +288,11 @@ fun AlbumScreen(
                                     )
                                     Toast.makeText(
                                         context,
-                                        if (ok) "已请求添加桌面快捷方式" else "当前桌面不支持固定快捷方式",
+                                        if (ok) {
+                                            context.getString(R.string.playlist_shortcut_requested, album.name)
+                                        } else {
+                                            context.getString(R.string.playlist_shortcut_unsupported)
+                                        },
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -314,35 +329,31 @@ fun AlbumScreen(
     }
 }
 
-private enum class AlbumSortMode(val label: String) {
-    Name("专辑名"),
-    Artist("艺术家名"),
-    SongCount("歌曲数"),
-    Duration("歌曲时长"),
-    YearAsc("发行时间正序"),
-    YearDesc("发行时间倒序")
+private enum class AlbumSortMode(val labelRes: Int) {
+    Name(R.string.album_sort_name),
+    Artist(R.string.album_sort_artist),
+    SongCount(R.string.playlist_sort_song_count),
+    Duration(R.string.playlist_song_sort_duration),
+    YearAsc(R.string.playlist_song_sort_year_asc),
+    YearDesc(R.string.playlist_song_sort_year_desc)
 }
 
-private fun Album.summaryForSort(sortMode: AlbumSortMode, duration: Long): String {
+private fun Album.summaryForSort(context: android.content.Context, sortMode: AlbumSortMode, duration: Long): String {
     val first = if (sortMode == AlbumSortMode.Duration) {
-        duration.formatAlbumDuration()
+        duration.formatAlbumDuration(context)
     } else {
-        "${songCount} 首歌曲"
+        context.getString(R.string.song_count, songCount)
     }
     return buildList {
         add(first)
-        if (year > 0) add(year.toString())
+        if (year.isNotBlank()) add(year)
         val artistText = albumArtist.trim()
         if (artistText.isNotBlank()) add(artistText)
     }.joinToString(" · ")
 }
 
-private fun Long.formatAlbumDuration(): String {
-    if (this <= 0L) return "00:00"
-    val totalMinutes = this / 60_000L
-    val hours = totalMinutes / 60L
-    val minutes = totalMinutes % 60L
-    return if (hours > 0) "${hours}小时${minutes}分" else "${minutes}分钟"
+private fun Long.formatAlbumDuration(context: android.content.Context): String {
+    return formatPlaybackDuration()
 }
 
 private fun Album.indexLetter(): String {

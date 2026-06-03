@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,12 +21,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -37,15 +40,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ella.music.R
+import com.ella.music.data.audioQualitySummary
 import com.ella.music.data.model.Album
+import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.formatPlaybackDuration
+import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.splitArtistNames
+import com.ella.music.data.splitGenreNames
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.AppleStylePlayButton
 import com.ella.music.ui.components.ArtistPickerSheet
@@ -53,7 +64,6 @@ import com.ella.music.ui.components.DefaultAlbumCover
 import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.SafeCoverImage
-import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.viewmodel.MainViewModel
@@ -66,7 +76,6 @@ import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Sort
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,12 +90,15 @@ fun AlbumDetailScreen(
     onBack: () -> Unit,
     onNavigateToAlbum: (Long) -> Unit = {},
     onNavigateToArtist: (String) -> Unit = {},
+    onNavigateToMetadataCategory: (String, String) -> Unit = { _, _ -> },
     onNavigateToPlayer: () -> Unit
 ) {
     val albums by mainViewModel.albums.collectAsState()
     val context = LocalContext.current
     val currentSong by playerViewModel.currentSong.collectAsState()
+    val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
+    val ratingRevision by mainViewModel.ratingRevision.collectAsState()
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = true)
     val sortIndex by mainViewModel.settingsManager.albumDetailSongSortIndex.collectAsState(initial = LibrarySortUiState.albumDetailSongSortIndex)
     val sortMode = AlbumDetailSongSortMode.entries.getOrElse(sortIndex) { AlbumDetailSongSortMode.Track }
@@ -131,6 +143,27 @@ fun AlbumDetailScreen(
                 .take(3)
                 .joinToString("\n")
         }
+    }
+    val albumGenres = remember(albumSongs) {
+        albumSongs
+            .flatMap { splitGenreNames(it.genre) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+    }
+    val participatingArtists = remember(albumSongs) {
+        albumSongs
+            .flatMap { splitArtistNames(it.artist) }
+            .filterNot { it.equals("Unknown", ignoreCase = true) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+    }
+    val participatingComposers = remember(albumSongs) {
+        albumSongs
+            .flatMap { splitArtistNames(it.composer) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+    }
+    val participatingLyricists = remember(albumSongs) {
+        albumSongs
+            .flatMap { splitArtistNames(it.lyricist) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
     }
     val listState = rememberLazyListState()
     var scrollToTopRequest by remember { mutableStateOf(0) }
@@ -178,7 +211,7 @@ fun AlbumDetailScreen(
                     hasNeteaseAlbum = !neteaseAlbumUrl.isNullOrBlank(),
                     onNeteaseAlbumClick = { openUrl(context, neteaseAlbumUrl.orEmpty()) },
                     onAlbumArtistClick = {
-                        val albumArtist = (album?.albumArtist?.takeIf { it.isNotBlank() } ?: album?.artist)
+                        val albumArtist = album?.albumArtist?.takeIf { it.isNotBlank() }
                             ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
                             ?: return@AlbumHeader
                         val artists = splitArtistNames(albumArtist).ifEmpty { listOf(albumArtist.trim()) }
@@ -186,6 +219,11 @@ fun AlbumDetailScreen(
                             onNavigateToArtist(artists.first())
                         } else {
                             albumArtistChoices = artists
+                        }
+                    },
+                    onReleaseYearClick = {
+                        album?.yearInt?.takeIf { it > 0 }?.let { year ->
+                            onNavigateToMetadataCategory("year", year.toString())
                         }
                     },
                     onPlayAll = {
@@ -199,7 +237,11 @@ fun AlbumDetailScreen(
 
             item {
                 Text(
-                    text = "${sortedAlbumSongs.size} 首歌曲 · ${sortMode.label}",
+                    text = stringResource(
+                        R.string.library_song_count_sorted,
+                        sortedAlbumSongs.size,
+                        stringResource(sortMode.labelRes)
+                    ),
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -209,7 +251,7 @@ fun AlbumDetailScreen(
             if (useDiscSections) {
                 discGroups.forEach { group ->
                     item(key = "disc-${group.discNumber}") {
-                        DiscHeader(group.discNumber)
+                        DiscHeader(group)
                     }
                     items(
                         items = group.songs,
@@ -220,10 +262,11 @@ fun AlbumDetailScreen(
                             song = song,
                             index = index,
                             sortedAlbumSongs = sortedAlbumSongs,
-                            albumArtUri = albumArtUri,
                             currentSongId = currentSong?.id,
+                            isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
                             showTrackNumber = true,
                             mainViewModel = mainViewModel,
+                            ratingRevision = ratingRevision,
                             playerViewModel = playerViewModel,
                             openPlayerOnPlay = openPlayerOnPlay,
                             onNavigateToPlayer = onNavigateToPlayer,
@@ -237,10 +280,11 @@ fun AlbumDetailScreen(
                         song = song,
                         index = index,
                         sortedAlbumSongs = sortedAlbumSongs,
-                        albumArtUri = albumArtUri,
                         currentSongId = currentSong?.id,
+                        isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
                         showTrackNumber = sortMode == AlbumDetailSongSortMode.Track,
                         mainViewModel = mainViewModel,
+                        ratingRevision = ratingRevision,
                         playerViewModel = playerViewModel,
                         openPlayerOnPlay = openPlayerOnPlay,
                         onNavigateToPlayer = onNavigateToPlayer,
@@ -248,9 +292,25 @@ fun AlbumDetailScreen(
                     )
                 }
             }
-            if (albumCopyright.isNotBlank()) {
-                item(key = "album-copyright") {
-                    AlbumCopyrightFooter(albumCopyright)
+            if (
+                albumCopyright.isNotBlank() ||
+                albumGenres.isNotEmpty() ||
+                participatingArtists.isNotEmpty() ||
+                participatingComposers.isNotEmpty() ||
+                participatingLyricists.isNotEmpty()
+            ) {
+                item(key = "album-extra-info") {
+                    AlbumCopyrightFooter(
+                        copyright = albumCopyright,
+                        genres = albumGenres,
+                        artists = participatingArtists,
+                        composers = participatingComposers,
+                        lyricists = participatingLyricists,
+                        onGenreClick = { genre -> onNavigateToMetadataCategory("genre", genre) },
+                        onArtistClick = onNavigateToArtist,
+                        onComposerClick = { composer -> onNavigateToMetadataCategory("composer", composer) },
+                        onLyricistClick = { lyricist -> onNavigateToMetadataCategory("lyricist", lyricist) }
+                    )
                 }
             }
         }
@@ -265,8 +325,8 @@ fun AlbumDetailScreen(
         ) {
             Icon(
                 imageVector = MiuixIcons.Regular.Back,
-                contentDescription = "返回",
-                tint = Color.White,
+                contentDescription = stringResource(R.string.common_back),
+                tint = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.size(26.dp)
             )
         }
@@ -281,8 +341,8 @@ fun AlbumDetailScreen(
         ) {
             Icon(
                 imageVector = MiuixIcons.Regular.Sort,
-                contentDescription = "排序",
-                tint = Color.White,
+                contentDescription = stringResource(R.string.common_sort),
+                tint = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.size(24.dp)
             )
         }
@@ -314,7 +374,7 @@ fun AlbumDetailScreen(
             ) {
                 AlbumDetailSongSortMode.entries.forEach { mode ->
                     Text(
-                        text = mode.label,
+                        text = stringResource(mode.labelRes),
                         fontSize = 14.sp,
                         fontWeight = if (sortMode == mode) FontWeight.Bold else FontWeight.Normal,
                         color = if (sortMode == mode) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
@@ -354,7 +414,7 @@ fun AlbumDetailScreen(
             WindowBottomSheet(
                 show = true,
                 enableNestedScroll = false,
-                title = "选择歌手",
+                title = stringResource(R.string.common_select_artist),
                 onDismissRequest = { albumArtistChoices = emptyList() }
             ) {
                 ArtistPickerSheet(
@@ -371,36 +431,97 @@ fun AlbumDetailScreen(
 }
 
 @Composable
-private fun AlbumCopyrightFooter(copyright: String) {
+private fun AlbumCopyrightFooter(
+    copyright: String,
+    genres: List<String>,
+    artists: List<String>,
+    composers: List<String>,
+    lyricists: List<String>,
+    onGenreClick: (String) -> Unit,
+    onArtistClick: (String) -> Unit,
+    onComposerClick: (String) -> Unit,
+    onLyricistClick: (String) -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "版权",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        AlbumInfoSection(
+            title = stringResource(R.string.album_copyright),
+            values = copyright.lines().filter { it.isNotBlank() }
         )
-        Text(
-            text = copyright,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        AlbumInfoSection(
+            title = stringResource(R.string.category_genre),
+            values = genres,
+            onValueClick = onGenreClick
         )
+        if (artists.isNotEmpty() || composers.isNotEmpty() || lyricists.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.album_participating_artists),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            AlbumInfoSection(
+                title = stringResource(R.string.player_detail_artist),
+                values = artists,
+                onValueClick = onArtistClick
+            )
+            AlbumInfoSection(
+                title = stringResource(R.string.player_detail_composer),
+                values = composers,
+                onValueClick = onComposerClick
+            )
+            AlbumInfoSection(
+                title = stringResource(R.string.player_detail_lyricist),
+                values = lyricists,
+                onValueClick = onLyricistClick
+            )
+        }
     }
 }
 
 @Composable
-private fun DiscHeader(discNumber: Int) {
+private fun AlbumInfoSection(
+    title: String,
+    values: List<String>,
+    onValueClick: ((String) -> Unit)? = null
+) {
+    if (values.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        )
+        values.forEach { value ->
+            Text(
+                text = value,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                color = if (onValueClick != null) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.clickable(enabled = onValueClick != null) { onValueClick?.invoke(value) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiscHeader(group: AlbumDiscGroup) {
     Text(
-        text = "Disc $discNumber",
-        fontSize = 15.sp,
+        text = stringResource(
+            R.string.album_disc_header,
+            group.discNumber,
+            group.songs.size,
+            group.songs.sumOf { it.duration }.formatPlaybackDuration()
+        ),
+        fontSize = 13.sp,
         fontWeight = FontWeight.Bold,
-        color = MiuixTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp)
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.padding(start = 26.dp, end = 26.dp, top = 22.dp, bottom = 8.dp)
     )
 }
 
@@ -409,24 +530,24 @@ private fun AlbumSongRow(
     song: Song,
     index: Int,
     sortedAlbumSongs: List<Song>,
-    albumArtUri: Uri?,
     currentSongId: Long?,
+    isFavorite: Boolean,
     showTrackNumber: Boolean,
     mainViewModel: MainViewModel,
+    ratingRevision: Int,
     playerViewModel: PlayerViewModel,
     openPlayerOnPlay: Boolean,
     onNavigateToPlayer: () -> Unit,
     onMore: () -> Unit
 ) {
-    SongItem(
+    AlbumTrackRow(
         song = song,
         isCurrent = currentSongId == song.id,
-        albumArtUri = albumArtUri,
-        loadCoverArt = mainViewModel::getAlbumCoverArtBitmap,
         loadAudioInfo = mainViewModel::getAudioInfo,
+        isFavorite = isFavorite,
+        loadSongRating = mainViewModel::getSongRating,
+        ratingRevision = ratingRevision,
         leadingLabel = if (showTrackNumber) song.displayTrackNumber() else null,
-        leadingLabelBeforeCover = showTrackNumber,
-        showAlbumInSubtitle = false,
         onClick = {
             val safeIndex = index.coerceAtLeast(0)
             playerViewModel.setPlaylist(sortedAlbumSongs, safeIndex)
@@ -438,6 +559,105 @@ private fun AlbumSongRow(
 }
 
 @Composable
+private fun AlbumTrackRow(
+    song: Song,
+    isCurrent: Boolean,
+    loadAudioInfo: (Song) -> AudioInfo,
+    isFavorite: Boolean,
+    loadSongRating: (Song) -> Int,
+    ratingRevision: Int,
+    leadingLabel: String?,
+    onClick: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onMore: () -> Unit
+) {
+    val audioInfo by produceState<AudioInfo?>(initialValue = null, song.id, song.dateModified, loadAudioInfo) {
+        value = withContext(Dispatchers.IO) { loadAudioInfo(song) }
+    }
+    val rating by produceState(initialValue = 0, song.id, song.dateModified, ratingRevision, loadSongRating) {
+        value = withContext(Dispatchers.IO) { loadSongRating(song) }
+    }
+    val qualityTag = audioInfo?.let { audioQualitySummary(it).listTag }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 26.dp, end = 16.dp, top = 15.dp, bottom = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = leadingLabel.orEmpty(),
+            fontSize = 16.sp,
+            color = if (isCurrent) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier.width(46.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = song.title,
+                    fontSize = 18.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isCurrent) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isFavorite) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = "♥", fontSize = 12.sp, color = Color(0xFFFF4D6D))
+                }
+                if (rating > 0) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = "★$rating", fontSize = 11.sp, color = Color(0xFFFFB703))
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!qualityTag.isNullOrBlank()) {
+                    Text(
+                        text = qualityTag,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f), RoundedCornerShape(3.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(
+                    text = song.artist.ifBlank { stringResource(R.string.player_unknown_artist) },
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "+",
+            fontSize = 18.sp,
+            color = MiuixTheme.colorScheme.primary,
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onAddToQueue)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+        Text(
+            text = "⋮",
+            fontSize = 24.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onMore)
+                .padding(horizontal = 10.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
 private fun AlbumHeader(
     album: Album?,
     albumCoverModel: Any?,
@@ -446,96 +666,134 @@ private fun AlbumHeader(
     hasNeteaseAlbum: Boolean,
     onNeteaseAlbumClick: () -> Unit,
     onAlbumArtistClick: () -> Unit,
+    onReleaseYearClick: () -> Unit,
     onPlayAll: () -> Unit
 ) {
-    val pageBackground = ellaPageBackground()
-    Box(
+    val albumArtist = album?.albumArtist?.takeIf { it.isNotBlank() }
+        ?.takeIf { !it.equals("Unknown", ignoreCase = true) }
+        ?: album?.artist?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(448.dp)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 26.dp, end = 26.dp, top = 86.dp, bottom = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        if (albumCoverModel != null) {
-            SafeCoverImage(
-                model = albumCoverModel,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-                sizePx = 3000
-            )
-        } else {
-            DefaultAlbumCover(modifier = Modifier.fillMaxSize())
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Black.copy(alpha = 0.05f),
-                            0.42f to Color.Black.copy(alpha = 0.16f),
-                            0.74f to pageBackground.copy(alpha = 0.78f),
-                            1.00f to pageBackground
-                        )
-                    )
-                )
-        )
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 38.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = album?.name ?: "未知专辑",
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            val albumArtist = (album?.albumArtist?.takeIf { it.isNotBlank() } ?: album?.artist)
-                ?.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
-            Text(
-                text = listOfNotNull(
-                    albumArtist,
-                    "$songCount 首歌曲",
-                    album?.year?.takeIf { it > 0 }?.toString(),
-                    duration.formatAlbumDetailDuration()
-                ).joinToString(" · "),
-                fontSize = 14.sp,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(enabled = albumArtist != null, onClick = onAlbumArtistClick)
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (hasNeteaseAlbum) {
+            Box(
+                modifier = Modifier
+                    .size(124.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MiuixTheme.colorScheme.surfaceContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                if (albumCoverModel != null) {
+                    SafeCoverImage(
+                        model = albumCoverModel,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        sizePx = 512
+                    )
+                } else {
+                    DefaultAlbumCover(modifier = Modifier.fillMaxSize())
+                }
+            }
+            Spacer(modifier = Modifier.width(22.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
-                    text = "网易云专辑页",
-                    fontSize = 13.sp,
+                    text = album?.name ?: stringResource(R.string.player_unknown_album),
+                    fontSize = 24.sp,
+                    lineHeight = 32.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    modifier = Modifier
-                        .background(Color.White.copy(alpha = 0.18f), androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-                        .clickable(onClick = onNeteaseAlbumClick)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!albumArtist.isNullOrBlank()) {
+                    Text(
+                        text = albumArtist,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(onClick = onAlbumArtistClick)
+                    )
+                }
+                Text(
+                    text = album?.year?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.album_unknown_year),
+                    fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.clickable(enabled = !album?.year.isNullOrBlank(), onClick = onReleaseYearClick)
                 )
             }
+        }
 
-            AppleStylePlayButton(
-                text = "播放全部",
-                onClick = onPlayAll,
-                modifier = Modifier
-                    .padding(top = 12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AlbumStatItem(value = songCount.toString(), label = stringResource(R.string.album_stat_songs))
+            AlbumStatItem(value = duration.formatPlaybackDuration(), label = stringResource(R.string.album_stat_duration))
+            AlbumStatItem(
+                value = album?.year?.takeIf { it.isNotBlank() } ?: stringResource(R.string.album_unknown_year),
+                label = stringResource(R.string.album_stat_year)
             )
         }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppleStylePlayButton(
+                text = stringResource(R.string.play_all),
+                onClick = onPlayAll,
+                modifier = Modifier.weight(1f)
+            )
+            if (hasNeteaseAlbum) {
+                Text(
+                    text = stringResource(R.string.player_netease_album_page),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.10f))
+                        .clickable(onClick = onNeteaseAlbumClick)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumStatItem(value: String, label: String) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = value,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onSurface
+        )
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        )
     }
 }
 
@@ -544,23 +802,15 @@ private fun openUrl(context: Context, url: String) {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 }
 
-private fun Long.formatAlbumDetailDuration(): String {
-    if (this <= 0L) return "00:00"
-    val totalMinutes = this / 60_000L
-    val hours = totalMinutes / 60L
-    val minutes = totalMinutes % 60L
-    return if (hours > 0) "${hours}小时${minutes}分" else "${minutes}分钟"
-}
-
-private enum class AlbumDetailSongSortMode(val label: String) {
-    Track("曲目顺序"),
-    Title("歌曲名称"),
-    FileName("文件名"),
-    Duration("歌曲时长"),
-    DateAdded("添加时间"),
-    DateAddedAsc("添加时间升序"),
-    DateModified("修改时间"),
-    DateModifiedAsc("修改时间升序")
+private enum class AlbumDetailSongSortMode(val labelRes: Int) {
+    Track(R.string.album_sort_track),
+    Title(R.string.playlist_song_sort_title),
+    FileName(R.string.playlist_song_sort_file_name),
+    Duration(R.string.playlist_song_sort_duration),
+    DateAdded(R.string.playlist_song_sort_date_added),
+    DateAddedAsc(R.string.playlist_song_sort_date_added_asc),
+    DateModified(R.string.playlist_song_sort_date_modified),
+    DateModifiedAsc(R.string.playlist_song_sort_date_modified_asc)
 }
 
 private data class AlbumDiscGroup(
