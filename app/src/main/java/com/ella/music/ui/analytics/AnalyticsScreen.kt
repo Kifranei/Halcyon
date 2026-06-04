@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
+import com.ella.music.data.SettingsManager
 import com.ella.music.data.PlaybackHistoryEntry
 import com.ella.music.data.SongPlaybackStats
 import com.ella.music.data.audioQualitySummary
@@ -61,6 +62,7 @@ import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -85,6 +87,7 @@ fun AnalyticsScreen(
     val playbackHistory by mainViewModel.playbackHistory.collectAsState()
     val dailyListenMs by mainViewModel.dailyListenMs.collectAsState()
     val libraryById = remember(songs) { songs.associateBy { it.id } }
+    val libraryByStatsKey = remember(songs) { songs.associateBy { it.analyticsStatsKey() } }
 
     Column(
         modifier = Modifier
@@ -130,6 +133,7 @@ fun AnalyticsScreen(
                     history = playbackHistory.take(20),
                     totalCount = playbackHistory.size,
                     libraryById = libraryById,
+                    libraryByStatsKey = libraryByStatsKey,
                     mainViewModel = mainViewModel,
                     onClick = onNavigateToHistory
                 )
@@ -148,6 +152,7 @@ fun AnalyticsScreen(
                         .sortedByDescending { it.listenedMs }
                         .take(10),
                     libraryById = libraryById,
+                    libraryByStatsKey = libraryByStatsKey,
                     mainViewModel = mainViewModel,
                     valueText = { formatListenDuration(context, it.listenedMs) }
                 )
@@ -162,6 +167,7 @@ fun AnalyticsScreen(
                         .sortedByDescending { it.playCount }
                         .take(10),
                     libraryById = libraryById,
+                    libraryByStatsKey = libraryByStatsKey,
                     mainViewModel = mainViewModel,
                     valueText = { context.getString(R.string.analytics_times_count, it.playCount) }
                 )
@@ -276,7 +282,10 @@ private fun ListenHeatmapCard(dailyListenMs: Map<String, Long>) {
     val days = remember(dailyListenMs) { recentDateKeys(56) }
     val maxMs = days.maxOfOrNull { dailyListenMs[it] ?: 0L }?.coerceAtLeast(1L) ?: 1L
     val todayListenMs = days.lastOrNull()?.let { dailyListenMs[it] } ?: 0L
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = analyticsWallpaperCardColors()
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = stringResource(R.string.analytics_heatmap_title),
@@ -351,11 +360,13 @@ private fun HistoryCard(
     history: List<PlaybackHistoryEntry>,
     totalCount: Int,
     libraryById: Map<Long, Song>,
+    libraryByStatsKey: Map<String, Song>,
     mainViewModel: MainViewModel,
     onClick: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
+        colors = analyticsWallpaperCardColors(),
         onClick = onClick
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -392,7 +403,7 @@ private fun HistoryCard(
                 history.forEach { entry ->
                     HistoryRow(
                         entry = entry,
-                        song = libraryById[entry.songId],
+                        song = libraryById[entry.songId] ?: libraryByStatsKey[entry.analyticsStatsKey()],
                         mainViewModel = mainViewModel
                     )
                 }
@@ -455,7 +466,8 @@ private fun DateChip(
 ) {
     Card(
         onClick = onClick,
-        modifier = Modifier.widthIn(min = 88.dp)
+        modifier = Modifier.widthIn(min = 88.dp),
+        colors = analyticsWallpaperCardColors(alpha = 0.42f)
     ) {
         Column(
             modifier = Modifier
@@ -489,7 +501,10 @@ private fun SummaryCard(
     val context = LocalContext.current
     val listenedMs = playbackStats.sumOf { it.listenedMs }
     val playCount = playbackStats.sumOf { it.playCount }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = analyticsWallpaperCardColors()
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = stringResource(R.string.analytics_overview),
@@ -515,7 +530,10 @@ private fun DonutChartCard(
     totalSizeBytes: Long,
     palette: List<Color>
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = analyticsWallpaperCardColors()
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = title,
@@ -649,10 +667,14 @@ private fun RankingCard(
     emptyText: String,
     stats: List<SongPlaybackStats>,
     libraryById: Map<Long, Song>,
+    libraryByStatsKey: Map<String, Song>,
     mainViewModel: MainViewModel,
     valueText: (SongPlaybackStats) -> String
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = analyticsWallpaperCardColors()
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = title,
@@ -672,7 +694,7 @@ private fun RankingCard(
                         index = index + 1,
                         stat = stat,
                         value = valueText(stat),
-                        song = libraryById[stat.songId],
+                        song = libraryById[stat.songId] ?: libraryByStatsKey[stat.analyticsStatsKey()],
                         mainViewModel = mainViewModel
                     )
                 }
@@ -780,6 +802,23 @@ private fun StatLine(label: String, value: String) {
             fontWeight = FontWeight.Medium,
             color = MiuixTheme.colorScheme.onSurface
         )
+    }
+}
+
+@Composable
+private fun analyticsWallpaperCardColors(alpha: Float = 0.42f) =
+    CardDefaults.defaultColors(color = analyticsWallpaperCardColor(alpha))
+
+@Composable
+private fun analyticsWallpaperCardColor(alpha: Float): Color {
+    val context = LocalContext.current
+    val settingsManager = remember(context) { SettingsManager(context) }
+    val wallpaperEnabled by settingsManager.appWallpaperEnabled.collectAsState(initial = false)
+    val wallpaperUri by settingsManager.appWallpaperUri.collectAsState(initial = "")
+    return if (wallpaperEnabled && wallpaperUri.isNotBlank()) {
+        MiuixTheme.colorScheme.surfaceContainer.copy(alpha = alpha)
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer
     }
 }
 
@@ -965,6 +1004,18 @@ private fun parseHistoryDateKey(dateKey: String): Date? {
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).parse(dateKey)
     }.getOrNull()
 }
+
+private fun Song.analyticsStatsKey(): String =
+    listOf(title, artist, album).joinToString("|") { it.analyticsKeyPart() }
+
+private fun PlaybackHistoryEntry.analyticsStatsKey(): String =
+    listOf(title, artist, album).joinToString("|") { it.analyticsKeyPart() }
+
+private fun SongPlaybackStats.analyticsStatsKey(): String =
+    listOf(title, artist, album).joinToString("|") { it.analyticsKeyPart() }
+
+private fun String.analyticsKeyPart(): String =
+    trim().lowercase().replace(Regex("\\s+"), " ")
 
 private val qualityOrder = listOf("Dolby", "MQ", "Hi-Res", "LOSSLESS", "HQ", "LQ", "UNKNOWN", "OTHER")
 

@@ -1,17 +1,18 @@
 package com.ella.music.ui.settings
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,7 +34,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,9 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -71,15 +69,18 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import android.widget.Toast
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import com.ella.music.ui.components.EllaSmallTopAppBar
+import com.ella.music.ui.components.EllaMiuixDialog
 import com.ella.music.ui.components.EllaMiuixTextField
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -90,6 +91,8 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowBottomSheet
+import sh.calvin.reorderable.ReorderableColumn
 
 @Composable
 fun SettingsScreen(
@@ -167,6 +170,14 @@ fun SettingsScreen(
                                 playerViewModel?.clearOnlineMetadataCache()
                                 Toast.makeText(context, context.getString(R.string.settings_clear_online_cache_done), Toast.LENGTH_SHORT).show()
                             }
+                        }
+                    )
+                    ArrowPreference(
+                        title = stringResource(R.string.settings_clear_library_snapshot_cache),
+                        summary = stringResource(R.string.settings_clear_library_snapshot_cache_summary),
+                        onClick = {
+                            mainViewModel?.clearLibrarySnapshotCache()
+                            Toast.makeText(context, context.getString(R.string.settings_clear_library_snapshot_cache_done), Toast.LENGTH_SHORT).show()
                         }
                     )
                     ArrowPreference(
@@ -397,15 +408,19 @@ fun AudioSettingsScreen(
 
 @Composable
 fun BackupSettingsScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    mainViewModel: MainViewModel? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager(context) }
     val playbackStatsStore = remember { PlaybackStatsStore.getInstance(context) }
+    val librarySongs by mainViewModel?.songs?.collectAsState(initial = emptyList()) ?: remember { mutableStateOf(emptyList()) }
+    var showPlaybackExportFormatDialog by remember { mutableStateOf(false) }
+    var playbackExportFormat by remember { mutableStateOf(PlaybackExportFormat.Ella) }
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val pageBackground = if (isDark) Color(0xFF101014) else Color(0xFFF4F4F7)
-    val exportLauncher = rememberLauncherForActivityResult(
+    val settingsExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -415,7 +430,6 @@ fun BackupSettingsScreen(
                     .put("version", 1)
                     .put("exportedAt", System.currentTimeMillis())
                     .put("settings", settingsManager.exportSettingsJson())
-                    .put("playback", playbackStatsStore.exportJson())
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { output ->
                         output.write(backup.toString(2).toByteArray(Charsets.UTF_8))
@@ -428,7 +442,36 @@ fun BackupSettingsScreen(
             }
         }
     }
-    val importLauncher = rememberLauncherForActivityResult(
+    val playbackExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val exported = playbackStatsStore.exportJson(librarySongs)
+                val backup = when (playbackExportFormat) {
+                    PlaybackExportFormat.Ella -> JSONObject()
+                        .put("version", 1)
+                        .put("exportedAt", System.currentTimeMillis())
+                        .put("playback", exported)
+                    PlaybackExportFormat.Sollin -> JSONObject()
+                        .put("version", 1)
+                        .put("exportedAtMs", System.currentTimeMillis())
+                        .put("sessions", exported.optJSONArray("sessions") ?: org.json.JSONArray())
+                }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        output.write(backup.toString(2).toByteArray(Charsets.UTF_8))
+                    } ?: error(context.getString(R.string.settings_backup_open_failed))
+                }
+            }.onSuccess {
+                Toast.makeText(context, context.getString(R.string.settings_backup_export_success), Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, context.getString(R.string.settings_backup_export_failed), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val settingsImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -441,7 +484,26 @@ fun BackupSettingsScreen(
                 }
                 val root = JSONObject(text)
                 settingsManager.restoreSettingsJson(root.optJSONObject("settings") ?: root)
-                root.optJSONObject("playback")?.let { playbackStatsStore.restoreJson(it) }
+            }.onSuccess {
+                Toast.makeText(context, context.getString(R.string.settings_backup_restore_success), Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, context.getString(R.string.settings_backup_restore_failed), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val playbackImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error(context.getString(R.string.settings_backup_read_failed))
+                }
+                val root = JSONObject(text)
+                playbackStatsStore.restoreJson(root.optJSONObject("playback") ?: root)
             }.onSuccess {
                 Toast.makeText(context, context.getString(R.string.settings_backup_restore_success), Toast.LENGTH_SHORT).show()
             }.onFailure {
@@ -478,22 +540,43 @@ fun BackupSettingsScreen(
                 .padding(horizontal = 12.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
-            SmallTitle(text = stringResource(R.string.settings_backup))
+            SmallTitle(text = stringResource(R.string.settings_backup_settings_section))
 
             SettingsCardGroup {
                 Column {
                     ArrowPreference(
-                        title = stringResource(R.string.settings_backup_export_title),
-                        summary = stringResource(R.string.settings_backup_export_summary),
+                        title = stringResource(R.string.settings_backup_export_settings_title),
+                        summary = stringResource(R.string.settings_backup_export_settings_summary),
                         onClick = {
-                            exportLauncher.launch("ella_backup_${System.currentTimeMillis()}.json")
+                            settingsExportLauncher.launch("ella_settings_${System.currentTimeMillis()}.json")
                         }
                     )
                     ArrowPreference(
-                        title = stringResource(R.string.settings_backup_restore_title),
-                        summary = stringResource(R.string.settings_backup_restore_summary),
+                        title = stringResource(R.string.settings_backup_restore_settings_title),
+                        summary = stringResource(R.string.settings_backup_restore_settings_summary),
                         onClick = {
-                            importLauncher.launch(arrayOf("application/json", "text/json", "text/*"))
+                            settingsImportLauncher.launch(arrayOf("application/json", "text/json", "text/*"))
+                        }
+                    )
+                }
+            }
+
+            SmallTitle(text = stringResource(R.string.settings_backup_playback_section))
+
+            SettingsCardGroup {
+                Column {
+                    ArrowPreference(
+                        title = stringResource(R.string.settings_backup_export_playback_title),
+                        summary = stringResource(R.string.settings_backup_export_playback_summary),
+                        onClick = {
+                            showPlaybackExportFormatDialog = true
+                        }
+                    )
+                    ArrowPreference(
+                        title = stringResource(R.string.settings_backup_restore_playback_title),
+                        summary = stringResource(R.string.settings_backup_restore_playback_summary),
+                        onClick = {
+                            playbackImportLauncher.launch(arrayOf("application/json", "text/json", "text/*"))
                         }
                     )
                 }
@@ -502,6 +585,58 @@ fun BackupSettingsScreen(
             Spacer(modifier = Modifier.height(160.dp))
         }
     }
+
+    if (showPlaybackExportFormatDialog) {
+        EllaMiuixDialog(
+            show = true,
+            title = stringResource(R.string.settings_backup_export_format_title),
+            onDismissRequest = { showPlaybackExportFormatDialog = false }
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BackupExportFormatRow(
+                    title = stringResource(R.string.settings_backup_export_format_ella),
+                    summary = stringResource(R.string.settings_backup_export_format_ella_summary),
+                    onClick = {
+                        playbackExportFormat = PlaybackExportFormat.Ella
+                        showPlaybackExportFormatDialog = false
+                        playbackExportLauncher.launch("ella_listening_stats_${System.currentTimeMillis()}.json")
+                    }
+                )
+                BackupExportFormatRow(
+                    title = stringResource(R.string.settings_backup_export_format_sollin),
+                    summary = stringResource(R.string.settings_backup_export_format_sollin_summary),
+                    onClick = {
+                        playbackExportFormat = PlaybackExportFormat.Sollin
+                        showPlaybackExportFormatDialog = false
+                        playbackExportLauncher.launch("aurora-listening-stats_${System.currentTimeMillis()}.json")
+                    }
+                )
+            }
+        }
+    }
+}
+
+private enum class PlaybackExportFormat {
+    Ella,
+    Sollin
+}
+
+@Composable
+private fun BackupExportFormatRow(
+    title: String,
+    summary: String,
+    onClick: () -> Unit
+) {
+    BasicComponent(
+        title = title,
+        summary = summary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    )
 }
 
 @Composable
@@ -555,18 +690,23 @@ fun SettingsDetailScreen(
     val miniPlayerCoverRotation by settingsManager.miniPlayerCoverRotation.collectAsState(initial = true)
     val miniPlayerRightButton by settingsManager.miniPlayerRightButton.collectAsState(initial = 0)
     val miniPlayerLyricsEnabled by settingsManager.miniPlayerLyricsEnabled.collectAsState(initial = true)
+    val smoothLyricView by settingsManager.smoothLyricView.collectAsState(initial = false)
+    val lyricSourcePriority by settingsManager.lyricSourcePriority.collectAsState(initial = SettingsManager.DEFAULT_LYRIC_SOURCE_PRIORITY)
     val minDurationSec by settingsManager.minDurationSec.collectAsState(initial = 15)
     val lyricFontName by settingsManager.lyricFontName.collectAsState(initial = "")
-    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = true)
+    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val dynamicCoverEnabled by settingsManager.dynamicCoverEnabled.collectAsState(initial = false)
     val startupPosterEnabled by settingsManager.startupPosterEnabled.collectAsState(initial = false)
     val startupPosterUri by settingsManager.startupPosterUri.collectAsState(initial = "")
     val appWallpaperEnabled by settingsManager.appWallpaperEnabled.collectAsState(initial = false)
     val appWallpaperUri by settingsManager.appWallpaperUri.collectAsState(initial = "")
+    val playerBackgroundEnabled by settingsManager.playerBackgroundEnabled.collectAsState(initial = false)
+    val playerBackgroundUri by settingsManager.playerBackgroundUri.collectAsState(initial = "")
     val hiResLogoEnabled by settingsManager.hiResLogoEnabled.collectAsState(initial = false)
     val hiResLogoUri by settingsManager.hiResLogoUri.collectAsState(initial = "")
     val playerImmersiveCover by settingsManager.playerImmersiveCover.collectAsState(initial = true)
     val transportButtonOutlines by settingsManager.transportButtonOutlines.collectAsState(initial = false)
+    val playlistSpecialEntriesVisible by settingsManager.playlistSpecialEntriesVisible.collectAsState(initial = false)
     val showPlayNextInLists by settingsManager.showPlayNextInLists.collectAsState(initial = false)
     val lyricShareCustomInfo by settingsManager.lyricShareCustomInfo.collectAsState(initial = "")
     val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = false)
@@ -589,6 +729,7 @@ fun SettingsDetailScreen(
     val homeHiddenSections by settingsManager.homeHiddenSections.collectAsState(initial = "")
     val homeLibraryTileOrder by settingsManager.homeLibraryTileOrder.collectAsState(initial = SettingsManager.DEFAULT_HOME_LIBRARY_TILE_ORDER)
     val homeHiddenLibraryTiles by settingsManager.homeHiddenLibraryTiles.collectAsState(initial = "")
+    val homeTilePinButtonsVisible by settingsManager.homeTilePinButtonsVisible.collectAsState(initial = false)
     val themeLabels = listOf(
         stringResource(R.string.theme_follow_system),
         stringResource(R.string.theme_light),
@@ -606,6 +747,13 @@ fun SettingsDetailScreen(
             DropdownItem(title = bottomBarGlassBlurLabel),
             DropdownItem(title = bottomBarGlassLiquidLabel)
         )
+    }
+    val lyricPageModeLabels = listOf(
+        stringResource(R.string.settings_lyric_page_mode_standard),
+        stringResource(R.string.settings_lyric_page_mode_smooth)
+    )
+    val lyricPageModeEntries = remember(lyricPageModeLabels) {
+        lyricPageModeLabels.map { DropdownItem(title = it) }
     }
     val selectedBottomBarGlassEffectIndex =
         bottomBarGlassEffects.indexOf(bottomBarGlassEffect).takeIf { it >= 0 } ?: 0
@@ -724,26 +872,69 @@ fun SettingsDetailScreen(
         HomePreferenceItem("lyricist", stringResource(R.string.settings_library_tile_lyricist), stringResource(R.string.settings_library_tile_lyricist_summary))
     )
     var showHomeDisplayPage by remember { mutableStateOf(false) }
+    val contentScrollState = rememberScrollState()
+    LaunchedEffect(showHomeDisplayPage) {
+        contentScrollState.scrollTo(0)
+    }
     val startupPosterPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         context.persistImageReadPermission(uri)
-        scope.launch { settingsManager.setStartupPosterUri(uri.toString()) }
+        scope.launch {
+            val persisted = context.copyCustomImageIntoApp(uri, "startup_poster")
+            if (persisted == null) {
+                Toast.makeText(context, context.getString(R.string.settings_custom_image_save_failed), Toast.LENGTH_SHORT).show()
+            } else {
+                context.deletePersistedCustomImage(startupPosterUri)
+                settingsManager.setStartupPosterUri(persisted)
+            }
+        }
     }
     val appWallpaperPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         context.persistImageReadPermission(uri)
-        scope.launch { settingsManager.setAppWallpaperUri(uri.toString()) }
+        scope.launch {
+            val persisted = context.copyCustomImageIntoApp(uri, "app_wallpaper")
+            if (persisted == null) {
+                Toast.makeText(context, context.getString(R.string.settings_custom_image_save_failed), Toast.LENGTH_SHORT).show()
+            } else {
+                context.deletePersistedCustomImage(appWallpaperUri)
+                settingsManager.setAppWallpaperUri(persisted)
+            }
+        }
+    }
+    val playerBackgroundPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        context.persistImageReadPermission(uri)
+        scope.launch {
+            val persisted = context.copyCustomImageIntoApp(uri, "player_background")
+            if (persisted == null) {
+                Toast.makeText(context, context.getString(R.string.settings_custom_image_save_failed), Toast.LENGTH_SHORT).show()
+            } else {
+                context.deletePersistedCustomImage(playerBackgroundUri)
+                settingsManager.setPlayerBackgroundUri(persisted)
+            }
+        }
     }
     val hiResLogoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         context.persistImageReadPermission(uri)
-        scope.launch { settingsManager.setHiResLogoUri(uri.toString()) }
+        scope.launch {
+            val persisted = context.copyCustomImageIntoApp(uri, "hi_res_logo")
+            if (persisted == null) {
+                Toast.makeText(context, context.getString(R.string.settings_custom_image_save_failed), Toast.LENGTH_SHORT).show()
+            } else {
+                context.deletePersistedCustomImage(hiResLogoUri)
+                settingsManager.setHiResLogoUri(persisted)
+            }
+        }
     }
     val dynamicCoverPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -827,7 +1018,7 @@ fun SettingsDetailScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(contentScrollState)
                 .padding(horizontal = 12.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -840,6 +1031,7 @@ fun SettingsDetailScreen(
                     tileItems = homeLibraryTileItems,
                     tileOrder = homeLibraryTileOrder,
                     hiddenTiles = homeHiddenLibraryTiles,
+                    tilePinButtonsVisible = homeTilePinButtonsVisible,
                     onHiddenSectionsChange = { value ->
                         scope.launch { settingsManager.setHomeHiddenSections(value) }
                     },
@@ -851,6 +1043,9 @@ fun SettingsDetailScreen(
                     },
                     onTileOrderChange = { value ->
                         scope.launch { settingsManager.setHomeLibraryTileOrder(value) }
+                    },
+                    onTilePinButtonsVisibleChange = { value ->
+                        scope.launch { settingsManager.setHomeTilePinButtonsVisible(value) }
                     }
                 )
                 Spacer(modifier = Modifier.height(160.dp))
@@ -899,6 +1094,18 @@ fun SettingsDetailScreen(
                             },
                             onClick = { startupPosterPicker.launch(arrayOf("image/*")) }
                         )
+                        if (startupPosterUri.isNotBlank()) {
+                            ArrowPreference(
+                                title = stringResource(R.string.settings_custom_image_remove),
+                                summary = stringResource(R.string.settings_custom_image_remove_summary),
+                                onClick = {
+                                    scope.launch {
+                                        context.deletePersistedCustomImage(startupPosterUri)
+                                        settingsManager.setStartupPosterUri("")
+                                    }
+                                }
+                            )
+                        }
                         SwitchPreference(
                             title = stringResource(R.string.settings_app_wallpaper),
                             summary = stringResource(R.string.settings_app_wallpaper_summary),
@@ -916,6 +1123,47 @@ fun SettingsDetailScreen(
                             },
                             onClick = { appWallpaperPicker.launch(arrayOf("image/*")) }
                         )
+                        if (appWallpaperUri.isNotBlank()) {
+                            ArrowPreference(
+                                title = stringResource(R.string.settings_custom_image_remove),
+                                summary = stringResource(R.string.settings_custom_image_remove_summary),
+                                onClick = {
+                                    scope.launch {
+                                        context.deletePersistedCustomImage(appWallpaperUri)
+                                        settingsManager.setAppWallpaperUri("")
+                                    }
+                                }
+                            )
+                        }
+                        SwitchPreference(
+                            title = stringResource(R.string.settings_player_background),
+                            summary = stringResource(R.string.settings_player_background_summary),
+                            checked = playerBackgroundEnabled,
+                            onCheckedChange = {
+                                scope.launch { settingsManager.setPlayerBackgroundEnabled(it) }
+                            }
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.settings_player_background_image),
+                            summary = if (playerBackgroundUri.isBlank()) {
+                                stringResource(R.string.settings_custom_image_not_selected)
+                            } else {
+                                stringResource(R.string.settings_custom_image_selected)
+                            },
+                            onClick = { playerBackgroundPicker.launch(arrayOf("image/*")) }
+                        )
+                        if (playerBackgroundUri.isNotBlank()) {
+                            ArrowPreference(
+                                title = stringResource(R.string.settings_custom_image_remove),
+                                summary = stringResource(R.string.settings_custom_image_remove_summary),
+                                onClick = {
+                                    scope.launch {
+                                        context.deletePersistedCustomImage(playerBackgroundUri)
+                                        settingsManager.setPlayerBackgroundUri("")
+                                    }
+                                }
+                            )
+                        }
                         WindowSpinnerPreference(
                             title = stringResource(R.string.settings_category_grid_columns),
                             summary = stringResource(
@@ -953,6 +1201,14 @@ fun SettingsDetailScreen(
                             }
                         )
                         SwitchPreference(
+                            title = stringResource(R.string.settings_playlist_special_entries),
+                            summary = stringResource(R.string.settings_playlist_special_entries_summary),
+                            checked = playlistSpecialEntriesVisible,
+                            onCheckedChange = {
+                                scope.launch { settingsManager.setPlaylistSpecialEntriesVisible(it) }
+                            }
+                        )
+                        SwitchPreference(
                             title = stringResource(R.string.settings_dynamic_cover),
                             summary = stringResource(R.string.settings_dynamic_cover_summary),
                             checked = dynamicCoverEnabled,
@@ -975,6 +1231,18 @@ fun SettingsDetailScreen(
                             },
                             onClick = { hiResLogoPicker.launch(arrayOf("image/*")) }
                         )
+                        if (hiResLogoUri.isNotBlank()) {
+                            ArrowPreference(
+                                title = stringResource(R.string.settings_custom_image_remove),
+                                summary = stringResource(R.string.settings_custom_image_remove_summary),
+                                onClick = {
+                                    scope.launch {
+                                        context.deletePersistedCustomImage(hiResLogoUri)
+                                        settingsManager.setHiResLogoUri("")
+                                    }
+                                }
+                            )
+                        }
                         SwitchPreference(
                             title = stringResource(R.string.settings_player_immersive_cover),
                             summary = stringResource(R.string.settings_player_immersive_cover_summary),
@@ -1242,6 +1510,47 @@ fun SettingsDetailScreen(
                         selectedIndex = miniPlayerRightButton.coerceIn(0, 1),
                         onSelectedIndexChange = { index ->
                             scope.launch { settingsManager.setMiniPlayerRightButton(index) }
+                        }
+                    )
+
+                    WindowSpinnerPreference(
+                        title = stringResource(R.string.settings_smooth_lyric_view),
+                        summary = stringResource(
+                            R.string.settings_current_value,
+                            lyricPageModeLabels[if (smoothLyricView) 1 else 0]
+                        ),
+                        items = lyricPageModeEntries,
+                        selectedIndex = if (smoothLyricView) 1 else 0,
+                        onSelectedIndexChange = { index ->
+                            scope.launch { settingsManager.setSmoothLyricView(index == 1) }
+                        }
+                    )
+
+                    LyricSourcePriorityBlock(
+                        items = listOf(
+                            LyricSourcePreferenceItem(
+                                id = SettingsManager.LYRIC_SOURCE_EMBEDDED_TTML,
+                                title = stringResource(R.string.settings_lyric_source_embedded_ttml),
+                                summary = stringResource(R.string.settings_lyric_source_embedded_ttml_summary)
+                            ),
+                            LyricSourcePreferenceItem(
+                                id = SettingsManager.LYRIC_SOURCE_EMBEDDED_PLAIN,
+                                title = stringResource(R.string.settings_lyric_source_embedded_plain),
+                                summary = stringResource(R.string.settings_lyric_source_embedded_plain_summary)
+                            ),
+                            LyricSourcePreferenceItem(
+                                id = SettingsManager.LYRIC_SOURCE_EXTERNAL_TTML,
+                                title = stringResource(R.string.settings_lyric_source_external_ttml),
+                                summary = stringResource(R.string.settings_lyric_source_external_ttml_summary)
+                            ),
+                            LyricSourcePreferenceItem(
+                                id = SettingsManager.LYRIC_SOURCE_EXTERNAL_PLAIN,
+                                title = stringResource(R.string.settings_lyric_source_external_plain),
+                                summary = stringResource(R.string.settings_lyric_source_external_plain_summary)
+                            )
+                        ).orderedByLyricPriority(lyricSourcePriority),
+                        onOrderChange = { priority ->
+                            scope.launch { settingsManager.setLyricSourcePriority(priority) }
                         }
                     )
 
@@ -1811,6 +2120,12 @@ private data class HomePreferenceItem(
     val summary: String
 )
 
+private data class LyricSourcePreferenceItem(
+    val id: String,
+    val title: String,
+    val summary: String
+)
+
 @Composable
 private fun <T> Flow<T>.collectSettingsState(initialValue: T): State<T> {
     val initial = remember(this) {
@@ -1829,10 +2144,12 @@ private fun HomeDisplaySettingsPage(
     tileItems: List<HomePreferenceItem>,
     tileOrder: String,
     hiddenTiles: String,
+    tilePinButtonsVisible: Boolean,
     onHiddenSectionsChange: (String) -> Unit,
     onHiddenTilesChange: (String) -> Unit,
     onSectionOrderChange: (String) -> Unit,
-    onTileOrderChange: (String) -> Unit
+    onTileOrderChange: (String) -> Unit,
+    onTilePinButtonsVisibleChange: (Boolean) -> Unit
 ) {
     val orderedSections = remember(sectionItems, sectionOrder) {
         sectionItems.orderedByCsv(sectionOrder, SettingsManager.DEFAULT_HOME_SECTION_ORDER)
@@ -1858,6 +2175,14 @@ private fun HomeDisplaySettingsPage(
         onHiddenIdsChange = onHiddenTilesChange,
         onOrderChange = onTileOrderChange
     )
+    SettingsCardGroup {
+        SwitchPreference(
+            title = stringResource(R.string.settings_home_tile_pin_buttons),
+            summary = stringResource(R.string.settings_home_tile_pin_buttons_summary),
+            checked = tilePinButtonsVisible,
+            onCheckedChange = onTilePinButtonsVisibleChange
+        )
+    }
 }
 
 @Composable
@@ -1868,11 +2193,7 @@ private fun HomeDisplayGroup(
     onHiddenIdsChange: (String) -> Unit,
     onOrderChange: (String) -> Unit
 ) {
-    val density = LocalDensity.current
     var manualItems by remember(items.map { it.id }.joinToString(",")) { mutableStateOf(items) }
-    var dragAnchorId by remember { mutableStateOf<String?>(null) }
-    var dragAccumulatedPx by remember { mutableFloatStateOf(0f) }
-    val estimatedRowHeightPx = with(density) { 64.dp.toPx() }
 
     if (title != null) {
         SmallTitle(text = title)
@@ -1900,52 +2221,32 @@ private fun HomeDisplayGroup(
                     }
                 )
             }
-            manualItems.forEach { item ->
+            ReorderableColumn(
+                list = manualItems,
+                onSettle = { fromIndex, toIndex ->
+                    if (fromIndex !in manualItems.indices || toIndex !in manualItems.indices || fromIndex == toIndex) return@ReorderableColumn
+                    manualItems = manualItems.moveItem(fromIndex, toIndex)
+                    onOrderChange(manualItems.joinToString(",") { it.id })
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { _, item, isDragging ->
                 val checked = item.id !in hiddenIds
-                HomeDisplayCheckRow(
-                    item = item,
-                    checked = checked,
-                    dragging = dragAnchorId == item.id,
-                    modifier = Modifier.pointerInput(manualItems, item.id) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                dragAnchorId = item.id
-                                dragAccumulatedPx = 0f
-                            },
-                            onDragCancel = {
-                                dragAnchorId = null
-                                dragAccumulatedPx = 0f
-                            },
-                            onDragEnd = {
-                                dragAnchorId = null
-                                dragAccumulatedPx = 0f
-                                onOrderChange(manualItems.joinToString(",") { it.id })
+                ReorderableItem {
+                    HomeDisplayCheckRow(
+                        item = item,
+                        checked = checked,
+                        dragging = isDragging,
+                        modifier = Modifier.longPressDraggableHandle(),
+                        onClick = {
+                            val nextHidden = if (checked) {
+                                hiddenIds + item.id
+                            } else {
+                                hiddenIds - item.id
                             }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            dragAccumulatedPx += dragAmount.y
-                            val activeId = dragAnchorId ?: return@detectDragGesturesAfterLongPress
-                            val steps = (dragAccumulatedPx / estimatedRowHeightPx.coerceAtLeast(1f)).toInt()
-                            if (steps == 0) return@detectDragGesturesAfterLongPress
-                            val fromIndex = manualItems.indexOfFirst { it.id == activeId }
-                            if (fromIndex < 0) return@detectDragGesturesAfterLongPress
-                            val targetIndex = (fromIndex + steps).coerceIn(0, manualItems.lastIndex)
-                            if (targetIndex == fromIndex) return@detectDragGesturesAfterLongPress
-                            manualItems = manualItems.toMutableList().apply {
-                                add(targetIndex, removeAt(fromIndex))
-                            }
-                            dragAccumulatedPx -= (targetIndex - fromIndex) * estimatedRowHeightPx
+                            onHiddenIdsChange(nextHidden.toCsv())
                         }
-                    },
-                    onClick = {
-                        val nextHidden = if (checked) {
-                            hiddenIds + item.id
-                        } else {
-                            hiddenIds - item.id
-                        }
-                        onHiddenIdsChange(nextHidden.toCsv())
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -2007,10 +2308,100 @@ private fun HomeDisplayCheckRow(
     )
 }
 
+@Composable
+private fun LyricSourcePriorityBlock(
+    items: List<LyricSourcePreferenceItem>,
+    onOrderChange: (String) -> Unit
+) {
+    var sheetVisible by remember { mutableStateOf(false) }
+    var manualItems by remember(items.map { it.id }.joinToString(",")) { mutableStateOf(items) }
+
+    BasicComponent(
+        title = stringResource(R.string.settings_lyric_source_priority),
+        summary = manualItems.joinToString(" / ") { it.title },
+        modifier = Modifier.clickable { sheetVisible = true }
+    )
+
+    WindowBottomSheet(
+        show = sheetVisible,
+        title = stringResource(R.string.settings_lyric_source_priority),
+        onDismissRequest = { sheetVisible = false }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.settings_lyric_source_priority_summary),
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+            ReorderableColumn(
+                list = manualItems,
+                onSettle = { fromIndex, toIndex ->
+                    if (fromIndex !in manualItems.indices || toIndex !in manualItems.indices || fromIndex == toIndex) return@ReorderableColumn
+                    manualItems = manualItems.moveItem(fromIndex, toIndex)
+                    onOrderChange(manualItems.joinToString(",") { it.id })
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { _, item, isDragging ->
+                ReorderableItem {
+                    BasicComponent(
+                        title = item.title,
+                        summary = item.summary,
+                        modifier = Modifier
+                            .background(
+                                if (isDragging) MiuixTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .longPressDraggableHandle(),
+                        endActions = {
+                            Text(
+                                text = "☰",
+                                fontSize = 16.sp,
+                                color = if (isDragging) {
+                                    MiuixTheme.colorScheme.primary
+                                } else {
+                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(
+                onClick = { sheetVisible = false },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                Text(text = stringResource(R.string.common_done))
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+private fun <T> List<T>.moveItem(from: Int, to: Int): List<T> {
+    if (from !in indices || to !in indices || from == to) return this
+    return toMutableList().apply {
+        add(to, removeAt(from))
+    }
+}
+
 private fun List<HomePreferenceItem>.orderedByCsv(order: String, defaultOrder: String): List<HomePreferenceItem> {
     val byId = associateBy { it.id }
     val orderIds = order.csvIds(defaultOrder)
     return (orderIds.mapNotNull { byId[it] } + filterNot { it.id in orderIds }).distinctBy { it.id }
+}
+
+private fun List<LyricSourcePreferenceItem>.orderedByLyricPriority(priority: String): List<LyricSourcePreferenceItem> {
+    val byId = associateBy { it.id }
+    val ids = SettingsManager.normalizeLyricSourcePriority(priority).split(',')
+    return (ids.mapNotNull { byId[it] } + filterNot { it.id in ids }).distinctBy { it.id }
 }
 
 private fun String.csvIdSet(): Set<String> =
@@ -2030,6 +2421,36 @@ private fun Set<String>.toCsv(): String = sorted().joinToString(",")
 private fun android.content.Context.persistImageReadPermission(uri: Uri) {
     runCatching {
         contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+}
+
+private suspend fun Context.copyCustomImageIntoApp(uri: Uri, name: String): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        val dir = File(filesDir, "custom_images").apply { mkdirs() }
+        val extension = contentResolver.getType(uri)
+            ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: "jpg"
+        dir.listFiles()
+            ?.filter { it.isFile && it.nameWithoutExtension == name }
+            ?.forEach { it.delete() }
+        val target = File(dir, "$name.$extension")
+        contentResolver.openInputStream(uri)?.use { input ->
+            target.outputStream().use { output -> input.copyTo(output) }
+        } ?: return@runCatching null
+        Uri.fromFile(target).toString()
+    }.getOrNull()
+}
+
+private suspend fun Context.deletePersistedCustomImage(uriString: String) = withContext(Dispatchers.IO) {
+    runCatching {
+        if (uriString.isBlank()) return@runCatching
+        val uri = Uri.parse(uriString)
+        if (uri.scheme != "file") return@runCatching
+        val file = File(uri.path ?: return@runCatching)
+        val dir = File(filesDir, "custom_images").canonicalFile
+        val target = file.canonicalFile
+        if (target.path.startsWith(dir.path) && target.isFile) target.delete()
     }
 }
 

@@ -77,7 +77,6 @@ import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.UserPlaylist
 import com.ella.music.data.model.albumIdentityId
-import com.ella.music.data.model.matchesFullTagSearch
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.neteaseAlbumUrl
 import com.ella.music.data.neteaseArtistUrl
@@ -93,6 +92,7 @@ import com.ella.music.ui.components.EllaMiuixSheetActions
 import com.ella.music.ui.components.EllaMiuixTextField
 import com.ella.music.ui.components.ArtistPickerSheet
 import com.ella.music.ui.components.DoubleTapScrollOverlay
+import com.ella.music.ui.components.EllaSmallTopAppBar
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.LazyListScrollIndicator
 import com.ella.music.ui.components.SongItem
@@ -114,7 +114,6 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
@@ -148,11 +147,12 @@ fun LibraryScreen(
     val ratingRevision by mainViewModel.ratingRevision.collectAsState()
     val context = LocalContext.current
     val settingsManager = remember(context) { SettingsManager(context) }
-    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = true)
+    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = false)
 
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
     var ratingFilter by remember { mutableStateOf(0) }
+    var favoriteFilter by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
     val sortIndex by settingsManager.librarySongSortIndex.collectAsState(initial = LibrarySortUiState.librarySongSortIndex)
     val sortMode = HomeSortMode.entries.getOrElse(sortIndex) { HomeSortMode.Title }
@@ -168,6 +168,7 @@ fun LibraryScreen(
     var listCoversEnabled by remember { mutableStateOf(false) }
     var pendingSystemDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var pendingConfirmDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var ratingFilterExpanded by remember { mutableStateOf(false) }
     var scrollToTopRequest by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     fun navigateToArtistOrChoose(artistText: String) {
@@ -242,14 +243,18 @@ fun LibraryScreen(
         songs,
         searchQuery,
         ratingFilter,
+        favoriteFilter,
+        favoriteSongKeys,
         ratingRevision
     ) {
         val query = searchQuery.trim()
+        val favoriteKeys = favoriteSongKeys
         value = withContext(Dispatchers.IO) {
             songs.filter { song ->
                 val ratingMatched = ratingFilter <= 0 || mainViewModel.getSongRating(song) == ratingFilter
                 if (!ratingMatched) return@filter false
-                query.isBlank() || song.matchesFullTagSearch(query, mainViewModel.getSongTagInfo(song))
+                if (favoriteFilter && song.playlistIdentityKey() !in favoriteKeys) return@filter false
+                query.isBlank() || mainViewModel.songMatchesSearchSnapshot(song, query)
             }
         }
     }
@@ -281,22 +286,58 @@ fun LibraryScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Box {
-            SmallTopAppBar(
+            EllaSmallTopAppBar(
                 title = stringResource(R.string.tab_library),
                 color = ellaPageBackground(),
+                titleStartPadding = if (!selectionMode && songs.isNotEmpty()) 156.dp else 20.dp,
+                titleEndPadding = if (selectionMode) 170.dp else 152.dp,
                 navigationIcon = {
                     if (!selectionMode) {
-                        IconButton(
-                            onClick = {
-                                if (!isScanning) mainViewModel.scanMusic()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    if (!isScanning) mainViewModel.scanMusic()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = MiuixIcons.Regular.Refresh,
+                                    contentDescription = stringResource(R.string.library_refresh),
+                                    tint = MiuixTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
-                        ) {
-                            Icon(
-                                imageVector = MiuixIcons.Regular.Refresh,
-                                contentDescription = stringResource(R.string.library_refresh),
-                                tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(24.dp)
-                            )
+                            if (songs.isNotEmpty()) {
+                                IconButton(onClick = { ratingFilterExpanded = !ratingFilterExpanded }) {
+                                    Text(
+                                        text = "★",
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (ratingFilter > 0 || ratingFilterExpanded) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                                IconButton(onClick = { favoriteFilter = !favoriteFilter }) {
+                                    Icon(
+                                        painter = painterResource(
+                                            id = if (favoriteFilter) {
+                                                R.drawable.ic_notification_favorite_filled
+                                            } else {
+                                                R.drawable.ic_notification_favorite
+                                            }
+                                        ),
+                                        contentDescription = stringResource(R.string.favorite_filter),
+                                        tint = if (favoriteFilter) {
+                                            Color(0xFFFF4D6D)
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -373,11 +414,12 @@ fun LibraryScreen(
                 onDoubleTap = { scrollToTopRequest++ },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(56.dp),
+                startPadding = if (!selectionMode && songs.isNotEmpty()) 160.dp else 56.dp
             )
         }
 
-        BackHandler(enabled = selectionMode || searchExpanded || sortExpanded) {
+        BackHandler(enabled = selectionMode || searchExpanded || sortExpanded || ratingFilterExpanded) {
             when {
                 selectionMode -> {
                     selectedIds = emptySet()
@@ -388,6 +430,7 @@ fun LibraryScreen(
                     searchQuery = ""
                 }
                 sortExpanded -> sortExpanded = false
+                ratingFilterExpanded -> ratingFilterExpanded = false
             }
         }
 
@@ -437,10 +480,17 @@ fun LibraryScreen(
             )
         }
 
-        if (songs.isNotEmpty() && !selectionMode) {
+        AnimatedVisibility(
+            visible = songs.isNotEmpty() && !selectionMode && ratingFilterExpanded,
+            enter = expandVertically(),
+            exit = shrinkVertically()
+        ) {
             StarRatingFilterRow(
                 selectedRating = ratingFilter,
-                onRatingSelected = { ratingFilter = it }
+                onRatingSelected = {
+                    ratingFilter = it
+                    ratingFilterExpanded = false
+                }
             )
         }
 
@@ -519,7 +569,11 @@ fun LibraryScreen(
                             stringResource(
                                 R.string.library_song_count_sorted,
                                 sortedSongs.size,
-                                stringResource(sortMode.labelRes)
+                                listOfNotNull(
+                                    stringResource(sortMode.labelRes),
+                                    stringResource(R.string.rating_filter_star, ratingFilter).takeIf { ratingFilter > 0 },
+                                    stringResource(R.string.favorite_filter).takeIf { favoriteFilter }
+                                ).joinToString(" · ")
                             )
                         },
                         fontSize = 13.sp,
@@ -662,9 +716,9 @@ fun LibraryScreen(
                         createPlaylistSongs = songsToAdd
                         playlistPickerSongs = null
                     },
-                    onPlaylistsConfirm = { selectedPlaylists ->
+                    onPlaylistsConfirm = { selectedPlaylists, appendToEnd ->
                         selectedPlaylists.forEach { playlist ->
-                            mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd)
+                            mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd, appendToEnd)
                         }
                         Toast.makeText(
                             context,

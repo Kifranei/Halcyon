@@ -154,12 +154,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 deepRescan = deepRescan
             )
         }
+        preloadLibrarySearchSnapshot()
     }
 
     fun loadCachedLibrary() {
         viewModelScope.launch {
             repository.loadCachedLibrary()
             _libraryCacheLoaded.value = true
+            preloadLibrarySearchSnapshot()
+        }
+    }
+
+    fun preloadLibrarySearchSnapshot() {
+        val currentSongs = songs.value
+        if (currentSongs.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.preloadLibrarySearchSnapshot(currentSongs)
         }
     }
 
@@ -394,6 +404,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.clearRemoteMetadataCache()
     }
 
+    suspend fun songMatchesSearchSnapshot(song: Song, query: String): Boolean =
+        repository.songMatchesSearchSnapshot(song, query)
+
+    fun clearLibrarySnapshotCache() {
+        viewModelScope.launch {
+            repository.clearLibrarySnapshotCache()
+        }
+    }
+
     fun refreshSongAfterExternalEdit(song: Song, onUpdated: (Song?) -> Unit = {}) {
         viewModelScope.launch {
             onUpdated(repository.refreshSongAfterExternalEdit(song))
@@ -419,9 +438,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { playlistStore.removeSongFromPlaylist(playlistId, songKey) }
     }
 
-    fun addSongsToPlaylist(playlistId: String, songs: Collection<Song>) {
+    fun removeSongsFromPlaylist(playlistId: String, songKeys: Set<String>) {
+        if (songKeys.isEmpty()) return
+        viewModelScope.launch { playlistStore.removeSongsFromPlaylist(playlistId, songKeys) }
+    }
+
+    fun addSongsToPlaylist(playlistId: String, songs: Collection<Song>, appendToEnd: Boolean = false) {
         if (songs.isEmpty()) return
-        viewModelScope.launch { playlistStore.addSongsToPlaylist(playlistId, songs) }
+        viewModelScope.launch { playlistStore.addSongsToPlaylist(playlistId, songs, appendToEnd) }
     }
 
     fun reorderPlaylistSongs(playlistId: String, orderedKeys: List<String>) {
@@ -462,8 +486,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSongs(songs: Collection<Song>) {
         if (songs.isEmpty()) return
         viewModelScope.launch {
-            repository.deleteSongs(songs)
+            runCatching { repository.deleteSongs(songs) }
         }
+    }
+
+    suspend fun deleteSongsResult(songs: Collection<Song>): Result<Int> {
+        if (songs.isEmpty()) return Result.success(0)
+        return runCatching { repository.deleteSongs(songs) }
     }
 
     fun removeSongsFromLibrary(songs: Collection<Song>) {

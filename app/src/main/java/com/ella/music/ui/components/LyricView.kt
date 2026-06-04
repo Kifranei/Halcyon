@@ -68,10 +68,133 @@ import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.R
+import io.github.proify.lyricon.lyric.view.PlaceholderFormat
+import io.github.proify.lyricon.lyric.view.RawsLyricView
+import io.github.proify.lyricon.lyric.view.RichLyricLineConfig
+import io.github.proify.lyricon.lyric.view.SyllableConfig
+import io.github.proify.lyricon.lyric.view.TextConfig
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.viewinterop.AndroidView
+
+@Composable
+fun SmoothLyricView(
+    songId: Long,
+    songTitle: String,
+    songArtist: String,
+    lyrics: List<LyricLine>,
+    currentIndex: Int,
+    currentPositionMs: Long,
+    isPlaying: Boolean,
+    showTranslation: Boolean,
+    showPronunciation: Boolean = true,
+    modifier: Modifier = Modifier,
+    fontScale: Float = 1f,
+    fontPath: String = "",
+    fontWeight: FontWeight = FontWeight.ExtraBold,
+    onLineClick: (LyricLine) -> Unit = {},
+    onLineDoubleClick: () -> Unit = {},
+    onLineLongClick: (LyricLine) -> Unit = {}
+) {
+    if (lyrics.isEmpty()) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Text(
+                text = stringResource(R.string.no_lyrics),
+                fontSize = 16.sp,
+                color = Color.White.copy(alpha = 0.72f)
+            )
+        }
+        return
+    }
+
+    val density = LocalDensity.current
+    val lyriconSong = remember(songId, songTitle, songArtist, lyrics) {
+        lyrics.toLyriconSong(songId, songTitle, songArtist)
+    }
+    val lyricTypeface = remember(fontPath, fontWeight) {
+        fontPath.toAndroidTypeface(fontWeight.weight, boldFallback = true)
+    }
+    val secondaryTypeface = remember(fontPath, fontWeight) {
+        fontPath.toAndroidTypeface((fontWeight.weight - 200).coerceIn(100, 900), boldFallback = false)
+    }
+    val style = remember(fontScale, density.fontScale, lyricTypeface, secondaryTypeface) {
+        RichLyricLineConfig(
+            primary = TextConfig(
+                textSize = with(density) { (28.sp * fontScale).toPx() },
+                textColor = intArrayOf(android.graphics.Color.WHITE),
+                typeface = lyricTypeface
+            ),
+            secondary = TextConfig(
+                textSize = with(density) { (15.sp * fontScale).toPx() },
+                textColor = intArrayOf(android.graphics.Color.argb(190, 255, 255, 255)),
+                typeface = secondaryTypeface
+            ),
+            syllable = SyllableConfig(
+                highlightColor = intArrayOf(android.graphics.Color.WHITE),
+                backgroundColor = intArrayOf(android.graphics.Color.argb(88, 255, 255, 255))
+            ),
+            placeholderFormat = PlaceholderFormat.NAME_ARTIST,
+            enableAnim = false
+        )
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            RawsLyricView(context).apply {
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setPadding(0, 0, 0, 0)
+            }
+        },
+        update = { view ->
+            if (view.tag !== lyriconSong) {
+                view.song = lyriconSong
+                view.tag = lyriconSong
+            }
+            view.setStyle(style)
+            view.setNonCurrentLineBlurEnabled(true)
+            view.setEdgeFadeEnabled(false)
+            view.setLineAlphaAnimationsEnabled(false)
+            view.setContinuousFrameUpdatesEnabled(true)
+            view.setPlaybackActive(isPlaying)
+            view.setPronunciationAboveMainEnabled(true)
+            view.updateAnchorOffset(-view.height * 0.12f)
+            view.updateDisplayTranslation(showTranslation, showPronunciation)
+            view.onLineClickListener = object : RawsLyricView.OnLineClickListener {
+                override fun onLineClick(beginMs: Long) {
+                    val line = lyrics.minByOrNull { kotlin.math.abs(it.timeMs - beginMs) }
+                    if (line != null) onLineClick(line)
+                }
+            }
+            view.onLineDoubleClickListener = RawsLyricView.OnLineDoubleClickListener {
+                onLineDoubleClick()
+            }
+            view.onLineLongClickListener = RawsLyricView.OnLineLongClickListener { beginMs ->
+                val line = lyrics.minByOrNull { kotlin.math.abs(it.timeMs - beginMs) }
+                if (line != null) onLineLongClick(line)
+            }
+            view.setPosition(currentPositionMs)
+        }
+    )
+}
+
+private fun String.toAndroidTypeface(weight: Int, boldFallback: Boolean): android.graphics.Typeface {
+    val safeWeight = weight.coerceIn(100, 900)
+    val base = if (isNotBlank()) {
+        runCatching {
+            val file = java.io.File(this)
+            if (file.exists() && file.isFile) android.graphics.Typeface.createFromFile(file) else null
+        }.getOrNull()
+    } else {
+        null
+    } ?: if (boldFallback) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+    return android.graphics.Typeface.create(base, safeWeight, false)
+}
 
 @Composable
 fun LyricView(
@@ -597,15 +720,7 @@ private fun WordTimedText(
             fontFamily = fontFamily,
             fontWeight = fontWeight,
             textAlign = textAlign,
-            shadow = if (isActive) {
-                Shadow(
-                    color = Color.White.copy(alpha = 0.42f),
-                    offset = Offset.Zero,
-                    blurRadius = 18f
-                )
-            } else {
-                null
-            }
+            shadow = null
         ),
         maxLines = maxLines,
         softWrap = true,
@@ -637,10 +752,14 @@ private fun buildWordTimedAnnotatedString(
                     color = inactiveFutureColor,
                     fontWeight = fontWeight
                 )
-                positionMs <= word.endMs -> SpanStyle(
-                    color = currentWordColor,
-                    fontWeight = activeFontWeight
-                )
+                positionMs <= word.endMs -> {
+                    val sustainShadow = word.sustainShadowAt(positionMs)
+                    SpanStyle(
+                        color = currentWordColor,
+                        fontWeight = activeFontWeight,
+                        shadow = sustainShadow
+                    )
+                }
                 else -> SpanStyle(
                     color = baseColor,
                     fontWeight = activeFontWeight
@@ -652,7 +771,7 @@ private fun buildWordTimedAnnotatedString(
                 val activeCharCount = (wordText.length * progress).toInt().coerceIn(0, wordText.length)
                 val leadCount = if (progress > 0f) activeCharCount.coerceAtLeast(1) else activeCharCount
                 if (leadCount > 0) {
-                    pushStyle(SpanStyle(color = currentWordColor, fontWeight = activeFontWeight))
+                    pushStyle(SpanStyle(color = currentWordColor, fontWeight = activeFontWeight, shadow = word.sustainShadowAt(positionMs)))
                     append(wordText.take(leadCount))
                     pop()
                 }
@@ -668,6 +787,27 @@ private fun buildWordTimedAnnotatedString(
             }
         }
     }
+}
+
+private fun LyricWord.sustainShadowAt(positionMs: Long): Shadow? {
+    if (!text.lineBreakSafeText().hasCjkKanaOrHangul()) return null
+    val duration = endMs - startMs
+    if (duration < 900L || positionMs !in startMs..endMs) return null
+    val triggerDelay = minOf(420L, (duration * 0.36f).toLong().coerceAtLeast(1L))
+    val elapsed = (positionMs - startMs).coerceIn(0L, duration)
+    if (elapsed < triggerDelay || elapsed >= duration) return null
+    val progress = ((elapsed - triggerDelay).toFloat() / (duration - triggerDelay).coerceAtLeast(1L)).coerceIn(0f, 1f)
+    val edgeFade = when {
+        progress < 0.18f -> progress / 0.18f
+        progress > 0.82f -> (1f - progress) / 0.18f
+        else -> 1f
+    }.coerceIn(0f, 1f)
+    if (edgeFade <= 0f) return null
+    return Shadow(
+        color = Color.White.copy(alpha = 0.42f * edgeFade),
+        offset = Offset.Zero,
+        blurRadius = 18f * edgeFade
+    )
 }
 
 @Composable
@@ -776,6 +916,47 @@ private fun LyricLine.isBackgroundAfterMain(): Boolean {
     return backgroundStart == null || backgroundStart > mainStart
 }
 
+private fun List<LyricLine>.toLyriconSong(
+    songId: Long,
+    songTitle: String,
+    songArtist: String
+): io.github.proify.lyricon.lyric.model.Song {
+    val lines = mapIndexedNotNull { index, line ->
+        val end = line.endMs
+            ?: getOrNull(index + 1)?.timeMs
+            ?: line.words.maxOfOrNull { it.endMs }
+            ?: (line.timeMs + 4_000L)
+        if (line.text.isBlank() && line.backgroundText.isNullOrBlank()) return@mapIndexedNotNull null
+        io.github.proify.lyricon.lyric.model.RichLyricLine(
+            begin = line.timeMs,
+            end = end.coerceAtLeast(line.timeMs + 1L),
+            isAlignedRight = line.agent.equals("v2", ignoreCase = true),
+            text = line.text.ifBlank { "♪" },
+            words = line.words.toLyriconWords().ifEmpty { null },
+            secondary = line.displaySmoothSecondaryBlockText(),
+            secondaryWords = line.backgroundWords.toLyriconWords().ifEmpty { null },
+            translation = line.displayTranslationText(),
+            roma = line.displayPronunciationText()
+        )
+    }
+    return io.github.proify.lyricon.lyric.model.Song(
+        id = songId.takeIf { it > 0L }?.toString(),
+        name = songTitle,
+        artist = songArtist,
+        lyrics = lines
+    ).normalize()
+}
+
+private fun List<LyricWord>.toLyriconWords(): List<io.github.proify.lyricon.lyric.model.LyricWord> =
+    mapNotNull { word ->
+        if (word.text.isBlank() || word.endMs <= word.startMs) return@mapNotNull null
+        io.github.proify.lyricon.lyric.model.LyricWord(
+            begin = word.startMs,
+            end = word.endMs,
+            text = word.text
+        )
+    }
+
 private fun LyricLine.isBackgroundVisibleAt(positionMs: Long): Boolean {
     val start = backgroundStartMs ?: backgroundWords.minOfOrNull { it.startMs } ?: return true
     val end = backgroundEndMs ?: backgroundWords.maxOfOrNull { it.endMs } ?: endMs
@@ -785,6 +966,7 @@ private fun LyricLine.isBackgroundVisibleAt(positionMs: Long): Boolean {
 private val LYRIC_EDGE_GUARD_DP = 10.dp
 
 private const val USER_BROWSING_TIMEOUT_MS = 3_600L
+private const val SMOOTH_SECONDARY_TRANSLATION_SEPARATOR = "\u000B"
 
 @Composable
 private fun InterludeDots(
@@ -866,6 +1048,16 @@ private fun LyricLine.displayTranslationText(): String? {
     val value = translation?.takeIf { it.isNotBlank() } ?: return null
     if (pronunciation.isNullOrBlank() && isLikelyRomanizationSecondary(text, value)) return null
     return value
+}
+
+private fun LyricLine.displaySmoothSecondaryBlockText(): String? {
+    val background = backgroundText?.takeIf { it.isNotBlank() } ?: return null
+    val translation = displayBackgroundTranslationText()
+    return if (translation.isNullOrBlank()) {
+        background
+    } else {
+        "$background$SMOOTH_SECONDARY_TRANSLATION_SEPARATOR$translation"
+    }
 }
 
 private fun LyricLine.displayBackgroundTranslationText(): String? {

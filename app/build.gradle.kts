@@ -29,8 +29,8 @@ android {
         applicationId = "com.ella.music"
         minSdk = 30
         targetSdk = 37
-        versionCode = 19
-        versionName = "1.1.8"
+        versionCode = 20
+        versionName = "1.1.9"
 
         val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
@@ -123,6 +123,7 @@ dependencies {
     implementation(libs.lyric.getter.api)
     implementation("com.github.HChenX:SuperLyricApi:3.4")
     implementation(libs.backdrop)
+    implementation(libs.reorderable)
     implementation(project(":lyrico-audiotag"))
     implementation("wang.harlon.quickjs:wrapper-android:2.4.0")
     implementation(project(":ffmpeg-decoder"))

@@ -36,12 +36,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
@@ -67,6 +69,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun LibrarySearchScreen(
     mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
+    initialFilterType: String? = null,
+    initialQuery: String? = null,
     onBack: () -> Unit,
     onNavigateToAlbum: (Long) -> Unit,
     onNavigateToArtist: (String) -> Unit,
@@ -77,8 +81,8 @@ fun LibrarySearchScreen(
     val albums by mainViewModel.albums.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
     val lyricSourceMode by mainViewModel.settingsManager.lyricSourceMode.collectAsState(initial = SettingsManager.LYRIC_SOURCE_AUTO)
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(SearchFilter.All) }
+    var query by remember(initialQuery) { mutableStateOf(initialQuery.orEmpty()) }
+    var filter by remember(initialFilterType) { mutableStateOf(SearchFilter.fromRouteType(initialFilterType)) }
     var actionSong by remember { mutableStateOf<Song?>(null) }
     var history by remember { mutableStateOf(loadSearchHistory(context)) }
 
@@ -111,7 +115,7 @@ fun LibrarySearchScreen(
         for (song in songs) {
             if (current.size >= 80) break
             if (song.searchIdentityKey() in seenKeys) continue
-            if (song.matchesFullTagSearch(trimmedQuery, mainViewModel.getSongTagInfo(song))) {
+            if (mainViewModel.songMatchesSearchSnapshot(song, trimmedQuery)) {
                 current += SongSearchResult(song = song)
                 seenKeys += song.searchIdentityKey()
                 value = current.toList()
@@ -229,16 +233,6 @@ fun LibrarySearchScreen(
                     if (filter == SearchFilter.Duplicates) query = ""
                 }
             )
-            if (history.isNotEmpty()) {
-                SearchPill(
-                    text = stringResource(R.string.library_search_clear_history),
-                    selected = false,
-                    onClick = {
-                        history = emptyList()
-                        saveSearchHistory(context, emptyList())
-                    }
-                )
-            }
         }
 
         LazyColumn(
@@ -247,7 +241,16 @@ fun LibrarySearchScreen(
         ) {
             if (trimmedQuery.isBlank() && filter != SearchFilter.Duplicates) {
                 if (history.isNotEmpty()) {
-                    item { SearchSectionHeader(stringResource(R.string.library_search_history)) }
+                    item {
+                        SearchSectionHeader(
+                            text = stringResource(R.string.library_search_history),
+                            actionText = stringResource(R.string.library_search_clear_history),
+                            onActionClick = {
+                                history = emptyList()
+                                saveSearchHistory(context, emptyList())
+                            }
+                        )
+                    }
                     items(history, key = { it }) { item ->
                         HistoryRow(
                             text = item,
@@ -288,7 +291,7 @@ fun LibrarySearchScreen(
                                 onMore = { actionSong = result.song }
                             )
                             result.lyricSnippet?.let { snippet ->
-                                LyricSearchMatchLine(snippet = snippet)
+                                LyricSearchMatchLine(snippet = snippet, query = trimmedQuery)
                             }
                         }
                     }
@@ -347,7 +350,20 @@ private enum class SearchFilter {
     Songs,
     Albums,
     Artists,
-    Duplicates
+    Duplicates;
+
+    companion object {
+        fun fromRouteType(type: String?): SearchFilter {
+            return when (type?.trim()?.lowercase()) {
+                null, "", "all" -> All
+                "song", "songs" -> Songs
+                "album", "albums" -> Albums
+                "artist", "artists" -> Artists
+                "duplicate", "duplicates" -> Duplicates
+                else -> All
+            }
+        }
+    }
 }
 
 private data class ArtistSearchResult(
@@ -376,14 +392,37 @@ private fun SearchPill(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SearchSectionHeader(text: String) {
-    Text(
-        text = text,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Bold,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-    )
+private fun SearchSectionHeader(
+    text: String,
+    actionText: String? = null,
+    onActionClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 24.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.weight(1f)
+        )
+        if (actionText != null && onActionClick != null) {
+            Text(
+                text = actionText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onActionClick)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -492,13 +531,11 @@ private fun EmptySearchHint(text: String) {
 }
 
 @Composable
-private fun LyricSearchMatchLine(snippet: String) {
+private fun LyricSearchMatchLine(snippet: String, query: String) {
     Text(
         text = buildAnnotatedString {
             append(stringResource(R.string.library_search_lyric_prefix))
-            pushStyle(SpanStyle(color = MiuixTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold))
-            append(snippet)
-            pop()
+            appendHighlightedQuery(snippet, query, MiuixTheme.colorScheme.primary)
         },
         fontSize = 13.sp,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -506,6 +543,27 @@ private fun LyricSearchMatchLine(snippet: String) {
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(start = 76.dp, end = 16.dp, bottom = 8.dp)
     )
+}
+
+private fun AnnotatedString.Builder.appendHighlightedQuery(text: String, query: String, highlightColor: Color) {
+    val normalizedQuery = query.trim()
+    if (normalizedQuery.isBlank()) {
+        append(text)
+        return
+    }
+    var start = 0
+    while (start < text.length) {
+        val index = text.indexOf(normalizedQuery, startIndex = start, ignoreCase = true)
+        if (index < 0) {
+            append(text.substring(start))
+            break
+        }
+        if (index > start) append(text.substring(start, index))
+        pushStyle(SpanStyle(color = highlightColor, fontWeight = FontWeight.SemiBold))
+        append(text.substring(index, index + normalizedQuery.length))
+        pop()
+        start = index + normalizedQuery.length
+    }
 }
 
 private fun List<LyricLine>.firstMatchingLyricSnippet(query: String): String? {
