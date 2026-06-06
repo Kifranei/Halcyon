@@ -27,10 +27,10 @@ android {
 
     defaultConfig {
         applicationId = "com.ella.music"
-        minSdk = 30
+        minSdk = 29
         targetSdk = 37
-        versionCode = 20
-        versionName = "1.1.9"
+        versionCode = 22
+        versionName = "1.1.92"
 
         val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
