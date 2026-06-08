@@ -69,6 +69,7 @@ import com.ella.music.data.model.formatPlaybackDuration
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.PlaylistExportFormat
 import com.ella.music.data.PlaylistImportMode
+import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.AppleStylePlayButton
 import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.ConfirmDangerDialog
@@ -133,10 +134,13 @@ fun PlaylistScreen(
     var sortExpanded by remember { mutableStateOf(false) }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    val playlistSortIndex by mainViewModel.settingsManager.playlistListSortIndex.collectAsState(initial = 2)
+    val playlistSortIndex by mainViewModel.settingsManager.playlistListSortIndex.collectAsState(initial = LibrarySortUiState.playlistListSortIndex)
     val playlistCustomOrderIds by mainViewModel.settingsManager.playlistCustomOrder.collectAsState(initial = emptyList())
     val specialPlaylistEntriesVisible by mainViewModel.settingsManager.playlistSpecialEntriesVisible.collectAsState(initial = false)
     val playlistSortMode = PlaylistSortMode.entries.getOrElse(playlistSortIndex) { PlaylistSortMode.UpdatedAt }
+    LaunchedEffect(playlistSortIndex) {
+        LibrarySortUiState.playlistListSortIndex = playlistSortIndex
+    }
     var pendingImportUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showImportModeSheet by remember { mutableStateOf(false) }
     var playlistPendingDelete by remember { mutableStateOf<UserPlaylist?>(null) }
@@ -793,6 +797,7 @@ fun PlaylistDetailScreen(
         }
     }
     var showExportFormatSheet by remember { mutableStateOf(false) }
+    var pendingM3uExportFormat by remember { mutableStateOf<PlaylistExportFormat?>(null) }
     val txtExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val targetPlaylist = playlist
         if (uri == null || targetPlaylist == null) return@rememberLauncherForActivityResult
@@ -809,8 +814,10 @@ fun PlaylistDetailScreen(
     }
     val m3uExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
         val targetPlaylist = playlist
+        val targetFormat = pendingM3uExportFormat ?: PlaylistExportFormat.M3u8
+        pendingM3uExportFormat = null
         if (uri == null || targetPlaylist == null) return@rememberLauncherForActivityResult
-        mainViewModel.exportLocalPlaylist(targetPlaylist, uri, PlaylistExportFormat.M3u) { result ->
+        mainViewModel.exportLocalPlaylist(targetPlaylist, uri, targetFormat) { result ->
             result
                 .onSuccess { exportResult ->
                     val skippedText = if (exportResult.skippedCount > 0) context.getString(R.string.playlist_export_skipped, exportResult.skippedCount) else ""
@@ -831,7 +838,7 @@ fun PlaylistDetailScreen(
         Box {
             EllaSmallTopAppBar(
                 title = when {
-                    selectionMode -> "已选择 ${selectedSongKeys.size} 首"
+                    selectionMode -> stringResource(R.string.library_selected_count, selectedSongKeys.size)
                     playlist == null -> stringResource(R.string.playlist_title)
                     listState.firstVisibleItemIndex > 0 -> playlist.name
                     else -> stringResource(R.string.playlist_title)
@@ -1243,13 +1250,18 @@ fun PlaylistDetailScreen(
             onFormatSelected = { format ->
                 val extension = when (format) {
                     PlaylistExportFormat.PlainText -> "txt"
-                    PlaylistExportFormat.M3u -> "m3u8"
+                    PlaylistExportFormat.M3u8 -> "m3u8"
+                    PlaylistExportFormat.M3u -> "m3u"
                 }
                 showExportFormatSheet = false
                 val fileName = "${playlist.name.safePlaylistFileName()}.$extension"
                 when (format) {
                     PlaylistExportFormat.PlainText -> txtExportLauncher.launch(fileName)
-                    PlaylistExportFormat.M3u -> m3uExportLauncher.launch(fileName)
+                    PlaylistExportFormat.M3u8,
+                    PlaylistExportFormat.M3u -> {
+                        pendingM3uExportFormat = format
+                        m3uExportLauncher.launch(fileName)
+                    }
                 }
             }
         )
@@ -1474,15 +1486,14 @@ private fun List<UserPlaylist>.applyPlaylistCustomOrder(orderedIds: List<String>
     if (orderedIds.isEmpty()) return sortedWith(fallbackComparator)
 
     val playlistsById = associateBy(UserPlaylist::id)
-    val consumedIds = linkedSetOf<String>()
     return buildList {
+        val orderedIdSet = orderedIds.toSet()
+        addAll(filterNot { it.id in orderedIdSet }.sortedWith(fallbackComparator))
         orderedIds.forEach { id ->
             playlistsById[id]?.let { playlist ->
-                consumedIds += id
                 add(playlist)
             }
         }
-        addAll(filterNot { it.id in consumedIds }.sortedWith(fallbackComparator))
     }
 }
 
@@ -1714,14 +1725,14 @@ private fun PlaylistRow(
                 )
             }
             if (onDelete != null) {
-                Text(
-                    text = stringResource(R.string.common_delete),
-                    fontSize = 13.sp,
-                    color = Color(0xFFE5484D),
-                    modifier = Modifier
-                        .clickable(onClick = onDelete)
-                        .padding(8.dp)
-                )
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = MiuixIcons.Regular.Delete,
+                        contentDescription = stringResource(R.string.common_delete),
+                        tint = Color(0xFFE5484D),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             } else if (trailingContent != null) {
                 trailingContent()
             }
@@ -1854,6 +1865,11 @@ private fun ExportPlaylistFormatSheet(
                 onClick = { onFormatSelected(PlaylistExportFormat.PlainText) }
             )
             ImportModeItem(
+                title = stringResource(R.string.playlist_export_m3u8),
+                summary = stringResource(R.string.playlist_export_m3u8_summary),
+                onClick = { onFormatSelected(PlaylistExportFormat.M3u8) }
+            )
+            ImportModeItem(
                 title = stringResource(R.string.playlist_export_m3u),
                 summary = stringResource(R.string.playlist_export_m3u_summary),
                 onClick = { onFormatSelected(PlaylistExportFormat.M3u) }
@@ -1897,7 +1913,7 @@ private fun ImportModeItem(
 @Composable
 private fun wallpaperAwarePlaylistCardColor(alpha: Float = 0.42f): Color {
     val context = LocalContext.current
-    val settingsManager = remember(context) { SettingsManager(context) }
+    val settingsManager = remember(context) { SettingsManager.getInstance(context) }
     val wallpaperEnabled by settingsManager.appWallpaperEnabled.collectAsState(initial = false)
     val wallpaperUri by settingsManager.appWallpaperUri.collectAsState(initial = "")
     return if (wallpaperEnabled && wallpaperUri.isNotBlank()) {

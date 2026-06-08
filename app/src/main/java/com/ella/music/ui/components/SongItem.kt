@@ -39,6 +39,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -73,24 +74,18 @@ fun SongItem(
     val audioInfo by produceState<AudioInfo?>(initialValue = null, song.id, loadAudioInfo) {
         value = withContext(Dispatchers.IO) { loadAudioInfo?.invoke(song) }
     }
-    val preferEmbeddedCover = song.fileName.substringAfterLast('.', song.path.substringAfterLast('.'))
-        .lowercase() in setOf("m4a", "mp4", "alac", "flac", "wav", "wave", "aif", "aiff")
-    val shouldLoadEmbeddedCover = song.coverUrl.isBlank() &&
-        loadCoverArt != null &&
-        (albumArtUri == null || preferEmbeddedCover)
-    val embeddedCover by produceState<Bitmap?>(initialValue = null, song.id, song.dateModified, song.fileSize, shouldLoadEmbeddedCover) {
-        value = if (shouldLoadEmbeddedCover) {
-            withContext(Dispatchers.IO) { loadCoverArt.invoke(song) }
-        } else {
-            null
-        }
-    }
+    val coverState = rememberSongArtworkState(
+        song = song,
+        albumArtUri = albumArtUri,
+        loadCoverArt = loadCoverArt,
+        usage = ArtworkUsage.ListThumbnail,
+        showDefaultWhenMissing = false
+    )
     val qualityTag = audioInfo?.let { audioQualitySummary(it).listTag }
     val rating by produceState<Int>(initialValue = 0, song.id, song.dateModified, ratingRevision, loadSongRating) {
         value = withContext(Dispatchers.IO) { loadSongRating?.invoke(song) ?: 0 }
     }
-    val coverModel = song.coverUrl.takeIf { it.isNotBlank() }
-        ?: if (preferEmbeddedCover) embeddedCover ?: albumArtUri else albumArtUri ?: embeddedCover
+    val coverModel = coverState.model
 
     Row(
         modifier = modifier
@@ -223,7 +218,13 @@ fun SongItem(
 
         Spacer(modifier = Modifier.width(8.dp))
 
+        Text(
+            text = song.durationText,
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        )
         if (!selectionMode && showPlayNextInLists && onAddToQueue != null) {
+            Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(28.dp)
@@ -239,13 +240,7 @@ fun SongItem(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
         }
-        Text(
-            text = song.durationText,
-            fontSize = 12.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-        )
         if (!selectionMode && onDownload != null) {
             Spacer(modifier = Modifier.width(8.dp))
             Box(
@@ -256,10 +251,11 @@ fun SongItem(
                     .clickable(onClick = onDownload),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "↓",
-                    fontSize = 16.sp,
-                    color = MiuixTheme.colorScheme.primary
+                Icon(
+                    imageVector = MiuixIcons.Regular.Download,
+                    contentDescription = stringResource(R.string.player_download_lx_song),
+                    tint = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -325,7 +321,7 @@ private fun audioQualityColor(tag: String): Color {
         "Dolby" -> Color(0xFF6EE7FF)
         "MQ" -> Color(0xFFFF8F3D)
         "HR" -> Color(0xFFFFC23A)
-        "SQ" -> Color(0xFF69B7FF)
+        "SQ" -> Color(0xFF9B59FF)
         "HQ" -> Color(0xFF3D83FF)
         "LQ" -> Color(0xFF34C56E)
         else -> Color(0xFF9E9E9E)

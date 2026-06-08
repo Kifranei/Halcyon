@@ -22,7 +22,10 @@ import com.ella.music.player.LyriconBridge
 import com.ella.music.player.PlaybackService
 import com.ella.music.player.SuperLyricBridge
 import com.ella.music.player.TickerBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,13 +38,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
 
-    private val repository = MusicRepository(application)
+    private val repository = MusicRepository.getInstance(application)
     val playerManager = ExoPlayerManager(application)
-    val settingsManager = SettingsManager(application)
+    val settingsManager = SettingsManager.getInstance(application)
     val lyriconBridge = LyriconBridge(application)
     val tickerBridge = TickerBridge(application)
     val desktopLyricBridge = DesktopLyricBridge(application)
@@ -508,11 +513,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         updateCurrentLyricIndex()
                         return@collectLatest
                     }
+                    // Clear external bridge state before async fetch to prevent stale lyrics
                     lastTickerPayload = null
                     lastBluetoothLyricPayload = null
                     lyricGetterBridge.clearLyric()
+                    tickerBridge.clearLyric()
+                    if (desktopLyricHideWhenPausedEnabled) {
+                        desktopLyricBridge.clearLyric()
+                    }
+                    superLyricBridge.sendStop()
+                    // Send song metadata to bridges BEFORE setting lyrics,
+                    // so the 50ms update loop can't send new lyrics with old metadata
+                    if (lyriconBridge.isEnabled()) {
+                        lyriconBridge.sendSong(song, emptyList())
+                    }
+                    superLyricBridge.sendSong(song)
                     val songLyrics = repository.getLyrics(song, lyricSourceMode)
                     repository.getCoverArt(song)
+                    // Verify song hasn't changed during async fetch
+                    if (playerManager.currentSong.value?.lyricIdentityKey() != songKey) {
+                        return@collectLatest
+                    }
                     loadedLyricSongKey = songKey
                     _lyrics.value = songLyrics
                     _currentLyricIndex.value = -1
@@ -520,7 +541,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     if (lyriconBridge.isEnabled()) {
                         lyriconBridge.sendSong(song, songLyrics)
                     }
-                    superLyricBridge.sendSong(song)
                     if (songLyrics.isEmpty()) {
                         clearExternalLyrics(clearLyricon = false, clearSuperLyricSong = false)
                     } else {
@@ -639,8 +659,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun resendExternalLyrics(force: Boolean = false) {
         val song = currentSong.value ?: return
+        val songKey = song.lyricIdentityKey()
+        // Guard: if lyrics are loaded for a different song, skip this resend
+        if (loadedLyricSongKey != null && loadedLyricSongKey != songKey) return
         val songLyrics = _lyrics.value.ifEmpty { repository.getLyrics(song, lyricSourceMode) }
         if (_lyrics.value.isEmpty()) _lyrics.value = songLyrics
+        // Re-verify after potential async fetch
+        if (playerManager.currentSong.value?.lyricIdentityKey() != songKey) return
         lyriconBridge.sendSong(song, songLyrics)
         lyriconBridge.sendPlaybackState(isPlaying.value)
         lyriconBridge.sendPosition(currentPosition.value)
@@ -702,9 +727,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun scheduleExternalLyricResend() {
         externalLyricResendJob?.cancel()
+        val scheduledSongKey = currentSong.value?.lyricIdentityKey()
         externalLyricResendJob = viewModelScope.launch {
             repeat(3) { attempt ->
                 delay(350L + attempt * 550L)
+                // Skip if song changed since scheduling
+                if (currentSong.value?.lyricIdentityKey() != scheduledSongKey) return@launch
                 resendExternalLyrics(force = true)
                 resendBluetoothLyric(force = true)
                 resendLyricGetter(force = true)
@@ -1379,8 +1407,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
-        runBlocking {
-            flushPlaybackStats()
+        val songToFlush = statsSong
+        val listenedMsToFlush = pendingListenMs
+        pendingListenMs = 0L
+        if (songToFlush != null && playCountedSongId == songToFlush.id && listenedMsToFlush > 0L) {
+            cleanupScope.launch {
+                playbackStatsStore.addListenTime(songToFlush, listenedMsToFlush)
+            }
         }
         super.onCleared()
         externalLyricResendJob?.cancel()

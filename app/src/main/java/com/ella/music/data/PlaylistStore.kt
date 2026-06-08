@@ -1,10 +1,13 @@
 package com.ella.music.data
 
 import android.content.Context
+import android.content.ContentUris
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import com.ella.music.R
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.UserPlaylist
@@ -57,6 +60,7 @@ data class PlaylistBatchExportResult(
 
 enum class PlaylistExportFormat {
     PlainText,
+    M3u8,
     M3u
 }
 
@@ -74,6 +78,26 @@ class PlaylistStore private constructor(context: Context) {
             ?.songs
             ?.mapTo(mutableSetOf()) { it.key }
             ?: emptySet()
+
+    suspend fun exportJson(): JSONObject = withContext(Dispatchers.IO) {
+        JSONObject()
+            .put("version", 1)
+            .put("playlists", JSONArray().also { array ->
+                playlists.value.ensureFavorites().forEach { array.put(it.toJson()) }
+            })
+    }
+
+    suspend fun restoreJson(payload: JSONObject) = withContext(Dispatchers.IO) {
+        val items = payload.optJSONArray("playlists") ?: return@withContext
+        val restored = List(items.length()) { index -> items.optJSONObject(index)?.toUserPlaylist() }
+            .filterNotNull()
+            .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+            .ensureFavorites()
+        synchronized(lock) {
+            _playlists.value = restored
+            saveLocked(restored)
+        }
+    }
 
     fun isFavorite(song: Song): Boolean =
         song.playlistIdentityKey() in favoriteSongKeys()
@@ -277,6 +301,51 @@ class PlaylistStore private constructor(context: Context) {
             }
         }
 
+    suspend fun importLocalPlaylistFiles(
+        librarySongs: List<Song>,
+        mode: PlaylistImportMode = PlaylistImportMode.MergeReplaceExisting
+    ): PlaylistBatchImportResult =
+        withContext(Dispatchers.IO) {
+            val playlistUris = findLocalPlaylistFileUris()
+            if (playlistUris.isEmpty()) {
+                return@withContext PlaylistBatchImportResult(0, 0, 0, 0, 0)
+            }
+            importLocalPlaylists(playlistUris, librarySongs, mode)
+        }
+
+    private fun findLocalPlaylistFileUris(): List<Uri> {
+        val collection = MediaStore.Files.getContentUri("external")
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.DISPLAY_NAME
+        )
+        val selection = "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ? OR ${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?"
+        val args = arrayOf("%.m3u", "%.m3u8")
+        return runCatching {
+            appContext.contentResolver.query(
+                collection,
+                projection,
+                selection,
+                args,
+                "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                buildList {
+                    while (cursor.moveToNext()) {
+                        val name = cursor.getString(nameColumn).orEmpty()
+                        if (!name.endsWith(".m3u", ignoreCase = true) && !name.endsWith(".m3u8", ignoreCase = true)) {
+                            continue
+                        }
+                        add(ContentUris.withAppendedId(collection, cursor.getLong(idColumn)))
+                    }
+                }
+            }.orEmpty()
+        }.onFailure {
+            Log.w(TAG, "Failed to scan local playlist files", it)
+        }.getOrDefault(emptyList())
+    }
+
     private fun List<String>.toPlaylistEntries(): List<String> {
         return map { it.trim().trimStart('\uFEFF') }
             .filter { it.isNotBlank() }
@@ -292,7 +361,7 @@ class PlaylistStore private constructor(context: Context) {
     private fun String.toPlaylistPath(): String {
         val text = trim().trim('"', '\'')
         val decoded = Uri.decode(text)
-        if (decoded.startsWith("file://", ignoreCase = true)) {
+        if (decoded.isFileUriAudioSource()) {
             return Uri.parse(decoded).path.orEmpty().replace('\\', '/')
         }
         return decoded.replace('\\', '/')
@@ -333,6 +402,7 @@ class PlaylistStore private constructor(context: Context) {
         format: PlaylistExportFormat = PlaylistExportFormat.PlainText
     ): PlaylistExportResult = when (format) {
         PlaylistExportFormat.PlainText -> exportSaltPlayerPlaylist(playlist, uri)
+        PlaylistExportFormat.M3u8,
         PlaylistExportFormat.M3u -> exportM3uPlaylist(playlist, uri)
     }
 
@@ -342,14 +412,16 @@ class PlaylistStore private constructor(context: Context) {
         format: PlaylistExportFormat = PlaylistExportFormat.PlainText
     ): PlaylistBatchExportResult = withContext(Dispatchers.IO) {
         val root = DocumentFile.fromTreeUri(appContext, treeUri)
-            ?: error("无法打开导出目录")
+            ?: error(appContext.getString(R.string.playlist_export_open_directory_failed))
         val mimeType = when (format) {
             PlaylistExportFormat.PlainText -> "text/plain"
+            PlaylistExportFormat.M3u8 -> "application/vnd.apple.mpegurl"
             PlaylistExportFormat.M3u -> "audio/x-mpegurl"
         }
         val extension = when (format) {
             PlaylistExportFormat.PlainText -> "txt"
-            PlaylistExportFormat.M3u -> "m3u8"
+            PlaylistExportFormat.M3u8 -> "m3u8"
+            PlaylistExportFormat.M3u -> "m3u"
         }
         var exportedPlaylists = 0
         var exportedSongs = 0
@@ -359,7 +431,7 @@ class PlaylistStore private constructor(context: Context) {
                 mimeType = mimeType,
                 baseName = playlist.name.safePlaylistFileName(),
                 extension = extension
-            ) ?: error("无法创建导出文件")
+            ) ?: error(appContext.getString(R.string.playlist_export_create_file_failed))
             val result = exportLocalPlaylist(playlist, target.uri, format)
             exportedPlaylists += 1
             exportedSongs += result.exportedCount
@@ -381,7 +453,7 @@ class PlaylistStore private constructor(context: Context) {
             val content = paths.joinToString(separator = "\n", postfix = if (paths.isNotEmpty()) "\n" else "")
             appContext.contentResolver.openOutputStream(uri, "wt")?.use { output ->
                 output.write(content.toByteArray(Charsets.UTF_8))
-            } ?: error("无法打开导出文件")
+            } ?: error(appContext.getString(R.string.playlist_export_open_file_failed))
             PlaylistExportResult(
                 exportedCount = paths.size,
                 skippedCount = playlist.songs.size - paths.size
@@ -407,7 +479,7 @@ class PlaylistStore private constructor(context: Context) {
             }
             appContext.contentResolver.openOutputStream(uri, "wt")?.use { output ->
                 output.write(content.toByteArray(Charsets.UTF_8))
-            } ?: error("无法打开导出文件")
+            } ?: error(appContext.getString(R.string.playlist_export_open_file_failed))
             PlaylistExportResult(
                 exportedCount = exportableSongs.size,
                 skippedCount = playlist.songs.size - exportableSongs.size
@@ -497,7 +569,7 @@ class PlaylistStore private constructor(context: Context) {
         return listOf(
             UserPlaylist(
                 id = FAVORITES_PLAYLIST_ID,
-                name = "我喜欢的音乐",
+                name = appContext.getString(R.string.playlist_favorites_default_name),
                 createdAt = now,
                 updatedAt = now
             )
@@ -537,7 +609,7 @@ class PlaylistStore private constructor(context: Context) {
             ?.substringBeforeLast('.')
             ?.trim()
             .orEmpty()
-        return displayName.ifBlank { "导入歌单" }
+        return displayName.ifBlank { appContext.getString(R.string.playlist_import_default_name) }
     }
 
     private fun String.safePlaylistFileName(): String =
@@ -582,8 +654,7 @@ class PlaylistStore private constructor(context: Context) {
     private fun String.isExportableLocalPlaylistPath(): Boolean {
         val value = trim()
         return value.isNotBlank() &&
-            !value.startsWith("http://", ignoreCase = true) &&
-            !value.startsWith("https://", ignoreCase = true)
+            !value.isHttpAudioSource()
     }
 
     private fun Song.playlistPathKeys(): List<String> =

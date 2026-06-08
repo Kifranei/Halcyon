@@ -17,6 +17,7 @@ import com.ella.music.ui.about.UpdateScreen
 import com.ella.music.ui.analytics.AnalyticsScreen
 import com.ella.music.ui.analytics.LibraryAnalysisScreen
 import com.ella.music.ui.analytics.PlaybackHistoryScreen
+import com.ella.music.ui.ai.AiChatScreen
 import com.ella.music.ui.album.AlbumDetailScreen
 import com.ella.music.ui.album.AlbumScreen
 import com.ella.music.ui.artist.ArtistListScreen
@@ -51,10 +52,10 @@ sealed class Screen(val route: String) {
         fun createRoute(type: String? = null, keyword: String? = null): String {
             val params = buildList {
                 type?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    add("type=${java.net.URLEncoder.encode(it, "UTF-8")}")
+                    add("type=${java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")}")
                 }
                 keyword?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    add("keyword=${java.net.URLEncoder.encode(it, "UTF-8")}")
+                    add("keyword=${java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")}")
                 }
             }
             return if (params.isEmpty()) baseRoute else "$baseRoute?${params.joinToString("&")}"
@@ -96,6 +97,7 @@ sealed class Screen(val route: String) {
     data object LxOnline : Screen("lx_online")
     data object LxSourceSettings : Screen("lx_source_settings")
     data object Analytics : Screen("analytics")
+    data object AiChat : Screen("ai_chat")
     data object PlaybackHistory : Screen("playback_history")
     data object About : Screen("about")
     data object Update : Screen("update")
@@ -149,8 +151,10 @@ fun AppNavigation(
                 onNavigateToLxOnline = { navController.navigate(Screen.LxOnline.route) },
                 onNavigateToWebDav = { navController.navigate(Screen.WebDav.route) },
                 onNavigateToAnalytics = { navController.navigate(Screen.Analytics.route) },
+                onNavigateToAiChat = { navController.navigate(Screen.AiChat.route) },
                 onNavigateToMetadataCategory = { type -> navController.navigate(Screen.MetadataCategory.createRoute(type)) },
-                onNavigateToPlayer = onNavigateToPlayer
+                onNavigateToPlayer = onNavigateToPlayer,
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
             )
         }
 
@@ -269,6 +273,7 @@ fun AppNavigation(
             MetadataCategoryScreen(
                 type = type,
                 mainViewModel = mainViewModel,
+                playerViewModel = playerViewModel,
                 onBack = { navController.popBackStack() },
                 onCategoryClick = { name ->
                     navController.navigate(Screen.MetadataCategoryDetail.createRoute(type, name))
@@ -408,6 +413,7 @@ fun AppNavigation(
                 onNavigateToAudioSettings = { navController.navigate(Screen.AudioSettings.route) },
                 onNavigateToBackupSettings = { navController.navigate(Screen.BackupSettings.route) },
                 onNavigateToLogs = { navController.navigate(Screen.Logs.route) },
+                onBack = { navController.popBackStack() },
                 mainViewModel = mainViewModel,
                 playerViewModel = playerViewModel
             )
@@ -478,6 +484,15 @@ fun AppNavigation(
                 mainViewModel = mainViewModel,
                 onBack = { navController.popBackStack() },
                 onNavigateToHistory = { navController.navigate(Screen.PlaybackHistory.route) }
+            )
+        }
+
+        composable(Screen.AiChat.route) {
+            AiChatScreen(
+                mainViewModel = mainViewModel,
+                playerViewModel = playerViewModel,
+                onBack = { navController.popBackStack() },
+                onNavigateToPlayer = onNavigateToPlayer
             )
         }
 

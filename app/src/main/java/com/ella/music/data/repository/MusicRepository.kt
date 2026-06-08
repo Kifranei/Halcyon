@@ -18,7 +18,12 @@ import com.ella.music.data.exception.WritePermissionRequiredException
 import com.ella.music.data.AppLogStore
 import com.ella.music.data.AppLogType
 import com.ella.music.data.AppNetworkLoggingInterceptor
+import com.ella.music.data.LibraryAlbumAggregator
+import com.ella.music.data.LibraryNormalizer
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.isContentAudioSource
+import com.ella.music.data.isHttpAudioSource
+import com.ella.music.data.isMediaStoreContentAudioSource
 import com.ella.music.data.looksLikeNeteaseKeyValue
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.AudioInfo
@@ -30,6 +35,7 @@ import com.ella.music.data.model.searchableTagValues
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.metadata.AudioTagRepository
 import com.ella.music.data.metadata.LyricoAudioTagReaderWriter
+import com.ella.music.data.metadata.WavMetadataReader
 import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.scanner.MediaStoreAudioItem
 import com.ella.music.data.scanner.MusicScanner
@@ -72,7 +78,28 @@ private sealed class CoverDataState {
     data class Error(val message: String?) : CoverDataState()
 }
 
+private val embeddedArtworkThumbnailExtensions = setOf(
+    "m4a",
+    "mp4",
+    "alac",
+    "flac",
+    "wav",
+    "wave",
+    "aif",
+    "aiff"
+)
+
 class MusicRepository(private val context: Context) {
+    companion object {
+        @Volatile
+        private var instance: MusicRepository? = null
+
+        fun getInstance(context: Context): MusicRepository =
+            instance ?: synchronized(this) {
+                instance ?: MusicRepository(context.applicationContext).also { instance = it }
+            }
+    }
+
     data class LyricFormatAvailability(
         val hasTtml: Boolean = false,
         val hasPlain: Boolean = false
@@ -85,7 +112,7 @@ class MusicRepository(private val context: Context) {
     private val audioTagRepository = AudioTagRepository(
         primary = LyricoAudioTagReaderWriter()
     )
-    private val settingsManager = SettingsManager(context)
+    private val settingsManager = SettingsManager.getInstance(context)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -171,6 +198,66 @@ class MusicRepository(private val context: Context) {
                 context,
                 "MusicScanner",
                 "Scan failed: ${error.message ?: error.javaClass.name}",
+                error,
+                AppLogType.LIBRARY
+            )
+            throw error
+        } finally {
+            _isScanning.value = false
+        }
+    }
+
+    /**
+     * Scan USB folders via SAF and merge the results into the current library.
+     */
+    suspend fun scanUsbFolders(
+        usbUris: List<android.net.Uri>,
+        minDurationMs: Long = 0,
+        deepMetadata: Boolean = false
+    ): Int {
+        if (usbUris.isEmpty()) return _songs.value.size
+        _isScanning.value = true
+        _scanProgress.value = 0
+        try {
+            val existingSongs = _songs.value
+            val existingPaths = existingSongs.map { it.path }.toSet()
+            val usbSongs = mutableListOf<Song>()
+            for (uri in usbUris) {
+                val accessible = scanner.isUsbUriAccessible(uri)
+                if (!accessible) {
+                    AppLogStore.info(
+                        context,
+                        "MusicScanner",
+                        "USB URI not accessible, skipping: $uri",
+                        AppLogType.LIBRARY
+                    )
+                    continue
+                }
+                val found = scanner.scanUsbFolder(
+                    treeUri = uri,
+                    minDurationMs = minDurationMs,
+                    deepMetadata = deepMetadata
+                ) { count -> _scanProgress.value = count }
+                usbSongs.addAll(found.filter { it.path !in existingPaths })
+            }
+            if (usbSongs.isNotEmpty()) {
+                val merged = existingSongs + usbSongs
+                _songs.value = merged
+                _albums.value = merged.toAlbums()
+                saveLibraryCache(merged, _albums.value)
+                AppLogStore.info(
+                    context,
+                    "MusicScanner",
+                    "USB scan finished: ${usbSongs.size} new songs from ${usbUris.size} folders, total=${merged.size}",
+                    AppLogType.LIBRARY
+                )
+            }
+            return _songs.value.size
+        } catch (error: Throwable) {
+            AppLogStore.error(
+                context,
+                "MusicScanner",
+                "USB scan failed: ${error.message ?: error.javaClass.name}",
                 error,
                 AppLogType.LIBRARY
             )
@@ -278,7 +365,7 @@ class MusicRepository(private val context: Context) {
     }
 
     suspend fun refreshSongAfterExternalEdit(song: Song): Song? = withContext(Dispatchers.IO) {
-        if (song.path.startsWith("http://") || song.path.startsWith("https://")) return@withContext null
+        if (song.path.isHttpAudioSource()) return@withContext null
 
         clearMetadataCache(song)
         scanEditedFile(song)
@@ -439,7 +526,8 @@ class MusicRepository(private val context: Context) {
 
     suspend fun reloadLyrics(song: Song, sourceMode: Int): List<LyricLine> = withContext(Dispatchers.IO) {
         val safeMode = sourceMode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
-        lyricsCache.remove("${song.id}:$safeMode")
+        val sourcePriority = settingsManager.lyricSourcePriority.first()
+        lyricsCache.remove("${song.id}:$safeMode:$sourcePriority")
         getLyrics(song, safeMode)
     }
 
@@ -508,9 +596,25 @@ class MusicRepository(private val context: Context) {
     fun getAudioInfo(song: Song): AudioInfo {
         audioInfoCache[song.id]?.let { return it }
         val replayGainDb = getReplayGain(song)
-        audioTagRepository.readQualityInfoBlocking(song.effectiveLocalPathForMetadata())?.let { quality ->
+        val metadataPath = song.effectiveLocalPathForMetadata()
+        val wavMetadata = WavMetadataReader.read(metadataPath)
+        audioTagRepository.readQualityInfoBlocking(metadataPath)?.let { quality ->
             val info = AudioInfo(
                 format = song.audioFormatLabel(quality.mimeType),
+                bitRate = quality.bitRate.takeIf { it > 0 }
+                    ?: wavMetadata?.bitRate?.takeIf { it > 0 }
+                    ?: song.estimatedBitRate(),
+                sampleRate = quality.sampleRate.takeIf { it > 0 } ?: wavMetadata?.sampleRate ?: 0,
+                bitDepth = quality.bitDepth.takeIf { it > 0 } ?: wavMetadata?.bitDepth ?: 0,
+                channels = quality.channels.takeIf { it > 0 } ?: wavMetadata?.channels ?: 0,
+                replayGainDb = replayGainDb
+            )
+            audioInfoCache[song.id] = info
+            return info
+        }
+        wavMetadata?.takeIf { it.hasQuality }?.let { quality ->
+            val info = AudioInfo(
+                format = song.audioFormatLabel("audio/wav"),
                 bitRate = quality.bitRate.takeIf { it > 0 } ?: song.estimatedBitRate(),
                 sampleRate = quality.sampleRate,
                 bitDepth = quality.bitDepth,
@@ -523,7 +627,7 @@ class MusicRepository(private val context: Context) {
         val info = runCatching {
             val extractor = MediaExtractor()
             try {
-                extractor.setDataSource(song.effectiveLocalPathForMetadata())
+                extractor.setDataSource(metadataPath)
                 var audioFormat: MediaFormat? = null
                 for (index in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(index)
@@ -541,9 +645,12 @@ class MusicRepository(private val context: Context) {
                 AudioInfo(
                     format = formatLabel,
                     bitRate = bitRate,
-                    sampleRate = format?.getIntOrZero(MediaFormat.KEY_SAMPLE_RATE) ?: 0,
-                    bitDepth = format?.getIntOrZero("bits-per-sample") ?: 0,
-                    channels = format?.getIntOrZero(MediaFormat.KEY_CHANNEL_COUNT) ?: 0,
+                    sampleRate = (format?.getIntOrZero(MediaFormat.KEY_SAMPLE_RATE) ?: 0)
+                        .takeIf { it > 0 } ?: wavMetadata?.sampleRate ?: 0,
+                    bitDepth = (format?.getIntOrZero("bits-per-sample") ?: 0)
+                        .takeIf { it > 0 } ?: wavMetadata?.bitDepth ?: 0,
+                    channels = (format?.getIntOrZero(MediaFormat.KEY_CHANNEL_COUNT) ?: 0)
+                        .takeIf { it > 0 } ?: wavMetadata?.channels ?: 0,
                     replayGainDb = replayGainDb
                 )
             } finally {
@@ -687,7 +794,7 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun Song.withCurrentFileSnapshot(): Song {
-        if (path.startsWith("http://") || path.startsWith("https://")) return this
+        if (path.isHttpAudioSource()) return this
         val file = File(path)
         if (!file.exists()) return copy(dateModified = System.currentTimeMillis())
         return copy(
@@ -739,7 +846,7 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun Song.writableAudioUri(): Uri? {
-        if (path.startsWith("content://", ignoreCase = true)) return Uri.parse(path)
+        if (path.isContentAudioSource()) return Uri.parse(path)
         if (id > 0L) return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
         return null
     }
@@ -793,7 +900,7 @@ class MusicRepository(private val context: Context) {
                     null
                 } else {
                     audioTagRepository.readEmbeddedCoverDataBlocking(metadataPath)
-                        ?: if (metadataPath.startsWith("http://", ignoreCase = true) || metadataPath.startsWith("https://", ignoreCase = true)) {
+                        ?: if (metadataPath.isHttpAudioSource()) {
                             null
                         } else {
                             readEmbeddedPictureWithRetriever(metadataPath)
@@ -825,7 +932,7 @@ class MusicRepository(private val context: Context) {
         return runCatching {
             val retriever = MediaMetadataRetriever()
             try {
-                if (path.startsWith("content://", ignoreCase = true)) {
+                if (path.isContentAudioSource()) {
                     retriever.setDataSource(context, Uri.parse(path))
                 } else {
                     retriever.setDataSource(path)
@@ -850,12 +957,61 @@ class MusicRepository(private val context: Context) {
         coverBitmapCache.get(cacheKey)?.let { return it }
         return synchronized(coverArtLock) {
             coverBitmapCache.get(cacheKey)?.let { return it }
-            val data = getCoverArt(song) ?: return null
+            if (usage == CoverUsage.ListThumbnail && !song.prefersEmbeddedArtworkForThumbnail()) {
+                val albumBitmap = decodeAlbumArtBitmap(song.albumId, targetSize, usage)
+                if (albumBitmap != null) {
+                    return albumBitmap
+                }
+            }
+            val data = getCoverArt(song)
+            if (data == null) {
+                return decodeAlbumArtBitmap(song.albumId, targetSize, usage)
+            }
             runCatching {
+                val bounds = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+                var sampleSize = 1
+                while ((bounds.outWidth / sampleSize) > targetSize || (bounds.outHeight / sampleSize) > targetSize) {
+                    sampleSize *= 2
+                }
+
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize.coerceAtLeast(1)
+                    inPreferredConfig = if (usage == CoverUsage.ListThumbnail) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeByteArray(data, 0, data.size, options)
+                    ?.also { coverBitmapCache.put(cacheKey, it) }
+            }.getOrElse { error ->
+                if (error is OutOfMemoryError) {
+                    coverArtCache.evictAll()
+                    coverBitmapCache.evictAll()
+                }
+                Log.w("MusicRepo", "Failed to decode cover bitmap for ${song.path}", error)
+                null
+            }
+        }
+    }
+
+    private fun decodeAlbumArtBitmap(
+        albumId: Long,
+        targetSize: Int,
+        usage: CoverUsage
+    ): Bitmap? {
+        if (albumId <= 0L) return null
+        val albumCacheKey = "album:$albumId:${usage.name}:$targetSize"
+        coverBitmapCache.get(albumCacheKey)?.let { return it }
+        val albumArtUri = getAlbumArtUri(albumId) ?: return null
+        return runCatching {
             val bounds = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
-            BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+            context.contentResolver.openInputStream(albumArtUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, bounds)
+            }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
             var sampleSize = 1
@@ -867,18 +1023,22 @@ class MusicRepository(private val context: Context) {
                 inSampleSize = sampleSize.coerceAtLeast(1)
                 inPreferredConfig = if (usage == CoverUsage.ListThumbnail) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
             }
-            BitmapFactory.decodeByteArray(data, 0, data.size, options)
-                ?.also { coverBitmapCache.put(cacheKey, it) }
-            }.getOrElse { error ->
+            context.contentResolver.openInputStream(albumArtUri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, options)
+            }?.also { coverBitmapCache.put(albumCacheKey, it) }
+        }.getOrElse { error ->
             if (error is OutOfMemoryError) {
                 coverArtCache.evictAll()
                 coverBitmapCache.evictAll()
             }
-            Log.w("MusicRepo", "Failed to decode cover bitmap for ${song.path}", error)
+            Log.d("MusicRepo", "Failed to decode album art bitmap for albumId=$albumId", error)
             null
-            }
         }
     }
+
+    private fun Song.prefersEmbeddedArtworkForThumbnail(): Boolean =
+        fileName.substringAfterLast('.', path.substringAfterLast('.'))
+            .lowercase() in embeddedArtworkThumbnailExtensions
 
     fun getAlbumArtUri(albumId: Long): Uri? {
         if (albumId <= 0L) return null
@@ -929,7 +1089,7 @@ class MusicRepository(private val context: Context) {
     private fun tryDeleteSongDirect(song: Song): Boolean {
         if (song.onlineSource.isNotBlank()) return false
         val path = song.path.trim()
-        if (path.startsWith("content://", ignoreCase = true)) {
+        if (path.isContentAudioSource()) {
             val uri = Uri.parse(path)
             val documentDeleted = runCatching {
                 DocumentFile.fromSingleUri(context, uri)?.delete() == true
@@ -956,7 +1116,7 @@ class MusicRepository(private val context: Context) {
 
     private fun Song.mediaStoreDeleteUriOrNull(): Uri? {
         if (onlineSource.isNotBlank() || id <= 0L) return null
-        if (path.startsWith("content://", ignoreCase = true) && !path.startsWith("content://media/", ignoreCase = true)) {
+        if (path.isContentAudioSource() && !path.isMediaStoreContentAudioSource()) {
             return null
         }
         return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
@@ -1032,7 +1192,7 @@ class MusicRepository(private val context: Context) {
 
     suspend fun resolveSongForPlayback(song: Song): Song = withContext(Dispatchers.IO) {
         runCatching {
-            song.withRepositoryTags()
+            song.withRepositoryTags(allowFullDownload = song.isWebDavRemoteSong() && song.isLikelyWavAudio())
         }.getOrElse { error ->
             Log.w("MusicRepo", "Failed to resolve playback song for ${song.path}", error)
             song
@@ -1070,7 +1230,7 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun Song.effectiveLocalPathForMetadata(allowFullDownload: Boolean = false): String {
-        if (path.startsWith("content://", ignoreCase = true)) return path
+        if (path.isContentAudioSource()) return path
         if (!isWebDavRemoteSong()) return path
         val fullCache = webDavFullCacheFile()
         if (fullCache.exists() && fullCache.length() > 0L) return fullCache.absolutePath
@@ -1103,12 +1263,17 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun Song.isWebDavRemoteSong(): Boolean =
-        (path.startsWith("http://", ignoreCase = true) ||
-            path.startsWith("https://", ignoreCase = true)) &&
+        path.isHttpAudioSource() &&
             onlineSource.isBlank()
 
     private fun Song.webDavCacheExtension(): String =
-        fileName.substringAfterLast('.', "audio").ifBlank { "audio" }
+        fileName.substringAfterLast('.', path.substringBefore('?').substringBefore('#').substringAfterLast('.', "audio"))
+            .ifBlank { "audio" }
+
+    private fun Song.isLikelyWavAudio(): Boolean =
+        webDavCacheExtension().lowercase() in setOf("wav", "wave") ||
+            mimeType.contains("wav", ignoreCase = true) ||
+            mimeType.contains("wave", ignoreCase = true)
 
     private fun Song.webDavFullCacheFile(): File =
         File(remoteAudioCacheDir, "${path.sha256()}.${webDavCacheExtension()}")
@@ -1138,7 +1303,9 @@ class MusicRepository(private val context: Context) {
 
     private fun Song.audioFormatLabel(mime: String?): String {
         val source = (mime ?: mimeType).lowercase()
-        val extension = fileName.substringAfterLast('.', path.substringAfterLast('.')).lowercase()
+        val extensionSource = fileName.takeIf { it.substringAfterLast('.', "").isNotBlank() }
+            ?: path.substringBefore('?').substringBefore('#')
+        val extension = extensionSource.substringAfterLast('.', "").lowercase()
         return when {
             "flac" in source || extension == "flac" -> "FLAC"
             "mpeg" in source || "mp3" in source || extension == "mp3" -> "MP3"
@@ -1166,60 +1333,47 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun List<Song>.toAlbums(): List<Album> {
-        return groupBy { it.albumIdentityId() }
-            .map { (albumIdentityId, albumSongs) ->
-                val first = albumSongs.first()
-                val albumOwner = first.albumArtist
-                    .takeIf { it.isUsableTagText() && !it.isUnknownArtistValue() }
-                    ?: ""
-                Album(
-                    id = albumIdentityId,
-                    name = first.album.takeIf { it.isUsableAlbumText() } ?: "Unknown Album",
-                    artist = albumOwner,
-                    songCount = albumSongs.size,
-                    year = albumSongs.mapNotNull { s -> s.year.takeIf { it.isNotBlank() } }.minByOrNull { it } ?: "",
-                    artAlbumId = first.albumId,
-                    albumArtist = first.albumArtist.takeIf { it.isUsableTagText() }.orEmpty()
-                )
-            }
-            .sortedWith(
-                compareBy<Album> { it.name.lowercase() }
-                    .thenBy { it.artist.lowercase() }
-                    .thenBy { it.id }
-            )
+        return LibraryAlbumAggregator.toAlbums(this)
     }
 
-    private fun Song.withRepositoryTags(): Song {
+    private fun Song.withRepositoryTags(allowFullDownload: Boolean = false): Song {
+        val metadataPath = effectiveLocalPathForMetadata(allowFullDownload)
         val tagInfo = runCatching {
-            audioTagRepository.readTagsBlocking(effectiveLocalPathForMetadata())
+            audioTagRepository.readTagsBlocking(metadataPath)
         }.getOrElse { error ->
             Log.w("MusicRepo", "Failed to refresh library tags for $path", error)
             null
-        } ?: return withFinalLibraryFallbacks()
+        }
+        val wavMetadata = runCatching { WavMetadataReader.read(metadataPath) }
+            .getOrNull()
 
-        val mergedArtist = tagInfo.artist.takeIf { it.isUsableTagText() }
+        val mergedArtist = tagInfo?.artist.takeIf { it.isUsableTagText() }
+            ?: wavMetadata?.artist.takeIf { it.isUsableTagText() }
             ?: artist.takeIf { it.isUsableTagText() }
             ?: "Unknown Artist"
-        val mergedAlbum = tagInfo.album.takeIf { it.isUsableAlbumText() }
+        val mergedAlbum = tagInfo?.album.takeIf { it.isUsableAlbumText() }
+            ?: wavMetadata?.album.takeIf { it.isUsableAlbumText() }
             ?: album.takeIf { it.isUsableAlbumText() && !it.looksLikeLastFolderName(path) }
             ?: "Unknown Album"
-        val mergedAlbumArtist = tagInfo.albumArtist.takeIf { it.isUsableTagText() }
-            ?: albumArtist.takeIf { it.isUsableTagText() && !it.isUnknownArtistValue() }
+        val mergedAlbumArtist = tagInfo?.albumArtist.takeIf { it.isUsableTagText() }
+            ?: wavMetadata?.albumArtist.takeIf { it.isUsableTagText() }
+            ?: albumArtist.takeIf { it.isUsableTagText() }
             ?: ""
 
         return copy(
-            title = tagInfo.title.takeIf { it.isUsableTagText() }
+            title = tagInfo?.title.takeIf { it.isUsableTagText() }
+                ?: wavMetadata?.title.takeIf { it.isUsableTagText() }
                 ?: title.takeIf { it.isUsableTagText() }
                 ?: fileName.substringBeforeLast('.').ifBlank { path.substringAfterLast('/') },
             artist = mergedArtist,
             album = mergedAlbum,
             albumArtist = mergedAlbumArtist,
-            genre = tagInfo.genre.takeIf { it.isUsableTagText() } ?: genre,
-            year = tagInfo.year.takeIf { it.isUsableTagText() } ?: year,
-            composer = tagInfo.composer.takeIf { it.isUsableTagText() } ?: composer,
-            lyricist = tagInfo.lyricist.takeIf { it.isUsableTagText() } ?: lyricist,
-            trackNumber = tagInfo.trackNumber ?: trackNumber,
-            discNumber = tagInfo.discNumber ?: discNumber
+            genre = tagInfo?.genre.takeIf { it.isUsableTagText() } ?: wavMetadata?.genre.takeIf { it.isUsableTagText() } ?: genre,
+            year = tagInfo?.year.takeIf { it.isUsableTagText() } ?: wavMetadata?.year.takeIf { it.isUsableTagText() } ?: year,
+            composer = tagInfo?.composer.takeIf { it.isUsableTagText() } ?: wavMetadata?.composer.takeIf { it.isUsableTagText() } ?: composer,
+            lyricist = tagInfo?.lyricist.takeIf { it.isUsableTagText() } ?: wavMetadata?.lyricist.takeIf { it.isUsableTagText() } ?: lyricist,
+            trackNumber = tagInfo?.trackNumber ?: wavMetadata?.trackNumber ?: trackNumber,
+            discNumber = tagInfo?.discNumber ?: wavMetadata?.discNumber ?: discNumber
         ).withFinalLibraryFallbacks()
     }
 
@@ -1231,7 +1385,7 @@ class MusicRepository(private val context: Context) {
             title = title.takeIf { it.isUsableTagText() } ?: fileName.substringBeforeLast('.').ifBlank { path.substringAfterLast('/') },
             artist = fallbackArtist,
             album = fallbackAlbum,
-            albumArtist = albumArtist.takeIf { it.isUsableTagText() && !it.isUnknownArtistValue() }.orEmpty()
+            albumArtist = albumArtist.takeIf { it.isUsableTagText() }.orEmpty()
         )
     }
 
@@ -1347,7 +1501,7 @@ class MusicRepository(private val context: Context) {
 
     private suspend fun scanEditedFile(song: Song) = suspendCoroutine<Unit> { continuation ->
         val path = song.path.takeIf { it.isNotBlank() }
-        if (path == null || path.startsWith("content://", ignoreCase = true)) {
+        if (path == null || path.isContentAudioSource()) {
             continuation.resume(Unit)
             return@suspendCoroutine
         }
@@ -1390,16 +1544,24 @@ class MusicRepository(private val context: Context) {
             val tagInfo = runCatching {
                 audioTagRepository.readTagsBlocking(song.effectiveLocalPathForMetadata())?.toSongTagInfo()
             }.getOrNull() ?: SongTagInfo()
+            val wavInfo = runCatching { WavMetadataReader.read(song.effectiveLocalPathForMetadata()) }
+                .getOrNull()
             Song(
                 id = cursor.getLong(0),
                 title = tagInfo.title.usableTagText().ifBlank {
-                    cursor.getString(1)?.usableTagText().orEmpty().ifBlank { song.title }
+                    wavInfo?.title.usableTagText().ifBlank {
+                        cursor.getString(1)?.usableTagText().orEmpty().ifBlank { song.title }
+                    }
                 },
                 artist = tagInfo.artist.usableTagText().ifBlank {
-                    cursor.getString(2)?.usableTagText().orEmpty().ifBlank { song.artist }
+                    wavInfo?.artist.usableTagText().ifBlank {
+                        cursor.getString(2)?.usableTagText().orEmpty().ifBlank { song.artist }
+                    }
                 },
                 album = tagInfo.album.usableTagText().ifBlank {
-                    cursor.getString(3)?.usableTagText().orEmpty().ifBlank { song.album }
+                    wavInfo?.album.usableTagText().ifBlank {
+                        cursor.getString(3)?.usableTagText().orEmpty().ifBlank { song.album }
+                    }
                 },
                 albumId = cursor.getLong(4),
                 duration = cursor.getLong(5).takeIf { it > 0L } ?: song.duration,
@@ -1409,13 +1571,16 @@ class MusicRepository(private val context: Context) {
                 mimeType = cursor.getString(9).orEmpty().ifBlank { song.mimeType },
                 dateAdded = cursor.getLong(10) * 1000L,
                 dateModified = cursor.getLong(11) * 1000L,
-                trackNumber = cursor.getInt(12).let { if (it > 1000) it % 1000 else it },
-                discNumber = cursor.getInt(12).let { if (it >= 1000) it / 1000 else song.discNumber },
-                albumArtist = tagInfo.albumArtist.ifBlank { song.albumArtist },
-                genre = tagInfo.genre.ifBlank { song.genre },
-                year = tagInfo.year.ifBlank { song.year },
-                composer = tagInfo.composer.ifBlank { song.composer },
-                lyricist = tagInfo.lyricist.ifBlank { song.lyricist },
+                trackNumber = tagInfo.track.takeIf { it.isNotBlank() }?.toIntOrNull()
+                    ?: wavInfo?.trackNumber
+                    ?: cursor.getInt(12).let { if (it > 1000) it % 1000 else it },
+                discNumber = wavInfo?.discNumber
+                    ?: cursor.getInt(12).let { if (it >= 1000) it / 1000 else song.discNumber },
+                albumArtist = tagInfo.albumArtist.ifBlank { wavInfo?.albumArtist.orEmpty().ifBlank { song.albumArtist } },
+                genre = tagInfo.genre.ifBlank { wavInfo?.genre.orEmpty().ifBlank { song.genre } },
+                year = tagInfo.year.ifBlank { wavInfo?.year.orEmpty().ifBlank { song.year } },
+                composer = tagInfo.composer.ifBlank { wavInfo?.composer.orEmpty().ifBlank { song.composer } },
+                lyricist = tagInfo.lyricist.ifBlank { wavInfo?.lyricist.orEmpty().ifBlank { song.lyricist } },
                 coverUrl = song.coverUrl,
                 onlineSource = song.onlineSource,
                 onlineId = song.onlineId,
@@ -1553,36 +1718,19 @@ class MusicRepository(private val context: Context) {
         Regex("""\d{4}""").find(this)?.value?.toIntOrNull()
 
     private fun String?.usableTagText(): String {
-        val text = this?.trim().orEmpty()
-        if (text.isBlank() || text == "<unknown>") return ""
-        if ('\uFFFD' in text || "锟斤拷" in text || Regex("""(?:锟|斤|拷){3,}""").containsMatchIn(text)) return ""
-        return text
+        return LibraryNormalizer.cleanedTagText(this)
     }
 
     private fun String?.isUsableTagText(): Boolean =
         usableTagText().isNotBlank()
 
     private fun String?.isUsableAlbumText(): Boolean {
-        val text = usableTagText()
-        return text.isNotBlank() &&
-            !text.equals("Unknown", ignoreCase = true) &&
-            !text.equals("Unknown Album", ignoreCase = true)
+        return usableTagText().isNotBlank()
     }
-
-    private fun String.isUnknownArtistValue(): Boolean =
-        trim().equals("Unknown", ignoreCase = true) ||
-            trim().equals("Unknown Artist", ignoreCase = true) ||
-            trim() == "<unknown>"
 
     private fun String.looksLikeLastFolderName(path: String): Boolean {
-        val folderName = path.parentFolderName()
-        return folderName.isNotBlank() && trim().equals(folderName, ignoreCase = true)
+        return LibraryNormalizer.looksLikeLastFolderName(this, path)
     }
-
-    private fun String.parentFolderName(): String =
-        runCatching { File(this).parentFile?.name.orEmpty() }
-            .getOrDefault("")
-            .trim()
 
     private fun AudioTagInfo.toSongTagInfo(): SongTagInfo =
         SongTagInfo(

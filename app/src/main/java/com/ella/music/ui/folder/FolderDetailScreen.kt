@@ -142,7 +142,7 @@ fun FolderDetailScreen(
     var scrollToTopRequest by remember { mutableStateOf(0) }
 
     val childFolders = remember(songs, normalizedFolderPath) {
-        songs.childFoldersOf(normalizedFolderPath).sortedBy { it.name.lowercase(Locale.ROOT) }
+        songs.childFoldersOf(context, normalizedFolderPath).sortedBy { it.name.lowercase(Locale.ROOT) }
     }
     val directSongs = remember(songs, normalizedFolderPath) {
         songs.directSongsInFolder(normalizedFolderPath)
@@ -420,6 +420,9 @@ fun FolderDetailScreen(
         } else {
             val listState = remember(normalizedFolderPath) { LazyListState() }
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
+            LaunchedEffect(normalizedFolderPath, sortMode) {
+                listState.scrollToItem(0)
+            }
             LaunchedEffect(scrollToTopRequest) {
                 if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
             }

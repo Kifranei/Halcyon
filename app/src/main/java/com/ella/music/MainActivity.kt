@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.content.pm.PackageManager
 import android.net.Uri
+import java.net.URLDecoder
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -74,6 +75,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -97,8 +99,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.Song
+import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.CompactMiniPlayer
+import com.ella.music.ui.components.CreatePlaylistAndAddSheet
 import com.ella.music.ui.components.GlassPill
 import com.ella.music.ui.components.LiquidGlassBottomBar
 import com.ella.music.ui.components.LiquidGlassBottomBarItem
@@ -152,7 +157,7 @@ class MainActivity : ComponentActivity() {
     ) { isGranted ->
         if (isGranted) {
             lifecycleScope.launch {
-                if (SettingsManager(this@MainActivity).initialScanPromptHandled.first()) {
+                if (SettingsManager.getInstance(this@MainActivity).initialScanPromptHandled.first()) {
                     mainViewModel?.scanMusicIfAutoEnabled()
                 }
             }
@@ -161,6 +166,9 @@ class MainActivity : ComponentActivity() {
 
     private var mainViewModel: MainViewModel? = null
     private var appliedLanguageTag: String? = null
+    var latestIntent: Intent? = null
+        private set
+    var onNewIntentCallback: ((Intent) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applySavedAppLanguage()
@@ -176,9 +184,11 @@ class MainActivity : ComponentActivity() {
             val playerVm: PlayerViewModel = viewModel()
             mainViewModel = mainVm
 
-            val settingsManager = remember { SettingsManager(this@MainActivity) }
+            val settingsManager = remember { SettingsManager.getInstance(this@MainActivity) }
             val themeMode by settingsManager.themeMode.collectAsState(initial = 0)
             val appLanguage by settingsManager.appLanguage.collectAsState(initial = SettingsManager.APP_LANGUAGE_SYSTEM)
+            val appFontPath by settingsManager.lyricFontPath.collectAsState(initial = "")
+            val appFontWeight by settingsManager.lyricFontWeight.collectAsState(initial = 800)
 
             val isDark = when (themeMode) {
                 THEME_DARK -> true
@@ -243,7 +253,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            EllaTheme(themeMode = themeMode) {
+            EllaTheme(
+                themeMode = themeMode,
+                appFontPath = appFontPath,
+                appFontWeight = appFontWeight
+            ) {
                 EllaApp(mainVm, playerVm, isDark)
             }
         }
@@ -264,7 +278,7 @@ class MainActivity : ComponentActivity() {
 
     private fun applySavedAppLanguage() {
         val language = runBlocking(Dispatchers.IO) {
-            SettingsManager(this@MainActivity).appLanguage.first()
+            SettingsManager.getInstance(this@MainActivity).appLanguage.first()
         }
         applyAppLanguage(language)
     }
@@ -273,7 +287,9 @@ class MainActivity : ComponentActivity() {
         if (appliedLanguageTag == languageTag) return false
         val locales = when (languageTag) {
             SettingsManager.APP_LANGUAGE_ZH_CN -> LocaleListCompat.forLanguageTags("zh-CN")
+            SettingsManager.APP_LANGUAGE_ZH_TW -> LocaleListCompat.forLanguageTags("zh-TW")
             SettingsManager.APP_LANGUAGE_EN -> LocaleListCompat.forLanguageTags("en")
+            SettingsManager.APP_LANGUAGE_JA -> LocaleListCompat.forLanguageTags("ja")
             else -> LocaleListCompat.getEmptyLocaleList()
         }
         appliedLanguageTag = languageTag
@@ -282,6 +298,13 @@ class MainActivity : ComponentActivity() {
             return true
         }
         return false
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        latestIntent = intent
+        onNewIntentCallback?.invoke(intent)
     }
 
     private companion object {
@@ -310,23 +333,34 @@ fun EllaApp(
     val view = LocalView.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val settingsManager = remember { SettingsManager(context) }
+    val settingsManager = remember { SettingsManager.getInstance(context) }
     val scope = rememberCoroutineScope()
+    val activity = context as? Activity
+    val mainActivity = context as? MainActivity
+    val currentProcessingIntent = remember { mutableStateOf(activity?.intent) }
+    DisposableEffect(mainActivity) {
+        mainActivity?.onNewIntentCallback = { intent -> currentProcessingIntent.value = intent }
+        onDispose { mainActivity?.onNewIntentCallback = null }
+    }
     var showPlayerOverlay by remember { mutableStateOf(false) }
     var playerDismissProgress by remember { mutableFloatStateOf(0f) }
     var playerOverlayOpenToken by remember { mutableIntStateOf(0) }
     val isPlayerVisible = showPlayerOverlay || currentRoute == Screen.Player.route
     val libraryCacheLoaded by mainViewModel.libraryCacheLoaded.collectAsState()
     val initialScanPromptHandled by settingsManager.initialScanPromptHandled.collectAsState(initial = true)
+    val localPlaylistScanPromptHandled by settingsManager.localPlaylistScanPromptHandled.collectAsState(initial = true)
+    val autoScanLocalPlaylists by settingsManager.autoScanLocalPlaylists.collectAsState(initial = false)
     val shortcutLibraryLabel by settingsManager.shortcutLibraryLabel.collectAsState(initial = SettingsManager.DEFAULT_SHORTCUT_LIBRARY_LABEL)
     val shortcutPlaylistsLabel by settingsManager.shortcutPlaylistsLabel.collectAsState(initial = SettingsManager.DEFAULT_SHORTCUT_PLAYLISTS_LABEL)
     val shortcutFolderLabel by settingsManager.shortcutFolderLabel.collectAsState(initial = SettingsManager.DEFAULT_SHORTCUT_FOLDER_LABEL)
     val isScanning by mainViewModel.isScanning.collectAsState()
     var showInitialScanPrompt by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    var showLocalPlaylistScanPrompt by remember { mutableStateOf(false) }
+    var localPlaylistAutoScanHandled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(currentProcessingIntent.value) {
         val activity = context as? Activity
-        val shortcutAction = activity?.intent?.getStringExtra(EXTRA_SHORTCUT_ACTION)
-            ?: activity?.intent?.getStringExtra(EXTRA_SHORTCUT_ACTION_NEW)
+        val shortcutAction = currentProcessingIntent.value?.getStringExtra(EXTRA_SHORTCUT_ACTION)
+            ?: currentProcessingIntent.value?.getStringExtra(EXTRA_SHORTCUT_ACTION_NEW)
             .orEmpty()
         when (shortcutAction) {
             SHORTCUT_ACTION_PLAY -> {
@@ -356,7 +390,7 @@ fun EllaApp(
             }
         }
 
-        val shortcutRoute = activity?.intent?.resolveShortcutRoute().orEmpty()
+        val shortcutRoute = currentProcessingIntent.value?.resolveShortcutRoute().orEmpty()
         if (shortcutRoute.isNotBlank()) {
             runCatching {
                 navController.navigate(shortcutRoute) {
@@ -365,11 +399,11 @@ fun EllaApp(
                 }
             }
         }
-        activity?.intent?.removeExtra(EXTRA_SHORTCUT_ACTION)
-        activity?.intent?.removeExtra(EXTRA_SHORTCUT_ACTION_NEW)
-        activity?.intent?.removeExtra(EXTRA_SHORTCUT_ROUTE)
-        activity?.intent?.removeExtra(EXTRA_SHORTCUT_ROUTE_NEW)
-        activity?.intent?.setData(null)
+        currentProcessingIntent.value?.removeExtra(EXTRA_SHORTCUT_ACTION)
+        currentProcessingIntent.value?.removeExtra(EXTRA_SHORTCUT_ACTION_NEW)
+        currentProcessingIntent.value?.removeExtra(EXTRA_SHORTCUT_ROUTE)
+        currentProcessingIntent.value?.removeExtra(EXTRA_SHORTCUT_ROUTE_NEW)
+        currentProcessingIntent.value?.setData(null)
     }
 
     LaunchedEffect(shortcutLibraryLabel, shortcutPlaylistsLabel, shortcutFolderLabel) {
@@ -438,6 +472,24 @@ fun EllaApp(
             mainViewModel.scanMusicIfAutoEnabled()
         } else if (!isScanning) {
             showInitialScanPrompt = true
+        }
+    }
+
+    LaunchedEffect(
+        libraryCacheLoaded,
+        localPlaylistScanPromptHandled,
+        autoScanLocalPlaylists,
+        librarySongs,
+        showInitialScanPrompt
+    ) {
+        if (!libraryCacheLoaded || librarySongs.isEmpty() || showInitialScanPrompt) return@LaunchedEffect
+        if (!localPlaylistScanPromptHandled) {
+            showLocalPlaylistScanPrompt = true
+            return@LaunchedEffect
+        }
+        if (autoScanLocalPlaylists && !localPlaylistAutoScanHandled) {
+            localPlaylistAutoScanHandled = true
+            mainViewModel.scanLocalPlaylistFiles()
         }
     }
 
@@ -523,6 +575,7 @@ fun EllaApp(
 
     val showMiniPlayer = currentSong != null &&
         currentRoute != Screen.Player.route &&
+        currentRoute != Screen.AiChat.route &&
         !showPlayerOverlay
     LaunchedEffect(showMiniPlayer, canCompactBottomDock) {
         if (!showMiniPlayer || !canCompactBottomDock) bottomDockMode = BottomDockMode.Expanded
@@ -546,7 +599,6 @@ fun EllaApp(
     val tabs = listOf(
         BottomDockTab(Screen.Home.route, stringResource(R.string.tab_home), MiuixIcons.Regular.Music),
         BottomDockTab(Screen.Library.route, stringResource(R.string.tab_library), MiuixIcons.Regular.Playlist),
-        BottomDockTab(Screen.Settings.route, stringResource(R.string.tab_settings), MiuixIcons.Regular.Settings),
     )
     val currentTabRoute = currentRoute.toCurrentTabRoute()
 
@@ -762,6 +814,60 @@ fun EllaApp(
                     }
                 }
             )
+
+            LocalPlaylistScanPromptDialog(
+                show = showLocalPlaylistScanPrompt,
+                onDismiss = {
+                    showLocalPlaylistScanPrompt = false
+                    scope.launch {
+                        settingsManager.setLocalPlaylistScanPromptHandled(true)
+                        settingsManager.setAutoScanLocalPlaylists(false)
+                    }
+                },
+                onScan = {
+                    showLocalPlaylistScanPrompt = false
+                    scope.launch {
+                        settingsManager.setLocalPlaylistScanPromptHandled(true)
+                        settingsManager.setAutoScanLocalPlaylists(true)
+                    }
+                    mainViewModel.scanLocalPlaylistFiles { result ->
+                        result
+                            .onSuccess { importResult ->
+                                val message = if (importResult.importedPlaylists == 0) {
+                                    context.getString(R.string.local_playlist_scan_none)
+                                } else {
+                                    context.getString(
+                                        R.string.playlist_import_result,
+                                        context.getString(
+                                            R.string.playlist_import_playlist_prefix,
+                                            importResult.importedPlaylists
+                                        ),
+                                        importResult.importedCount,
+                                        importResult.matchedCount,
+                                        if (importResult.missingCount > 0) {
+                                            context.getString(R.string.playlist_import_missing_paths, importResult.missingCount)
+                                        } else {
+                                            ""
+                                        },
+                                        if (importResult.duplicateCount > 0) {
+                                            context.getString(R.string.playlist_import_duplicates, importResult.duplicateCount)
+                                        } else {
+                                            ""
+                                        }
+                                    )
+                                }
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.playlist_import_failed, it.message.orEmpty()),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                    }
+                }
+            )
         }
     }
 }
@@ -771,10 +877,16 @@ private fun Intent.resolveShortcutRoute(): String {
     if (uri != null && uri.scheme in setOf("ella", "halcyon")) {
         val host = uri.host.orEmpty()
         if (host == "search") {
+            val keyword = uri.getQueryParameter("keyword")
             return Screen.LibrarySearch.createRoute(
                 type = uri.getQueryParameter("type"),
-                keyword = uri.getQueryParameter("keyword")
+                keyword = keyword
             )
+        }
+        if (host == "shortcut") {
+            uri.getQueryParameter("route")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
         }
         uri.getQueryParameter("route")
             ?.takeIf { it.isNotBlank() }
@@ -783,6 +895,53 @@ private fun Intent.resolveShortcutRoute(): String {
     return getStringExtra(EXTRA_SHORTCUT_ROUTE)
         ?: getStringExtra(EXTRA_SHORTCUT_ROUTE_NEW)
         ?: ""
+}
+
+@Composable
+private fun LocalPlaylistScanPromptDialog(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    onScan: () -> Unit
+) {
+    WindowDialog(
+        show = show,
+        title = stringResource(R.string.local_playlist_scan_title),
+        onDismissRequest = onDismiss
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            top.yukonga.miuix.kmp.basic.Text(
+                text = stringResource(R.string.local_playlist_scan_message),
+                color = MiuixTheme.colorScheme.onSurface,
+                fontSize = 15.sp,
+                lineHeight = 22.sp
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    TextButton(
+                        text = stringResource(R.string.local_playlist_scan_skip),
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    TextButton(
+                        text = stringResource(R.string.local_playlist_scan_confirm),
+                        onClick = onScan,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -872,8 +1031,12 @@ private fun FloatingBottomControls(
     modifier: Modifier = Modifier,
     useGlass: Boolean = true
 ) {
+    val context = LocalContext.current
     var queueSheetExpanded by remember { mutableStateOf(false) }
+    var queueSongsToAdd by remember { mutableStateOf<List<Song>?>(null) }
+    var queueSongsForNewPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     val playlist by playerViewModel.playlist.collectAsState()
+    val userPlaylists by mainViewModel.playlists.collectAsState()
     val currentSongId = currentSong?.id
     val effectiveMode = if (showMiniPlayer && canCompact) bottomDockMode else BottomDockMode.Expanded
     AnimatedContent(
@@ -900,97 +1063,120 @@ private fun FloatingBottomControls(
                 loadCoverArt = mainViewModel::getCoverArtBitmap,
                 backdrop = if (useGlass) backdrop else null,
                 glassEffect = glassEffect,
-                isHomeSelected = currentTabRoute == Screen.Home.route,
+                currentTabRoute = currentTabRoute,
                 isSearchSelected = currentRoute.isSearchRoute(),
                 onOpenPlayer = onNavigatePlayer,
                 onPlayPause = { playerViewModel.togglePlayPause() },
                 onSkipNext = { playerViewModel.skipToNext() },
-                onNavigateHome = { onNavigate(Screen.Home.route) },
+                onNavigateTab = { onNavigate(it) },
                 onNavigateSearch = onNavigateSearch,
                 onExpand = onExpand
             )
         } else {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                AnimatedVisibility(
-                    visible = showMiniPlayer,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-                ) {
-                    currentSong?.let { song ->
-                        MiniPlayer(
-                            song = song,
-                            isPlaying = isPlaying,
-                            progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
-                            coverRotationEnabled = coverRotationEnabled,
-                            lyricText = lyricText,
-                            lyricTranslation = lyricTranslation,
-                            albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
-                            loadCoverArt = mainViewModel::getCoverArtBitmap,
-                            backdrop = if (useGlass) backdrop else null,
-                            liquidGlass = useGlass,
-                            glassEffect = glassEffect,
-                            showQueueButton = miniPlayerRightButton == SettingsManager.MINI_PLAYER_RIGHT_QUEUE,
-                            onClick = onNavigatePlayer,
-                            onPlayPause = { playerViewModel.togglePlayPause() },
-                            onSkipNext = { playerViewModel.skipToNext() },
-                            onSkipPrevious = { playerViewModel.skipToPrevious() },
-                            onShowQueue = { queueSheetExpanded = true },
-                            lyricProgress = lyricProgress,
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = showBottomBar) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (useGlass) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                LiquidGlassBottomBar(
-                                    backdrop = backdrop,
-                                    isBlurEnabled = true,
-                                    glassEffect = glassEffect
-                                ) {
-                                    tabs.forEach { tab ->
-                                        LiquidGlassBottomBarItem(
-                                            selected = currentTabRoute == tab.route,
-                                            onClick = { onNavigate(tab.route) },
-                                            backdrop = backdrop,
-                                            isBlurEnabled = true,
-                                            icon = {
-                                                Icon(
-                                                    imageVector = tab.icon,
-                                                    contentDescription = tab.label,
-                                                    tint = if (currentTabRoute == tab.route) MiuixTheme.colorScheme.primary
-                                                    else MiuixTheme.colorScheme.onSurface,
-                                                    modifier = Modifier
-                                                )
-                                            },
-                                            label = {
-                                                top.yukonga.miuix.kmp.basic.Text(
-                                                    text = tab.label,
-                                                    fontSize = 11.sp,
-                                                    color = if (currentTabRoute == tab.route) MiuixTheme.colorScheme.primary
-                                                    else MiuixTheme.colorScheme.onSurface
-                                                )
-                                            }
-                                        )
-                                    }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .pointerInput(showMiniPlayer, showBottomBar) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    event.changes.forEach { it.consume() }
                                 }
                             }
-                            BottomDockActionPill(
-                                icon = MiuixIcons.Basic.Search,
-                                label = stringResource(R.string.common_search),
-                                selected = currentRoute.isSearchRoute(),
-                                onClick = onNavigateSearch,
-                                backdrop = backdrop,
+                        }
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AnimatedVisibility(
+                        visible = showMiniPlayer,
+                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                    ) {
+                        currentSong?.let { song ->
+                            MiniPlayer(
+                                song = song,
+                                isPlaying = isPlaying,
+                                progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
+                                coverRotationEnabled = coverRotationEnabled,
+                                lyricText = lyricText,
+                                lyricTranslation = lyricTranslation,
+                                albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
+                                loadCoverArt = mainViewModel::getCoverArtBitmap,
+                                backdrop = if (useGlass) backdrop else null,
+                                liquidGlass = useGlass,
                                 glassEffect = glassEffect,
-                                modifier = Modifier.width(60.dp)
+                                showQueueButton = miniPlayerRightButton == SettingsManager.MINI_PLAYER_RIGHT_QUEUE,
+                                onClick = onNavigatePlayer,
+                                onPlayPause = { playerViewModel.togglePlayPause() },
+                                onSkipNext = { playerViewModel.skipToNext() },
+                                onSkipPrevious = { playerViewModel.skipToPrevious() },
+                                onShowQueue = { queueSheetExpanded = true },
+                                lyricProgress = lyricProgress,
                             )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showBottomBar) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (useGlass) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    val selectedBottomTabIndex = tabs
+                                        .indexOfFirst { currentTabRoute == it.route }
+                                        .takeIf { it >= 0 }
+                                    LiquidGlassBottomBar(
+                                        backdrop = backdrop,
+                                        isBlurEnabled = true,
+                                        glassEffect = glassEffect,
+                                        selectedIndex = selectedBottomTabIndex,
+                                        itemCount = tabs.size,
+                                        onSelected = { index ->
+                                            tabs.getOrNull(index)?.let { onNavigate(it.route) }
+                                        }
+                                    ) {
+                                        tabs.forEach { tab ->
+                                            LiquidGlassBottomBarItem(
+                                                selected = currentTabRoute == tab.route,
+                                                onClick = {},
+                                                backdrop = backdrop,
+                                                isBlurEnabled = true,
+                                                showSelectedIndicator = glassEffect == BottomBarGlassEffect.LiquidGlass,
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = tab.icon,
+                                                        contentDescription = tab.label,
+                                                        tint = if (currentTabRoute == tab.route) MiuixTheme.colorScheme.primary
+                                                        else MiuixTheme.colorScheme.onSurface,
+                                                        modifier = Modifier
+                                                    )
+                                                },
+                                                label = {
+                                                    top.yukonga.miuix.kmp.basic.Text(
+                                                        text = tab.label,
+                                                        fontSize = 11.sp,
+                                                        color = if (currentTabRoute == tab.route) MiuixTheme.colorScheme.primary
+                                                        else MiuixTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                BottomDockActionPill(
+                                    icon = MiuixIcons.Basic.Search,
+                                    label = stringResource(R.string.common_search),
+                                    selected = currentRoute.isSearchRoute(),
+                                    onClick = onNavigateSearch,
+                                    backdrop = backdrop,
+                                    glassEffect = glassEffect,
+                                    modifier = Modifier.size(64.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1014,6 +1200,10 @@ private fun FloatingBottomControls(
                 },
                 onRemoveSong = { index -> playerViewModel.removeFromPlaylist(index) },
                 onMoveSong = { fromIndex, toIndex -> playerViewModel.movePlaylistItem(fromIndex, toIndex) },
+                onAddQueueToPlaylist = {
+                    queueSheetExpanded = false
+                    queueSongsToAdd = playlist
+                },
                 onClearQueue = {
                     queueSheetExpanded = false
                     playerViewModel.clearPlaylist()
@@ -1021,6 +1211,57 @@ private fun FloatingBottomControls(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+    }
+
+    queueSongsToAdd?.let { songsToAdd ->
+        WindowBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = stringResource(R.string.player_add_to_playlist),
+            onDismissRequest = { queueSongsToAdd = null }
+        ) {
+            AddToPlaylistSheet(
+                playlists = userPlaylists.sortedWith(
+                    compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }
+                        .thenByDescending { it.createdAt }
+                ),
+                onDismiss = { queueSongsToAdd = null },
+                onCreatePlaylist = {
+                    queueSongsForNewPlaylist = songsToAdd
+                    queueSongsToAdd = null
+                },
+                onPlaylistsConfirm = { selectedPlaylists, appendToEnd ->
+                    selectedPlaylists.forEach { target ->
+                        mainViewModel.addSongsToPlaylist(target.id, songsToAdd, appendToEnd)
+                    }
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    queueSongsToAdd = null
+                }
+            )
+        }
+    }
+
+    queueSongsForNewPlaylist?.let { songsToAdd ->
+        CreatePlaylistAndAddSheet(
+            onDismiss = { queueSongsForNewPlaylist = null },
+            onCreate = { name ->
+                mainViewModel.createPlaylist(name) { target ->
+                    if (target != null) {
+                        mainViewModel.addSongsToPlaylist(target.id, songsToAdd)
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.player_added_to_playlist_named, target.name),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                queueSongsForNewPlaylist = null
+            }
+        )
     }
 }
 
@@ -1037,15 +1278,18 @@ private fun CompactBottomDock(
     loadCoverArt: ((Song) -> android.graphics.Bitmap?)?,
     backdrop: com.kyant.backdrop.Backdrop?,
     glassEffect: BottomBarGlassEffect,
-    isHomeSelected: Boolean,
+    currentTabRoute: String?,
     isSearchSelected: Boolean,
     onOpenPlayer: () -> Unit,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
-    onNavigateHome: () -> Unit,
+    onNavigateTab: (String) -> Unit,
     onNavigateSearch: () -> Unit,
     onExpand: () -> Unit
 ) {
+    val isHomeSelected = currentTabRoute == Screen.Home.route
+    val leftIcon = if (isHomeSelected) MiuixIcons.Regular.Music else MiuixIcons.Regular.Playlist
+    val leftLabel = if (isHomeSelected) stringResource(R.string.tab_home) else stringResource(R.string.tab_library)
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
@@ -1061,13 +1305,13 @@ private fun CompactBottomDock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         BottomDockActionPill(
-            icon = MiuixIcons.Regular.Music,
-            label = stringResource(R.string.tab_home),
-            selected = isHomeSelected,
-            onClick = onNavigateHome,
+            icon = leftIcon,
+            label = leftLabel,
+            selected = !isSearchSelected,
+            onClick = onExpand,
             backdrop = backdrop,
             glassEffect = glassEffect,
-            modifier = Modifier.width(60.dp)
+            modifier = Modifier.size(64.dp)
         )
         CompactMiniPlayer(
             song = song,
@@ -1084,6 +1328,7 @@ private fun CompactBottomDock(
             onClick = onOpenPlayer,
             onPlayPause = onPlayPause,
             onSkipNext = onSkipNext,
+            showSkipButton = false,
             modifier = Modifier.weight(1f)
         )
         BottomDockActionPill(
@@ -1093,7 +1338,7 @@ private fun CompactBottomDock(
             onClick = onNavigateSearch,
             backdrop = backdrop,
             glassEffect = glassEffect,
-            modifier = Modifier.width(60.dp)
+            modifier = Modifier.size(64.dp)
         )
     }
 }
@@ -1126,9 +1371,9 @@ private fun BottomDockActionPill(
     )
     val isLight = MiuixTheme.colorScheme.background.simpleLuminance() > 0.5f
     val overlayColor = when {
-        selected -> MiuixTheme.colorScheme.primary.copy(alpha = if (isLight) 0.14f else 0.22f)
-        isLight -> ComposeColor.White.copy(alpha = 0.26f)
-        else -> ComposeColor.White.copy(alpha = 0.12f)
+        selected -> if (isLight) ComposeColor.Black.copy(alpha = 0.08f) else ComposeColor.White.copy(alpha = 0.13f)
+        isLight -> ComposeColor.White.copy(alpha = 0.32f)
+        else -> ComposeColor.White.copy(alpha = 0.16f)
     }
 
     GlassPill(
@@ -1171,16 +1416,6 @@ private fun String?.toCurrentTabRoute(): String? {
         null,
         Screen.Home.route -> Screen.Home.route
 
-        Screen.Settings.route,
-        Screen.SettingsDetail.route,
-        Screen.LyricSettings.route,
-        Screen.AudioSettings.route,
-        Screen.BackupSettings.route,
-        Screen.LyricFont.route,
-        Screen.Logs.route,
-        Screen.About.route,
-        Screen.Update.route -> Screen.Settings.route
-
         Screen.Library.route -> Screen.Library.route
         else -> null
     }
@@ -1197,7 +1432,6 @@ private fun String?.isBottomDockRoute(): Boolean {
         this.isSearchRoute() -> true
         this == Screen.Home.route -> true
         this == Screen.Library.route -> true
-        this == Screen.Settings.route -> true
         else -> false
     }
 }

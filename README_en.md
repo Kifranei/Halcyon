@@ -73,6 +73,14 @@ It focuses on local music and lyrics, with a MIUI / HyperOS-inspired interface, 
 - Supports song information, tag editing, lyric timing tools, external tag-editor adaptation, and AI song interpretation.
 - Supports MediaSession custom commands for favorite and playback-mode controls in notifications / control centers.
 
+### 🤖 AI & MCP
+
+- Includes an MCP server built with the official Kotlin SDK, Ktor CIO, and Streamable HTTP, allowing MCP hosts such as Claude Desktop to control Halcyon playback.
+- Enable it from Settings → MCP server, then connect to `http://<device-ip>:8384/mcp`.
+- Available tools: `play_song`, `search_music`, `get_now_playing`, `skip_next`, `skip_previous`, `toggle_play_pause`, `toggle_shuffle`, `seek_to`, `get_queue`, and `get_library_stats`.
+- Available read-only resources: `ella://playback/current` and `ella://library/stats`.
+- The MCP server runs as an Android Foreground Service and stops when the setting is turned off.
+
 ---
 
 ## 📱 Requirements
@@ -222,7 +230,7 @@ The Halcyon main project is licensed under **Apache-2.0**. Third-party component
 - **Lyrico** — Reference for external tag editor adaptation and log page interaction.
 - **LX Music Mobile** — Provides LX Music API compatibility implementation and testing reference.
 - **Light Cone Music** — Interface design and feature implementation reference.
-- Thanks to Miuix, Media3, FFmpeg, Lyricon, SuperLyricApi, LyricGetter-API, lyrico-audiotag / Lyrico, TagLib, 163KeyDecrypter, Kyant Backdrop, Coil, OkHttp, accompanist-lyrics-core, accompanist-lyrics-ui, and other open source projects used by Halcyon.
+- Thanks to Miuix, Media3, FFmpeg, Lyricon, SuperLyricApi, LyricGetter-API, lyrico-audiotag / Lyrico, TagLib, 163KeyDecrypter, Kyant Backdrop, Coil, OkHttp, Reorderable, accompanist-lyrics-core, accompanist-lyrics-ui, and other open source projects used by Halcyon.
 
 ---
 

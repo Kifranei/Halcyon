@@ -11,6 +11,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import androidx.annotation.StringRes
+import com.ella.music.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -32,10 +34,19 @@ enum class BottomBarGlassEffect {
 class SettingsManager(private val context: Context) {
 
     companion object {
+        @Volatile
+        private var instance: SettingsManager? = null
+
+        fun getInstance(context: Context): SettingsManager =
+            instance ?: synchronized(this) {
+                instance ?: SettingsManager(context.applicationContext).also { instance = it }
+            }
+
         val KEY_LYRICON_ENABLED = booleanPreferencesKey("lyricon_enabled")
         val KEY_LYRICON_TRANSLATION = booleanPreferencesKey("lyricon_translation")
         val KEY_LYRICON_PRONUNCIATION = booleanPreferencesKey("lyricon_pronunciation")
         val KEY_AUTO_SCAN = booleanPreferencesKey("auto_scan")
+        val KEY_AUTO_SCAN_LOCAL_PLAYLISTS = booleanPreferencesKey("auto_scan_local_playlists")
         val KEY_GAPLESS = booleanPreferencesKey("gapless_playback")
         val KEY_THEME_MODE = intPreferencesKey("theme_mode")
         val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
@@ -94,10 +105,12 @@ class SettingsManager(private val context: Context) {
         val KEY_PLAYER_BACKGROUND_URI = stringPreferencesKey("player_background_uri")
         val KEY_HI_RES_LOGO_ENABLED = booleanPreferencesKey("hi_res_logo_enabled")
         val KEY_HI_RES_LOGO_URI = stringPreferencesKey("hi_res_logo_uri")
+        val KEY_MCP_SERVER_ENABLED = booleanPreferencesKey("mcp_server_enabled")
         val KEY_PLAYLIST_SPECIAL_ENTRIES_VISIBLE = booleanPreferencesKey("playlist_special_entries_visible")
         val KEY_PLAYLIST_CUSTOM_ORDER = stringPreferencesKey("playlist_custom_order")
         val KEY_SHOW_PLAY_NEXT_IN_LISTS = booleanPreferencesKey("show_play_next_in_lists")
         val KEY_LYRIC_SHARE_CUSTOM_INFO = stringPreferencesKey("lyric_share_custom_info")
+        val KEY_LYRIC_SHARE_USE_LYRIC_FONT = booleanPreferencesKey("lyric_share_use_lyric_font")
         val KEY_SHOW_ALBUM_ARTISTS = booleanPreferencesKey("show_album_artists")
         val KEY_METADATA_EDITOR_ID = stringPreferencesKey("metadata_editor_id")
         val KEY_LYRIC_TIMING_EDITOR_ID = stringPreferencesKey("lyric_timing_editor_id")
@@ -110,6 +123,8 @@ class SettingsManager(private val context: Context) {
         val KEY_WEBDAV_USERNAME = stringPreferencesKey("webdav_username")
         val KEY_WEBDAV_PASSWORD = stringPreferencesKey("webdav_password")
         val KEY_WEBDAV_LAST_URL = stringPreferencesKey("webdav_last_url")
+        val KEY_WEBDAV_BACKUP_URL = stringPreferencesKey("webdav_backup_url")
+        val KEY_WEBDAV_BACKUP_PATH = stringPreferencesKey("webdav_backup_path")
         val KEY_LX_SOURCE_URL = stringPreferencesKey("lx_source_url")
         val KEY_LX_SOURCE_NAME = stringPreferencesKey("lx_source_name")
         val KEY_LX_SOURCE_SCRIPT = stringPreferencesKey("lx_source_script")
@@ -131,8 +146,10 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_PERSPECTIVE_EFFECT = booleanPreferencesKey("lyric_perspective_effect")
         val KEY_SCAN_INCLUDE_FOLDERS = stringPreferencesKey("scan_include_folders")
         val KEY_SCAN_EXCLUDE_FOLDERS = stringPreferencesKey("scan_exclude_folders")
+        val KEY_USB_FOLDER_URIS = stringPreferencesKey("usb_folder_uris")
         val KEY_USE_ANDROID_MEDIA_LIBRARY = booleanPreferencesKey("use_android_media_library")
         val KEY_INITIAL_SCAN_PROMPT_HANDLED = booleanPreferencesKey("initial_scan_prompt_handled")
+        val KEY_LOCAL_PLAYLIST_SCAN_PROMPT_HANDLED = booleanPreferencesKey("local_playlist_scan_prompt_handled")
         val KEY_ARTIST_SEPARATORS = stringPreferencesKey("artist_separators")
         val KEY_ARTIST_PROTECTED_NAMES = stringPreferencesKey("artist_protected_names")
         val KEY_GENRE_SEPARATORS = stringPreferencesKey("genre_separators")
@@ -150,6 +167,7 @@ class SettingsManager(private val context: Context) {
         val KEY_SORT_PLAYLIST_DETAIL_SONG = intPreferencesKey("sort_playlist_detail_song")
         val KEY_CATEGORY_GRID_COLUMNS = intPreferencesKey("category_grid_columns")
         val KEY_HOME_DAILY_MIX_VISIBLE = booleanPreferencesKey("home_daily_mix_visible")
+        val KEY_HOME_AI_MIX_VISIBLE = booleanPreferencesKey("home_ai_mix_visible")
         val KEY_HOME_SECTION_ORDER = stringPreferencesKey("home_section_order")
         val KEY_HOME_HIDDEN_SECTIONS = stringPreferencesKey("home_hidden_sections")
         val KEY_HOME_LIBRARY_TILE_ORDER = stringPreferencesKey("home_library_tile_order")
@@ -185,7 +203,9 @@ class SettingsManager(private val context: Context) {
         const val PLAYER_FLOW_EFFECT_DARK = 0
         const val APP_LANGUAGE_SYSTEM = "system"
         const val APP_LANGUAGE_ZH_CN = "zh-CN"
+        const val APP_LANGUAGE_ZH_TW = "zh-TW"
         const val APP_LANGUAGE_EN = "en"
+        const val APP_LANGUAGE_JA = "ja"
         const val DESKTOP_LYRIC_STATUS_POSITION_LEFT = 0
         const val DESKTOP_LYRIC_STATUS_POSITION_CENTER = 1
         const val DESKTOP_LYRIC_STATUS_POSITION_RIGHT = 2
@@ -203,6 +223,22 @@ class SettingsManager(private val context: Context) {
         const val DEFAULT_SHORTCUT_LIBRARY_LABEL = "音乐库"
         const val DEFAULT_SHORTCUT_PLAYLISTS_LABEL = "歌单"
         const val DEFAULT_SHORTCUT_FOLDER_LABEL = "文件夹"
+
+        @StringRes
+        val DEFAULT_SHORTCUT_LIBRARY_LABEL_RES = R.string.settings_shortcut_library
+        @StringRes
+        val DEFAULT_SHORTCUT_PLAYLISTS_LABEL_RES = R.string.settings_shortcut_playlists
+        @StringRes
+        val DEFAULT_SHORTCUT_FOLDER_LABEL_RES = R.string.settings_shortcut_folder
+
+        fun defaultShortcutLibraryLabel(context: Context): String =
+            context.getString(DEFAULT_SHORTCUT_LIBRARY_LABEL_RES)
+
+        fun defaultShortcutPlaylistsLabel(context: Context): String =
+            context.getString(DEFAULT_SHORTCUT_PLAYLISTS_LABEL_RES)
+
+        fun defaultShortcutFolderLabel(context: Context): String =
+            context.getString(DEFAULT_SHORTCUT_FOLDER_LABEL_RES)
         const val DEFAULT_HOME_SECTION_ORDER = "library,online,recent"
         const val DEFAULT_HOME_LIBRARY_TILE_ORDER = "artist,album,folder,folder_tree,playlist,analytics,genre,year,composer,lyricist"
 
@@ -240,6 +276,8 @@ class SettingsManager(private val context: Context) {
     val lyriconTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRICON_TRANSLATION] ?: true }
     val lyriconPronunciation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRICON_PRONUNCIATION] ?: false }
     val autoScan: Flow<Boolean> = context.dataStore.data.map { it[KEY_AUTO_SCAN] ?: false }
+    val autoScanLocalPlaylists: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_AUTO_SCAN_LOCAL_PLAYLISTS] ?: false }
     val gaplessPlayback: Flow<Boolean> = context.dataStore.data.map { it[KEY_GAPLESS] ?: true }
     val themeMode: Flow<Int> = context.dataStore.data.map { it[KEY_THEME_MODE] ?: 0 }
     val appLanguage: Flow<String> =
@@ -260,7 +298,7 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_STATUS_BAR_ALLOW_PHONETIC] ?: false }
     val desktopLyricEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_ENABLED] ?: false }
     val desktopLyricHideWhenPaused: Flow<Boolean> =
-        context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED] ?: false }
+        context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED] ?: true }
     val desktopLyricStatusBarMode: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_STATUS_BAR_MODE] ?: false }
     val desktopLyricStatusBarTopOffset: Flow<Int> =
@@ -272,7 +310,7 @@ class SettingsManager(private val context: Context) {
     val desktopLyricLocked: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_LOCKED] ?: false }
     val desktopLyricFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_FONT_SCALE] ?: 100 }
     val desktopLyricTranslationScale: Flow<Int> =
-        context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_TRANSLATION_SCALE] ?: 110 }
+        context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_TRANSLATION_SCALE] ?: 90 }
     val desktopLyricOpacity: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_OPACITY] ?: 100 }
     val desktopLyricTextColor: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_TEXT_COLOR] ?: -1 }
     val desktopLyricShadowStrength: Flow<Int> =
@@ -332,6 +370,8 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_AUDIO_VISUALIZER_ENABLED] ?: false }
     val dynamicCoverEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_DYNAMIC_COVER_ENABLED] ?: false }
+    val mcpServerEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_MCP_SERVER_ENABLED] ?: false }
     val startupPosterEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_STARTUP_POSTER_ENABLED] ?: false }
     val startupPosterUri: Flow<String> =
@@ -374,6 +414,8 @@ class SettingsManager(private val context: Context) {
     val webDavUsername: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_USERNAME] ?: "" }
     val webDavPassword: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_PASSWORD] ?: "" }
     val webDavLastUrl: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_LAST_URL] ?: "" }
+    val webDavBackupUrl: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_BACKUP_URL] ?: "" }
+    val webDavBackupPath: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_BACKUP_PATH] ?: "" }
     val lxSources: Flow<List<LxSourceConfig>> = context.dataStore.data.map { prefs -> prefs.lxSources() }
     val selectedLxSourceId: Flow<String> = context.dataStore.data.map { it[KEY_LX_SELECTED_SOURCE_ID] ?: "" }
     val selectedLxSource: Flow<LxSourceConfig?> = context.dataStore.data.map { prefs ->
@@ -402,13 +444,17 @@ class SettingsManager(private val context: Context) {
     val lyricFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_LYRIC_FONT_SCALE] ?: 100 }
     val lyricFontItalic: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_FONT_ITALIC] ?: false }
     val lyricFontApplyToPage: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_FONT_APPLY_TO_PAGE] ?: true }
+    val lyricShareUseLyricFont: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_SHARE_USE_LYRIC_FONT] ?: false }
     val lyricPerspectiveEffect: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PERSPECTIVE_EFFECT] ?: false }
     val scanIncludeFolders: Flow<String> = context.dataStore.data.map { it[KEY_SCAN_INCLUDE_FOLDERS] ?: "" }
     val scanExcludeFolders: Flow<String> = context.dataStore.data.map { it[KEY_SCAN_EXCLUDE_FOLDERS] ?: "" }
+    val usbFolderUris: Flow<String> = context.dataStore.data.map { it[KEY_USB_FOLDER_URIS] ?: "" }
     val useAndroidMediaLibrary: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_USE_ANDROID_MEDIA_LIBRARY] ?: true }
     val initialScanPromptHandled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_INITIAL_SCAN_PROMPT_HANDLED] ?: false }
+    val localPlaylistScanPromptHandled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_LOCAL_PLAYLIST_SCAN_PROMPT_HANDLED] ?: false }
     val notificationPermissionPromptHandled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_NOTIFICATION_PERMISSION_PROMPT_HANDLED] ?: false }
     val artistSeparators: Flow<String> = context.dataStore.data.map { it[KEY_ARTIST_SEPARATORS] ?: "" }
@@ -443,6 +489,8 @@ class SettingsManager(private val context: Context) {
     }
     val homeDailyMixVisible: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_HOME_DAILY_MIX_VISIBLE] ?: true }
+    val homeAiMixVisible: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_HOME_AI_MIX_VISIBLE] ?: true }
     val homeSectionOrder: Flow<String> =
         context.dataStore.data.map { it[KEY_HOME_SECTION_ORDER] ?: DEFAULT_HOME_SECTION_ORDER }
     val homeHiddenSections: Flow<String> =
@@ -484,6 +532,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_AUTO_SCAN] = enabled }
     }
 
+    suspend fun setAutoScanLocalPlaylists(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_AUTO_SCAN_LOCAL_PLAYLISTS] = enabled }
+    }
+
     suspend fun setGaplessPlayback(enabled: Boolean) {
         context.dataStore.edit { it[KEY_GAPLESS] = enabled }
     }
@@ -495,7 +547,9 @@ class SettingsManager(private val context: Context) {
     suspend fun setAppLanguage(languageTag: String) {
         val normalized = when (languageTag) {
             APP_LANGUAGE_ZH_CN -> APP_LANGUAGE_ZH_CN
+            APP_LANGUAGE_ZH_TW -> APP_LANGUAGE_ZH_TW
             APP_LANGUAGE_EN -> APP_LANGUAGE_EN
+            APP_LANGUAGE_JA -> APP_LANGUAGE_JA
             else -> APP_LANGUAGE_SYSTEM
         }
         context.dataStore.edit { it[KEY_APP_LANGUAGE] = normalized }
@@ -709,6 +763,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_DYNAMIC_COVER_ENABLED] = enabled }
     }
 
+    suspend fun setMcpServerEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_MCP_SERVER_ENABLED] = enabled }
+    }
+
     suspend fun setStartupPosterEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_STARTUP_POSTER_ENABLED] = enabled }
     }
@@ -770,6 +828,10 @@ class SettingsManager(private val context: Context) {
                 it[KEY_LYRIC_SHARE_CUSTOM_INFO] = trimmed
             }
         }
+    }
+
+    suspend fun setLyricShareUseLyricFont(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_LYRIC_SHARE_USE_LYRIC_FONT] = enabled }
     }
 
     suspend fun setShowAlbumArtists(enabled: Boolean) {
@@ -845,12 +907,24 @@ class SettingsManager(private val context: Context) {
         }
     }
 
+    suspend fun setWebDavBackupUrl(url: String) {
+        context.dataStore.edit {
+            if (url.isBlank()) it.remove(KEY_WEBDAV_BACKUP_URL) else it[KEY_WEBDAV_BACKUP_URL] = url.trim()
+        }
+    }
+
+    suspend fun setWebDavBackupPath(path: String) {
+        context.dataStore.edit {
+            if (path.isBlank()) it.remove(KEY_WEBDAV_BACKUP_PATH) else it[KEY_WEBDAV_BACKUP_PATH] = path.trim()
+        }
+    }
+
     suspend fun setLxSource(url: String, name: String, script: String) {
         context.dataStore.edit {
             val source = LxSourceConfig(
                 id = url.toLxSourceId(script),
                 url = url.trim(),
-                name = name.ifBlank { "LX源" },
+                name = name.ifBlank { context.getString(R.string.settings_default_lx_source_name) },
                 script = script
             )
             val sources = it.lxSources().filterNot { existing -> existing.id == source.id } + source
@@ -943,7 +1017,7 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setLyricFont(name: String, path: String) {
         context.dataStore.edit {
-            it[KEY_LYRIC_FONT_NAME] = name.ifBlank { "自定义字体" }
+            it[KEY_LYRIC_FONT_NAME] = name.ifBlank { context.getString(R.string.settings_default_custom_font_name) }
             it[KEY_LYRIC_FONT_PATH] = path
         }
     }
@@ -1033,6 +1107,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_HOME_DAILY_MIX_VISIBLE] = visible }
     }
 
+    suspend fun setHomeAiMixVisible(visible: Boolean) {
+        context.dataStore.edit { it[KEY_HOME_AI_MIX_VISIBLE] = visible }
+    }
+
     suspend fun setHomeSectionOrder(order: String) {
         context.dataStore.edit { it[KEY_HOME_SECTION_ORDER] = order.trim() }
     }
@@ -1075,6 +1153,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setInitialScanPromptHandled(handled: Boolean) {
         context.dataStore.edit { it[KEY_INITIAL_SCAN_PROMPT_HANDLED] = handled }
+    }
+
+    suspend fun setLocalPlaylistScanPromptHandled(handled: Boolean) {
+        context.dataStore.edit { it[KEY_LOCAL_PLAYLIST_SCAN_PROMPT_HANDLED] = handled }
     }
 
     suspend fun setNotificationPermissionPromptHandled(handled: Boolean) {
@@ -1130,12 +1212,16 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_LYRICON_TRANSLATION)
             setBoolean(KEY_LYRICON_PRONUNCIATION)
             setBoolean(KEY_AUTO_SCAN)
+            setBoolean(KEY_AUTO_SCAN_LOCAL_PLAYLISTS)
             setBoolean(KEY_GAPLESS)
             setBoolean(KEY_TICKER_ENABLED)
             setBoolean(KEY_TICKER_HIDE_NOTIFICATION)
             setBoolean(KEY_TICKER_HEADS_UP_LYRICS)
             setBoolean(KEY_SAMSUNG_FLOATING_LYRIC_TRANSLATION)
+            setBoolean(KEY_STATUS_BAR_ALLOW_PHONETIC)
             setBoolean(KEY_DESKTOP_LYRIC_ENABLED)
+            setBoolean(KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED)
+            setBoolean(KEY_DESKTOP_LYRIC_STATUS_BAR_MODE)
             setBoolean(KEY_DESKTOP_LYRIC_LOCKED)
             setBoolean(KEY_SUPER_LYRIC_ENABLED)
             setBoolean(KEY_SUPER_LYRIC_TRANSLATION)
@@ -1150,19 +1236,28 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_LYRIC_FONT_APPLY_TO_PAGE)
             setBoolean(KEY_LYRIC_PERSPECTIVE_EFFECT)
             setBoolean(KEY_MINI_PLAYER_LYRIC_TRANSLATION)
+            setBoolean(KEY_MINI_PLAYER_COVER_ROTATION)
+            setBoolean(KEY_MINI_PLAYER_LYRICS_ENABLED)
             setInt(KEY_MINI_PLAYER_RIGHT_BUTTON)
+            setBoolean(KEY_TRANSPORT_BUTTON_OUTLINES)
+            setBoolean(KEY_PLAYER_TAP_SEEK_ENABLED)
+            setBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION)
             setBoolean(KEY_PLAYER_HDR_GLOW)
             setBoolean(KEY_PLAYER_IMMERSIVE_COVER)
+            setBoolean(KEY_PLAYER_DYNAMIC_FLOW_ENABLED)
             setBoolean(KEY_AUDIO_VISUALIZER_ENABLED)
             setBoolean(KEY_DYNAMIC_COVER_ENABLED)
             setBoolean(KEY_STARTUP_POSTER_ENABLED)
             setBoolean(KEY_APP_WALLPAPER_ENABLED)
+            setBoolean(KEY_PLAYER_BACKGROUND_ENABLED)
             setBoolean(KEY_HI_RES_LOGO_ENABLED)
+            setBoolean(KEY_PLAYLIST_SPECIAL_ENTRIES_VISIBLE)
             setBoolean(KEY_SHOW_PLAY_NEXT_IN_LISTS)
             setBoolean(KEY_SHOW_ALBUM_ARTISTS)
             setBoolean(KEY_HOME_TILE_PIN_BUTTONS_VISIBLE)
             setBoolean(KEY_USE_ANDROID_MEDIA_LIBRARY)
             setBoolean(KEY_INITIAL_SCAN_PROMPT_HANDLED)
+            setBoolean(KEY_LOCAL_PLAYLIST_SCAN_PROMPT_HANDLED)
             setBoolean(KEY_NOTIFICATION_PERMISSION_PROMPT_HANDLED)
             setBoolean(KEY_TAG_IGNORE_CASE)
             setBoolean(KEY_BLUETOOTH_LYRIC_ENABLED)
@@ -1172,6 +1267,9 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_OPEN_PLAYER_ON_PLAY)
             setBoolean(KEY_STARTUP_AUTO_PLAY)
             setBoolean(KEY_HOME_DAILY_MIX_VISIBLE)
+            setBoolean(KEY_HOME_AI_MIX_VISIBLE)
+            setBoolean(KEY_MCP_SERVER_ENABLED)
+            setBoolean(KEY_SLEEP_TIMER_STOP_AFTER_CURRENT)
 
             setInt(KEY_THEME_MODE)
             setInt(KEY_MIN_DURATION)
@@ -1199,6 +1297,11 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_SORT_PLAYLIST_LIST)
             setInt(KEY_SORT_PLAYLIST_DETAIL_SONG)
             setInt(KEY_CATEGORY_GRID_COLUMNS)
+            setInt(KEY_MINI_PLAYER_LYRIC_SECONDARY)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY)
+            setInt(KEY_SLEEP_TIMER_CUSTOM_MINUTES)
 
             val dynamicSortKeyPrefixes = listOf(
                 "sort_metadata_category_",
@@ -1217,6 +1320,8 @@ class SettingsManager(private val context: Context) {
             setString(KEY_WEBDAV_USERNAME)
             setString(KEY_WEBDAV_PASSWORD)
             setString(KEY_WEBDAV_LAST_URL)
+            setString(KEY_WEBDAV_BACKUP_URL)
+            setString(KEY_WEBDAV_BACKUP_PATH)
             setString(KEY_LX_SOURCE_URL)
             setString(KEY_LX_SOURCE_NAME)
             setString(KEY_LX_SOURCE_SCRIPT)
@@ -1231,6 +1336,7 @@ class SettingsManager(private val context: Context) {
             setString(KEY_LYRIC_SHARE_CUSTOM_INFO)
             setString(KEY_STARTUP_POSTER_URI)
             setString(KEY_APP_WALLPAPER_URI)
+            setString(KEY_PLAYER_BACKGROUND_URI)
             setString(KEY_HI_RES_LOGO_URI)
             setString(KEY_METADATA_EDITOR_ID)
             setString(KEY_LYRIC_TIMING_EDITOR_ID)
@@ -1239,6 +1345,7 @@ class SettingsManager(private val context: Context) {
             setString(KEY_SHORTCUT_FOLDER_LABEL)
             setString(KEY_SCAN_INCLUDE_FOLDERS)
             setString(KEY_SCAN_EXCLUDE_FOLDERS)
+            setString(KEY_USB_FOLDER_URIS)
             setString(KEY_ARTIST_SEPARATORS)
             setString(KEY_ARTIST_PROTECTED_NAMES)
             setString(KEY_GENRE_SEPARATORS)
@@ -1247,11 +1354,43 @@ class SettingsManager(private val context: Context) {
             setString(KEY_HOME_HIDDEN_SECTIONS)
             setString(KEY_HOME_LIBRARY_TILE_ORDER)
             setString(KEY_HOME_HIDDEN_LIBRARY_TILES)
+            setString(KEY_APP_LANGUAGE)
+            setString(KEY_BOTTOM_BAR_GLASS_EFFECT)
+            setString(KEY_PLAYLIST_CUSTOM_ORDER)
         }
     }
 
     suspend fun setScanExcludeFolders(folders: String) {
         context.dataStore.edit { it[KEY_SCAN_EXCLUDE_FOLDERS] = folders.trim() }
+    }
+
+    suspend fun setUsbFolderUris(uris: String) {
+        context.dataStore.edit { it[KEY_USB_FOLDER_URIS] = uris.trim() }
+    }
+
+    suspend fun addUsbFolderUri(uri: String) {
+        context.dataStore.edit { prefs ->
+            val existing = prefs[KEY_USB_FOLDER_URIS].orEmpty()
+                .split('\n')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            val updated = (existing + uri.trim()).distinct().joinToString("\n")
+            prefs[KEY_USB_FOLDER_URIS] = updated
+        }
+    }
+
+    suspend fun removeUsbFolderUri(uri: String) {
+        context.dataStore.edit { prefs ->
+            val existing = prefs[KEY_USB_FOLDER_URIS].orEmpty()
+                .split('\n')
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != uri.trim() }
+            if (existing.isEmpty()) {
+                prefs.remove(KEY_USB_FOLDER_URIS)
+            } else {
+                prefs[KEY_USB_FOLDER_URIS] = existing.joinToString("\n")
+            }
+        }
     }
 
     suspend fun setDecoderMode(mode: Int) {
@@ -1270,7 +1409,7 @@ class SettingsManager(private val context: Context) {
             LxSourceConfig(
                 id = legacyUrl.toLxSourceId(legacyScript),
                 url = legacyUrl,
-                name = this[KEY_LX_SOURCE_NAME].orEmpty().ifBlank { "LX源" },
+                name = this[KEY_LX_SOURCE_NAME].orEmpty().ifBlank { context.getString(R.string.settings_default_lx_source_name) },
                 script = legacyScript
             )
         )
@@ -1285,7 +1424,7 @@ class SettingsManager(private val context: Context) {
                 LxSourceConfig(
                     id = item.optString("id"),
                     url = item.optString("url"),
-                    name = item.optString("name").ifBlank { "LX源" },
+                    name = item.optString("name").ifBlank { context.getString(R.string.settings_default_lx_source_name) },
                     script = item.optString("script")
                 )
             }.filter { it.id.isNotBlank() && it.script.isNotBlank() }

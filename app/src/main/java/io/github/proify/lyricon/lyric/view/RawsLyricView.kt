@@ -61,13 +61,13 @@ class RawsLyricView @JvmOverloads constructor(
         private const val BOTTOM_FADE_RATIO = 0.2775f
         private const val TOP_OFFSET_RATIO = 0.08f
         private const val BOTTOM_OFFSET_RATIO = 0.5f
-        private const val LINE_GAP_DP = 20f
+        private const val LINE_GAP_DP = 12f
         private const val LINE_PAD_TOP_DP = 2f
-        private const val LINE_PAD_BOTTOM_DP = 10f
+        private const val LINE_PAD_BOTTOM_DP = 6f
         private const val TRANS_GAP_DP = 6f
         private const val FEATHER_WIDTH_DP = 30f
         private const val SCROLL_ANIM_MS = 400L
-        private const val AUTO_SCROLL_RESUME_MS = 3000L
+        private const val AUTO_SCROLL_RESUME_MS = 5000L
         private const val INTERLUDE_FADE_MS = 600L
         private const val INTERLUDE_MIN_GAP_MS = 7000L
         private const val INTERLUDE_DOT_SIZE_DP = 10f
@@ -140,6 +140,7 @@ class RawsLyricView @JvmOverloads constructor(
     private var edgeFadeEnabled = false
     private var fullLayerBlurEnabled = false
     private var nonCurrentLineBlurEnabled = false
+    private var nonCurrentLineBlurDistance = 2
     private var continuousFrameUpdatesEnabled = true
     private var lineAlphaAnimationsEnabled = true
     private var pronunciationAboveMainEnabled = false
@@ -172,6 +173,7 @@ class RawsLyricView @JvmOverloads constructor(
     private var maxScrollY = 0f
     private var isUserScrolling = false
     private var autoScrollResumeTime = 0L
+    private var autoScrollResumeLineIndex = -1
     private var isDragging = false
     private var downTouchX = 0f
     private var downTouchY = 0f
@@ -329,8 +331,17 @@ class RawsLyricView @JvmOverloads constructor(
         updateSecondaryVisibilityIfNeeded()
         val newIndex = findCurrentLine(positionMs + lineOffsetMs)
         if (newIndex != currentIndex) {
+            val shouldResumeForNextLine = autoScrollResumeEnabled &&
+                isUserScrolling &&
+                !isDragging &&
+                autoScrollResumeLineIndex >= 0 &&
+                newIndex != autoScrollResumeLineIndex
             onLineChanged(currentIndex, newIndex)
             currentIndex = newIndex
+            if (shouldResumeForNextLine) {
+                isUserScrolling = false
+                autoScrollResumeLineIndex = -1
+            }
             if (!isUserScrolling) {
                 scrollToCurrentLine(positionInitialized && playbackActive)
             }
@@ -381,6 +392,13 @@ class RawsLyricView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setNonCurrentLineBlurDistance(distance: Int) {
+        val safeDistance = distance.coerceAtLeast(1)
+        if (nonCurrentLineBlurDistance == safeDistance) return
+        nonCurrentLineBlurDistance = safeDistance
+        invalidate()
+    }
+
     fun setContinuousFrameUpdatesEnabled(enabled: Boolean) {
         if (continuousFrameUpdatesEnabled == enabled) return
         continuousFrameUpdatesEnabled = enabled
@@ -412,8 +430,10 @@ class RawsLyricView @JvmOverloads constructor(
         autoScrollResumeEnabled = enabled
         if (!enabled) {
             autoScrollResumeTime = Long.MAX_VALUE
+            autoScrollResumeLineIndex = -1
         } else if (isUserScrolling) {
             autoScrollResumeTime = SystemClock.uptimeMillis() + AUTO_SCROLL_RESUME_MS
+            autoScrollResumeLineIndex = currentIndex
         }
     }
 
@@ -809,6 +829,7 @@ class RawsLyricView @JvmOverloads constructor(
         }
         if (autoScrollResumeEnabled && isUserScrolling && SystemClock.uptimeMillis() > autoScrollResumeTime) {
             isUserScrolling = false
+            autoScrollResumeLineIndex = -1
             scrollToCurrentLine(true)
         }
         var anyAlphaAnimating = false
@@ -936,7 +957,7 @@ class RawsLyricView @JvmOverloads constructor(
             val yExtra = if (expandOffset > 0f && i > interludePrevIdx) expandOffset else 0f
             val lineCenterY = entry.yTop + entry.totalH / 2f - scrollY + yExtra
             if (lineCenterY + entry.totalH < -50f || lineCenterY - entry.totalH > viewH + 50f) continue
-            val farBlur = nonCurrentLineBlurEnabled && !isUserScrolling && currentIndex >= 0 && abs(i - currentIndex) >= 2
+            val farBlur = nonCurrentLineBlurEnabled && !isUserScrolling && currentIndex >= 0 && abs(i - currentIndex) >= nonCurrentLineBlurDistance
             canvas.save()
             val pivotX = entry.pivotX()
             val pivotY = lineCenterY + entry.totalH / 2f
@@ -1782,6 +1803,7 @@ class RawsLyricView @JvmOverloads constructor(
                         scroller.abortAnimation()
                         isDragging = true
                         isUserScrolling = true
+                        autoScrollResumeLineIndex = currentIndex
                         parent.requestDisallowInterceptTouchEvent(true)
                         postFrame()
                     }
@@ -1806,6 +1828,10 @@ class RawsLyricView @JvmOverloads constructor(
                         0, 0, 0, maxScrollY.toInt()
                     )
                     autoScrollResumeTime = SystemClock.uptimeMillis() + AUTO_SCROLL_RESUME_MS
+                    autoScrollResumeLineIndex = currentIndex
+                } else if (isDragging) {
+                    autoScrollResumeTime = SystemClock.uptimeMillis() + AUTO_SCROLL_RESUME_MS
+                    autoScrollResumeLineIndex = currentIndex
                 }
                 velocityTracker?.recycle()
                 velocityTracker = null
