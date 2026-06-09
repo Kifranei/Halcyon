@@ -2,7 +2,6 @@ package com.ella.music.viewmodel
 
 import android.app.Application
 import android.net.Uri
-import com.ella.music.R
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ella.music.data.PlaylistBatchImportResult
@@ -16,19 +15,7 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.PlaybackHistoryEntry
 import com.ella.music.data.PlaybackStatsStore
 import com.ella.music.data.SongPlaybackStats
-import com.ella.music.data.NameSplitConfigStore
-import com.ella.music.data.decodeNeteaseKey
 import com.ella.music.data.matchesArtistName
-import com.ella.music.data.neteaseAlbumUrl
-import com.ella.music.data.neteaseArtistUrl
-import com.ella.music.data.ai.OpenAiSongInterpretationConfig
-import com.ella.music.data.ai.OpenAiLibraryChatAssistant
-import com.ella.music.data.ai.OpenAiLibraryChatInput
-import com.ella.music.data.ai.OpenAiSongInterpretationInput
-import com.ella.music.data.ai.OpenAiSongInterpreter
-import com.ella.music.data.ai.OpenAiPlaylistRecommendationInput
-import com.ella.music.data.ai.OpenAiPlaylistRecommender
-import com.ella.music.data.detailedAudioInfo
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.Artist
 import com.ella.music.data.model.AudioInfo
@@ -36,14 +23,9 @@ import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.model.UserPlaylist
-import com.ella.music.data.model.playlistIdentityKey
-import com.ella.music.data.model.toSong
 import com.ella.music.data.model.albumIdentityId
-import com.ella.music.data.parseNameSplitSetting
 import com.ella.music.data.repository.CoverUsage
 import com.ella.music.data.repository.MusicRepository
-import com.ella.music.data.splitGenreNames
-import com.ella.music.data.splitArtistNames
 import com.ella.music.data.tagIdentityKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -62,12 +44,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settingsManager = SettingsManager.getInstance(application)
     private val playlistStore = PlaylistStore.getInstance(application)
     private val playbackStatsStore = PlaybackStatsStore.getInstance(application)
-    private val openAiSongInterpreter = OpenAiSongInterpreter(getApplication())
-    private val openAiPlaylistRecommender = OpenAiPlaylistRecommender(getApplication())
-    private val openAiLibraryChatAssistant = OpenAiLibraryChatAssistant(getApplication())
+    private val aiCoordinator = MainViewModelAiCoordinator(getApplication(), settingsManager, repository)
+    private val neteaseLinkResolver = MainNeteaseLinkResolver(
+        repository = repository,
+        songsForArtist = ::getSongsForArtist,
+        songsForAlbum = ::getSongsForAlbum
+    )
 
     val songs: StateFlow<List<Song>> = repository.songs
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    private val playlistCoordinator = MainViewModelPlaylistCoordinator(
+        playlistStore = playlistStore,
+        settingsManager = settingsManager,
+        scope = viewModelScope,
+        currentSongs = { songs.value }
+    )
 
     val albums: StateFlow<List<Album>> = repository.albums
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -89,31 +81,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var autoScanRequested = false
 
     init {
-        viewModelScope.launch {
-            settingsManager.artistSeparators.collect {
-                NameSplitConfigStore.artistCustomSeparators = parseNameSplitSetting(it)
-            }
-        }
-        viewModelScope.launch {
-            settingsManager.artistProtectedNames.collect {
-                NameSplitConfigStore.artistProtectedNames = parseNameSplitSetting(it)
-            }
-        }
-        viewModelScope.launch {
-            settingsManager.genreSeparators.collect {
-                NameSplitConfigStore.genreCustomSeparators = parseNameSplitSetting(it)
-            }
-        }
-        viewModelScope.launch {
-            settingsManager.genreProtectedNames.collect {
-                NameSplitConfigStore.genreProtectedNames = parseNameSplitSetting(it)
-            }
-        }
-        viewModelScope.launch {
-            settingsManager.tagIgnoreCase.collect {
-                NameSplitConfigStore.tagIgnoreCase = it
-            }
-        }
+        viewModelScope.launchNameSplitConfigObservers(settingsManager)
     }
 
     fun selectTab(index: Int) {
@@ -199,48 +167,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun getArtists(includeAlbumArtists: Boolean = false): List<Artist> {
-        val currentSongs = songs.value
-        val currentAlbums = albums.value
-        val counts = linkedMapOf<String, ArtistAccumulator>()
-        val albumIdsByArtist = mutableMapOf<String, MutableSet<Long>>()
-
-        currentSongs.forEach { song ->
-            splitArtistNames(song.artist).forEach { rawName ->
-                val key = rawName.tagIdentityKey()
-                val accumulator = counts.getOrPut(key) { ArtistAccumulator(rawName) }
-                accumulator.songCount += 1
-                albumIdsByArtist.getOrPut(key) { mutableSetOf() } += song.albumIdentityId()
-            }
-            if (includeAlbumArtists) {
-                splitArtistNames(song.albumArtist).forEach { rawName ->
-                    val key = rawName.tagIdentityKey()
-                    counts.getOrPut(key) { ArtistAccumulator(rawName) }
-                    albumIdsByArtist.getOrPut(key) { mutableSetOf() } += song.albumIdentityId()
-                }
-            }
-        }
-
-        if (includeAlbumArtists) {
-            currentAlbums.forEach { album ->
-                splitArtistNames(album.albumArtist).forEach { rawName ->
-                    val key = rawName.tagIdentityKey()
-                    counts.getOrPut(key) { ArtistAccumulator(rawName) }
-                    if (album.id > 0L) {
-                        albumIdsByArtist.getOrPut(key) { mutableSetOf() } += album.id
-                    }
-                }
-            }
-        }
-
-        return counts
-            .map { (key, accumulator) ->
-                Artist(
-                    name = accumulator.name,
-                    songCount = accumulator.songCount,
-                    albumCount = albumIdsByArtist[key]?.size ?: 0
-                )
-            }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        return buildArtists(
+            songs = songs.value,
+            albums = albums.value,
+            includeAlbumArtists = includeAlbumArtists
+        )
     }
 
     fun getSongsForArtist(artistName: String): List<Song> {
@@ -270,87 +201,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun getMetadataCategoryItems(type: String): List<MetadataCategoryItem> {
-        val groups = linkedMapOf<String, MutableList<Song>>()
-        val displayNames = linkedMapOf<String, String>()
-        songs.value.forEach { song ->
-            song.metadataCategoryNames(type).forEach { name ->
-                val key = name.tagIdentityKey()
-                displayNames.putIfAbsent(key, name)
-                groups.getOrPut(key) { mutableListOf() } += song
-            }
-        }
-        return groups
-            .map { (key, items) ->
-                MetadataCategoryItem(
-                    name = displayNames[key] ?: key,
-                    songCount = items.size,
-                    albumCount = items.map { it.albumIdentityId() }.distinct().size,
-                    duration = items.sumOf { it.duration },
-                    dateModified = items.maxOfOrNull { it.dateModified } ?: 0L,
-                    coverAlbumIds = items
-                        .mapNotNull { it.albumId.takeIf { albumId -> albumId > 0L } }
-                        .distinct()
-                        .take(3)
-                )
-            }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        return buildMetadataCategoryItems(songs.value, type)
     }
 
     fun getSongsForMetadataCategory(type: String, name: String): List<Song> {
-        val target = name.trim()
-        if (target.isBlank()) return emptyList()
-        return songs.value
-            .filter { song -> song.metadataCategoryNames(type).any { it.equals(target, ignoreCase = NameSplitConfigStore.tagIgnoreCase) } }
-            .sortedWith(
-                compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.album }
-                    .thenBy { if (it.discNumber > 0) it.discNumber else Int.MAX_VALUE }
-                    .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { song -> song.title }
-            )
+        return filterSongsForMetadataCategory(songs.value, type, name)
     }
 
     fun hasMetadataCategory(type: String, name: String): Boolean {
-        val target = name.trim()
-        if (target.isBlank()) return false
-        return songs.value.any { song ->
-            song.metadataCategoryNames(type).any { it.equals(target, ignoreCase = NameSplitConfigStore.tagIgnoreCase) }
-        }
+        return containsMetadataCategory(songs.value, type, name)
     }
 
-    suspend fun getNeteaseArtistUrlForArtist(artistName: String): String? = withContext(Dispatchers.IO) {
-        val targetNames = splitArtistNames(artistName)
-            .ifEmpty { listOf(artistName.trim()) }
-            .filter { it.isNotBlank() }
-        val targetKeys = targetNames.map { it.tagIdentityKey() }.toSet()
-        val matchedArtist = getSongsForArtist(artistName).asSequence()
-            .take(80)
-            .mapNotNull { song -> decodeNeteaseKey(repository.getSongTagInfo(song).neteaseKey) }
-            .flatMap { it.artists.asSequence() }
-            .firstOrNull { artist ->
-                artist.id.isNotBlank() && artist.name.tagIdentityKey() in targetKeys
-            }
-            ?: getSongsForArtist(artistName).asSequence()
-                .take(80)
-                .mapNotNull { song -> decodeNeteaseKey(repository.getSongTagInfo(song).neteaseKey) }
-                .flatMap { it.artists.asSequence() }
-                .firstOrNull { artist ->
-                    artist.id.isNotBlank() && targetNames.any { target ->
-                        artist.name.equals(target, ignoreCase = true) ||
-                            (artist.name.length >= 3 && target.contains(artist.name, ignoreCase = true)) ||
-                            (target.length >= 3 && artist.name.contains(target, ignoreCase = true))
-                    }
-            }
-        matchedArtist?.id?.let(::neteaseArtistUrl)
-    }
+    suspend fun getNeteaseArtistUrlForArtist(artistName: String): String? =
+        neteaseLinkResolver.artistUrlForArtist(artistName)
 
-    suspend fun getNeteaseAlbumUrlForAlbum(albumId: Long): String? = withContext(Dispatchers.IO) {
-        getSongsForAlbum(albumId).asSequence()
-            .take(40)
-            .mapNotNull { song -> decodeNeteaseKey(repository.getSongTagInfo(song).neteaseKey) }
-            .firstOrNull { it.albumId.isNotBlank() }
-            ?.albumId
-            ?.let(::neteaseAlbumUrl)
-    }
+    suspend fun getNeteaseAlbumUrlForAlbum(albumId: Long): String? =
+        neteaseLinkResolver.albumUrlForAlbum(albumId)
 
     fun getAlbumArtUri(albumId: Long) = repository.getAlbumArtUri(albumId)
 
@@ -400,102 +266,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun getFullAudioTagInfo(song: Song): AudioTagInfo? =
         repository.getFullAudioTagInfo(song)
 
-    suspend fun interpretSongWithOpenAi(song: Song): String = withContext(Dispatchers.IO) {
-        val lyricSourceMode = settingsManager.lyricSourceMode.first()
-        val tagInfo = repository.getSongTagInfo(song)
-        val audioInfo = runCatching { repository.getAudioInfo(song) }.getOrNull()
-        val lyrics = repository.getLyrics(song, lyricSourceMode)
-        openAiSongInterpreter.interpret(
-            config = OpenAiSongInterpretationConfig(
-                apiKey = settingsManager.openAiApiKey.first(),
-                baseUrl = settingsManager.openAiBaseUrl.first(),
-                model = settingsManager.openAiModel.first()
-            ),
-            input = OpenAiSongInterpretationInput(
-                song = song,
-                tagInfo = tagInfo,
-                audioInfo = audioInfo,
-                audioInfoText = audioInfo?.let { detailedAudioInfo(it) }.orEmpty(),
-                lyrics = lyrics
-            )
-        )
-    }
+    suspend fun interpretSongWithOpenAi(song: Song): String =
+        aiCoordinator.interpretSong(song)
 
-    suspend fun recommendPlaylistWithOpenAi(maxItems: Int = 30): AiPlaylistRecommendationResult = withContext(Dispatchers.IO) {
-        val librarySongs = songs.value
-        val currentStats = playbackStats.value
-        val currentHistory = playbackHistory.value
-        if (librarySongs.isEmpty()) error(getApplication<android.app.Application>().getString(R.string.error_library_empty))
-
-        val candidates = buildOpenAiRecommendationCandidates(
-            library = librarySongs,
-            stats = currentStats,
-            history = currentHistory
+    suspend fun recommendPlaylistWithOpenAi(maxItems: Int = 30): AiPlaylistRecommendationResult =
+        aiCoordinator.recommendPlaylist(
+            librarySongs = songs.value,
+            playbackStats = playbackStats.value,
+            playbackHistory = playbackHistory.value,
+            maxItems = maxItems
         )
-        val recommendation = openAiPlaylistRecommender.recommend(
-            config = OpenAiSongInterpretationConfig(
-                apiKey = settingsManager.openAiApiKey.first(),
-                baseUrl = settingsManager.openAiBaseUrl.first(),
-                model = settingsManager.openAiModel.first()
-            ),
-            input = OpenAiPlaylistRecommendationInput(
-                songs = candidates,
-                playbackStats = currentStats,
-                playbackHistory = currentHistory,
-                maxItems = maxItems.coerceIn(5, 50)
-            )
-        )
-        val libraryByKey = librarySongs.associateBy { it.playlistIdentityKey() }
-        val recommendedSongs = recommendation.songKeys
-            .mapNotNull { key -> libraryByKey[key] }
-            .distinctBy { it.playlistIdentityKey() }
-            .take(maxItems.coerceAtLeast(1))
-        if (recommendedSongs.isEmpty()) error(getApplication<android.app.Application>().getString(R.string.error_ai_no_playable_songs))
-
-        AiPlaylistRecommendationResult(
-            title = recommendation.title.ifBlank { getApplication<android.app.Application>().getString(R.string.ai_default_playlist_title) },
-            reason = recommendation.reason,
-            songs = recommendedSongs
-        )
-    }
 
     suspend fun chatWithOpenAiLibraryAssistant(
         message: String,
         conversationHistory: List<Pair<String, String>> = emptyList(),
         maxPlayableItems: Int = 30
-    ): AiLibraryChatResult = withContext(Dispatchers.IO) {
-        val librarySongs = songs.value
-        if (librarySongs.isEmpty()) error(getApplication<android.app.Application>().getString(R.string.error_library_empty))
-        val candidates = buildOpenAiRecommendationCandidates(
-            library = librarySongs,
-            stats = playbackStats.value,
-            history = playbackHistory.value
+    ): AiLibraryChatResult =
+        aiCoordinator.chatWithLibrary(
+            librarySongs = songs.value,
+            playbackStats = playbackStats.value,
+            playbackHistory = playbackHistory.value,
+            message = message,
+            conversationHistory = conversationHistory,
+            maxPlayableItems = maxPlayableItems
         )
-        val response = openAiLibraryChatAssistant.chat(
-            config = OpenAiSongInterpretationConfig(
-                apiKey = settingsManager.openAiApiKey.first(),
-                baseUrl = settingsManager.openAiBaseUrl.first(),
-                model = settingsManager.openAiModel.first()
-            ),
-            input = OpenAiLibraryChatInput(
-                songs = candidates,
-                playbackStats = playbackStats.value,
-                playbackHistory = playbackHistory.value,
-                userMessage = message,
-                maxPlayableItems = maxPlayableItems.coerceIn(1, 50),
-                conversationHistory = conversationHistory
-            )
-        )
-        val libraryByKey = librarySongs.associateBy { it.playlistIdentityKey() }
-        AiLibraryChatResult(
-            answer = response.answer,
-            songs = response.songKeys
-                .mapNotNull { key -> libraryByKey[key] }
-                .distinctBy { it.playlistIdentityKey() }
-                .take(maxPlayableItems.coerceAtLeast(1)),
-            playlistName = response.playlistName.ifBlank { getApplication<android.app.Application>().getString(R.string.ai_chat_playlist_name) }
-        )
-    }
 
     fun clearOnlineMetadataCache() {
         repository.clearRemoteMetadataCache()
@@ -524,68 +318,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playlistSongs(playlist: UserPlaylist): List<Song> {
-        val libraryByKey = songs.value.associateBy { it.playlistIdentityKey() }
-        return playlist.songs.map { item -> libraryByKey[item.key] ?: item.toSong() }
+        return playlistCoordinator.playlistSongs(playlist)
     }
 
     fun createPlaylist(name: String, onCreated: (UserPlaylist?) -> Unit = {}) {
-        viewModelScope.launch {
-            val playlist = playlistStore.createPlaylist(name)
-            if (playlist != null) {
-                syncPlaylistCustomOrder(newPlaylistIds = listOf(playlist.id))
-            }
-            onCreated(playlist)
-        }
+        playlistCoordinator.createPlaylist(name, onCreated)
     }
 
     fun deletePlaylist(id: String) {
-        viewModelScope.launch {
-            playlistStore.deletePlaylist(id)
-            syncPlaylistCustomOrder()
-        }
+        playlistCoordinator.deletePlaylist(id)
     }
 
     fun deletePlaylists(ids: Set<String>) {
-        if (ids.isEmpty()) return
-        viewModelScope.launch {
-            playlistStore.deletePlaylists(ids)
-            syncPlaylistCustomOrder()
-        }
+        playlistCoordinator.deletePlaylists(ids)
     }
 
     fun removeSongFromPlaylist(playlistId: String, songKey: String) {
-        viewModelScope.launch { playlistStore.removeSongFromPlaylist(playlistId, songKey) }
+        playlistCoordinator.removeSongFromPlaylist(playlistId, songKey)
     }
 
     fun removeSongsFromPlaylist(playlistId: String, songKeys: Set<String>) {
-        if (songKeys.isEmpty()) return
-        viewModelScope.launch { playlistStore.removeSongsFromPlaylist(playlistId, songKeys) }
+        playlistCoordinator.removeSongsFromPlaylist(playlistId, songKeys)
     }
 
     fun addSongsToPlaylist(playlistId: String, songs: Collection<Song>, appendToEnd: Boolean = false) {
-        if (songs.isEmpty()) return
-        viewModelScope.launch { playlistStore.addSongsToPlaylist(playlistId, songs, appendToEnd) }
+        playlistCoordinator.addSongsToPlaylist(playlistId, songs, appendToEnd)
     }
 
     fun reorderPlaylistSongs(playlistId: String, orderedKeys: List<String>) {
-        if (orderedKeys.isEmpty()) return
-        viewModelScope.launch { playlistStore.reorderPlaylistSongs(playlistId, orderedKeys) }
+        playlistCoordinator.reorderPlaylistSongs(playlistId, orderedKeys)
     }
 
     fun reorderPlaylists(orderedIds: List<String>) {
-        if (orderedIds.isEmpty()) return
-        viewModelScope.launch { playlistStore.reorderPlaylists(orderedIds) }
+        playlistCoordinator.reorderPlaylists(orderedIds)
     }
 
     fun importLocalPlaylist(uri: Uri, onResult: (Result<PlaylistImportResult>) -> Unit) {
-        viewModelScope.launch {
-            val beforeIds = playlistStore.playlists.value.mapTo(mutableSetOf()) { it.id }
-            val result = runCatching { playlistStore.importLocalPlaylist(uri, songs.value) }
-            result.getOrNull()?.playlist?.id?.let { id ->
-                if (id !in beforeIds) syncPlaylistCustomOrder(newPlaylistIds = listOf(id)) else syncPlaylistCustomOrder()
-            }
-            onResult(result)
-        }
+        playlistCoordinator.importLocalPlaylist(uri, onResult)
     }
 
     fun importLocalPlaylists(
@@ -593,65 +362,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mode: PlaylistImportMode = PlaylistImportMode.MergeKeepExisting,
         onResult: (Result<PlaylistBatchImportResult>) -> Unit
     ) {
-        viewModelScope.launch {
-            val beforeIds = playlistStore.playlists.value.mapTo(mutableSetOf()) { it.id }
-            val result = runCatching { playlistStore.importLocalPlaylists(uris, songs.value, mode) }
-            result.onSuccess {
-                val newIds = playlistStore.playlists.value
-                    .map { it.id }
-                    .filter { it !in beforeIds }
-                syncPlaylistCustomOrder(newPlaylistIds = newIds)
-            }
-            onResult(result)
-        }
+        playlistCoordinator.importLocalPlaylists(uris, mode, onResult)
     }
 
     fun scanLocalPlaylistFiles(
         onResult: (Result<PlaylistBatchImportResult>) -> Unit = {}
     ) {
-        viewModelScope.launch {
-            val beforeIds = playlistStore.playlists.value.mapTo(mutableSetOf()) { it.id }
-            val result = runCatching { playlistStore.importLocalPlaylistFiles(songs.value) }
-            result.onSuccess {
-                val newIds = playlistStore.playlists.value
-                    .map { it.id }
-                    .filter { it !in beforeIds }
-                syncPlaylistCustomOrder(newPlaylistIds = newIds)
-            }
-            onResult(result)
-        }
-    }
-
-    private suspend fun syncPlaylistCustomOrder(newPlaylistIds: List<String> = emptyList()) {
-        val customPlaylists = playlistStore.playlists.value
-            .filterNot { it.isFavorites || it.isFiveStarRating }
-        val customIds = customPlaylists.mapTo(linkedSetOf()) { it.id }
-        if (customIds.isEmpty()) {
-            settingsManager.setPlaylistCustomOrder(emptyList())
-            return
-        }
-
-        val newIds = newPlaylistIds
-            .filter { it in customIds }
-            .distinct()
-        val currentOrder = settingsManager.playlistCustomOrder.first()
-        val ordered = buildList {
-            addAll(newIds)
-            currentOrder.forEach { id ->
-                if (id in customIds && id !in this) add(id)
-            }
-            customPlaylists
-                .sortedWith(
-                    compareByDescending<UserPlaylist> { it.createdAt }
-                        .thenByDescending { it.updatedAt }
-                        .thenBy { it.name.lowercase() }
-                        .thenBy { it.id }
-                )
-                .forEach { playlist ->
-                    if (playlist.id !in this) add(playlist.id)
-                }
-        }
-        settingsManager.setPlaylistCustomOrder(ordered)
+        playlistCoordinator.scanLocalPlaylistFiles(onResult)
     }
 
     fun exportLocalPlaylist(
@@ -660,10 +377,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         format: PlaylistExportFormat = PlaylistExportFormat.PlainText,
         onResult: (Result<PlaylistExportResult>) -> Unit
     ) {
-        viewModelScope.launch {
-            val result = runCatching { playlistStore.exportLocalPlaylist(playlist, uri, format) }
-            onResult(result)
-        }
+        playlistCoordinator.exportLocalPlaylist(playlist, uri, format, onResult)
     }
 
     fun exportLocalPlaylists(
@@ -672,10 +386,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         format: PlaylistExportFormat = PlaylistExportFormat.PlainText,
         onResult: (Result<PlaylistBatchExportResult>) -> Unit
     ) {
-        viewModelScope.launch {
-            val result = runCatching { playlistStore.exportLocalPlaylists(playlists, treeUri, format) }
-            onResult(result)
-        }
+        playlistCoordinator.exportLocalPlaylists(playlists, treeUri, format, onResult)
     }
 
     fun deleteSongs(songs: Collection<Song>) {
@@ -697,115 +408,4 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun String.toFolderFilterList(): List<String> {
-        return split('\n', ';', '；')
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-    }
-
-    private fun buildOpenAiRecommendationCandidates(
-        library: List<Song>,
-        stats: List<SongPlaybackStats>,
-        history: List<PlaybackHistoryEntry>,
-        maxCandidates: Int = 160
-    ): List<Song> {
-        if (library.size <= maxCandidates) return library.distinctBy { it.playlistIdentityKey() }
-
-        val songsById = library.associateBy { it.id }
-        val selected = linkedMapOf<String, Song>()
-
-        fun add(song: Song) {
-            if (selected.size >= maxCandidates) return
-            selected.putIfAbsent(song.playlistIdentityKey(), song)
-        }
-
-        history
-            .mapNotNull { entry -> songsById[entry.songId] }
-            .take(60)
-            .forEach(::add)
-
-        stats
-            .sortedWith(
-                compareByDescending<SongPlaybackStats> { it.playCount }
-                    .thenByDescending { it.listenedMs }
-                    .thenByDescending { it.lastPlayedAt }
-            )
-            .mapNotNull { stat -> songsById[stat.songId] }
-            .take(60)
-            .forEach(::add)
-
-        stats
-            .sortedByDescending { it.lastPlayedAt }
-            .mapNotNull { stat -> songsById[stat.songId] }
-            .take(40)
-            .forEach(::add)
-
-        library
-            .sortedByDescending { it.dateModified }
-            .take(40)
-            .forEach(::add)
-
-        val remaining = maxCandidates - selected.size
-        if (remaining > 0) {
-            val sortedLibrary = library.sortedWith(
-                compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) { it.artist.ifBlank { it.albumArtist } }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-            )
-            val step = (sortedLibrary.size / remaining.coerceAtLeast(1)).coerceAtLeast(1)
-            sortedLibrary.forEachIndexed { index, song ->
-                if (selected.size < maxCandidates && index % step == 0) add(song)
-            }
-        }
-
-        return selected.values.toList().ifEmpty { library.take(maxCandidates) }
-    }
-}
-
-data class AiPlaylistRecommendationResult(
-    val title: String,
-    val reason: String,
-    val songs: List<Song>
-)
-
-data class AiLibraryChatResult(
-    val answer: String,
-    val songs: List<Song>,
-    val playlistName: String
-)
-
-data class MetadataCategoryItem(
-    val name: String,
-    val songCount: Int,
-    val albumCount: Int,
-    val duration: Long,
-    val dateModified: Long = 0L,
-    val coverAlbumIds: List<Long> = emptyList()
-)
-
-private data class ArtistAccumulator(
-    val name: String,
-    var songCount: Int = 0
-)
-
-private fun Song.metadataCategoryNames(type: String): List<String> {
-    return when (type) {
-        "genre" -> splitGenreNames(genre)
-        "year" -> listOfNotNull(year.extractYear())
-        "composer" -> splitArtistNames(composer)
-        "lyricist" -> splitArtistNames(lyricist)
-        "folder" -> listOfNotNull(parentFolderPath())
-        else -> emptyList()
-    }
-}
-
-private fun String.extractYear(): String? {
-    return Regex("""\d{4}""").find(this)?.value
-}
-
-private fun Song.parentFolderPath(): String? {
-    val normalized = path.replace('\\', '/')
-    return normalized.substringBeforeLast('/', missingDelimiterValue = "")
-        .trim()
-        .ifBlank { null }
 }

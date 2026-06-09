@@ -96,8 +96,6 @@ import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.icon.extended.Sort
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
-import android.icu.text.Transliterator
 import java.util.Locale
 
 @Composable
@@ -176,7 +174,10 @@ fun FolderDetailScreen(
         }
     }
 
-    val folderName = normalizedFolderPath.substringAfterLast('/')
+    val folderRootName = stringResource(R.string.folder_root)
+    val folderName = remember(normalizedFolderPath, folderRootName) {
+        normalizedFolderPath.folderDisplayName(folderRootName)
+    }
     val deleteRequestLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -322,14 +323,6 @@ fun FolderDetailScreen(
                         )
                     }
                 } else {
-                    IconButton(onClick = { sortExpanded = !sortExpanded }) {
-                        Icon(
-                            imageVector = MiuixIcons.Regular.Sort,
-                            contentDescription = stringResource(R.string.common_sort),
-                            tint = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
                     IconButton(onClick = {
                         selectionMode = true
                         selectedIds = emptySet()
@@ -337,6 +330,14 @@ fun FolderDetailScreen(
                         Icon(
                             imageVector = MiuixIcons.Regular.SelectAll,
                             contentDescription = stringResource(R.string.common_multi_select),
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    IconButton(onClick = { sortExpanded = !sortExpanded }) {
+                        Icon(
+                            imageVector = MiuixIcons.Regular.Sort,
+                            contentDescription = stringResource(R.string.common_sort),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
                         )
@@ -494,7 +495,7 @@ fun FolderDetailScreen(
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 },
-                                onAddToQueue = { playerViewModel.addToPlaylist(song) },
+                                onPlayNext = { playerViewModel.playNext(song) },
                                 onMore = { actionSong = song }
                             )
                         }
@@ -560,7 +561,7 @@ fun FolderDetailScreen(
         )
 
         playlistPickerSongs?.let { songsToAdd ->
-            WindowBottomSheet(
+            EllaMiuixBottomSheet(
                 show = true,
                 enableNestedScroll = false,
                 title = stringResource(R.string.song_more_add_to_playlist_title),
@@ -618,261 +619,5 @@ fun FolderDetailScreen(
                 deleteSelectedSongs(songsToDelete)
             }
         )
-    }
-}
-
-@Composable
-private fun AddSelectedSongsToPlaylistSheet(
-    playlists: List<UserPlaylist>,
-    songCount: Int,
-    onDismiss: () -> Unit,
-    onCreatePlaylist: () -> Unit,
-    onPlaylistsConfirm: (List<UserPlaylist>) -> Unit
-) {
-    var selectedPlaylistIds by remember(playlists) { mutableStateOf(emptySet<String>()) }
-    val selectedPlaylists = playlists.filter { it.id in selectedPlaylistIds }
-    val scrollState = rememberScrollState()
-    Column(
-        modifier = Modifier
-            .padding(bottom = 18.dp)
-            .heightIn(max = 400.dp)
-            .verticalScroll(scrollState),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.library_selected_count, songCount),
-            fontSize = 13.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-        )
-        FolderSheetItem(stringResource(R.string.playlist_create_title), onCreatePlaylist)
-        if (playlists.isEmpty()) {
-            Text(
-                text = stringResource(R.string.song_more_no_custom_playlists),
-                fontSize = 14.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 18.dp)
-            )
-        } else {
-            playlists.forEach { playlist ->
-                val selected = playlist.id in selectedPlaylistIds
-                FolderSheetItem(
-                    stringResource(
-                        R.string.song_more_playlist_item_summary,
-                        if (selected) "✓ " else "",
-                        playlist.name,
-                        playlist.songs.size
-                    )
-                ) {
-                    selectedPlaylistIds = if (selected) {
-                        selectedPlaylistIds - playlist.id
-                    } else {
-                        selectedPlaylistIds + playlist.id
-                    }
-                }
-            }
-        }
-        if (playlists.isNotEmpty()) {
-            FolderSheetItem(stringResource(R.string.song_more_done_selected, selectedPlaylistIds.size)) {
-                if (selectedPlaylists.isNotEmpty()) {
-                    onPlaylistsConfirm(selectedPlaylists)
-                }
-            }
-        }
-        FolderSheetItem(stringResource(R.string.common_cancel), onDismiss)
-    }
-}
-
-@Composable
-private fun CreatePlaylistAndAddSelectedSheet(
-    songCount: Int,
-    onDismiss: () -> Unit,
-    onCreate: (String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        delay(220L)
-        focusRequester.requestFocus()
-        keyboardController?.show()
-    }
-    EllaMiuixBottomSheet(
-        show = true,
-        title = stringResource(R.string.playlist_create_title),
-        onDismissRequest = onDismiss
-    ) {
-        Column(
-            modifier = Modifier.padding(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.library_create_playlist_add_count, songCount),
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            EllaMiuixTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = stringResource(R.string.playlist_name_label),
-                focusRequester = focusRequester
-            )
-            EllaMiuixSheetActions(
-                cancelText = stringResource(R.string.common_cancel),
-                confirmText = stringResource(R.string.common_create),
-                onCancel = onDismiss,
-                onConfirm = { onCreate(name) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun FolderSheetItem(
-    text: String,
-    onClick: () -> Unit
-) {
-    Text(
-        text = text,
-        fontSize = 14.sp,
-        color = MiuixTheme.colorScheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 12.dp)
-    )
-}
-
-private enum class FolderSongSortMode(val labelRes: Int) {
-    Title(R.string.playlist_song_sort_title),
-    FileName(R.string.playlist_song_sort_file_name),
-    Duration(R.string.playlist_song_sort_duration),
-    DateAdded(R.string.playlist_song_sort_date_added),
-    DateAddedAsc(R.string.playlist_song_sort_date_added_asc),
-    DateModified(R.string.playlist_song_sort_date_modified),
-    DateModifiedAsc(R.string.playlist_song_sort_date_modified_asc),
-    YearAsc(R.string.playlist_song_sort_year_asc),
-    YearDesc(R.string.playlist_song_sort_year_desc)
-}
-
-private fun List<Song>.sortedByReleaseDate(ascending: Boolean): List<Song> {
-    val comparator = if (ascending) {
-        compareBy<Song> { it.releaseYearOrNull() == null }
-            .thenBy { it.releaseYearOrNull() ?: Int.MAX_VALUE }
-    } else {
-        compareBy<Song> { it.releaseYearOrNull() == null }
-            .thenByDescending { it.releaseYearOrNull() ?: Int.MIN_VALUE }
-    }
-    return sortedWith(
-        comparator
-            .thenBy { it.album.lowercase(Locale.ROOT) }
-            .thenBy { if (it.discNumber > 0) it.discNumber else Int.MAX_VALUE }
-            .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
-            .thenBy { it.title.lowercase(Locale.ROOT) }
-    )
-}
-
-private fun Song.releaseYearOrNull(): Int? =
-    Regex("""\d{4}""").find(year)?.value?.toIntOrNull()
-
-@Composable
-private fun ChildFolderRow(
-    folder: FolderTreeEntry,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(MiuixTheme.colorScheme.surfaceContainer)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-            .padding(horizontal = 18.dp, vertical = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        FolderOutlineIcon(
-            tint = MiuixTheme.colorScheme.primary,
-            modifier = Modifier.size(42.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = folder.name,
-                fontSize = 17.sp,
-                lineHeight = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.folder_child_summary, folder.songCount, folder.path),
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Icon(
-            imageVector = MiuixIcons.Basic.ArrowRight,
-            contentDescription = null,
-            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.size(22.dp)
-        )
-    }
-}
-
-private fun Song.indexLetter(): String {
-    val first = title.musicSortKey().firstOrNull()?.uppercaseChar()
-    return if (first != null && first in 'A'..'Z') first.toString() else "#"
-}
-
-private fun String.musicSortKey(): String {
-    val text = trim()
-    if (text.isBlank()) return ""
-    if (text.isAsciiSortable()) return text.lowercase(Locale.ROOT)
-
-    FolderSortKeyCache[text]?.let { return it }
-
-    val latin = runCatching {
-        FolderSortTransliterator.value.transliterate(text)
-    }.getOrDefault(text)
-
-    return latin.lowercase(Locale.ROOT).also {
-        FolderSortKeyCache[text] = it
-    }
-}
-
-private fun String.isAsciiSortable(): Boolean {
-    return all { it.code in 0x20..0x7E }
-}
-
-private object FolderSortTransliterator {
-    val value: Transliterator by lazy {
-        Transliterator.getInstance("Any-Latin; Latin-ASCII; NFD; [:Nonspacing Mark:] Remove; NFC")
-    }
-}
-
-private object FolderSortKeyCache {
-    private const val MaxSize = 4096
-
-    private val values = object : LinkedHashMap<String, String>(MaxSize, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
-            return size > MaxSize
-        }
-    }
-
-    operator fun get(key: String): String? = synchronized(values) { values[key] }
-
-    operator fun set(key: String, value: String) {
-        synchronized(values) { values[key] = value }
     }
 }

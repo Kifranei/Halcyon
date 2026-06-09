@@ -4,7 +4,6 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.Player
 import com.ella.music.data.AppLogStore
 import com.ella.music.data.PlaylistStore
 import com.ella.music.data.PlaybackStatsStore
@@ -13,6 +12,7 @@ import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.UserPlaylist
 import com.ella.music.data.model.playlistIdentityKey
+import com.ella.music.data.model.shiftedBy
 import com.ella.music.data.repository.CoverUsage
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.player.DesktopLyricBridge
@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
@@ -38,6 +39,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.pow
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
@@ -54,7 +57,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val lyricGetterBridge = LyricGetterBridge(application)
     private val playlistStore = PlaylistStore.getInstance(application)
     private val playbackStatsStore = PlaybackStatsStore.getInstance(application)
-    private val minPlaybackStatsListenMs = 20_000L
+    private val playbackStatsTracker = PlayerPlaybackStatsTracker(playbackStatsStore)
+    private val lazyOnlineQueueController = PlayerLazyOnlineQueueController(viewModelScope, playerManager)
 
     val currentSong: StateFlow<Song?> = playerManager.currentSong
     val isPlaying: StateFlow<Boolean> = playerManager.isPlaying
@@ -76,8 +80,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, playlistStore.favoriteSongKeys())
 
+    private val _rawLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyrics: StateFlow<List<LyricLine>> = _lyrics.asStateFlow()
+    private val _currentLyricOffsetMs = MutableStateFlow(0L)
+    val currentLyricOffsetMs: StateFlow<Long> = _currentLyricOffsetMs.asStateFlow()
 
     private val _lyricFormatAvailability = MutableStateFlow(MusicRepository.LyricFormatAvailability())
     val lyricFormatAvailability: StateFlow<MusicRepository.LyricFormatAvailability> =
@@ -101,21 +108,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _locateCurrentSongRequest = MutableStateFlow(0)
     val locateCurrentSongRequest: StateFlow<Int> = _locateCurrentSongRequest.asStateFlow()
 
-    private val _sleepTimerEndRealtimeMs = MutableStateFlow<Long?>(null)
-    val sleepTimerEndRealtimeMs: StateFlow<Long?> = _sleepTimerEndRealtimeMs.asStateFlow()
-
-    private val _stopAfterCurrentEnabled = MutableStateFlow(false)
-    val stopAfterCurrentEnabled: StateFlow<Boolean> = _stopAfterCurrentEnabled.asStateFlow()
+    private val sleepTimerController = PlayerSleepTimerController(
+        scope = viewModelScope,
+        currentSong = { currentSong.value },
+        duration = { duration.value },
+        currentPosition = { currentPosition.value },
+        onPause = { playerManager.pause() }
+    )
+    val sleepTimerEndRealtimeMs: StateFlow<Long?> = sleepTimerController.sleepTimerEndRealtimeMs
+    val stopAfterCurrentEnabled: StateFlow<Boolean> = sleepTimerController.stopAfterCurrentEnabled
 
     private var positionUpdateJob: Job? = null
     private var lastSentPlayingState: Boolean? = null
     private var lastTickerPayload: Pair<String, String?>? = null
-    private var statsSongId: Long? = null
-    private var statsSong: Song? = null
-    private var playCountedSongId: Long? = null
-    private var pendingListenMs = 0L
-    private var lastStatsTickMs = 0L
-
     private var bluetoothLyricEnabled = false
     private var bluetoothLyricTranslationEnabled = true
     private var bluetoothLyricPronunciationEnabled = false
@@ -128,17 +133,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var superLyricTranslationEnabled = true
     private var superLyricPronunciationEnabled = false
     private var lyricSourceMode = SettingsManager.LYRIC_SOURCE_AUTO
+    private var lyricOffsetOverrides = emptyMap<String, Long>()
     private var appliedDecoderMode: Int? = null
     private var appliedAudioFocusDisabled: Boolean? = null
     private var appliedLyricSourceMode: Int? = null
     private var previousButtonAction = SettingsManager.PREVIOUS_BUTTON_PREVIOUS
     private var manualSeekAfterPreviousButton = false
     private var lastBluetoothLyricPayload: Pair<String, String?>? = null
-    private var sleepTimerJob: Job? = null
     private var externalLyricResendJob: Job? = null
-    private var stopAfterCurrentSongId: Long? = null
-    private var lazyOnlineQueue: LazyOnlineQueue? = null
-    private var resolvingLazyQueue = false
     private var loadedLyricSongKey: String? = null
 
     init {
@@ -154,12 +156,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         initLyricPageTranslation()
         initBluetoothLyric()
         initShuffleMode()
+        initPlayNextMode()
         initPreviousButtonAction()
         initDecoderMode()
         initAudioFocusMode()
+        initReplayGain()
         initLyricSourceMode()
+        initLyricParsingOptions()
+        initLyricOffsetOverrides()
         initBluetoothAutoPlay()
-        observeLazyOnlineQueue()
+        lazyOnlineQueueController.observePlaybackEnd()
     }
 
     private fun initLyricon() {
@@ -391,6 +397,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun initPlayNextMode() {
+        viewModelScope.launch {
+            settingsManager.playNextMode.distinctUntilChanged().collect { mode ->
+                playerManager.setPlayNextMode(mode)
+            }
+        }
+    }
+
     private fun initPreviousButtonAction() {
         viewModelScope.launch {
             settingsManager.previousButtonAction.distinctUntilChanged().collect { action ->
@@ -449,6 +463,48 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun initReplayGain() {
+        viewModelScope.launch {
+            combine(
+                settingsManager.replayGainEnabled.distinctUntilChanged(),
+                currentSong
+            ) { enabled, song -> enabled to song }
+                .collectLatest { (enabled, song) ->
+                    val volume = if (enabled && song != null) {
+                        withContext(Dispatchers.IO) {
+                            repository.getReplayGain(song)
+                        }.toReplayGainVolume()
+                    } else {
+                        1f
+                    }
+                    playerManager.setReplayGainVolume(volume)
+                }
+        }
+    }
+
+    private fun initLyricParsingOptions() {
+        viewModelScope.launch {
+            var initialized = false
+            settingsManager.ignoreSplMetadataLines.distinctUntilChanged().collect {
+                if (!initialized) {
+                    initialized = true
+                    return@collect
+                }
+                _preferTtmlLyrics.value = null
+                currentSong.value?.let { song -> reloadLyrics(song, force = true) }
+            }
+        }
+    }
+
+    private fun initLyricOffsetOverrides() {
+        viewModelScope.launch {
+            settingsManager.lyricOffsetOverrides.distinctUntilChanged().collect { overrides ->
+                lyricOffsetOverrides = overrides
+                applyCurrentLyricOffset(notifyExternal = true)
+            }
+        }
+    }
+
     private fun initBluetoothAutoPlay() {
         viewModelScope.launch {
             PlaybackService.bluetoothConnectEvent.collect {
@@ -467,7 +523,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!bluetoothLyricEnabled) return
         if (!playerManager.isPlaying.value) return
 
-        val payload = lyrics.bluetoothPayloadAt(index) ?: return
+        val payload = lyrics.bluetoothPayloadAt(
+            index = index,
+            includeTranslation = bluetoothLyricTranslationEnabled,
+            includePronunciation = bluetoothLyricPronunciationEnabled
+        ) ?: return
         if (payload == lastBluetoothLyricPayload) return
 
         lastBluetoothLyricPayload = payload
@@ -479,7 +539,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         val index = _currentLyricIndex.value
         val currentLyrics = _lyrics.value
-        val payload = currentLyrics.bluetoothPayloadAt(index) ?: return
+        val payload = currentLyrics.bluetoothPayloadAt(
+            index = index,
+            includeTranslation = bluetoothLyricTranslationEnabled,
+            includePronunciation = bluetoothLyricPronunciationEnabled
+        ) ?: return
         if (!force && payload == lastBluetoothLyricPayload) return
 
         lastBluetoothLyricPayload = payload
@@ -535,20 +599,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         return@collectLatest
                     }
                     loadedLyricSongKey = songKey
-                    _lyrics.value = songLyrics
-                    _currentLyricIndex.value = -1
+                    setLoadedLyrics(song, songLyrics, notifyExternal = false)
+                    val displayedLyrics = _lyrics.value
 
                     if (lyriconBridge.isEnabled()) {
-                        lyriconBridge.sendSong(song, songLyrics)
+                        lyriconBridge.sendSong(song, displayedLyrics)
                     }
-                    if (songLyrics.isEmpty()) {
+                    if (displayedLyrics.isEmpty()) {
                         clearExternalLyrics(clearLyricon = false, clearSuperLyricSong = false)
                     } else {
                         scheduleExternalLyricResend()
                     }
                 } else {
                     loadedLyricSongKey = null
+                    _rawLyrics.value = emptyList()
                     _lyrics.value = emptyList()
+                    _currentLyricOffsetMs.value = 0L
                     _currentLyricIndex.value = -1
                     clearExternalLyrics(clearLyricon = true, clearSuperLyricSong = true)
                 }
@@ -618,43 +684,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun updatePlaybackStats() {
-        val now = SystemClock.elapsedRealtime()
-        val song = currentSong.value
-        val songId = song?.id
-
-        if (songId != statsSongId) {
-            flushPlaybackStats()
-            statsSongId = songId
-            statsSong = song
-            playCountedSongId = null
-            lastStatsTickMs = now
-            return
-        }
-
-        if (song != null && isPlaying.value) {
-            if (lastStatsTickMs > 0L) {
-                pendingListenMs += (now - lastStatsTickMs).coerceIn(0L, 1500L)
-            }
-            if (playCountedSongId != song.id && pendingListenMs >= minPlaybackStatsListenMs) {
-                playbackStatsStore.recordPlay(song)
-                playCountedSongId = song.id
-            }
-            if (playCountedSongId == song.id && pendingListenMs >= 5000L) {
-                playbackStatsStore.addListenTime(song, pendingListenMs)
-                pendingListenMs = 0L
-            }
-        } else {
-            flushPlaybackStats()
-        }
-        lastStatsTickMs = now
-    }
-
-    private suspend fun flushPlaybackStats() {
-        val song = statsSong
-        if (song != null && playCountedSongId == song.id && pendingListenMs > 0L) {
-            playbackStatsStore.addListenTime(song, pendingListenMs)
-        }
-        pendingListenMs = 0L
+        playbackStatsTracker.update(
+            nowMs = SystemClock.elapsedRealtime(),
+            song = currentSong.value,
+            isPlaying = isPlaying.value
+        )
     }
 
     private suspend fun resendExternalLyrics(force: Boolean = false) {
@@ -662,8 +696,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val songKey = song.lyricIdentityKey()
         // Guard: if lyrics are loaded for a different song, skip this resend
         if (loadedLyricSongKey != null && loadedLyricSongKey != songKey) return
-        val songLyrics = _lyrics.value.ifEmpty { repository.getLyrics(song, lyricSourceMode) }
-        if (_lyrics.value.isEmpty()) _lyrics.value = songLyrics
+        if (_lyrics.value.isEmpty()) {
+            val loaded = repository.getLyrics(song, lyricSourceMode)
+            setLoadedLyrics(song, loaded, notifyExternal = false)
+        }
+        val songLyrics = _lyrics.value
         // Re-verify after potential async fetch
         if (playerManager.currentSong.value?.lyricIdentityKey() != songKey) return
         lyriconBridge.sendSong(song, songLyrics)
@@ -725,6 +762,46 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         lyricGetterBridge.sendLyric(_lyrics.value.getOrNull(_currentLyricIndex.value), force)
     }
 
+    private fun setLoadedLyrics(
+        song: Song,
+        rawLyrics: List<LyricLine>,
+        notifyExternal: Boolean
+    ) {
+        _rawLyrics.value = rawLyrics
+        applyCurrentLyricOffset(song = song, notifyExternal = notifyExternal)
+    }
+
+    private fun applyCurrentLyricOffset(
+        song: Song? = currentSong.value,
+        notifyExternal: Boolean = false
+    ) {
+        if (song == null) {
+            _currentLyricOffsetMs.value = 0L
+            _lyrics.value = _rawLyrics.value
+            _currentLyricIndex.value = -1
+            return
+        }
+        val offsetMs = lyricOffsetOverrides[song.lyricIdentityKey()] ?: 0L
+        _currentLyricOffsetMs.value = offsetMs
+        _lyrics.value = _rawLyrics.value.shiftedBy(offsetMs)
+        _currentLyricIndex.value = -1
+        lastTickerPayload = null
+        lastBluetoothLyricPayload = null
+        if (!notifyExternal) return
+        if (lyriconBridge.isEnabled()) lyriconBridge.sendSong(song, _lyrics.value)
+        superLyricBridge.sendSong(song)
+        if (_lyrics.value.isEmpty()) {
+            clearExternalLyrics(clearLyricon = false, clearSuperLyricSong = false)
+        } else {
+            resendTickerLyric(force = true)
+            resendDesktopLyric()
+            resendSuperLyric(force = true)
+            resendLyricGetter(force = true)
+            resendBluetoothLyric(force = true)
+            scheduleExternalLyricResend()
+        }
+    }
+
     private fun scheduleExternalLyricResend() {
         externalLyricResendJob?.cancel()
         val scheduledSongKey = currentSong.value?.lyricIdentityKey()
@@ -765,7 +842,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setPlaylist(songs: List<Song>, startIndex: Int = 0) {
-        lazyOnlineQueue = null
+        lazyOnlineQueueController.clear()
         playerManager.setPlaylist(songs, startIndex)
     }
 
@@ -775,13 +852,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         resolvedStartSong: Song,
         resolver: suspend (Song) -> Song
     ) {
-        if (songs.isEmpty()) return
-        lazyOnlineQueue = LazyOnlineQueue(
+        lazyOnlineQueueController.setQueue(
             songs = songs,
-            index = startIndex.coerceIn(songs.indices),
+            startIndex = startIndex,
+            resolvedStartSong = resolvedStartSong,
             resolver = resolver
         )
-        playerManager.playResolvedFromVirtualQueue(songs, startIndex, resolvedStartSong)
     }
 
     fun playSong(song: Song) {
@@ -796,7 +872,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun togglePlayPause() = playerManager.togglePlayPause()
     fun skipToNext() {
-        if (!playLazyOnlineOffset(1)) playerManager.skipToNext()
+        if (!lazyOnlineQueueController.playOffset(1)) playerManager.skipToNext()
     }
 
     fun skipToPrevious() {
@@ -805,7 +881,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         manualSeekAfterPreviousButton = false
-        if (!playLazyOnlineOffset(-1)) playerManager.skipToPrevious()
+        if (!lazyOnlineQueueController.playOffset(-1)) playerManager.skipToPrevious()
     }
 
     private fun shouldReplayCurrentFromPreviousButton(): Boolean {
@@ -845,6 +921,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setPlayNextMode(mode: Int) {
+        viewModelScope.launch {
+            settingsManager.setPlayNextMode(mode)
+            playerManager.setPlayNextMode(mode)
+        }
+    }
+
     fun setPreviousButtonAction(action: Int) {
         previousButtonAction = action.coerceIn(
             SettingsManager.PREVIOUS_BUTTON_PREVIOUS,
@@ -867,64 +950,41 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun addToPlaylist(song: Song) {
-        lazyOnlineQueue = null
+        lazyOnlineQueueController.clear()
         playerManager.addToPlaylist(song)
     }
     fun addToPlaylist(songs: List<Song>) {
-        lazyOnlineQueue = null
+        lazyOnlineQueueController.clear()
         playerManager.addToPlaylist(songs)
     }
 
     fun playNext(song: Song) {
-        lazyOnlineQueue = null
+        lazyOnlineQueueController.clear()
         playerManager.playNext(song)
     }
 
+    fun playNext(songs: List<Song>) {
+        lazyOnlineQueueController.clear()
+        playerManager.playNext(songs)
+    }
+
     fun playQueueIndex(index: Int) {
-        if (!playLazyOnlineIndex(index)) playerManager.playQueueIndex(index)
+        if (!lazyOnlineQueueController.playIndex(index)) playerManager.playQueueIndex(index)
     }
 
     fun removeFromPlaylist(index: Int) {
-        lazyOnlineQueue = null
+        lazyOnlineQueueController.clear()
         playerManager.removeFromPlaylist(index)
     }
 
     fun movePlaylistItem(fromIndex: Int, toIndex: Int) {
-        lazyOnlineQueue = null
+        lazyOnlineQueueController.clear()
         playerManager.movePlaylistItem(fromIndex, toIndex)
     }
 
     fun clearPlaylist() {
-        lazyOnlineQueue = null
+        lazyOnlineQueueController.clear()
         playerManager.clearPlaylist()
-    }
-
-    private fun observeLazyOnlineQueue() {
-        viewModelScope.launch {
-            playerManager.playbackState.collect { state ->
-                if (state == Player.STATE_ENDED) playLazyOnlineOffset(1)
-            }
-        }
-    }
-
-    private fun playLazyOnlineOffset(offset: Int): Boolean {
-        val queue = lazyOnlineQueue ?: return false
-        return playLazyOnlineIndex(queue.index + offset)
-    }
-
-    private fun playLazyOnlineIndex(index: Int): Boolean {
-        val queue = lazyOnlineQueue ?: return false
-        if (index !in queue.songs.indices || resolvingLazyQueue) return false
-        resolvingLazyQueue = true
-        viewModelScope.launch {
-            runCatching {
-                val resolved = queue.resolver(queue.songs[index])
-                queue.index = index
-                playerManager.playResolvedFromVirtualQueue(queue.songs, index, resolved)
-            }
-            resolvingLazyQueue = false
-        }
-        return true
     }
 
     fun requestLocateCurrentSong() {
@@ -957,6 +1017,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playerManager.setPlaybackParameters(playbackSpeed.value, pitch)
     }
 
+    private fun Float?.toReplayGainVolume(): Float {
+        val gainDb = this?.coerceIn(-24f, 0f) ?: return 1f
+        return 10f.pow(gainDb / 20f).coerceIn(0.05f, 1f)
+    }
+
     fun setLyricSourceMode(mode: Int) {
         viewModelScope.launch {
             _preferTtmlLyrics.value = null
@@ -971,6 +1036,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _preferTtmlLyrics.value = preferTtml
             currentSong.value?.let { reloadLyrics(it, force = true) }
+        }
+    }
+
+    fun setCurrentLyricOffsetMs(offsetMs: Long) {
+        val song = currentSong.value ?: return
+        val safeOffset = offsetMs.coerceIn(-5000L, 5000L)
+        viewModelScope.launch {
+            settingsManager.setLyricOffsetOverride(song.lyricIdentityKey(), safeOffset)
         }
     }
 
@@ -1015,11 +1088,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             repository.getLyrics(song, lyricSourceMode)
         }
         loadedLyricSongKey = song.lyricIdentityKey()
-        _lyrics.value = songLyrics
-        _currentLyricIndex.value = -1
-        if (lyriconBridge.isEnabled()) lyriconBridge.sendSong(song, songLyrics)
+        setLoadedLyrics(song, songLyrics, notifyExternal = false)
+        val displayedLyrics = _lyrics.value
+        if (lyriconBridge.isEnabled()) lyriconBridge.sendSong(song, displayedLyrics)
         superLyricBridge.sendSong(song)
-        if (songLyrics.isEmpty()) {
+        if (displayedLyrics.isEmpty()) {
             clearExternalLyrics(clearLyricon = false, clearSuperLyricSong = false)
         } else {
             if (tickerBridge.isEnabled()) resendTickerLyric(force = true)
@@ -1035,49 +1108,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         minutes: Int,
         stopAfterCurrentWhenExpired: Boolean = false
     ) {
-        sleepTimerJob?.cancel()
-        if (minutes <= 0) {
-            _sleepTimerEndRealtimeMs.value = null
-            return
-        }
-        _sleepTimerEndRealtimeMs.value = SystemClock.elapsedRealtime() + minutes * 60_000L
-        sleepTimerJob = viewModelScope.launch {
-            delay(minutes * 60_000L)
-            _sleepTimerEndRealtimeMs.value = null
-            sleepTimerJob = null
-            if (stopAfterCurrentWhenExpired) {
-                val current = currentSong.value
-                if (current != null) {
-                    _stopAfterCurrentEnabled.value = true
-                    stopAfterCurrentSongId = current.id
-                    return@launch
-                }
-            }
-            playerManager.pause()
-        }
+        sleepTimerController.start(minutes, stopAfterCurrentWhenExpired)
     }
 
     fun setStopAfterCurrentEnabled(enabled: Boolean) {
-        _stopAfterCurrentEnabled.value = enabled
-        stopAfterCurrentSongId = if (enabled) currentSong.value?.id else null
+        sleepTimerController.setStopAfterCurrentEnabled(enabled)
     }
 
     fun cancelSleepTimer() {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        _sleepTimerEndRealtimeMs.value = null
+        sleepTimerController.cancel()
     }
 
     private fun updateSleepTimer() {
-        val targetId = stopAfterCurrentSongId ?: return
-        val song = currentSong.value ?: return
-        val total = duration.value
-        val position = currentPosition.value
-        if (song.id != targetId || (total > 0L && total - position <= 850L)) {
-            stopAfterCurrentSongId = null
-            _stopAfterCurrentEnabled.value = false
-            playerManager.pause()
-        }
+        sleepTimerController.update()
     }
 
     fun setLyricPageTranslation(enabled: Boolean) {
@@ -1317,126 +1360,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         tickerBridge.sendLyric(payload.first, payload.second, pronunciation)
     }
 
-    private fun LyricLine?.secondaryLyricText(includeTranslation: Boolean): String? {
-        if (!includeTranslation) return null
-        return this?.translation
-            ?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-            ?: this?.backgroundTranslation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-    }
-
-    private fun List<LyricLine>.bluetoothPayloadAt(index: Int): Pair<String, String?>? {
-        return lyricPayloadAt(
-            index = index,
-            includeTranslation = bluetoothLyricTranslationEnabled,
-            includePronunciation = bluetoothLyricPronunciationEnabled
-        )
-    }
-
-    private fun List<LyricLine>.lyricPayloadAt(
-        index: Int,
-        includeTranslation: Boolean,
-        includePronunciation: Boolean = false
-    ): Pair<String, String?>? {
-        val line = getOrNull(index) ?: return null
-        val text = line.text.cleanBluetoothLyricText() ?: return null
-        val directTranslation = when {
-            includePronunciation -> line.pronunciation?.cleanBluetoothLyricText()
-            else -> line.secondaryLyricText(includeTranslation)?.cleanBluetoothLyricText()
-        }
-
-        if (!includeTranslation && !includePronunciation) return text to null
-
-        if (includePronunciation && directTranslation != null) {
-            return text to directTranslation
-        }
-
-        if (directTranslation != null) {
-            return orderBluetoothLyricPair(text, directTranslation, preferFirstAsPrimary = true)
-        }
-
-        return text to null
-    }
-
-    private fun orderBluetoothLyricPair(
-        first: String,
-        second: String,
-        preferFirstAsPrimary: Boolean
-    ): Pair<String, String> {
-        val firstLooksTranslated = first.looksLikeChineseTranslationOf(second)
-        val secondLooksTranslated = second.looksLikeChineseTranslationOf(first)
-        return when {
-            firstLooksTranslated && !secondLooksTranslated -> second to first
-            secondLooksTranslated && !firstLooksTranslated -> first to second
-            preferFirstAsPrimary -> first to second
-            else -> second to first
-        }
-    }
-
-    private fun String.cleanBluetoothLyricText(): String? =
-        trim().takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-
-    private fun String.looksLikeChineseTranslationOf(other: String): Boolean =
-        hasCjkOrHangul() && other.hasLatinLetter()
-
-    private fun String.hasLatinLetter(): Boolean =
-        any { it in 'A'..'Z' || it in 'a'..'z' }
-
-    private fun String.hasCjkOrHangul(): Boolean =
-        any { char ->
-            Character.UnicodeBlock.of(char) in setOf(
-                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS,
-                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A,
-                Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B,
-                Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS,
-                Character.UnicodeBlock.HIRAGANA,
-                Character.UnicodeBlock.KATAKANA,
-                Character.UnicodeBlock.HANGUL_SYLLABLES,
-                Character.UnicodeBlock.HANGUL_JAMO,
-                Character.UnicodeBlock.HANGUL_COMPATIBILITY_JAMO
-            )
-        }
-
-    private fun String.isMusicSymbolOnly(): Boolean {
-        val content = trim()
-        if (content.isBlank()) return true
-        return content.all { char ->
-            char.isWhitespace() ||
-                char in setOf('♪', '♫', '♬', '♩', '♭', '♯', '♮') ||
-                Character.UnicodeBlock.of(char) == Character.UnicodeBlock.MUSICAL_SYMBOLS
-        }
-    }
-
     override fun onCleared() {
-        val songToFlush = statsSong
-        val listenedMsToFlush = pendingListenMs
-        pendingListenMs = 0L
-        if (songToFlush != null && playCountedSongId == songToFlush.id && listenedMsToFlush > 0L) {
+        val pendingStatsFlush = playbackStatsTracker.takePendingFlush()
+        if (pendingStatsFlush != null) {
             cleanupScope.launch {
-                playbackStatsStore.addListenTime(songToFlush, listenedMsToFlush)
+                playbackStatsStore.addListenTime(pendingStatsFlush.song, pendingStatsFlush.listenedMs)
             }
         }
         super.onCleared()
         externalLyricResendJob?.cancel()
         positionUpdateJob?.cancel()
-        sleepTimerJob?.cancel()
+        sleepTimerController.dispose()
         tickerBridge.clearLyric()
         lyricGetterBridge.clearLyric()
         superLyricBridge.destroy()
         lyriconBridge.destroy()
         playerManager.disconnect()
-    }
-}
-
-private data class LazyOnlineQueue(
-    val songs: List<Song>,
-    var index: Int,
-    val resolver: suspend (Song) -> Song
-)
-
-private fun Song.lyricIdentityKey(): String {
-    return when {
-        onlineSource.isNotBlank() || onlineId.isNotBlank() -> "online:$onlineSource:$onlineId:$path"
-        path.isNotBlank() -> "path:$path"
-        else -> "id:$id"
     }
 }

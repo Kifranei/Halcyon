@@ -2,6 +2,7 @@ package com.ella.music
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.content.pm.PackageManager
@@ -111,7 +112,6 @@ import com.ella.music.ui.components.MiniPlayer
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.TagEditorEditTracker
 import com.ella.music.ui.components.simpleLuminance
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import com.ella.music.ui.components.updateEllaDynamicShortcuts
 import com.ella.music.ui.navigation.AppNavigation
 import com.ella.music.ui.navigation.EXTRA_SHORTCUT_ROUTE
@@ -133,22 +133,12 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.icon.extended.Folder
 import top.yukonga.miuix.kmp.icon.extended.Music
 import top.yukonga.miuix.kmp.icon.extended.Playlist
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
-
-private enum class BottomDockMode {
-    Expanded,
-    Compact
-}
-
-private data class BottomDockTab(
-    val route: String,
-    val label: String,
-    val icon: ImageVector
-)
 
 class MainActivity : ComponentActivity() {
 
@@ -169,6 +159,13 @@ class MainActivity : ComponentActivity() {
     var latestIntent: Intent? = null
         private set
     var onNewIntentCallback: ((Intent) -> Unit)? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        val language = runBlocking(Dispatchers.IO) {
+            SettingsManager.getInstance(newBase).appLanguage.first()
+        }
+        super.attachBaseContext(newBase.withHalcyonLocale(language))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applySavedAppLanguage()
@@ -284,14 +281,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyAppLanguage(languageTag: String): Boolean {
-        if (appliedLanguageTag == languageTag) return false
         val locales = when (languageTag) {
             SettingsManager.APP_LANGUAGE_ZH_CN -> LocaleListCompat.forLanguageTags("zh-CN")
             SettingsManager.APP_LANGUAGE_ZH_TW -> LocaleListCompat.forLanguageTags("zh-TW")
             SettingsManager.APP_LANGUAGE_EN -> LocaleListCompat.forLanguageTags("en")
             SettingsManager.APP_LANGUAGE_JA -> LocaleListCompat.forLanguageTags("ja")
+            SettingsManager.APP_LANGUAGE_KO -> LocaleListCompat.forLanguageTags("ko")
+            SettingsManager.APP_LANGUAGE_DE -> LocaleListCompat.forLanguageTags("de")
+            SettingsManager.APP_LANGUAGE_FR -> LocaleListCompat.forLanguageTags("fr")
+            SettingsManager.APP_LANGUAGE_RU -> LocaleListCompat.forLanguageTags("ru")
+            SettingsManager.APP_LANGUAGE_TR -> LocaleListCompat.forLanguageTags("tr")
+            SettingsManager.APP_LANGUAGE_ID -> LocaleListCompat.forLanguageTags("id")
+            SettingsManager.APP_LANGUAGE_VI -> LocaleListCompat.forLanguageTags("vi")
+            SettingsManager.APP_LANGUAGE_TH -> LocaleListCompat.forLanguageTags("th")
             else -> LocaleListCompat.getEmptyLocaleList()
         }
+        if (appliedLanguageTag == languageTag && AppCompatDelegate.getApplicationLocales() == locales) return false
         appliedLanguageTag = languageTag
         if (AppCompatDelegate.getApplicationLocales() != locales) {
             AppCompatDelegate.setApplicationLocales(locales)
@@ -311,7 +316,6 @@ class MainActivity : ComponentActivity() {
         var startupPlaybackHandled = false
     }
 }
-
 private fun isVivoFamilyDevice(): Boolean {
     val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
     val brand = Build.BRAND.orEmpty().lowercase()
@@ -517,6 +521,9 @@ fun EllaApp(
     val miniPlayerLyricsEnabled by settingsManager.miniPlayerLyricsEnabled.collectAsState(initial = true)
     val miniPlayerRightButton by settingsManager.miniPlayerRightButton.collectAsState(initial = 0)
     val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectAsState(initial = BottomBarGlassEffect.LiquidGlass)
+    val bottomDockItemIds by settingsManager.bottomDockItems.collectAsState(
+        initial = SettingsManager.DEFAULT_BOTTOM_DOCK_ITEMS.split(',')
+    )
     val appWallpaperEnabled by settingsManager.appWallpaperEnabled.collectAsState(initial = false)
     val appWallpaperUri by settingsManager.appWallpaperUri.collectAsState(initial = "")
     val startupPosterEnabled by settingsManager.startupPosterEnabled.collectAsState(initial = false)
@@ -596,10 +603,53 @@ fun EllaApp(
 
     val backdrop = rememberLayerBackdrop()
     val useGlass = true
-    val tabs = listOf(
-        BottomDockTab(Screen.Home.route, stringResource(R.string.tab_home), MiuixIcons.Regular.Music),
-        BottomDockTab(Screen.Library.route, stringResource(R.string.tab_library), MiuixIcons.Regular.Playlist),
+    val bottomDockSpecs = mapOf(
+        SettingsManager.BOTTOM_DOCK_ITEM_HOME to BottomDockTab(
+            route = Screen.Home.route,
+            label = stringResource(R.string.tab_home),
+            icon = MiuixIcons.Regular.Music
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_LIBRARY to BottomDockTab(
+            route = Screen.Library.route,
+            label = stringResource(R.string.tab_library),
+            icon = MiuixIcons.Regular.Playlist
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_SEARCH to BottomDockTab(
+            route = Screen.LibrarySearch.createRoute(),
+            label = stringResource(R.string.common_search),
+            icon = MiuixIcons.Basic.Search
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_PLAYLISTS to BottomDockTab(
+            route = Screen.Playlists.route,
+            label = stringResource(R.string.category_playlist),
+            icon = MiuixIcons.Regular.Playlist
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_FOLDER to BottomDockTab(
+            route = Screen.Folder.route,
+            label = stringResource(R.string.category_folder),
+            icon = MiuixIcons.Regular.Folder
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_ARTIST to BottomDockTab(
+            route = Screen.Artist.route,
+            label = stringResource(R.string.category_artist),
+            icon = MiuixIcons.Regular.Music
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_ALBUM to BottomDockTab(
+            route = Screen.Album.route,
+            label = stringResource(R.string.category_album),
+            icon = MiuixIcons.Regular.Music
+        )
     )
+    val tabs = bottomDockItemIds
+        .mapNotNull { bottomDockSpecs[it] }
+        .take(4)
+        .ifEmpty {
+            listOfNotNull(
+                bottomDockSpecs[SettingsManager.BOTTOM_DOCK_ITEM_HOME],
+                bottomDockSpecs[SettingsManager.BOTTOM_DOCK_ITEM_LIBRARY],
+                bottomDockSpecs[SettingsManager.BOTTOM_DOCK_ITEM_SEARCH]
+            )
+        }
     val currentTabRoute = currentRoute.toCurrentTabRoute()
 
     val wallpaperVisible = appWallpaperEnabled && appWallpaperUri.isNotBlank()
@@ -869,599 +919,5 @@ fun EllaApp(
                 }
             )
         }
-    }
-}
-
-private fun Intent.resolveShortcutRoute(): String {
-    val uri = data
-    if (uri != null && uri.scheme in setOf("ella", "halcyon")) {
-        val host = uri.host.orEmpty()
-        if (host == "search") {
-            val keyword = uri.getQueryParameter("keyword")
-            return Screen.LibrarySearch.createRoute(
-                type = uri.getQueryParameter("type"),
-                keyword = keyword
-            )
-        }
-        if (host == "shortcut") {
-            uri.getQueryParameter("route")
-                ?.takeIf { it.isNotBlank() }
-                ?.let { return it }
-        }
-        uri.getQueryParameter("route")
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
-    }
-    return getStringExtra(EXTRA_SHORTCUT_ROUTE)
-        ?: getStringExtra(EXTRA_SHORTCUT_ROUTE_NEW)
-        ?: ""
-}
-
-@Composable
-private fun LocalPlaylistScanPromptDialog(
-    show: Boolean,
-    onDismiss: () -> Unit,
-    onScan: () -> Unit
-) {
-    WindowDialog(
-        show = show,
-        title = stringResource(R.string.local_playlist_scan_title),
-        onDismissRequest = onDismiss
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            top.yukonga.miuix.kmp.basic.Text(
-                text = stringResource(R.string.local_playlist_scan_message),
-                color = MiuixTheme.colorScheme.onSurface,
-                fontSize = 15.sp,
-                lineHeight = 22.sp
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    TextButton(
-                        text = stringResource(R.string.local_playlist_scan_skip),
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    TextButton(
-                        text = stringResource(R.string.local_playlist_scan_confirm),
-                        onClick = onScan,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InitialScanPromptDialog(
-    show: Boolean,
-    onDismiss: () -> Unit,
-    onCustomFolderScan: () -> Unit,
-    onMediaLibraryScan: () -> Unit
-) {
-    WindowDialog(
-        show = show,
-        title = stringResource(R.string.initial_scan_title),
-        onDismissRequest = onDismiss
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            top.yukonga.miuix.kmp.basic.Text(
-                text = stringResource(R.string.initial_scan_message),
-                color = MiuixTheme.colorScheme.onSurface,
-                fontSize = 15.sp,
-                lineHeight = 22.sp
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    TextButton(
-                        text = stringResource(R.string.common_cancel),
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    TextButton(
-                        text = stringResource(R.string.common_custom),
-                        onClick = onCustomFolderScan,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    TextButton(
-                        text = stringResource(R.string.common_confirm),
-                        onClick = onMediaLibraryScan,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FloatingBottomControls(
-    showMiniPlayer: Boolean,
-    showBottomBar: Boolean,
-    currentSong: Song?,
-    isPlaying: Boolean,
-    coverRotationEnabled: Boolean,
-    currentPosition: Long,
-    duration: Long,
-    lyricText: String?,
-    lyricTranslation: String?,
-    lyricProgress: Float,
-    miniPlayerRightButton: Int = 0,
-    tabs: List<BottomDockTab>,
-    currentTabRoute: String?,
-    currentRoute: String?,
-    bottomDockMode: BottomDockMode,
-    canCompact: Boolean,
-    backdrop: com.kyant.backdrop.Backdrop?,
-    glassEffect: BottomBarGlassEffect,
-    mainViewModel: MainViewModel,
-    playerViewModel: PlayerViewModel,
-    onNavigate: (String) -> Unit,
-    onNavigateSearch: () -> Unit,
-    onNavigatePlayer: () -> Unit,
-    onExpand: () -> Unit,
-    modifier: Modifier = Modifier,
-    useGlass: Boolean = true
-) {
-    val context = LocalContext.current
-    var queueSheetExpanded by remember { mutableStateOf(false) }
-    var queueSongsToAdd by remember { mutableStateOf<List<Song>?>(null) }
-    var queueSongsForNewPlaylist by remember { mutableStateOf<List<Song>?>(null) }
-    val playlist by playerViewModel.playlist.collectAsState()
-    val userPlaylists by mainViewModel.playlists.collectAsState()
-    val currentSongId = currentSong?.id
-    val effectiveMode = if (showMiniPlayer && canCompact) bottomDockMode else BottomDockMode.Expanded
-    AnimatedContent(
-        targetState = effectiveMode,
-        transitionSpec = {
-            fadeIn() + slideInVertically(initialOffsetY = { it / 3 }) togetherWith
-                fadeOut() + slideOutVertically(targetOffsetY = { it / 3 })
-        },
-        label = "BottomDockMode",
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (useGlass) Modifier.navigationBarsPadding() else Modifier)
-    ) { mode ->
-        if (mode == BottomDockMode.Compact && currentSong != null) {
-            CompactBottomDock(
-                song = currentSong,
-                isPlaying = isPlaying,
-                progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
-                lyricText = lyricText,
-                lyricTranslation = lyricTranslation,
-                lyricProgress = lyricProgress,
-                coverRotationEnabled = coverRotationEnabled,
-                albumArtUri = mainViewModel.getAlbumArtUri(currentSong.albumId),
-                loadCoverArt = mainViewModel::getCoverArtBitmap,
-                backdrop = if (useGlass) backdrop else null,
-                glassEffect = glassEffect,
-                currentTabRoute = currentTabRoute,
-                isSearchSelected = currentRoute.isSearchRoute(),
-                onOpenPlayer = onNavigatePlayer,
-                onPlayPause = { playerViewModel.togglePlayPause() },
-                onSkipNext = { playerViewModel.skipToNext() },
-                onNavigateTab = { onNavigate(it) },
-                onNavigateSearch = onNavigateSearch,
-                onExpand = onExpand
-            )
-        } else {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .pointerInput(showMiniPlayer, showBottomBar) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        }
-                )
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    AnimatedVisibility(
-                        visible = showMiniPlayer,
-                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-                    ) {
-                        currentSong?.let { song ->
-                            MiniPlayer(
-                                song = song,
-                                isPlaying = isPlaying,
-                                progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
-                                coverRotationEnabled = coverRotationEnabled,
-                                lyricText = lyricText,
-                                lyricTranslation = lyricTranslation,
-                                albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
-                                loadCoverArt = mainViewModel::getCoverArtBitmap,
-                                backdrop = if (useGlass) backdrop else null,
-                                liquidGlass = useGlass,
-                                glassEffect = glassEffect,
-                                showQueueButton = miniPlayerRightButton == SettingsManager.MINI_PLAYER_RIGHT_QUEUE,
-                                onClick = onNavigatePlayer,
-                                onPlayPause = { playerViewModel.togglePlayPause() },
-                                onSkipNext = { playerViewModel.skipToNext() },
-                                onSkipPrevious = { playerViewModel.skipToPrevious() },
-                                onShowQueue = { queueSheetExpanded = true },
-                                lyricProgress = lyricProgress,
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = showBottomBar) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (useGlass) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    val selectedBottomTabIndex = tabs
-                                        .indexOfFirst { currentTabRoute == it.route }
-                                        .takeIf { it >= 0 }
-                                    LiquidGlassBottomBar(
-                                        backdrop = backdrop,
-                                        isBlurEnabled = true,
-                                        glassEffect = glassEffect,
-                                        selectedIndex = selectedBottomTabIndex,
-                                        itemCount = tabs.size,
-                                        onSelected = { index ->
-                                            tabs.getOrNull(index)?.let { onNavigate(it.route) }
-                                        }
-                                    ) {
-                                        tabs.forEach { tab ->
-                                            LiquidGlassBottomBarItem(
-                                                selected = currentTabRoute == tab.route,
-                                                onClick = {},
-                                                backdrop = backdrop,
-                                                isBlurEnabled = true,
-                                                showSelectedIndicator = glassEffect == BottomBarGlassEffect.LiquidGlass,
-                                                icon = {
-                                                    Icon(
-                                                        imageVector = tab.icon,
-                                                        contentDescription = tab.label,
-                                                        tint = if (currentTabRoute == tab.route) MiuixTheme.colorScheme.primary
-                                                        else MiuixTheme.colorScheme.onSurface,
-                                                        modifier = Modifier
-                                                    )
-                                                },
-                                                label = {
-                                                    top.yukonga.miuix.kmp.basic.Text(
-                                                        text = tab.label,
-                                                        fontSize = 11.sp,
-                                                        color = if (currentTabRoute == tab.route) MiuixTheme.colorScheme.primary
-                                                        else MiuixTheme.colorScheme.onSurface
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                                BottomDockActionPill(
-                                    icon = MiuixIcons.Basic.Search,
-                                    label = stringResource(R.string.common_search),
-                                    selected = currentRoute.isSearchRoute(),
-                                    onClick = onNavigateSearch,
-                                    backdrop = backdrop,
-                                    glassEffect = glassEffect,
-                                    modifier = Modifier.size(64.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (queueSheetExpanded) {
-        WindowBottomSheet(
-            show = true,
-            enableNestedScroll = false,
-            title = stringResource(R.string.player_queue_title),
-            onDismissRequest = { queueSheetExpanded = false }
-        ) {
-            com.ella.music.ui.player.PlayerQueueMenu(
-                playlist = playlist,
-                currentSongId = currentSongId,
-                onSongClick = { index ->
-                    queueSheetExpanded = false
-                    playerViewModel.playQueueIndex(index)
-                },
-                onRemoveSong = { index -> playerViewModel.removeFromPlaylist(index) },
-                onMoveSong = { fromIndex, toIndex -> playerViewModel.movePlaylistItem(fromIndex, toIndex) },
-                onAddQueueToPlaylist = {
-                    queueSheetExpanded = false
-                    queueSongsToAdd = playlist
-                },
-                onClearQueue = {
-                    queueSheetExpanded = false
-                    playerViewModel.clearPlaylist()
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-
-    queueSongsToAdd?.let { songsToAdd ->
-        WindowBottomSheet(
-            show = true,
-            enableNestedScroll = false,
-            title = stringResource(R.string.player_add_to_playlist),
-            onDismissRequest = { queueSongsToAdd = null }
-        ) {
-            AddToPlaylistSheet(
-                playlists = userPlaylists.sortedWith(
-                    compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }
-                        .thenByDescending { it.createdAt }
-                ),
-                onDismiss = { queueSongsToAdd = null },
-                onCreatePlaylist = {
-                    queueSongsForNewPlaylist = songsToAdd
-                    queueSongsToAdd = null
-                },
-                onPlaylistsConfirm = { selectedPlaylists, appendToEnd ->
-                    selectedPlaylists.forEach { target ->
-                        mainViewModel.addSongsToPlaylist(target.id, songsToAdd, appendToEnd)
-                    }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    queueSongsToAdd = null
-                }
-            )
-        }
-    }
-
-    queueSongsForNewPlaylist?.let { songsToAdd ->
-        CreatePlaylistAndAddSheet(
-            onDismiss = { queueSongsForNewPlaylist = null },
-            onCreate = { name ->
-                mainViewModel.createPlaylist(name) { target ->
-                    if (target != null) {
-                        mainViewModel.addSongsToPlaylist(target.id, songsToAdd)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.player_added_to_playlist_named, target.name),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-                queueSongsForNewPlaylist = null
-            }
-        )
-    }
-}
-
-@Composable
-private fun CompactBottomDock(
-    song: Song,
-    isPlaying: Boolean,
-    progress: Float,
-    lyricText: String?,
-    lyricTranslation: String?,
-    lyricProgress: Float,
-    coverRotationEnabled: Boolean,
-    albumArtUri: Uri?,
-    loadCoverArt: ((Song) -> android.graphics.Bitmap?)?,
-    backdrop: com.kyant.backdrop.Backdrop?,
-    glassEffect: BottomBarGlassEffect,
-    currentTabRoute: String?,
-    isSearchSelected: Boolean,
-    onOpenPlayer: () -> Unit,
-    onPlayPause: () -> Unit,
-    onSkipNext: () -> Unit,
-    onNavigateTab: (String) -> Unit,
-    onNavigateSearch: () -> Unit,
-    onExpand: () -> Unit
-) {
-    val isHomeSelected = currentTabRoute == Screen.Home.route
-    val leftIcon = if (isHomeSelected) MiuixIcons.Regular.Music else MiuixIcons.Regular.Playlist
-    val leftLabel = if (isHomeSelected) stringResource(R.string.tab_home) else stringResource(R.string.tab_library)
-    val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(64.dp)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onExpand
-            ),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        BottomDockActionPill(
-            icon = leftIcon,
-            label = leftLabel,
-            selected = !isSearchSelected,
-            onClick = onExpand,
-            backdrop = backdrop,
-            glassEffect = glassEffect,
-            modifier = Modifier.size(64.dp)
-        )
-        CompactMiniPlayer(
-            song = song,
-            isPlaying = isPlaying,
-            progress = progress,
-            lyricText = null,
-            lyricTranslation = null,
-            lyricProgress = 0f,
-            coverRotationEnabled = coverRotationEnabled,
-            albumArtUri = albumArtUri,
-            loadCoverArt = loadCoverArt,
-            backdrop = backdrop,
-            glassEffect = glassEffect,
-            onClick = onOpenPlayer,
-            onPlayPause = onPlayPause,
-            onSkipNext = onSkipNext,
-            showSkipButton = false,
-            modifier = Modifier.weight(1f)
-        )
-        BottomDockActionPill(
-            icon = MiuixIcons.Basic.Search,
-            label = stringResource(R.string.common_search),
-            selected = isSearchSelected,
-            onClick = onNavigateSearch,
-            backdrop = backdrop,
-            glassEffect = glassEffect,
-            modifier = Modifier.size(64.dp)
-        )
-    }
-}
-
-@Composable
-private fun BottomDockActionPill(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    backdrop: com.kyant.backdrop.Backdrop?,
-    glassEffect: BottomBarGlassEffect,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pillScale by animateFloatAsState(
-        targetValue = if (pressed) 1.06f else 1f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 620f),
-        label = "BottomDockActionPillScale"
-    )
-    val overlayAlpha by animateFloatAsState(
-        targetValue = when {
-            pressed -> 1f
-            selected -> 0.72f
-            else -> 0f
-        },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 700f),
-        label = "BottomDockActionPillOverlay"
-    )
-    val isLight = MiuixTheme.colorScheme.background.simpleLuminance() > 0.5f
-    val overlayColor = when {
-        selected -> if (isLight) ComposeColor.Black.copy(alpha = 0.08f) else ComposeColor.White.copy(alpha = 0.13f)
-        isLight -> ComposeColor.White.copy(alpha = 0.32f)
-        else -> ComposeColor.White.copy(alpha = 0.16f)
-    }
-
-    GlassPill(
-        backdrop = backdrop,
-        modifier = modifier.height(64.dp),
-        shape = RoundedCornerShape(32.dp),
-        glassEffect = glassEffect
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(4.dp)
-                .graphicsLayer {
-                    scaleX = pillScale
-                    scaleY = pillScale
-                }
-                .background(
-                    color = overlayColor.copy(alpha = overlayColor.alpha * overlayAlpha),
-                    shape = RoundedCornerShape(28.dp)
-                )
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.size(26.dp)
-            )
-        }
-    }
-}
-
-private fun String?.toCurrentTabRoute(): String? {
-    return when (this) {
-        null,
-        Screen.Home.route -> Screen.Home.route
-
-        Screen.Library.route -> Screen.Library.route
-        else -> null
-    }
-}
-
-private fun String?.isSearchRoute(): Boolean {
-    return this?.startsWith(Screen.LibrarySearch.baseRoute) == true ||
-        this == Screen.LibrarySearch.route
-}
-
-private fun String?.isBottomDockRoute(): Boolean {
-    return when {
-        this == null -> false
-        this.isSearchRoute() -> true
-        this == Screen.Home.route -> true
-        this == Screen.Library.route -> true
-        else -> false
-    }
-}
-
-private fun String?.matchesRoute(route: String): Boolean {
-    return when {
-        route.startsWith(Screen.LibrarySearch.baseRoute) -> this.isSearchRoute()
-        else -> this == route
-    }
-}
-
-private fun String.isMusicSymbolOnly(): Boolean {
-    val content = trim()
-    if (content.isBlank()) return true
-
-    return content.all { char ->
-        char.isWhitespace() ||
-                char in setOf('♪', '♫', '♬', '♩', '♭', '♯', '♮') ||
-                Character.UnicodeBlock.of(char) == Character.UnicodeBlock.MUSICAL_SYMBOLS
-    }
-}
-
-private fun Uri.toPrimaryStoragePath(): String? {
-    val documentId = runCatching { DocumentsContract.getTreeDocumentId(this) }.getOrNull() ?: return null
-    val parts = documentId.split(':', limit = 2)
-    val volume = parts.firstOrNull().orEmpty()
-    val path = parts.getOrNull(1).orEmpty().trim('/')
-    return when {
-        volume.equals("primary", ignoreCase = true) && path.isBlank() -> "/storage/emulated/0"
-        volume.equals("primary", ignoreCase = true) -> "/storage/emulated/0/$path"
-        else -> null
     }
 }
