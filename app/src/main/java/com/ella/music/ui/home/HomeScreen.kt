@@ -253,15 +253,24 @@ fun LibraryScreen(
         val favoriteKeys = favoriteSongKeys
         value = withContext(Dispatchers.IO) {
             songs.filter { song ->
-                val ratingMatched = ratingFilter.isEmpty() || mainViewModel.getSongRating(song) in ratingFilter
+                val ratingMatched = when {
+                    ratingFilter.isEmpty() -> true
+                    ratingFilter == setOf(0) -> mainViewModel.getSongRating(song) !in 1..5
+                    else -> mainViewModel.getSongRating(song) in ratingFilter
+                }
                 if (!ratingMatched) return@filter false
                 if (favoriteFilter && song.playlistIdentityKey() !in favoriteKeys) return@filter false
                 query.isBlank() || mainViewModel.songMatchesSearchSnapshot(song, query)
             }
         }
     }
+    // initialValue must stay O(1): it is re-evaluated on every recomposition of this screen
+    // (it's a plain argument expression), even though produceState only uses it on first
+    // composition. Running the real sort here would re-sort all songs on the main thread on
+    // every recomposition. Wrap the filtered list unsorted as a cheap placeholder and let the
+    // background block below produce the actually sorted result.
     val sortedResult by produceState<HomeSortedSongs?>(
-        initialValue = filteredSongs.sortedForHomeMode(sortMode),
+        initialValue = HomeSortedSongs(filteredSongs, emptyMap()),
         filteredSongs,
         sortMode
     ) {

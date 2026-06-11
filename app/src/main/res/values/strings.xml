@@ -67,6 +67,7 @@
     <string name="common_back">返回</string>
     <string name="common_cancel">取消</string>
     <string name="common_confirm">确定</string>
+    <string name="common_rename">重命名</string>
     <string name="common_custom">自定义</string>
     <string name="common_create">创建</string>
     <string name="common_close">关闭</string>
@@ -93,6 +94,8 @@
     <string name="common_all">全部</string>
     <string name="common_select_artist">选择歌手</string>
     <string name="common_add_to_queue">添加到队列</string>
+    <string name="common_pin_to_top">置顶</string>
+    <string name="common_unpin">取消置顶</string>
     <string name="common_add_desktop_shortcut">添加桌面快捷方式</string>
     <string name="common_exit_selection">退出多选</string>
     <string name="common_multi_select">多选</string>
@@ -486,6 +489,18 @@
     <string name="desktop_lyric_pin_top">快速置顶</string>
     <string name="settings_current_value">当前：%1$s</string>
     <string name="settings_audio_screen_title">音频</string>
+    <string name="settings_audio_equalizer_summary">均衡器、低音增强、环绕声</string>
+    <string name="equalizer_screen_title">均衡器</string>
+    <string name="equalizer_section_eq">均衡器</string>
+    <string name="equalizer_section_effects">音效</string>
+    <string name="equalizer_master">均衡器</string>
+    <string name="equalizer_band_count">%1$d 段</string>
+    <string name="equalizer_preset">预设</string>
+    <string name="equalizer_preset_custom">自定义</string>
+    <string name="equalizer_bass_boost">低音增强</string>
+    <string name="equalizer_virtualizer">环绕声</string>
+    <string name="equalizer_reset">重置</string>
+    <string name="equalizer_unavailable">当前设备暂不支持音效,或开始播放后再来调节。</string>
     <string name="settings_replay_gain">ReplayGain 音量均衡</string>
     <string name="settings_replay_gain_summary">根据音频标签自动调整播放音量</string>
     <string name="settings_shuffle_mode">随机播放模式</string>
@@ -596,6 +611,8 @@
     <string name="settings_backup_export_failed">备份导出失败</string>
     <string name="settings_backup_restore_success">备份已恢复</string>
     <string name="settings_backup_restore_failed">备份恢复失败</string>
+    <string name="settings_backup_restore_wrong_type">这是听歌历史备份，请从听歌历史恢复</string>
+    <string name="settings_backup_restore_wrong_type_settings">这是设置备份，请从设置恢复</string>
     <string name="settings_backup_webdav_section">WebDAV 云备份</string>
     <string name="settings_backup_webdav_url_label">WebDAV 服务器地址</string>
     <string name="settings_backup_webdav_url_summary">例如 https://dav.example.com/remote.php/dav/files/user/</string>
@@ -718,6 +735,7 @@
     <string name="library_search_artist_summary">%1$d 首歌曲 · %2$d 张参与专辑</string>
     <string name="library_search_lyric_prefix">歌词：</string>
     <string name="rating_filter_all">全部星级</string>
+    <string name="rating_filter_unrated">未评分</string>
     <string name="rating_filter_star">%1$d 星</string>
     <string name="favorite_filter">喜欢</string>
     <string name="library_select_songs_first">请先选择歌曲</string>
@@ -755,6 +773,12 @@
     <string name="settings_playlist_special_entries">歌单页显示喜欢和五星入口</string>
     <string name="settings_playlist_special_entries_summary">关闭后歌单页只显示自定义歌单；喜欢和星级可在音乐库筛选</string>
     <string name="settings_lyric_font">歌词字体</string>
+    <string name="settings_font_settings">字体设置</string>
+    <string name="settings_font_screen_title">字体</string>
+    <string name="settings_font_system_fonts">系统字体</string>
+    <string name="settings_font_system_pick">从系统中选取字体</string>
+    <string name="settings_font_system_pick_title">选择系统字体</string>
+    <string name="settings_font_system_empty">未找到可用的系统字体</string>
     <string name="settings_lyric_font_import">导入字体</string>
     <string name="settings_lyric_font_list">字体列表</string>
     <string name="settings_lyric_font_system_default_summary">使用应用默认字体渲染歌词</string>
@@ -858,8 +882,6 @@
     <string name="settings_desktop_lyric_translation_scale_summary">单独放大桌面歌词的翻译行</string>
     <string name="settings_desktop_lyric_opacity">桌面歌词透明度 %1$d%%</string>
     <string name="settings_desktop_lyric_opacity_summary">调低后歌词会更淡，锁定状态也会保留</string>
-    <string name="settings_desktop_lyric_shadow_strength">桌面歌词阴影 %1$d%%</string>
-    <string name="settings_desktop_lyric_shadow_strength_summary">增强浅色壁纸上的可读性；设为 0 可关闭阴影</string>
     <string name="settings_desktop_lyric_color">桌面歌词颜色</string>
     <string name="settings_enable_super_lyric">启用 SuperLyric</string>
     <string name="settings_enable_super_lyric_summary">通过 SuperLyricApi 向 SuperLyric 生态发布逐字歌词</string>

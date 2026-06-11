@@ -80,6 +80,7 @@ class PlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var bluetoothReceiver: BluetoothAutoPlayReceiver? = null
     private var openedAudioEffectSessionId = -1
+    private val audioEffectController = AudioEffectController()
     @Volatile
     private var previousButtonAction = SettingsManager.PREVIOUS_BUTTON_PREVIOUS
     @Volatile
@@ -157,6 +158,17 @@ class PlaybackService : MediaLibraryService() {
             .build()
         player.repeatMode = Player.REPEAT_MODE_ALL
         PlaybackAudioSession.update(player.audioSessionId)
+        audioEffectController.bind(player.audioSessionId)
+        serviceScope.launch {
+            PlaybackAudioSession.audioSessionId.collect { sessionId ->
+                if (sessionId > 0) audioEffectController.bind(sessionId)
+            }
+        }
+        serviceScope.launch {
+            settingsManager.audioEffectSettings.collect { settings ->
+                audioEffectController.apply(settings)
+            }
+        }
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 PlaybackAudioSession.update(audioSessionId)
@@ -165,6 +177,9 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    // Retry attaching effects now that the audio track is live: some ROMs
+                    // (e.g. ColorOS/OxygenOS) reject Equalizer creation before playback starts.
+                    audioEffectController.bind(player.audioSessionId)
                     openAudioEffectSession(player.audioSessionId)
                 } else {
                     closeAudioEffectSession()
@@ -183,7 +198,11 @@ class PlaybackService : MediaLibraryService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_BUFFERING -> Log.d(TIMING_TAG, "player state BUFFERING mediaId=${player.currentMediaItem?.mediaId}")
-                    Player.STATE_READY -> Log.d(TIMING_TAG, "player state READY mediaId=${player.currentMediaItem?.mediaId}")
+                    Player.STATE_READY -> {
+                        Log.d(TIMING_TAG, "player state READY mediaId=${player.currentMediaItem?.mediaId}")
+                        // Audio track exists once READY; retry effect attach for ROMs that reject it earlier.
+                        audioEffectController.bind(player.audioSessionId)
+                    }
                     Player.STATE_ENDED -> Log.d(TIMING_TAG, "player state ENDED mediaId=${player.currentMediaItem?.mediaId}")
                 }
             }
@@ -249,6 +268,8 @@ class PlaybackService : MediaLibraryService() {
             runCatching { unregisterReceiver(it) }
             bluetoothReceiver = null
         }
+        audioEffectController.release()
+        AudioEffectState.publish(null)
         mediaSession?.run {
             closeAudioEffectSession()
             player.release()
@@ -388,6 +409,9 @@ class PlaybackService : MediaLibraryService() {
     )
 
     private fun Player.notificationPlaybackModeAction(): MediaButtonPlaybackModeAction {
+        // The player page persists the app shuffle flag out-of-band; refresh from it so the
+        // notification icon reflects changes made on the player page.
+        appShuffleEnabled = loadAppShuffleEnabled()
         return when {
             appShuffleEnabled -> MediaButtonPlaybackModeAction(
                 icon = R.drawable.ic_notification_shuffle,
@@ -412,6 +436,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun Player.cycleNotificationPlaybackMode() {
+        // Start from the latest persisted shuffle flag (the player page may have changed it).
+        appShuffleEnabled = loadAppShuffleEnabled()
         when {
             appShuffleEnabled -> {
                 appShuffleEnabled = false
@@ -655,15 +681,6 @@ class PlaybackService : MediaLibraryService() {
         private fun restartCurrentFromPreviousButton(): Boolean {
             if (previousButtonActionProvider() != SettingsManager.PREVIOUS_BUTTON_REPLAY_CURRENT) return false
             if (currentPosition < SettingsManager.PREVIOUS_REPLAY_THRESHOLD_MS) return false
-            val index = currentMediaItemIndex
-            if (mediaItemCount <= 0 || index !in 0 until mediaItemCount) return false
-            seekToDefaultPosition(index)
-            play()
-            return true
-        }
-
-        private fun restartCurrentInRepeatOne(): Boolean {
-            if (repeatMode != Player.REPEAT_MODE_ONE) return false
             val index = currentMediaItemIndex
             if (mediaItemCount <= 0 || index !in 0 until mediaItemCount) return false
             seekToDefaultPosition(index)

@@ -9,11 +9,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import com.ella.music.player.AudioEffectSettings
 import androidx.annotation.StringRes
 import com.ella.music.R
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
@@ -68,7 +69,6 @@ class SettingsManager(private val context: Context) {
         val KEY_DESKTOP_LYRIC_TRANSLATION_SCALE = intPreferencesKey("desktop_lyric_translation_scale")
         val KEY_DESKTOP_LYRIC_OPACITY = intPreferencesKey("desktop_lyric_opacity")
         val KEY_DESKTOP_LYRIC_TEXT_COLOR = intPreferencesKey("desktop_lyric_text_color")
-        val KEY_DESKTOP_LYRIC_SHADOW_STRENGTH = intPreferencesKey("desktop_lyric_shadow_strength")
         val KEY_DESKTOP_LYRIC_X = intPreferencesKey("desktop_lyric_x")
         val KEY_DESKTOP_LYRIC_Y = intPreferencesKey("desktop_lyric_y")
         val KEY_SUPER_LYRIC_ENABLED = booleanPreferencesKey("super_lyric_enabled")
@@ -98,6 +98,13 @@ class SettingsManager(private val context: Context) {
         val KEY_PLAYER_IMMERSIVE_COVER = booleanPreferencesKey("player_immersive_cover")
         val KEY_PLAYER_DYNAMIC_FLOW_ENABLED = booleanPreferencesKey("player_dynamic_flow_enabled")
         val KEY_AUDIO_VISUALIZER_ENABLED = booleanPreferencesKey("audio_visualizer_enabled")
+        val KEY_EQ_ENABLED = booleanPreferencesKey("audio_eq_enabled")
+        val KEY_EQ_PRESET = intPreferencesKey("audio_eq_preset")
+        val KEY_EQ_BANDS = stringPreferencesKey("audio_eq_bands")
+        val KEY_BASS_BOOST_ENABLED = booleanPreferencesKey("audio_bass_boost_enabled")
+        val KEY_BASS_BOOST_STRENGTH = intPreferencesKey("audio_bass_boost_strength")
+        val KEY_VIRTUALIZER_ENABLED = booleanPreferencesKey("audio_virtualizer_enabled")
+        val KEY_VIRTUALIZER_STRENGTH = intPreferencesKey("audio_virtualizer_strength")
         val KEY_DYNAMIC_COVER_ENABLED = booleanPreferencesKey("dynamic_cover_enabled")
         val KEY_STARTUP_POSTER_ENABLED = booleanPreferencesKey("startup_poster_enabled")
         val KEY_STARTUP_POSTER_URI = stringPreferencesKey("startup_poster_uri")
@@ -362,8 +369,6 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_TRANSLATION_SCALE] ?: 90 }
     val desktopLyricOpacity: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_OPACITY] ?: 100 }
     val desktopLyricTextColor: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_TEXT_COLOR] ?: -1 }
-    val desktopLyricShadowStrength: Flow<Int> =
-        context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_SHADOW_STRENGTH] ?: 100 }
     val desktopLyricX: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_X] ?: Int.MIN_VALUE }
     val desktopLyricY: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_Y] ?: Int.MIN_VALUE }
     val superLyricEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_SUPER_LYRIC_ENABLED] ?: false }
@@ -420,6 +425,40 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_PLAYER_DYNAMIC_FLOW_ENABLED] ?: false }
     val audioVisualizerEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_AUDIO_VISUALIZER_ENABLED] ?: false }
+
+    val eqEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_EQ_ENABLED] ?: false }
+    val eqPreset: Flow<Int> =
+        context.dataStore.data.map { it[KEY_EQ_PRESET] ?: AudioEffectSettings.PRESET_CUSTOM }
+    val eqBandLevelsMb: Flow<List<Int>> =
+        context.dataStore.data.map { parseEqBands(it[KEY_EQ_BANDS]) }
+    val bassBoostEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_BASS_BOOST_ENABLED] ?: false }
+    val bassBoostStrength: Flow<Int> =
+        context.dataStore.data.map { it[KEY_BASS_BOOST_STRENGTH] ?: 0 }
+    val virtualizerEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_VIRTUALIZER_ENABLED] ?: false }
+    val virtualizerStrength: Flow<Int> =
+        context.dataStore.data.map { it[KEY_VIRTUALIZER_STRENGTH] ?: 0 }
+
+    /** Combined audio-effect snapshot consumed by PlaybackService's AudioEffectController. */
+    val audioEffectSettings: Flow<AudioEffectSettings> = combine(
+        eqEnabled,
+        eqPreset,
+        eqBandLevelsMb,
+        combine(bassBoostEnabled, bassBoostStrength) { enabled, strength -> enabled to strength },
+        combine(virtualizerEnabled, virtualizerStrength) { enabled, strength -> enabled to strength }
+    ) { enabled, preset, bands, bass, virt ->
+        AudioEffectSettings(
+            eqEnabled = enabled,
+            eqPreset = preset,
+            eqBandLevelsMb = bands,
+            bassBoostEnabled = bass.first,
+            bassBoostStrength = bass.second,
+            virtualizerEnabled = virt.first,
+            virtualizerStrength = virt.second
+        )
+    }
     val dynamicCoverEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_DYNAMIC_COVER_ENABLED] ?: false }
     val mcpServerEnabled: Flow<Boolean> =
@@ -694,10 +733,6 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_DESKTOP_LYRIC_TEXT_COLOR] = color }
     }
 
-    suspend fun setDesktopLyricShadowStrength(strength: Int) {
-        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_SHADOW_STRENGTH] = strength.coerceIn(0, 160) }
-    }
-
     suspend fun setDesktopLyricPosition(x: Int, y: Int) {
         context.dataStore.edit {
             it[KEY_DESKTOP_LYRIC_X] = x
@@ -838,6 +873,50 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setAudioVisualizerEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_AUDIO_VISUALIZER_ENABLED] = enabled }
+    }
+
+    suspend fun setEqEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_EQ_ENABLED] = enabled }
+    }
+
+    suspend fun setEqPreset(preset: Int) {
+        context.dataStore.edit { it[KEY_EQ_PRESET] = preset }
+    }
+
+    /** Persist preset selection and the concrete band levels it resolves to in one write. */
+    suspend fun setEqPresetWithBands(preset: Int, bandLevelsMb: List<Int>) {
+        context.dataStore.edit {
+            it[KEY_EQ_PRESET] = preset
+            it[KEY_EQ_BANDS] = bandLevelsMb.joinToString(",")
+        }
+    }
+
+    suspend fun setEqBandLevelsMb(bandLevelsMb: List<Int>) {
+        context.dataStore.edit {
+            it[KEY_EQ_BANDS] = bandLevelsMb.joinToString(",")
+            it[KEY_EQ_PRESET] = AudioEffectSettings.PRESET_CUSTOM
+        }
+    }
+
+    suspend fun setBassBoostEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_BASS_BOOST_ENABLED] = enabled }
+    }
+
+    suspend fun setBassBoostStrength(strength: Int) {
+        context.dataStore.edit { it[KEY_BASS_BOOST_STRENGTH] = strength.coerceIn(0, AudioEffectSettings.STRENGTH_MAX) }
+    }
+
+    suspend fun setVirtualizerEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_VIRTUALIZER_ENABLED] = enabled }
+    }
+
+    suspend fun setVirtualizerStrength(strength: Int) {
+        context.dataStore.edit { it[KEY_VIRTUALIZER_STRENGTH] = strength.coerceIn(0, AudioEffectSettings.STRENGTH_MAX) }
+    }
+
+    private fun parseEqBands(raw: String?): List<Int> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split(',').mapNotNull { it.trim().toIntOrNull() }
     }
 
     suspend fun setDynamicCoverEnabled(enabled: Boolean) {
@@ -1015,7 +1094,7 @@ class SettingsManager(private val context: Context) {
                 script = script
             )
             val sources = it.lxSources().filterNot { existing -> existing.id == source.id } + source
-            it[KEY_LX_SOURCES_JSON] = sources.toJson()
+            it[KEY_LX_SOURCES_JSON] = sources.toLxSourcesJson()
             it[KEY_LX_SELECTED_SOURCE_ID] = source.id
             it[KEY_LX_SOURCE_URL] = source.url
             it[KEY_LX_SOURCE_NAME] = source.name
@@ -1054,7 +1133,7 @@ class SettingsManager(private val context: Context) {
                 prefs.remove(KEY_LX_SOURCE_SCRIPT)
             } else {
                 val selected = sources.firstOrNull { it.id == prefs[KEY_LX_SELECTED_SOURCE_ID] } ?: sources.first()
-                prefs[KEY_LX_SOURCES_JSON] = sources.toJson()
+                prefs[KEY_LX_SOURCES_JSON] = sources.toLxSourcesJson()
                 prefs[KEY_LX_SELECTED_SOURCE_ID] = selected.id
                 prefs[KEY_LX_SOURCE_URL] = selected.url
                 prefs[KEY_LX_SOURCE_NAME] = selected.name
@@ -1178,6 +1257,34 @@ class SettingsManager(private val context: Context) {
                 .map(String::trim)
                 .filter(String::isNotBlank)
                 .joinToString(separator = "\n")
+        }
+    }
+
+    // Generic "pin to top" store, keyed by an arbitrary namespace (e.g. "artist",
+    // "album", "category:genre"). The ordered list keeps the most-recently pinned first.
+    fun pinnedKeysFlow(namespace: String): Flow<List<String>> =
+        context.dataStore.data.map { prefs ->
+            prefs[stringPreferencesKey("pinned_$namespace")]
+                ?.split("\n")
+                ?.map(String::trim)
+                ?.filter(String::isNotBlank)
+                ?: emptyList()
+        }
+
+    suspend fun setPinned(namespace: String, key: String, pinned: Boolean) {
+        val trimmed = key.trim()
+        if (trimmed.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val prefKey = stringPreferencesKey("pinned_$namespace")
+            val current = prefs[prefKey]
+                ?.split("\n")
+                ?.map(String::trim)
+                ?.filter(String::isNotBlank)
+                ?.toMutableList()
+                ?: mutableListOf()
+            current.remove(trimmed)
+            if (pinned) current.add(0, trimmed)
+            prefs[prefKey] = current.joinToString("\n")
         }
     }
 
@@ -1369,7 +1476,6 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_DESKTOP_LYRIC_TRANSLATION_SCALE)
             setInt(KEY_DESKTOP_LYRIC_OPACITY)
             setInt(KEY_DESKTOP_LYRIC_TEXT_COLOR)
-            setInt(KEY_DESKTOP_LYRIC_SHADOW_STRENGTH)
             setInt(KEY_DESKTOP_LYRIC_X)
             setInt(KEY_DESKTOP_LYRIC_Y)
             setInt(KEY_DECODER_MODE)
@@ -1488,7 +1594,8 @@ class SettingsManager(private val context: Context) {
     }
 
     private fun Preferences.lxSources(): List<LxSourceConfig> {
-        val parsed = parseLxSources(this[KEY_LX_SOURCES_JSON].orEmpty())
+        val defaultName = context.getString(R.string.settings_default_lx_source_name)
+        val parsed = parseLxSourcesJson(this[KEY_LX_SOURCES_JSON].orEmpty(), defaultName)
         if (parsed.isNotEmpty()) return parsed
 
         val legacyUrl = this[KEY_LX_SOURCE_URL].orEmpty()
@@ -1499,26 +1606,10 @@ class SettingsManager(private val context: Context) {
             LxSourceConfig(
                 id = legacyUrl.toLxSourceId(legacyScript),
                 url = legacyUrl,
-                name = this[KEY_LX_SOURCE_NAME].orEmpty().ifBlank { context.getString(R.string.settings_default_lx_source_name) },
+                name = this[KEY_LX_SOURCE_NAME].orEmpty().ifBlank { defaultName },
                 script = legacyScript
             )
         )
-    }
-
-    private fun parseLxSources(json: String): List<LxSourceConfig> {
-        if (json.isBlank()) return emptyList()
-        return runCatching {
-            val array = JSONArray(json)
-            List(array.length()) { index ->
-                val item = array.getJSONObject(index)
-                LxSourceConfig(
-                    id = item.optString("id"),
-                    url = item.optString("url"),
-                    name = item.optString("name").ifBlank { context.getString(R.string.settings_default_lx_source_name) },
-                    script = item.optString("script")
-                )
-            }.filter { it.id.isNotBlank() && it.script.isNotBlank() }
-        }.getOrDefault(emptyList())
     }
 
     private fun parseLyricOffsetOverrides(json: String?): Map<String, Long> {
@@ -1536,22 +1627,4 @@ class SettingsManager(private val context: Context) {
         }.getOrDefault(emptyMap())
     }
 
-    private fun List<LxSourceConfig>.toJson(): String {
-        val array = JSONArray()
-        forEach { source ->
-            array.put(
-                JSONObject()
-                    .put("id", source.id)
-                    .put("url", source.url)
-                    .put("name", source.name)
-                    .put("script", source.script)
-            )
-        }
-        return array.toString()
-    }
-
-    private fun String.toLxSourceId(script: String): String {
-        val source = trim().ifBlank { script.take(64) }
-        return "lx_${source.hashCode()}"
-    }
 }

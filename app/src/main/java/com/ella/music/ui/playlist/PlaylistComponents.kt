@@ -50,6 +50,7 @@ import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.EllaMiuixSheetActions
 import com.ella.music.ui.components.EllaMiuixTextField
 import com.ella.music.ui.components.SafeCoverImage
+import com.ella.music.ui.components.SelectionCheck
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -104,6 +105,7 @@ internal fun PlaylistRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
     trailingContent: (@Composable (() -> Unit))? = null
 ) {
     Card(
@@ -130,20 +132,11 @@ internal fun PlaylistRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (selectionMode) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            if (selected) MiuixTheme.colorScheme.primary
-                            else MiuixTheme.colorScheme.surfaceContainer
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (selected) {
-                        Text(text = "✓", fontSize = 13.sp, color = Color.White)
-                    }
-                }
+                SelectionCheck(
+                    selected = selected,
+                    size = 22.dp,
+                    checkColor = Color.White
+                )
                 Spacer(modifier = Modifier.width(12.dp))
             }
             Box(
@@ -215,7 +208,14 @@ internal fun PlaylistRow(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
             }
-            if (onDelete != null) {
+            if (onMore != null) {
+                IconButton(onClick = onMore) {
+                    com.ella.music.ui.player.MoreIcon(
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            } else if (onDelete != null) {
                 IconButton(onClick = onDelete) {
                     Icon(
                         imageVector = MiuixIcons.Regular.Delete,
@@ -258,9 +258,12 @@ private val FiveStarPlaylistIcon: ImageVector by lazy {
 @Composable
 internal fun CreatePlaylistDialog(
     onDismiss: () -> Unit,
-    onCreate: (String) -> Unit
+    onCreate: (String) -> Unit,
+    initialName: String = "",
+    title: String? = null,
+    confirmText: String? = null
 ) {
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(initialName) }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
@@ -270,7 +273,7 @@ internal fun CreatePlaylistDialog(
     }
     EllaMiuixBottomSheet(
         show = true,
-        title = stringResource(R.string.playlist_create_title),
+        title = title ?: stringResource(R.string.playlist_create_title),
         onDismissRequest = onDismiss
     ) {
         Column(
@@ -285,7 +288,7 @@ internal fun CreatePlaylistDialog(
             )
             EllaMiuixSheetActions(
                 cancelText = stringResource(R.string.common_cancel),
-                confirmText = stringResource(R.string.common_create),
+                confirmText = confirmText ?: stringResource(R.string.common_create),
                 onCancel = onDismiss,
                 onConfirm = { onCreate(name) }
             )
