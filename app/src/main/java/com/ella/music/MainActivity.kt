@@ -4,9 +4,12 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.content.pm.PackageManager
 import android.net.Uri
+import com.ella.music.ui.home.MusicSortKeyCache
+import java.io.File
 import java.net.URLDecoder
 import android.os.Build
 import android.os.Bundle
@@ -57,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,6 +103,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.Song
 import com.ella.music.ui.components.AddToPlaylistSheet
@@ -121,7 +126,10 @@ import com.ella.music.ui.navigation.EXTRA_SHORTCUT_ACTION_NEW
 import com.ella.music.ui.navigation.SHORTCUT_ACTION_PLAY
 import com.ella.music.ui.navigation.SHORTCUT_ACTION_SHUFFLE_ALL
 import com.ella.music.ui.player.PlayerScreen
+import com.ella.music.ui.player.PlayerPalette
+import com.ella.music.ui.player.loadPaletteCoverBitmap
 import com.ella.music.ui.theme.EllaTheme
+import com.ella.music.ui.theme.MONET_COVER
 import com.ella.music.ui.theme.THEME_DARK
 import com.ella.music.ui.theme.THEME_FOLLOW_SYSTEM
 import com.ella.music.viewmodel.MainViewModel
@@ -155,6 +163,7 @@ class MainActivity : ComponentActivity() {
 
     private var mainViewModel: MainViewModel? = null
     private var appliedLanguageTag: String? = null
+    private var currentSystemNightMode by mutableIntStateOf(Configuration.UI_MODE_NIGHT_UNDEFINED)
     var latestIntent: Intent? = null
         private set
     var onNewIntentCallback: ((Intent) -> Unit)? = null
@@ -166,10 +175,18 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(newBase.withHalcyonLocale(language))
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Flush any newly computed A-Z sort keys so the next cold launch reuses them.
+        lifecycleScope.launch(Dispatchers.IO) { MusicSortKeyCache.persist() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applySavedAppLanguage()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        MusicSortKeyCache.configure(File(filesDir, "music_sort_keys.json"))
+        currentSystemNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -187,10 +204,28 @@ class MainActivity : ComponentActivity() {
             )
             val appFontPath by settingsManager.lyricFontPath.collectAsState(initial = "")
             val appFontWeight by settingsManager.lyricFontWeight.collectAsState(initial = 800)
+            val monetMode by settingsManager.monetColorMode.collectAsState(initial = 0)
+            val monetSong by playerVm.currentSong.collectAsState()
+            // Seed color for cover-based Monet: extract a representative color from the current cover.
+            val coverSeed by produceState<ComposeColor?>(null, monetMode, monetSong?.id) {
+                val song = monetSong
+                value = if (monetMode == MONET_COVER && song != null) {
+                    withContext(Dispatchers.IO) {
+                        PlayerPalette.seedColor(loadPaletteCoverBitmap(this@MainActivity, song))
+                    }
+                } else {
+                    null
+                }
+            }
 
+            val systemDark = when (currentSystemNightMode) {
+                Configuration.UI_MODE_NIGHT_YES -> true
+                Configuration.UI_MODE_NIGHT_NO -> false
+                else -> isSystemInDarkTheme()
+            }
             val isDark = when (themeMode) {
                 THEME_DARK -> true
-                THEME_FOLLOW_SYSTEM -> isSystemInDarkTheme()
+                THEME_FOLLOW_SYSTEM -> systemDark
                 else -> false
             }
 
@@ -255,11 +290,19 @@ class MainActivity : ComponentActivity() {
             EllaTheme(
                 themeMode = themeMode,
                 appFontPath = appFontPath,
-                appFontWeight = appFontWeight
+                appFontWeight = appFontWeight,
+                monetMode = monetMode,
+                keyColor = coverSeed,
+                systemDarkOverride = systemDark
             ) {
                 EllaApp(mainVm, playerVm, isDark)
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        currentSystemNightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
     }
 
     private fun checkAndRequestPermissions(): Boolean {

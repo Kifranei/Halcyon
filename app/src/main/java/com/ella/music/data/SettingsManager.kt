@@ -1,6 +1,7 @@
 package com.ella.music.data
 
 import android.content.Context
+import android.net.Uri
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -16,6 +17,7 @@ import com.ella.music.player.AudioEffectSettings
 import androidx.annotation.StringRes
 import com.ella.music.R
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ella_settings")
@@ -50,6 +52,7 @@ class SettingsManager(private val context: Context) {
         val KEY_AUTO_SCAN_LOCAL_PLAYLISTS = booleanPreferencesKey("auto_scan_local_playlists")
         val KEY_GAPLESS = booleanPreferencesKey("gapless_playback")
         val KEY_THEME_MODE = intPreferencesKey("theme_mode")
+        val KEY_MONET_COLOR_MODE = intPreferencesKey("monet_color_mode")
         val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
         val KEY_BOTTOM_BAR_GLASS_EFFECT = stringPreferencesKey("bottom_bar_glass_effect")
         val KEY_BOTTOM_DOCK_ITEMS = stringPreferencesKey("bottom_dock_items")
@@ -330,6 +333,7 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_AUTO_SCAN_LOCAL_PLAYLISTS] ?: false }
     val gaplessPlayback: Flow<Boolean> = context.dataStore.data.map { it[KEY_GAPLESS] ?: true }
     val themeMode: Flow<Int> = context.dataStore.data.map { it[KEY_THEME_MODE] ?: 0 }
+    val monetColorMode: Flow<Int> = context.dataStore.data.map { it[KEY_MONET_COLOR_MODE] ?: 0 }
     val appLanguage: Flow<String> =
         context.dataStore.data.map { it[KEY_APP_LANGUAGE] ?: APP_LANGUAGE_SYSTEM }
     val bottomBarGlassEffect: Flow<BottomBarGlassEffect> = context.dataStore.data.map { preferences ->
@@ -638,6 +642,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setThemeMode(mode: Int) {
         context.dataStore.edit { it[KEY_THEME_MODE] = mode }
+    }
+
+    suspend fun setMonetColorMode(mode: Int) {
+        context.dataStore.edit { it[KEY_MONET_COLOR_MODE] = mode }
     }
 
     suspend fun setAppLanguage(languageTag: String) {
@@ -1464,8 +1472,16 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_HOME_AI_MIX_VISIBLE)
             setBoolean(KEY_MCP_SERVER_ENABLED)
             setBoolean(KEY_SLEEP_TIMER_STOP_AFTER_CURRENT)
+            setBoolean(KEY_EQ_ENABLED)
+            setBoolean(KEY_BASS_BOOST_ENABLED)
+            setBoolean(KEY_VIRTUALIZER_ENABLED)
+            setBoolean(KEY_LYRIC_SHARE_USE_LYRIC_FONT)
 
             setInt(KEY_THEME_MODE)
+            setInt(KEY_MONET_COLOR_MODE)
+            setInt(KEY_EQ_PRESET)
+            setInt(KEY_BASS_BOOST_STRENGTH)
+            setInt(KEY_VIRTUALIZER_STRENGTH)
             setInt(KEY_MIN_DURATION)
             setInt(KEY_SHUFFLE_MODE)
             setInt(KEY_PREVIOUS_BUTTON_ACTION)
@@ -1553,7 +1569,37 @@ class SettingsManager(private val context: Context) {
             setString(KEY_BOTTOM_DOCK_ITEMS)
             setString(KEY_LYRIC_OFFSET_OVERRIDES)
             setString(KEY_PLAYLIST_CUSTOM_ORDER)
+            setString(KEY_EQ_BANDS)
+
+            fun clearMissingCustomImage(
+                enabledKey: Preferences.Key<Boolean>,
+                uriKey: Preferences.Key<String>
+            ) {
+                val uriString = prefs[uriKey].orEmpty()
+                if (uriString.isNotBlank() && !isRestoredCustomImageAvailable(uriString)) {
+                    prefs[enabledKey] = false
+                    prefs.remove(uriKey)
+                }
+            }
+
+            clearMissingCustomImage(KEY_STARTUP_POSTER_ENABLED, KEY_STARTUP_POSTER_URI)
+            clearMissingCustomImage(KEY_APP_WALLPAPER_ENABLED, KEY_APP_WALLPAPER_URI)
+            clearMissingCustomImage(KEY_PLAYER_BACKGROUND_ENABLED, KEY_PLAYER_BACKGROUND_URI)
+            clearMissingCustomImage(KEY_HI_RES_LOGO_ENABLED, KEY_HI_RES_LOGO_URI)
         }
+    }
+
+    private fun isRestoredCustomImageAvailable(uriString: String): Boolean {
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        if (uri.scheme != "file") return false
+        val path = uri.path ?: return false
+        val file = File(path)
+        val customImageDir = File(context.filesDir, "custom_images")
+        return runCatching {
+            val target = file.canonicalFile
+            val dir = customImageDir.canonicalFile
+            target.path.startsWith(dir.path) && target.isFile && target.canRead() && target.length() > 0L
+        }.getOrDefault(false)
     }
 
     suspend fun setScanExcludeFolders(folders: String) {

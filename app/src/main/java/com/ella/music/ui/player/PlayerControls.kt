@@ -37,7 +37,6 @@ import com.ella.music.data.model.Song
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ListView
 
 @Composable
 internal fun LandscapeProgressRow(
@@ -97,12 +96,9 @@ internal fun LandscapeTransportControls(
         modifier = Modifier
             .fillMaxWidth()
             .height(58.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PlayerTransportIconButton(onClick = onCyclePlaybackMode) {
-            PlaybackModeIcon(shuffleEnabled = shuffleEnabled, repeatMode = repeatMode, accent = palette.accent)
-        }
         PlayerTransportIconButton(onClick = onPrevious) {
             Icon(
                 painter = painterResource(id = R.drawable.ic_skip_previous),
@@ -277,10 +273,8 @@ internal fun PlayerTransportControls(
         }
         Box(contentAlignment = Alignment.Center) {
             PlayerTransportIconButton(onClick = onToggleQueue) {
-                Icon(
-                    imageVector = MiuixIcons.Regular.ListView,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.58f),
+                QueueListIcon(
+                    color = Color.White.copy(alpha = 0.58f),
                     modifier = Modifier.size(28.dp)
                 )
             }

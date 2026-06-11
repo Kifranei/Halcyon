@@ -30,8 +30,8 @@ android {
         applicationId = "com.ella.music"
         minSdk = 29
         targetSdk = 37
-        versionCode = 24
-        versionName = "1.1.94"
+        versionCode = 25
+        versionName = "1.1.95"
 
         val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
@@ -106,6 +106,9 @@ android {
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // Installs the bundled baseline profile (src/main/baseline-prof.txt) so ART AOT-compiles
+    // the startup/library paths at install time instead of JIT-compiling them on first launch.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
