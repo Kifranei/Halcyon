@@ -1357,4 +1357,27 @@
     <string name="settings_mcp_server_summary">允许 AI 助手（如 Claude）通过 MCP 协议控制音乐播放</string>
     <string name="settings_mcp_server_running">正在监听端口 %1$d</string>
     <string name="about_summary_reorderable">可拖拽排序列表组件（Apache-2.0）</string>
+
+    <!-- Lyrico plugin lyric matching -->
+    <string name="settings_lyric_plugin_sources">歌词匹配在线源管理</string>
+    <string name="settings_lyric_plugin_sources_summary">管理用于本地歌曲单曲匹配歌词的 Lyrico 插件源</string>
+    <string name="settings_lyric_plugin_sources_empty">还没有导入歌词源插件</string>
+    <string name="settings_lyric_plugin_import_later">右上角可导入 Lyrico 插件 zip；导入后会出现在这里并参与单曲歌词匹配。</string>
+    <string name="settings_lyric_plugin_import">导入插件</string>
+    <string name="settings_lyric_plugin_import_success">已导入 %1$s</string>
+    <string name="settings_lyric_plugin_import_failed">插件导入失败</string>
+    <string name="settings_lyric_plugin_source_imported">已导入</string>
+    <string name="player_match_online_lyrics">在线匹配歌词</string>
+    <string name="lyric_match_query_label">搜索关键词</string>
+    <string name="lyric_match_search">搜索</string>
+    <string name="lyric_match_searching">正在搜索…</string>
+    <string name="lyric_match_no_sources">请先在设置中启用歌词匹配在线源</string>
+    <string name="lyric_match_no_results">没有找到匹配结果</string>
+    <string name="lyric_match_fetching">正在获取歌词…</string>
+    <string name="lyric_match_preview">歌词预览</string>
+    <string name="lyric_match_write_embedded">写入内嵌歌词</string>
+    <string name="lyric_match_write_success">歌词已写入</string>
+    <string name="lyric_match_write_failed">歌词写入失败：%1$s</string>
+    <string name="lyric_match_fetch_failed">获取歌词失败</string>
+    <string name="lyric_match_remote_not_supported">在线歌曲暂不支持写入歌词</string>
 </resources>
