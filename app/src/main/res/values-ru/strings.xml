@@ -1365,4 +1365,18 @@
     <string name="settings_lyric_plugin_import_failed">Не удалось импортировать плагин</string>
     <string name="settings_lyric_plugin_import_later">Кнопкой вверху справа импортируйте zip плагина Lyrico; импортированные источники появятся здесь и будут использоваться для подбора текста.</string>
     <string name="settings_lyric_plugin_source_imported">Импортирован</string>
+    <string name="settings_hide_system_bars">Скрыть строку состояния и навигации</string>
+    <string name="settings_hide_system_bars_summary">Полноэкранный режим — скрывает системные панели состояния и навигации, удобно для автомагнитол</string>
+    <string name="lyric_match_format_enhanced_lrc">Поэлементный ELRC</string>
+    <string name="lyric_match_format_plain_lrc">Построчный LRC</string>
+    <string name="lyric_match_format_ttml">TTML</string>
+    <string name="lyric_match_format_word_lrc">Поэлементный LRC</string>
+    <string name="lyric_match_include_romanization">Получить романизацию</string>
+    <string name="lyric_match_include_translation">Получить перевод</string>
+    <string name="lyric_match_render_format">Формат текста</string>
+    <string name="lyric_match_ttml_write_choice">Это текст TTML. Выберите тег для записи.</string>
+    <string name="lyric_match_write_lyrics_tag">Записать обычный тег LYRICS</string>
+    <string name="lyric_match_write_ttml_tag">Записать тег TTMLLYRIC</string>
+    <string name="settings_lyric_plugin_config">Настройки плагинов</string>
+    <string name="settings_player_bg_theme">Фон плеера</string>
 </resources>

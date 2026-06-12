@@ -30,6 +30,7 @@ internal fun SettingsAppearanceSection() {
     val bottomDockItems by settingsManager.bottomDockItems.collectAsState(
         initial = SettingsManager.DEFAULT_BOTTOM_DOCK_ITEMS.split(',')
     )
+    val hideSystemBars by settingsManager.hideSystemBars.collectAsState(initial = false)
     val startupPosterEnabled by settingsManager.startupPosterEnabled.collectAsState(initial = false)
     val startupPosterUri by settingsManager.startupPosterUri.collectAsState(initial = "")
     val appWallpaperEnabled by settingsManager.appWallpaperEnabled.collectAsState(initial = false)
@@ -48,6 +49,7 @@ internal fun SettingsAppearanceSection() {
     val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = false)
     val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val categoryGridColumns by settingsManager.categoryGridColumns.collectAsState(initial = 2)
+    val playerBgTheme by settingsManager.playerBackgroundTheme.collectAsState(initial = SettingsManager.PLAYER_BG_THEME_DARK)
 
     val themeLabels = listOf(
         stringResource(R.string.theme_follow_system),
@@ -214,6 +216,18 @@ internal fun SettingsAppearanceSection() {
                 }
             )
             WindowSpinnerPreference(
+                title = stringResource(R.string.settings_player_bg_theme),
+                summary = stringResource(
+                    R.string.settings_current_value,
+                    themeLabels[playerBgTheme.coerceIn(themeLabels.indices)]
+                ),
+                items = themeEntries,
+                selectedIndex = playerBgTheme.coerceIn(themeLabels.indices),
+                onSelectedIndexChange = { index ->
+                    scope.launch { settingsManager.setPlayerBackgroundTheme(index) }
+                }
+            )
+            WindowSpinnerPreference(
                 title = stringResource(R.string.settings_language),
                 summary = languageSummary,
                 items = languageEntries,
@@ -256,6 +270,14 @@ internal fun SettingsAppearanceSection() {
                     }
                 )
             }
+            SwitchPreference(
+                title = stringResource(R.string.settings_hide_system_bars),
+                summary = stringResource(R.string.settings_hide_system_bars_summary),
+                checked = hideSystemBars,
+                onCheckedChange = {
+                    scope.launch { settingsManager.setHideSystemBars(it) }
+                }
+            )
             SwitchPreference(
                 title = stringResource(R.string.settings_startup_poster),
                 summary = stringResource(R.string.settings_startup_poster_summary),

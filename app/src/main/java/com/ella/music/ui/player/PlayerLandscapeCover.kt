@@ -62,6 +62,7 @@ internal fun LandscapeCoverPlayerPage(
     fontWeight: FontWeight,
     fontScale: Float,
     showTotalDuration: Boolean,
+    playerTapSeekEnabled: Boolean,
     queueExpanded: Boolean,
     playlist: List<Song>,
     audioSessionId: Int,
@@ -123,7 +124,7 @@ internal fun LandscapeCoverPlayerPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    contentAlignment = Alignment.TopCenter
+                    contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
@@ -160,6 +161,7 @@ internal fun LandscapeCoverPlayerPage(
                         artistFontSize = 12.sp,
                         artistAlpha = 0.56f,
                         showArtistWithAnnotation = true,
+                        contentColor = palette.onBackground,
                         onArtistClick = onArtist,
                         modifier = Modifier.weight(1f)
                     )
@@ -177,7 +179,7 @@ internal fun LandscapeCoverPlayerPage(
                     audioInfo = audioInfo,
                     bluetoothDeviceName = bluetoothDeviceName,
                     palette = palette,
-                    allowTapSeek = false,
+                    allowTapSeek = playerTapSeekEnabled,
                     showTotalDuration = showTotalDuration,
                     onSeek = onSeek
                 )
@@ -226,6 +228,10 @@ internal fun LandscapeCoverPlayerPage(
                     secondaryTextSizeSp = 14f,
                     anchorOffsetRatio = -0.08f,
                     topContentPadding = 8.dp,
+                    contentColor = palette.onBackground,
+                    // A custom wallpaper is a busy background; blurring far lines makes them
+                    // unreadable, so keep all lines sharp when one is set.
+                    nonCurrentLineBlurEnabled = customBackgroundUri.isBlank(),
                     onLineClick = onLyricLineClick,
                     onLineLongClick = onLyricLineLongClick,
                     modifier = Modifier

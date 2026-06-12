@@ -1365,4 +1365,18 @@
     <string name="settings_lyric_plugin_import_failed">Eklenti içe aktarma başarısız</string>
     <string name="settings_lyric_plugin_import_later">Sağ üstteki düğmeyle bir Lyrico eklenti zip\'i içe aktarın; içe aktarılan kaynaklar burada görünür ve söz eşleştirmede kullanılır.</string>
     <string name="settings_lyric_plugin_source_imported">İçe aktarıldı</string>
+    <string name="settings_hide_system_bars">Durum ve gezinme çubuklarını gizle</string>
+    <string name="settings_hide_system_bars_summary">Tam ekran sürükleyici — sistem durum ve gezinme çubuklarını gizler, araç ekranları için ideal</string>
+    <string name="lyric_match_format_enhanced_lrc">Kelime kelime ELRC</string>
+    <string name="lyric_match_format_plain_lrc">Satır LRC</string>
+    <string name="lyric_match_format_ttml">TTML</string>
+    <string name="lyric_match_format_word_lrc">Kelime kelime LRC</string>
+    <string name="lyric_match_include_romanization">Romanizasyonu al</string>
+    <string name="lyric_match_include_translation">Çeviriyi al</string>
+    <string name="lyric_match_render_format">Şarkı sözü biçimi</string>
+    <string name="lyric_match_ttml_write_choice">Bunlar TTML şarkı sözleri. Yazılacak etiketi seçin.</string>
+    <string name="lyric_match_write_lyrics_tag">Düz LYRICS etiketi yaz</string>
+    <string name="lyric_match_write_ttml_tag">TTMLLYRIC etiketi yaz</string>
+    <string name="settings_lyric_plugin_config">Eklenti ayarları</string>
+    <string name="settings_player_bg_theme">Oynatıcı arka planı</string>
 </resources>

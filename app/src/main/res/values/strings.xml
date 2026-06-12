@@ -1391,4 +1391,7 @@
     <string name="lyric_match_write_failed">歌词写入失败：%1$s</string>
     <string name="lyric_match_fetch_failed">获取歌词失败</string>
     <string name="lyric_match_remote_not_supported">在线歌曲暂不支持写入歌词</string>
+    <string name="settings_hide_system_bars">隐藏状态栏和导航栏</string>
+    <string name="settings_hide_system_bars_summary">进入全屏沉浸，隐藏系统状态栏与导航栏，适合车机等场景</string>
+    <string name="settings_player_bg_theme">播放页背景</string>
 </resources>

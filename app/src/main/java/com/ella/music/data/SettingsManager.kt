@@ -54,6 +54,7 @@ class SettingsManager(private val context: Context) {
         val KEY_GAPLESS = booleanPreferencesKey("gapless_playback")
         val KEY_THEME_MODE = intPreferencesKey("theme_mode")
         val KEY_MONET_COLOR_MODE = intPreferencesKey("monet_color_mode")
+        val KEY_PLAYER_BACKGROUND_THEME = intPreferencesKey("player_background_theme")
         val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
         val KEY_BOTTOM_BAR_GLASS_EFFECT = stringPreferencesKey("bottom_bar_glass_effect")
         val KEY_BOTTOM_DOCK_ITEMS = stringPreferencesKey("bottom_dock_items")
@@ -101,6 +102,7 @@ class SettingsManager(private val context: Context) {
         val KEY_PLAYER_SHOW_TOTAL_DURATION = booleanPreferencesKey("player_show_total_duration")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
         val KEY_PLAYER_IMMERSIVE_COVER = booleanPreferencesKey("player_immersive_cover")
+        val KEY_HIDE_SYSTEM_BARS = booleanPreferencesKey("hide_system_bars")
         val KEY_PLAYER_DYNAMIC_FLOW_ENABLED = booleanPreferencesKey("player_dynamic_flow_enabled")
         val KEY_AUDIO_VISUALIZER_ENABLED = booleanPreferencesKey("audio_visualizer_enabled")
         val KEY_EQ_ENABLED = booleanPreferencesKey("audio_eq_enabled")
@@ -207,6 +209,10 @@ class SettingsManager(private val context: Context) {
         const val STARTUP_PLAY_OFF = 0
         const val STARTUP_PLAY_RANDOM = 1
         const val STARTUP_PLAY_RESUME = 2
+
+        const val PLAYER_BG_THEME_FOLLOW_SYSTEM = 0
+        const val PLAYER_BG_THEME_LIGHT = 1
+        const val PLAYER_BG_THEME_DARK = 2
 
         const val LYRIC_SOURCE_AUTO = 0
         const val LYRIC_SOURCE_EXTERNAL = 1
@@ -336,6 +342,8 @@ class SettingsManager(private val context: Context) {
     val gaplessPlayback: Flow<Boolean> = context.dataStore.data.map { it[KEY_GAPLESS] ?: true }
     val themeMode: Flow<Int> = context.dataStore.data.map { it[KEY_THEME_MODE] ?: 0 }
     val monetColorMode: Flow<Int> = context.dataStore.data.map { it[KEY_MONET_COLOR_MODE] ?: 0 }
+    val playerBackgroundTheme: Flow<Int> =
+        context.dataStore.data.map { it[KEY_PLAYER_BACKGROUND_THEME] ?: PLAYER_BG_THEME_DARK }
     val appLanguage: Flow<String> =
         context.dataStore.data.map { it[KEY_APP_LANGUAGE] ?: APP_LANGUAGE_SYSTEM }
     val bottomBarGlassEffect: Flow<BottomBarGlassEffect> = context.dataStore.data.map { preferences ->
@@ -429,6 +437,9 @@ class SettingsManager(private val context: Context) {
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
     val playerImmersiveCover: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_IMMERSIVE_COVER] ?: true }
+
+    val hideSystemBars: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_HIDE_SYSTEM_BARS] ?: false }
     val playerDynamicFlowEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_DYNAMIC_FLOW_ENABLED] ?: false }
     val audioVisualizerEnabled: Flow<Boolean> =
@@ -650,6 +661,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setMonetColorMode(mode: Int) {
         context.dataStore.edit { it[KEY_MONET_COLOR_MODE] = mode }
+    }
+
+    suspend fun setPlayerBackgroundTheme(mode: Int) {
+        context.dataStore.edit { it[KEY_PLAYER_BACKGROUND_THEME] = mode }
     }
 
     suspend fun setAppLanguage(languageTag: String) {
@@ -887,6 +902,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setPlayerImmersiveCover(enabled: Boolean) {
         context.dataStore.edit { it[KEY_PLAYER_IMMERSIVE_COVER] = enabled }
+    }
+
+    suspend fun setHideSystemBars(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_HIDE_SYSTEM_BARS] = enabled }
     }
 
     suspend fun setPlayerDynamicFlowEnabled(enabled: Boolean) {
@@ -1460,6 +1479,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION)
             setBoolean(KEY_PLAYER_HDR_GLOW)
             setBoolean(KEY_PLAYER_IMMERSIVE_COVER)
+            setBoolean(KEY_HIDE_SYSTEM_BARS)
             setBoolean(KEY_PLAYER_DYNAMIC_FLOW_ENABLED)
             setBoolean(KEY_AUDIO_VISUALIZER_ENABLED)
             setBoolean(KEY_DYNAMIC_COVER_ENABLED)
@@ -1493,6 +1513,7 @@ class SettingsManager(private val context: Context) {
 
             setInt(KEY_THEME_MODE)
             setInt(KEY_MONET_COLOR_MODE)
+            setInt(KEY_PLAYER_BACKGROUND_THEME)
             setInt(KEY_EQ_PRESET)
             setInt(KEY_BASS_BOOST_STRENGTH)
             setInt(KEY_VIRTUALIZER_STRENGTH)
