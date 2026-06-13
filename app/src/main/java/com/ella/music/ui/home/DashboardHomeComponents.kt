@@ -31,8 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.data.model.Song
+import com.ella.music.ui.components.CloverShape
+import com.ella.music.ui.components.CookieShape
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.requestPinnedEllaShortcut
+import com.ella.music.ui.effect.BgEffectBackground
 import com.ella.music.viewmodel.MainViewModel
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -123,18 +126,20 @@ internal fun HomeTileSection(
     title: String,
     tiles: List<HomeTileSpec>,
     context: Context,
-    showPinButtons: Boolean
+    showPinButtons: Boolean,
+    cardColor: Color = MiuixTheme.colorScheme.surfaceContainer
 ) {
     if (tiles.isEmpty()) return
     SectionTitle(title)
-    HomeTileGrid(tiles = tiles, context = context, showPinButtons = showPinButtons)
+    HomeTileGrid(tiles = tiles, context = context, showPinButtons = showPinButtons, cardColor = cardColor)
 }
 
 @Composable
 internal fun HomeTileGrid(
     tiles: List<HomeTileSpec>,
     context: Context,
-    showPinButtons: Boolean
+    showPinButtons: Boolean,
+    cardColor: Color = MiuixTheme.colorScheme.surfaceContainer
 ) {
     tiles.chunked(2).forEachIndexed { index, rowTiles ->
         if (index > 0) Spacer(modifier = Modifier.height(10.dp))
@@ -143,7 +148,6 @@ internal fun HomeTileGrid(
                 HomeTile(
                     title = tile.title,
                     subtitle = tile.subtitle,
-                    color = tile.color,
                     onClick = tile.onClick,
                     onPinClick = if (showPinButtons) {
                         {
@@ -155,6 +159,7 @@ internal fun HomeTileGrid(
                             ).show()
                         }
                     } else null,
+                    cardColor = cardColor,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -172,33 +177,34 @@ internal fun DailyMixCard(
     onPlay: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val contentColor = if (isDark) Color.White else Color(0xFF15151A)
+    // Material 3 Expressive thumbnail shapes for the small covers, cycled across them.
+    val coverShapes = listOf(CircleShape, CookieShape, CloverShape)
     Card(
         modifier = modifier,
         cornerRadius = 18.dp,
         onClick = onPlay
     ) {
-        Box(
+        // HyperOS 3-style animated dynamic gradient (the About-page effect) as the card background.
+        BgEffectBackground(
+            dynamicBackground = true,
+            effectBackground = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(190.dp)
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF4DD6B6), Color(0xFFFFD166), Color(0xFFFF7A90))
-                    )
-                )
-                .padding(20.dp)
+                .height(160.dp)
         ) {
-            featuredSongs.forEachIndexed { index, song ->
-                val size = listOf(68, 58, 48).getOrElse(index) { 48 }.dp
+            featuredSongs.take(3).forEachIndexed { index, song ->
+                val coverSize = listOf(72, 60, 50).getOrElse(index) { 50 }.dp
                 SafeCoverImage(
                     model = mainViewModel.getAlbumArtUri(song.albumId),
                     contentDescription = null,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = (-16 - index * 28).dp, y = (14 + index * 14).dp)
-                        .size(size)
-                        .clip(CircleShape),
-                    sizePx = 96
+                        .offset(x = (-14 - index * 30).dp, y = (16 + index * 18).dp)
+                        .size(coverSize)
+                        .clip(coverShapes[index % coverShapes.size]),
+                    sizePx = 192
                 )
             }
 
@@ -206,19 +212,19 @@ internal fun DailyMixCard(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxWidth()
-                    .padding(end = 140.dp)
+                    .padding(start = 20.dp, end = 140.dp)
             ) {
                 Text(
                     text = stringResource(R.string.home_daily_mix),
                     fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF101014)
+                    color = contentColor
                 )
                 Text(
                     text = currentSongTitle?.let { stringResource(R.string.home_now_playing_song, it) }
                         ?: stringResource(R.string.home_random_song_count, songs.size),
                     fontSize = 14.sp,
-                    color = Color(0xFF33333A),
+                    color = contentColor.copy(alpha = 0.78f),
                     lineHeight = 19.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -227,12 +233,12 @@ internal fun DailyMixCard(
                         .fillMaxWidth()
                         .padding(top = 6.dp)
                 )
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 IconButton(onClick = onPlay) {
                     Icon(
                         imageVector = MiuixIcons.Regular.Play,
                         contentDescription = stringResource(R.string.home_play_daily_mix),
-                        tint = Color(0xFF101014),
+                        tint = contentColor,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -296,16 +302,17 @@ internal fun SectionTitle(text: String) {
 private fun HomeTile(
     title: String,
     subtitle: String,
-    color: Color,
     onClick: () -> Unit,
     onPinClick: (() -> Unit)? = null,
+    cardColor: Color = MiuixTheme.colorScheme.surfaceContainer,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
             .height(96.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(color.copy(alpha = if (MiuixTheme.colorScheme.background.luminance() < 0.5f) 0.34f else 0.22f))
+            // Neutral card surface (Monet-tinted when dynamic color is on), matching the playlist page.
+            .background(cardColor)
             .combinedClickable(onClick = onClick, onLongClick = onPinClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween

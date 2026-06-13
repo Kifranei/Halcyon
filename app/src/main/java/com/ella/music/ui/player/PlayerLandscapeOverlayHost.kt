@@ -3,6 +3,10 @@ package com.ella.music.ui.player
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.text.font.FontFamily
@@ -41,6 +45,7 @@ internal fun PlayerLandscapeOverlayHost(
     playlist: List<Song>,
     audioSessionId: Int,
     visualizerEnabled: Boolean,
+    beautifulLyricsBackground: Boolean,
     flowEffectMode: Int,
     isFavorite: Boolean,
     onDynamicCoverFailed: (String) -> Unit,
@@ -69,12 +74,23 @@ internal fun PlayerLandscapeOverlayHost(
 
     ForceLandscapePlayerBars(onDismiss = onDismiss)
 
-    val landscapeDynamicCoverSource = if (dynamicCoverEnabled) {
-        song
-            ?.dynamicCoverSource(context)
-            ?.takeUnless { it.failureKey == dynamicCoverFailedPath }
-    } else {
-        null
+    // Resolve off the main thread (file scan + media probe) so opening the landscape player
+    // doesn't jank, even for songs without a dynamic cover.
+    val landscapeDynamicCoverSource by produceState<DynamicCoverSource?>(
+        initialValue = null,
+        dynamicCoverEnabled,
+        song?.id,
+        dynamicCoverFailedPath
+    ) {
+        val current = song
+        value = if (current != null) {
+            withContext(Dispatchers.IO) {
+                current.dynamicCoverSource(context, includeExternalFiles = dynamicCoverEnabled)
+                    ?.takeUnless { it.failureKey == dynamicCoverFailedPath }
+            }
+        } else {
+            null
+        }
     }
     LandscapeCoverPlaybackOverlay(
         song = song,
@@ -101,6 +117,7 @@ internal fun PlayerLandscapeOverlayHost(
         audioSessionId = audioSessionId,
         visualizerEnabled = visualizerEnabled,
         flowEffectMode = flowEffectMode,
+        beautifulLyricsBackground = beautifulLyricsBackground,
         onDynamicCoverFailed = onDynamicCoverFailed,
         isFavorite = isFavorite,
         onToggleFavorite = onToggleFavorite,

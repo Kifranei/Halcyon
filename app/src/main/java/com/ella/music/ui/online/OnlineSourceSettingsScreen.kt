@@ -135,6 +135,7 @@ fun LxSourceSettingsScreen(onBack: () -> Unit) {
             }
         }
     ) {
+        SmallTitle(text = stringResource(R.string.lx_source_imported_section))
         if (sources.isEmpty()) {
             EmptySourceText(stringResource(R.string.lx_source_empty))
         } else {
@@ -240,7 +241,6 @@ private fun SourceSettingsScaffold(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
             )
 
-            SmallTitle(text = stringResource(R.string.lx_source_imported_section))
             content()
             Spacer(modifier = Modifier.height(120.dp))
         }

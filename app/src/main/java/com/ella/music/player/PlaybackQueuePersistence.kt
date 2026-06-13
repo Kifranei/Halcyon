@@ -1,7 +1,10 @@
 package com.ella.music.player
 
 import androidx.media3.common.Player
+import android.util.JsonReader
+import android.util.JsonToken
 import com.ella.music.data.model.Song
+import java.io.StringReader
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,7 +37,8 @@ internal data class PlaybackStateSnapshot(
 
 internal data class PendingPlaylist(
     val songs: List<Song>,
-    val startIndex: Int
+    val startIndex: Int,
+    val honorShuffle: Boolean = true
 )
 
 internal fun playbackQueueJson(snapshot: PlaybackStateSnapshot, songs: List<Song>): JSONObject =
@@ -51,20 +55,49 @@ internal fun playbackQueueJson(snapshot: PlaybackStateSnapshot, songs: List<Song
 
 internal fun parseSavedQueue(rawQueue: String, rawState: String?): SavedQueue? =
     runCatching {
-        val payload = JSONObject(rawQueue)
-        val songsArray = payload.optJSONArray("songs") ?: JSONArray()
-        val songs = (0 until songsArray.length())
-            .mapNotNull { songsArray.optJSONObject(it)?.toPlaybackQueueSongOrNull() }
         val state = rawState?.let { runCatching { JSONObject(it) }.getOrNull() }
+        var payloadIndex = 0
+        var payloadPositionMs = 0L
+        var payloadRepeatMode = Player.REPEAT_MODE_OFF
+        var payloadShuffle = false
+        var payloadSpeed = 1f
+        var payloadPitch = 1f
+        var songs = emptyList<Song>()
+        var parsedIndexOffset = 0
+
+        JsonReader(StringReader(rawQueue)).use { json ->
+            json.beginObject()
+            while (json.hasNext()) {
+                when (json.nextName()) {
+                    "index" -> payloadIndex = json.nextIntSafe()
+                    "positionMs" -> payloadPositionMs = json.nextLongSafe()
+                    "repeatMode" -> payloadRepeatMode = json.nextIntSafe(Player.REPEAT_MODE_OFF)
+                    "shuffle" -> payloadShuffle = json.nextBooleanSafe()
+                    "speed" -> payloadSpeed = json.nextDoubleSafe(1.0).toFloat()
+                    "pitch" -> payloadPitch = json.nextDoubleSafe(1.0).toFloat()
+                    "songs" -> {
+                        val targetIndex = state?.optInt("index", payloadIndex) ?: payloadIndex
+                        val parsed = json.readPlaybackQueueSongWindow(targetIndex)
+                        songs = parsed.songs
+                        parsedIndexOffset = parsed.indexOffset
+                    }
+                    else -> json.skipValue()
+                }
+            }
+            json.endObject()
+        }
+
+        if (songs.isEmpty()) return@runCatching null
+        val index = ((state?.optInt("index", payloadIndex) ?: payloadIndex) - parsedIndexOffset)
+            .coerceIn(0, songs.lastIndex)
         SavedQueue(
             songs = songs,
-            index = state?.optInt("index", 0) ?: payload.optInt("index", 0),
-            positionMs = state?.optLong("positionMs", 0L) ?: payload.optLong("positionMs", 0L),
-            repeatMode = state?.optInt("repeatMode", Player.REPEAT_MODE_OFF)
-                ?: payload.optInt("repeatMode", Player.REPEAT_MODE_OFF),
-            shuffle = state?.optBoolean("shuffle", false) ?: payload.optBoolean("shuffle", false),
-            speed = (state?.optDouble("speed", 1.0) ?: payload.optDouble("speed", 1.0)).toFloat(),
-            pitch = (state?.optDouble("pitch", 1.0) ?: payload.optDouble("pitch", 1.0)).toFloat()
+            index = index,
+            positionMs = state?.optLong("positionMs", payloadPositionMs) ?: payloadPositionMs,
+            repeatMode = state?.optInt("repeatMode", payloadRepeatMode) ?: payloadRepeatMode,
+            shuffle = state?.optBoolean("shuffle", payloadShuffle) ?: payloadShuffle,
+            speed = (state?.optDouble("speed", payloadSpeed.toDouble()) ?: payloadSpeed.toDouble()).toFloat(),
+            pitch = (state?.optDouble("pitch", payloadPitch.toDouble()) ?: payloadPitch.toDouble()).toFloat()
         )
     }.getOrNull()
 
@@ -119,3 +152,172 @@ internal fun JSONObject.toPlaybackQueueSongOrNull(): Song? {
         onlineId = optString("onlineId")
     )
 }
+
+private data class ParsedQueueWindow(
+    val songs: List<Song>,
+    val indexOffset: Int
+)
+
+private fun JsonReader.readPlaybackQueueSongWindow(targetIndex: Int): ParsedQueueWindow {
+    val safeTarget = targetIndex.coerceAtLeast(0)
+    val start = (safeTarget - MAX_PERSISTED_PLAYBACK_QUEUE / 2).coerceAtLeast(0)
+    val endExclusive = start + MAX_PERSISTED_PLAYBACK_QUEUE
+    val songs = ArrayList<Song>(MAX_PERSISTED_PLAYBACK_QUEUE)
+    var index = 0
+    beginArray()
+    while (hasNext()) {
+        if (index in start until endExclusive) {
+            readPlaybackQueueSongOrNull()?.let(songs::add)
+        } else {
+            skipValue()
+        }
+        index++
+    }
+    endArray()
+    return ParsedQueueWindow(songs, start)
+}
+
+private fun JsonReader.readPlaybackQueueSongOrNull(): Song? {
+    var id = 0L
+    var title = ""
+    var artist = ""
+    var album = ""
+    var albumId = 0L
+    var duration = 0L
+    var path = ""
+    var fileName = ""
+    var fileSize = 0L
+    var mimeType = ""
+    var dateAdded = 0L
+    var dateModified = 0L
+    var trackNumber = 0
+    var discNumber = 0
+    var albumArtist = ""
+    var genre = ""
+    var year = ""
+    var composer = ""
+    var lyricist = ""
+    var coverUrl = ""
+    var onlineSource = ""
+    var onlineId = ""
+
+    beginObject()
+    while (hasNext()) {
+        when (nextName()) {
+            "id" -> id = nextLongSafe()
+            "title" -> title = nextStringOrEmpty()
+            "artist" -> artist = nextStringOrEmpty()
+            "album" -> album = nextStringOrEmpty()
+            "albumId" -> albumId = nextLongSafe()
+            "duration" -> duration = nextLongSafe()
+            "path" -> path = nextStringOrEmpty()
+            "fileName" -> fileName = nextStringOrEmpty()
+            "fileSize" -> fileSize = nextLongSafe()
+            "mimeType" -> mimeType = nextStringOrEmpty()
+            "dateAdded" -> dateAdded = nextLongSafe()
+            "dateModified" -> dateModified = nextLongSafe()
+            "trackNumber" -> trackNumber = nextIntSafe()
+            "discNumber" -> discNumber = nextIntSafe()
+            "albumArtist" -> albumArtist = nextStringOrEmpty()
+            "genre" -> genre = nextStringOrEmpty()
+            "year" -> year = nextStringOrEmpty()
+            "composer" -> composer = nextStringOrEmpty()
+            "lyricist" -> lyricist = nextStringOrEmpty()
+            "coverUrl" -> coverUrl = nextStringOrEmpty()
+            "onlineSource" -> onlineSource = nextStringOrEmpty()
+            "onlineId" -> onlineId = nextStringOrEmpty()
+            else -> skipValue()
+        }
+    }
+    endObject()
+
+    if (path.isBlank()) return null
+    val resolvedFileName = fileName.ifBlank { path.substringAfterLast('/') }
+    return Song(
+        id = id.takeIf { it != 0L } ?: path.hashCode().toLong(),
+        title = title.ifBlank { resolvedFileName },
+        artist = artist.ifBlank { "Unknown" },
+        album = album.ifBlank { "Music" },
+        albumId = albumId,
+        duration = duration,
+        path = path,
+        fileName = resolvedFileName,
+        fileSize = fileSize,
+        mimeType = mimeType,
+        dateAdded = dateAdded,
+        dateModified = dateModified,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        albumArtist = albumArtist,
+        genre = genre,
+        year = year,
+        composer = composer,
+        lyricist = lyricist,
+        coverUrl = coverUrl,
+        onlineSource = onlineSource,
+        onlineId = onlineId
+    )
+}
+
+private fun JsonReader.nextStringOrEmpty(): String {
+    if (peek() == JsonToken.NULL) {
+        nextNull()
+        return ""
+    }
+    return runCatching { nextString() }.getOrDefault("")
+}
+
+private fun JsonReader.nextIntSafe(default: Int = 0): Int =
+    when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            default
+        }
+        JsonToken.NUMBER, JsonToken.STRING -> runCatching { nextInt() }.getOrDefault(default)
+        else -> {
+            skipValue()
+            default
+        }
+    }
+
+private fun JsonReader.nextLongSafe(default: Long = 0L): Long =
+    when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            default
+        }
+        JsonToken.NUMBER, JsonToken.STRING -> runCatching { nextLong() }.getOrDefault(default)
+        else -> {
+            skipValue()
+            default
+        }
+    }
+
+private fun JsonReader.nextDoubleSafe(default: Double = 0.0): Double =
+    when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            default
+        }
+        JsonToken.NUMBER, JsonToken.STRING -> runCatching { nextDouble() }.getOrDefault(default)
+        else -> {
+            skipValue()
+            default
+        }
+    }
+
+private fun JsonReader.nextBooleanSafe(default: Boolean = false): Boolean =
+    when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            default
+        }
+        JsonToken.BOOLEAN -> nextBoolean()
+        JsonToken.STRING -> runCatching { nextString().toBooleanStrictOrNull() ?: default }.getOrDefault(default)
+        else -> {
+            skipValue()
+            default
+        }
+    }
+
+private const val MAX_PERSISTED_PLAYBACK_QUEUE = 1000

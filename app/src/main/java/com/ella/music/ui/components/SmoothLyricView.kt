@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -44,6 +45,7 @@ fun SmoothLyricView(
     nonCurrentLineBlurDistance: Int = 2,
     nonCurrentLineBlurEnabled: Boolean = true,
     autoScrollResumeEnabled: Boolean = true,
+    userScrollEnabled: Boolean = true,
     lineGapDp: Float? = null,
     onLineClick: (LyricLine) -> Unit = {},
     onLineDoubleClick: () -> Unit = {},
@@ -76,6 +78,11 @@ fun SmoothLyricView(
         )
     }
     val contentArgb = contentColor.toArgb()
+    val syllableGlowColor = if (contentColor.luminance() < 0.45f) {
+        Color.Black.copy(alpha = 0.44f)
+    } else {
+        Color.White.copy(alpha = 0.345f)
+    }
     val style = remember(
         fontScale,
         density.fontScale,
@@ -83,7 +90,8 @@ fun SmoothLyricView(
         secondaryTypeface,
         primaryTextSizeSp,
         secondaryTextSizeSp,
-        contentArgb
+        contentArgb,
+        syllableGlowColor
     ) {
         buildLyriconRichLineConfig(
             primaryTextSizePx = with(density) { (primaryTextSizeSp.sp * fontScale).toPx() },
@@ -92,7 +100,7 @@ fun SmoothLyricView(
             secondaryTypeface = secondaryTypeface,
             primaryTextColor = contentArgb,
             secondaryTextColor = contentColor.copy(alpha = 0.745f).toArgb(),
-            syllableBackgroundColor = contentColor.copy(alpha = 0.345f).toArgb()
+            syllableBackgroundColor = syllableGlowColor.toArgb()
         )
     }
 
@@ -121,6 +129,7 @@ fun SmoothLyricView(
             view.setPlaybackActive(isPlaying)
             view.setPronunciationAboveMainEnabled(true)
             view.setAutoScrollResumeEnabled(autoScrollResumeEnabled)
+            view.setUserScrollEnabled(userScrollEnabled)
             view.setLineGapDp(lineGapDp ?: -1f)
             view.updateAnchorOffset(view.height * anchorOffsetRatio)
             view.setTopContentPadding(with(density) { topContentPadding.toPx() })

@@ -70,6 +70,9 @@ internal fun LandscapeCoverPlayerPage(
     flowEffectMode: Int,
     dynamicFlowEnabled: Boolean,
     customBackgroundUri: String,
+    customBackgroundOpacity: Float,
+    customBackgroundDim: Float,
+    beautifulLyricsBackground: Boolean,
     onDynamicCoverFailed: (String) -> Unit,
     isFavorite: Boolean,
     onToggleMenu: () -> Unit,
@@ -98,12 +101,16 @@ internal fun LandscapeCoverPlayerPage(
     Box(modifier = modifier.background(palette.middle)) {
         LandscapeCoverModeBackground(
             palette = palette,
+            embeddedCover = embeddedCover,
             currentPosition = currentPosition,
             isPlaying = isPlaying,
             flowEffectMode = flowEffectMode,
             dynamicFlowEnabled = dynamicFlowEnabled,
             visualizerEnabled = visualizerEnabled,
             customBackgroundUri = customBackgroundUri,
+            customBackgroundOpacity = customBackgroundOpacity,
+            customBackgroundDim = customBackgroundDim,
+            beautifulLyricsBackground = beautifulLyricsBackground,
             modifier = Modifier.fillMaxSize()
         )
         Row(

@@ -71,6 +71,7 @@ internal fun LandscapeCoverPlaybackOverlay(
     audioSessionId: Int,
     visualizerEnabled: Boolean,
     flowEffectMode: Int,
+    beautifulLyricsBackground: Boolean,
     onDynamicCoverFailed: (String) -> Unit,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
@@ -128,12 +129,14 @@ internal fun LandscapeCoverPlaybackOverlay(
     ) {
         LandscapeCoverModeBackground(
             palette = palette,
+            embeddedCover = embeddedCover,
             currentPosition = currentPosition,
             isPlaying = isPlaying,
             flowEffectMode = flowEffectMode,
             dynamicFlowEnabled = false,
             visualizerEnabled = visualizerEnabled,
             customBackgroundUri = "",
+            beautifulLyricsBackground = beautifulLyricsBackground,
             modifier = Modifier.fillMaxSize()
         )
         Column(

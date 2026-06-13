@@ -21,6 +21,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +54,9 @@ internal fun CoverPlayerPage(
     immersiveAlbumCover: Boolean,
     playerBackgroundEnabled: Boolean,
     playerBackgroundUri: String,
+    playerBackgroundOpacity: Float,
+    playerBackgroundDim: Float,
+    beautifulLyricsBackground: Boolean,
     hiResLogoEnabled: Boolean,
     hiResLogoUri: String,
     isPlaying: Boolean,
@@ -139,13 +146,27 @@ internal fun CoverPlayerPage(
     modifier: Modifier = Modifier
 ) {
     val bluetoothDeviceName = rememberBluetoothOutputName()
-    val dynamicCoverSource = if (dynamicCoverEnabled) {
-        song
-            ?.dynamicCoverSource(context)
-            ?.takeUnless { it.failureKey == dynamicCoverFailedPath }
-    } else {
-        null
+    // Resolving a dynamic cover scans many candidate files and probes media tracks; doing that in
+    // composition janked every song change (even when no cover exists). Resolve it off the main
+    // thread, only while the player page is shown.
+    val dynamicCoverSource by produceState<DynamicCoverSource?>(
+        initialValue = null,
+        dynamicCoverEnabled,
+        song?.id,
+        dynamicCoverFailedPath
+    ) {
+        val current = song
+        value = if (current != null) {
+            withContext(Dispatchers.IO) {
+                current.dynamicCoverSource(context, includeExternalFiles = dynamicCoverEnabled)
+                    ?.takeUnless { it.failureKey == dynamicCoverFailedPath }
+            }
+        } else {
+            null
+        }
     }
+    // Stable local so the null-checked usages below can smart-cast (delegated props can't).
+    val resolvedDynamicCover = dynamicCoverSource
 
     BoxWithConstraints(modifier = modifier) {
         val useWidePlayer = maxWidth > maxHeight && maxWidth >= 700.dp
@@ -161,6 +182,8 @@ internal fun CoverPlayerPage(
         if (showCustomPlayerBackground && !useWidePlayer) {
             PlayerCustomBackground(
                 uri = playerBackgroundUri,
+                imageAlpha = playerBackgroundOpacity,
+                dimAlpha = playerBackgroundDim,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -180,6 +203,9 @@ internal fun CoverPlayerPage(
                 flowEffectMode = flowEffectMode,
                 dynamicFlowEnabled = dynamicFlowEnabled,
                 customBackgroundUri = playerBackgroundUri.takeIf { showCustomPlayerBackground }.orEmpty(),
+                customBackgroundOpacity = playerBackgroundOpacity,
+                customBackgroundDim = playerBackgroundDim,
+                beautifulLyricsBackground = beautifulLyricsBackground,
                 lyrics = lyrics,
                 currentLyricIndex = currentLyricIndex,
                 showTranslation = showTranslation,
@@ -229,11 +255,11 @@ internal fun CoverPlayerPage(
                             .aspectRatio(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (dynamicCoverSource != null) {
+                        if (resolvedDynamicCover != null) {
                             DynamicCoverVideo(
-                                source = dynamicCoverSource,
+                                source = resolvedDynamicCover,
                                 isPlaying = isPlaying,
-                                onPlaybackError = { onDynamicCoverFailed(dynamicCoverSource.failureKey) },
+                                onPlaybackError = { onDynamicCoverFailed(resolvedDynamicCover.failureKey) },
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -322,6 +348,7 @@ internal fun CoverPlayerPage(
                                 fontWeight = fontWeight,
                                 fontScale = fontScale,
                                 compact = compactWindow,
+                                contentColor = palette.onBackground,
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -398,11 +425,11 @@ internal fun CoverPlayerPage(
                                 .clip(RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (dynamicCoverSource != null) {
+                            if (resolvedDynamicCover != null) {
                                 DynamicCoverVideo(
-                                    source = dynamicCoverSource,
+                                    source = resolvedDynamicCover,
                                     isPlaying = isPlaying,
-                                    onPlaybackError = { onDynamicCoverFailed(dynamicCoverSource.failureKey) },
+                                    onPlaybackError = { onDynamicCoverFailed(resolvedDynamicCover.failureKey) },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -456,6 +483,7 @@ internal fun CoverPlayerPage(
                                 fontWeight = fontWeight,
                                 fontScale = fontScale,
                                 compact = compactWindow,
+                                contentColor = palette.onBackground,
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
                                     .fillMaxWidth()

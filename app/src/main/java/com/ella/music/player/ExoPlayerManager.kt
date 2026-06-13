@@ -100,6 +100,10 @@ class ExoPlayerManager(private val context: Context) {
     private var bluetoothMetadataSongId: Long? = null
     private var bluetoothMetadataPayload: Pair<String?, String?>? = null
 
+    init {
+        _shuffleEnabled.value = loadAppShuffleEnabled()
+    }
+
     fun connect() {
         val sessionToken = SessionToken(
             context,
@@ -188,13 +192,6 @@ class ExoPlayerManager(private val context: Context) {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 Log.d(TIMING_TAG, "controller media transition reason=$reason mediaId=${mediaItem?.mediaId}")
-                if (
-                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
-                    shouldUseTrueRandomShuffle() &&
-                    mediaController?.playWhenReady == true
-                ) {
-                    if (playTrueRandomItem()) return
-                }
                 updateCurrentSong()
             }
 
@@ -245,7 +242,7 @@ class ExoPlayerManager(private val context: Context) {
         val pending = pendingPlaylist
         if (pending != null) {
             pendingPlaylist = null
-            setPlaylist(pending.songs, pending.startIndex)
+            setPlaylist(pending.songs, pending.startIndex, honorShuffle = pending.honorShuffle)
         } else {
             restoreSavedQueueIfNeeded()
         }
@@ -256,11 +253,24 @@ class ExoPlayerManager(private val context: Context) {
         }
     }
 
+    /**
+     * Cap the queue handed to the media session so it never overflows the Binder transaction limit
+     * on pathologically large libraries; play a window centered on the chosen song instead.
+     */
+    private fun List<Song>.windowedForController(index: Int): Pair<List<Song>, Int> {
+        if (size <= MAX_CONTROLLER_QUEUE) return this to index
+        val from = (index - MAX_CONTROLLER_QUEUE / 2).coerceIn(0, size - MAX_CONTROLLER_QUEUE)
+        return subList(from, from + MAX_CONTROLLER_QUEUE).toList() to (index - from)
+    }
+
     fun setPlaylist(songs: List<Song>, startIndex: Int = 0) {
+        setPlaylist(songs, startIndex, honorShuffle = true)
+    }
+
+    private fun setPlaylist(songs: List<Song>, startIndex: Int, honorShuffle: Boolean) {
         if (songs.isEmpty()) return
         AppLogStore.debug(context, "PlayerQueue", "setPlaylist size=${songs.size} start=$startIndex")
         virtualPlaylistCurrentIndex = null
-        playlistBeforeShuffle = null
         resetPlayNextForwardStack()
         notificationArtworkJob?.cancel()
         notificationArtworkJob = null
@@ -268,21 +278,28 @@ class ExoPlayerManager(private val context: Context) {
         artworkAppliedSongId = null
         bluetoothMetadataSongId = null
         bluetoothMetadataPayload = null
+        // The whole queue is shipped to the playback service over Binder (~1MB transaction limit);
+        // a 60k-song library overflows it and crashes with TransactionTooLargeException. For
+        // pathologically large queues, play a window around the chosen song instead of everything.
+        val requestedIndex = startIndex.coerceIn(songs.indices)
+        val prepared = preparePlaybackQueue(songs, requestedIndex, honorShuffle)
+        val queueSongs = prepared.songs
+        val safeIndex = prepared.startIndex
+        playlistBeforeShuffle = prepared.sourceOrderBeforeShuffle
         playlist.clear()
-        playlist.addAll(songs)
+        playlist.addAll(queueSongs)
         _playlist.value = playlist.toList()
 
-        val safeIndex = startIndex.coerceIn(songs.indices)
-        val mediaItems = songs.map(::songToMediaItem)
+        val mediaItems = queueSongs.map(::songToMediaItem)
         val controller = activeController()
         if (controller == null) {
             // No live controller (first launch, or the session was torn down while backgrounded).
             // Reconnect and queue the request so it is applied once the controller is back, and
             // optimistically reflect the requested song in the UI right away.
             ensureConnected()
-            pendingPlaylist = PendingPlaylist(songs.toList(), safeIndex)
-            _currentSong.value = songs.getOrNull(safeIndex)
-            _duration.value = songs.getOrNull(safeIndex)?.duration ?: 0L
+            pendingPlaylist = PendingPlaylist(queueSongs, safeIndex, honorShuffle = false)
+            _currentSong.value = queueSongs.getOrNull(safeIndex)
+            _duration.value = queueSongs.getOrNull(safeIndex)?.duration ?: 0L
             _repeatMode.value = Player.REPEAT_MODE_ALL
             savePlaybackQueue(force = true)
             return
@@ -298,6 +315,40 @@ class ExoPlayerManager(private val context: Context) {
         }
         updateCurrentSong()
         savePlaybackQueue(force = true)
+    }
+
+    private data class PreparedPlaybackQueue(
+        val songs: List<Song>,
+        val startIndex: Int,
+        val sourceOrderBeforeShuffle: List<Song>?
+    )
+
+    private fun preparePlaybackQueue(
+        songs: List<Song>,
+        requestedIndex: Int,
+        honorShuffle: Boolean
+    ): PreparedPlaybackQueue {
+        if (!honorShuffle || !_shuffleEnabled.value || songs.size <= 1) {
+            val (queueSongs, safeIndex) = songs.windowedForController(requestedIndex)
+            return PreparedPlaybackQueue(queueSongs, safeIndex, sourceOrderBeforeShuffle = null)
+        }
+
+        val currentSong = songs[requestedIndex]
+        val shuffleSeed = if (shuffleMode == SettingsManager.SHUFFLE_MODE_TRUE_RANDOM) {
+            SystemClock.elapsedRealtimeNanos()
+        } else {
+            buildPseudoShuffleSeed(songs, currentSong)
+        }
+        val shuffledSongs = songs
+            .filterIndexed { index, _ -> index != requestedIndex }
+            .shuffled(Random(shuffleSeed))
+        val shuffledQueue = listOf(currentSong) + shuffledSongs
+
+        // Keep the original-order controller window so turning shuffle off never tries to send a
+        // huge source library through the media-session Binder transaction.
+        val (sourceWindow, _) = songs.windowedForController(requestedIndex)
+        val (queueSongs, safeIndex) = shuffledQueue.windowedForController(0)
+        return PreparedPlaybackQueue(queueSongs, safeIndex, sourceWindow)
     }
 
     fun playResolvedFromVirtualQueue(songs: List<Song>, currentIndex: Int, resolvedSong: Song) {
@@ -541,12 +592,10 @@ class ExoPlayerManager(private val context: Context) {
     }
 
     fun skipToNext() {
-        if (!playTrueRandomItem()) {
-            if (!seekAdjacentMediaItemInRepeatOne(1)) {
-                mediaController?.seekToNextMediaItem()
-            }
-            updateCurrentSong()
+        if (!seekAdjacentMediaItemInRepeatOne(1)) {
+            mediaController?.seekToNextMediaItem()
         }
+        updateCurrentSong()
         savePlaybackQueue(force = true)
     }
 
@@ -1172,32 +1221,6 @@ class ExoPlayerManager(private val context: Context) {
         return localConfiguration?.uri?.toString().orEmpty() == song.path
     }
 
-    private fun shouldUseTrueRandomShuffle(): Boolean =
-        shuffleMode == SettingsManager.SHUFFLE_MODE_TRUE_RANDOM && _shuffleEnabled.value
-
-    private fun playTrueRandomItem(): Boolean {
-        if (!shouldUseTrueRandomShuffle()) return false
-        if (virtualPlaylistCurrentIndex != null) return false
-
-        val controller = mediaController ?: return false
-        val shouldKeepPlaying = controller.playWhenReady
-        val itemCount = controller.mediaItemCount
-        if (itemCount <= 0) return false
-
-        val currentIndex = controller.currentMediaItemIndex
-        val randomIndex = if (itemCount > 1 && currentIndex in 0 until itemCount) {
-            var nextIndex = Random.nextInt(itemCount - 1)
-            if (nextIndex >= currentIndex) nextIndex += 1
-            nextIndex
-        } else {
-            Random.nextInt(itemCount)
-        }
-        controller.seekToDefaultPosition(randomIndex)
-        if (shouldKeepPlaying) controller.play()
-        updateCurrentSong()
-        return true
-    }
-
     private fun restoreSavedQueueIfNeeded() {
         val controller = mediaController ?: return
         if (controller.mediaItemCount > 0) return
@@ -1205,24 +1228,26 @@ class ExoPlayerManager(private val context: Context) {
         val saved = loadSavedQueue() ?: return
         if (saved.songs.isEmpty()) return
 
+        val requestedIndex = saved.index.coerceIn(saved.songs.indices)
+        val (queueSongs, safeIndex) = saved.songs.windowedForController(requestedIndex)
         playlist.clear()
-        playlist.addAll(saved.songs)
+        playlist.addAll(queueSongs)
         _playlist.value = playlist.toList()
 
-        val index = saved.index.coerceIn(0, playlist.lastIndex)
-        controller.setMediaItems(playlist.map(::songToMediaItem), index, saved.positionMs.coerceAtLeast(0L))
+        controller.setMediaItems(queueSongs.map(::songToMediaItem), safeIndex, saved.positionMs.coerceAtLeast(0L))
         controller.repeatMode = saved.repeatMode
         controller.shuffleModeEnabled = false
         controller.playbackParameters = PlaybackParameters(saved.speed.coerceIn(0.5f, 2f), saved.pitch.coerceIn(0.5f, 2f))
         controller.prepare()
 
-        _currentSong.value = playlist.getOrNull(index)
+        _currentSong.value = playlist.getOrNull(safeIndex)
         _currentPosition.value = saved.positionMs.coerceAtLeast(0L)
         _repeatMode.value = saved.repeatMode
         _shuffleEnabled.value = saved.shuffle
         persistAppShuffleEnabled(saved.shuffle)
         _playbackSpeed.value = saved.speed
         _playbackPitch.value = saved.pitch
+        if (saved.songs.size > MAX_CONTROLLER_QUEUE) savePlaybackQueue(force = true)
     }
 
     private fun savePlaybackQueue(force: Boolean = false) {
@@ -1335,6 +1360,9 @@ class ExoPlayerManager(private val context: Context) {
         const val TIMING_TAG = "EllaPlaybackTiming"
         // Guard so a seek never lands on the last frame and trips end-of-stream auto-advance.
         const val SEEK_END_GUARD_MS = 600L
+        // Max items handed to the media session at once; larger queues overflow the ~1MB Binder
+        // transaction limit (TransactionTooLargeException) on very large libraries.
+        const val MAX_CONTROLLER_QUEUE = 1000
         const val EXTRA_ONLINE_SOURCE = "com.ella.music.extra.ONLINE_SOURCE"
         const val EXTRA_ONLINE_ID = "com.ella.music.extra.ONLINE_ID"
         const val EXTRA_SONG_JSON = "com.ella.music.extra.SONG_JSON"

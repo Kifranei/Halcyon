@@ -57,7 +57,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -81,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -182,6 +182,9 @@ fun PlayerScreen(
     val immersiveAlbumCover = playerSettings.immersiveAlbumCover
     val playerBackgroundEnabled = playerSettings.playerBackgroundEnabled
     val playerBackgroundUri = playerSettings.playerBackgroundUri
+    val playerBackgroundOpacity = playerSettings.playerBackgroundOpacity / 100f
+    val playerBackgroundDim = playerSettings.playerBackgroundDim / 100f
+    val beautifulLyricsBackground = playerSettings.beautifulLyricsBackground
     val hiResLogoEnabled = playerSettings.hiResLogoEnabled
     val hiResLogoUri = playerSettings.hiResLogoUri
     val lyricShareCustomInfo = playerSettings.lyricShareCustomInfo
@@ -257,7 +260,9 @@ fun PlayerScreen(
     val playerLight = when (playerBackgroundTheme) {
         SettingsManager.PLAYER_BG_THEME_LIGHT -> true
         SettingsManager.PLAYER_BG_THEME_DARK -> false
-        else -> !isSystemInDarkTheme()
+        // Follow the app's effective theme (which itself follows the system or an in-app override),
+        // not the raw OS dark mode, so the player tracks an in-app light/dark switch too.
+        else -> MiuixTheme.colorScheme.background.luminance() >= 0.5f
     }
     val songPresentation = rememberPlayerSongPresentationState(
         context = context,
@@ -399,6 +404,9 @@ fun PlayerScreen(
                         immersiveAlbumCover = immersiveAlbumCover,
                         playerBackgroundEnabled = playerBackgroundEnabled,
                         playerBackgroundUri = playerBackgroundUri,
+                        playerBackgroundOpacity = playerBackgroundOpacity,
+                        playerBackgroundDim = playerBackgroundDim,
+                        beautifulLyricsBackground = beautifulLyricsBackground,
                         hiResLogoEnabled = hiResLogoEnabled,
                         hiResLogoUri = hiResLogoUri,
                         isPlaying = isPlaying,
@@ -482,6 +490,9 @@ fun PlayerScreen(
                         isPlaying = isPlaying,
                         playerBackgroundEnabled = playerBackgroundEnabled,
                         playerBackgroundUri = playerBackgroundUri,
+                        playerBackgroundOpacity = playerBackgroundOpacity,
+                        playerBackgroundDim = playerBackgroundDim,
+                        beautifulLyricsBackground = beautifulLyricsBackground,
                         isCurrentSongFavorite = isCurrentSongFavorite,
                         audioSessionId = audioSessionId,
                         effectiveAudioVisualizerEnabled = effectiveAudioVisualizerEnabled,
@@ -503,6 +514,8 @@ fun PlayerScreen(
                         tagInfo = tagInfo,
                         neteaseInfo = neteaseInfo,
                         playerBackgroundUri = playerBackgroundUri,
+                        playerBackgroundOpacity = playerBackgroundOpacity,
+                        playerBackgroundDim = playerBackgroundDim,
                         immersiveAlbumCover = immersiveAlbumCover,
                         playerBackgroundEnabled = playerBackgroundEnabled,
                         onNavigateToAlbum = onNavigateToAlbum,
@@ -544,6 +557,7 @@ fun PlayerScreen(
                 playlist = playlist,
                 audioSessionId = audioSessionId,
                 visualizerEnabled = effectiveAudioVisualizerEnabled,
+                beautifulLyricsBackground = beautifulLyricsBackground,
                 flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
                 isFavorite = isCurrentSongFavorite,
                 onDynamicCoverFailed = { uiState.dynamicCoverFailedPath = it },
