@@ -190,6 +190,11 @@
     <string name="settings_scan_folders_summary">管理本機目錄、USB 目錄和隱藏資料夾</string>
     <string name="settings_lyrics">歌詞</string>
     <string name="settings_lyrics_summary">字幕、桌面歌詞、狀態列歌詞與車用歌詞</string>
+    <string name="settings_player_lyric_text_align">播放頁歌詞對齊</string>
+    <string name="player_output_bluetooth">藍牙裝置</string>
+    <string name="player_output_headphones">耳機</string>
+    <string name="player_output_usb_audio">USB 音訊</string>
+    <string name="player_output_speaker">揚聲器</string>
     <string name="settings_audio">音訊</string>
     <string name="settings_audio_summary">播放、解碼、隨機播放與音訊焦點</string>
     <string name="settings_backup">備份</string>
@@ -715,6 +720,17 @@
     <string name="library_search_songs">歌曲</string>
     <string name="library_search_albums">專輯</string>
     <string name="library_search_artists">藝人</string>
+    <string name="library_search_playlists">歌單</string>
+    <string name="library_search_folders">資料夾</string>
+    <string name="library_search_composers">作曲家</string>
+    <string name="library_search_lyricists">作詞家</string>
+    <string name="library_search_lyrics">歌詞</string>
+    <string name="library_search_genres">曲風</string>
+    <string name="library_search_years">年份</string>
+    <string name="library_search_clear_history_title">清除搜尋記錄</string>
+    <string name="library_search_clear_history_message">要清除所有搜尋記錄嗎？此操作無法復原。</string>
+    <string name="library_search_playlist_summary">%1$d 首歌曲</string>
+    <string name="library_search_category_summary">%1$d 首歌曲 · %2$d 張專輯</string>
     <string name="library_search_empty_hint">搜尋音樂庫，或快速尋找重複歌曲</string>
     <string name="library_search_no_results">沒有符合結果</string>
     <string name="library_search_no_duplicates">沒有找到同歌曲名、同專輯的重複歌曲</string>
@@ -928,6 +944,7 @@
     <string name="analytics_heatmap_low">少</string>
     <string name="analytics_heatmap_high">多</string>
     <string name="analytics_heatmap_today">今天 %1$s</string>
+    <string name="analytics_heatmap_selected">%1$s 聽了 %2$s</string>
     <string name="analytics_view_all_records">檢視全部 %1$d 筆紀錄</string>
     <string name="analytics_history_empty">播放歌曲後會紀錄最近聽過的內容</string>
     <string name="analytics_times_count">%1$d 次</string>
@@ -1286,6 +1303,7 @@
 
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">播放頁封面模糊背景和歌詞視覺效果參考</string>
+    <string name="about_summary_beautiful_lyrics">動態背景、全螢幕歌詞與歌詞視覺體驗參考</string>
     <string name="about_summary_splayer">播放頁動效和歌詞體驗參考</string>
     <string name="about_title_lightcone">光錐音樂</string>
     <string name="about_summary_lightcone">部分介面視覺與 UI 效果參考</string>

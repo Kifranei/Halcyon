@@ -24,6 +24,11 @@
     <string name="album_count">%d альбомы</string>
     <string name="duration_format" formatted="false">%02d:%02d</string>
     <string name="no_lyrics">Нет текстов</string>
+    <string name="settings_player_lyric_text_align">Player lyric alignment</string>
+    <string name="player_output_bluetooth">Bluetooth device</string>
+    <string name="player_output_headphones">Headphones</string>
+    <string name="player_output_usb_audio">USB audio</string>
+    <string name="player_output_speaker">Speaker</string>
     <string name="now_playing">Сейчас играю</string>
     <string name="play_all">Воспроизвести все</string>
     <string name="album_play_all">Воспроизвести все</string>
@@ -714,6 +719,17 @@
     <string name="library_search_songs">Песни</string>
     <string name="library_search_albums">Альбомы</string>
     <string name="library_search_artists">Художники</string>
+    <string name="library_search_playlists">Плейлисты</string>
+    <string name="library_search_folders">Папки</string>
+    <string name="library_search_composers">Композиторы</string>
+    <string name="library_search_lyricists">Авторы текстов</string>
+    <string name="library_search_lyrics">Тексты песен</string>
+    <string name="library_search_genres">Жанры</string>
+    <string name="library_search_years">Годы</string>
+    <string name="library_search_clear_history_title">Очистить историю поиска</string>
+    <string name="library_search_clear_history_message">Очистить всю историю поиска? Это действие нельзя отменить.</string>
+    <string name="library_search_playlist_summary">%1$d песен</string>
+    <string name="library_search_category_summary">%1$d песен · %2$d альбомов</string>
     <string name="library_search_empty_hint">Выполняйте поиск в музыкальной библиотеке или быстро находите повторяющиеся песни.</string>
     <string name="library_search_no_results">Нет соответствующих результатов</string>
     <string name="library_search_no_duplicates">Повторяющихся песен с таким же названием и альбомом не обнаружено.</string>
@@ -926,6 +942,7 @@
     <string name="analytics_heatmap_low">Низкий</string>
     <string name="analytics_heatmap_high">Высокий</string>
     <string name="analytics_heatmap_today">Сегодня %1$s</string>
+    <string name="analytics_heatmap_selected">%1$s listened for %2$s</string>
     <string name="analytics_view_all_records">Просмотреть все записи %1$d</string>
     <string name="analytics_history_empty">Недавно воспроизведенные объекты появятся здесь после начала воспроизведения.</string>
     <string name="analytics_times_count">%1$d играет</string>
@@ -1275,6 +1292,7 @@
     <string name="settings_default_custom_font_name">Пользовательский шрифт</string>
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Справочник по размытию фона обложки проигрывателя и лирическим визуальным эффектам</string>
+    <string name="about_summary_beautiful_lyrics">Справочник по динамическим фонам, полноэкранным текстам и визуальному опыту текстов</string>
     <string name="about_summary_splayer">Справочник по анимации игроков и текстам.</string>
     <string name="about_title_lightcone">Лайткоун Музыка</string>
     <string name="about_summary_lightcone">Справочник по некоторым визуальным элементам и эффектам пользовательского интерфейса.</string>

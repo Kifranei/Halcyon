@@ -30,6 +30,7 @@ import kotlin.math.abs
 internal fun LandscapeCoverModeBackground(
     palette: PlayerPalette,
     embeddedCover: Bitmap? = null,
+    paletteBitmap: Bitmap? = null,
     currentPosition: Long,
     isPlaying: Boolean,
     flowEffectMode: Int,
@@ -52,7 +53,7 @@ internal fun LandscapeCoverModeBackground(
         } else if (beautifulLyricsBackground) {
             BeautifulLyricsDynamicBackground(
                 palette = palette,
-                coverBitmap = embeddedCover,
+                coverBitmap = embeddedCover ?: paletteBitmap,
                 positionMs = currentPosition,
                 isPlaying = isPlaying,
                 animate = true,
@@ -86,6 +87,9 @@ internal fun LandscapeCoverStack(
     isPlaying: Boolean,
     coverItems: List<Pair<Int, Song>>,
     onDynamicCoverFailed: (String) -> Unit,
+    coverWidthFraction: Float = 0.30f,
+    onCenterCoverClick: (() -> Unit)? = null,
+    centerOverlay: (@Composable BoxScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val visibleItems = remember(coverItems) {
@@ -95,7 +99,7 @@ internal fun LandscapeCoverStack(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        val coverSize = minOf(maxHeight * 0.84f, maxWidth * 0.30f).coerceAtLeast(118.dp)
+        val coverSize = minOf(maxHeight * 0.84f, maxWidth * coverWidthFraction).coerceAtLeast(118.dp)
         val maxDistance = visibleItems.maxOfOrNull { abs(it.first) } ?: 0
         val outerScale = (1f - maxDistance * 0.13f).coerceAtLeast(0.58f)
         val horizontalStep = if (maxDistance > 0) {
@@ -124,7 +128,11 @@ internal fun LandscapeCoverStack(
                 }
 
             Box(
-                modifier = coverModifier,
+                modifier = if (isCenter && onCenterCoverClick != null) {
+                    coverModifier.playerNoIndicationClick(onCenterCoverClick)
+                } else {
+                    coverModifier
+                },
                 contentAlignment = Alignment.Center
             ) {
                 LandscapeCoverReflection(
@@ -161,6 +169,9 @@ internal fun LandscapeCoverStack(
                                 .background(Color.Black.copy(alpha = 0.16f + distance * 0.05f))
                         )
                     }
+                    if (isCenter && centerOverlay != null) {
+                        centerOverlay()
+                    }
                 }
             }
         }
@@ -178,9 +189,8 @@ internal fun BoxScope.LandscapeCoverReflection(
         modifier = Modifier
             .matchParentSize()
             .align(Alignment.BottomCenter)
-            .offset(y = 18.dp)
             .graphicsLayer {
-                scaleY = -0.52f
+                scaleY = -0.34f
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                 this.alpha = alpha
             }

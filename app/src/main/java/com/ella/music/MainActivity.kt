@@ -81,6 +81,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -142,6 +143,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.icon.extended.Album
+import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
 import top.yukonga.miuix.kmp.icon.extended.Folder
 import top.yukonga.miuix.kmp.icon.extended.Music
 import top.yukonga.miuix.kmp.icon.extended.Playlist
@@ -613,12 +616,15 @@ fun EllaApp(
     }
 
     val currentLyricLine = lyrics.getOrNull(currentLyricIndex)
-    val miniPlayerLyricText = if (isPlaying && miniPlayerLyricsEnabled) {
+    val isTabletDevice = LocalConfiguration.current.smallestScreenWidthDp >= 600
+    val allowTabletExpandedMiniLyrics = isTabletDevice && bottomDockMode == BottomDockMode.Expanded
+    val miniPlayerLyricsVisible = miniPlayerLyricsEnabled || allowTabletExpandedMiniLyrics
+    val miniPlayerLyricText = if (isPlaying && miniPlayerLyricsVisible) {
         currentLyricLine?.text?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
     } else {
         null
     }
-    val miniPlayerLyricSecondaryText = if (isPlaying && miniPlayerLyricsEnabled) {
+    val miniPlayerLyricSecondaryText = if (isPlaying && miniPlayerLyricsVisible) {
         when (miniPlayerLyricSecondary) {
             SettingsManager.LYRIC_SECONDARY_TRANSLATION -> currentLyricLine?.translation?.takeIf { it.isNotBlank() }
             SettingsManager.LYRIC_SECONDARY_PRONUNCIATION -> currentLyricLine?.pronunciation?.takeIf { it.isNotBlank() }
@@ -694,12 +700,12 @@ fun EllaApp(
         SettingsManager.BOTTOM_DOCK_ITEM_ARTIST to BottomDockTab(
             route = Screen.Artist.createRoute(fromDock = true),
             label = stringResource(R.string.category_artist),
-            icon = MiuixIcons.Regular.Music
+            icon = MiuixIcons.Regular.ContactsCircle
         ),
         SettingsManager.BOTTOM_DOCK_ITEM_ALBUM to BottomDockTab(
             route = Screen.Album.createRoute(fromDock = true),
             label = stringResource(R.string.category_album),
-            icon = MiuixIcons.Regular.Music
+            icon = MiuixIcons.Regular.Album
         )
     )
     val tabs = bottomDockItemIds

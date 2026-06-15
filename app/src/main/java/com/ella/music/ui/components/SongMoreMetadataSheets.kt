@@ -100,9 +100,14 @@ internal fun SongMetadataEditorSheet(
     var lyricist by remember(tagInfo) { mutableStateOf(tagInfo?.lyricist.orEmpty()) }
     var copyright by remember(tagInfo) { mutableStateOf(tagInfo?.copyright.orEmpty()) }
     var comment by remember(tagInfo) { mutableStateOf(tagInfo?.comment.orEmpty()) }
+    val initialLyrics = fullTagInfo.standardEmbeddedLyrics()
+    val initialTtmlLyrics = fullTagInfo.ttmlEmbeddedLyrics()
+    val initialTtmlLyricTagKey = fullTagInfo.ttmlEmbeddedLyricTagKey() ?: "TTMLLYRIC"
+    var lyrics by remember(initialLyrics) { mutableStateOf(initialLyrics) }
+    var ttmlLyrics by remember(initialTtmlLyrics) { mutableStateOf(initialTtmlLyrics) }
     var rating by remember(tagInfo) { mutableStateOf(tagInfo?.rating ?: 0) }
     val currentCover by produceState<Any?>(initialValue = null, song.id, song.dateModified, song.fileSize) {
-        value = withContext(Dispatchers.IO) { mainViewModel.getCoverArtBitmap(song) }
+        value = withContext(Dispatchers.IO) { mainViewModel.getMetadataEditorCoverArtBitmap(song) }
     }
     var selectedCover by remember(song.id) { mutableStateOf<AudioCoverInfo?>(null) }
     var selectedCoverPreview by remember(song.id) { mutableStateOf<Any?>(null) }
@@ -123,7 +128,7 @@ internal fun SongMetadataEditorSheet(
     }
     var customTags: MutableList<Pair<String, String>> by remember(fullTagInfo) {
         val initial: MutableList<Pair<String, String>> = fullTagInfo?.customTags
-            ?.filter { entry -> !AudioTagKeys.isReserved(entry.key) }
+            ?.filter { entry -> !AudioTagKeys.isReserved(entry.key) && !entry.key.isTtmlLyricTag() }
             ?.map { entry -> entry.key to entry.value.joinToString("; ") }
             ?.toMutableList()
             ?: mutableListOf()
@@ -149,7 +154,7 @@ internal fun SongMetadataEditorSheet(
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(16.dp)),
                     contentScale = ContentScale.Crop,
-                    sizePx = 512
+                    sizePx = 1600
                 )
             } else {
                 Text(
@@ -205,6 +210,36 @@ internal fun SongMetadataEditorSheet(
         MetadataField(stringResource(R.string.song_more_metadata_lyricist), lyricist) { lyricist = it }
         MetadataField(stringResource(R.string.song_more_metadata_copyright), copyright) { copyright = it }
         MetadataField(stringResource(R.string.song_more_metadata_comment), comment) { comment = it }
+
+        SectionHeader(stringResource(R.string.song_more_metadata_section_lyrics))
+        MetadataField(
+            label = stringResource(R.string.song_more_metadata_lyrics),
+            value = lyrics,
+            singleLine = false,
+            modifier = Modifier.height(150.dp)
+        ) { lyrics = it }
+        if (lyrics.isBlank()) {
+            Text(
+                text = stringResource(R.string.song_more_metadata_no_lyrics),
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
+            )
+        }
+        MetadataField(
+            label = stringResource(R.string.song_more_metadata_ttml_lyrics),
+            value = ttmlLyrics,
+            singleLine = false,
+            modifier = Modifier.height(170.dp)
+        ) { ttmlLyrics = it }
+        if (ttmlLyrics.isBlank()) {
+            Text(
+                text = stringResource(R.string.song_more_metadata_no_ttml_lyrics),
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.6f),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
+            )
+        }
 
         SectionHeader(stringResource(R.string.song_more_metadata_section_rating))
         Row(
@@ -335,6 +370,9 @@ internal fun SongMetadataEditorSheet(
                         ctMap.getOrPut(pair.first) { mutableListOf() }.add(pair.second)
                     }
                 }
+                if (ttmlLyrics != initialTtmlLyrics) {
+                    ctMap.getOrPut(initialTtmlLyricTagKey) { mutableListOf() }.add(ttmlLyrics)
+                }
                 val tags = AudioTagInfo(
                     title = title.takeIf { v -> v != tagInfo?.title },
                     artist = artist.takeIf { v -> v != tagInfo?.artist },
@@ -348,6 +386,7 @@ internal fun SongMetadataEditorSheet(
                     lyricist = lyricist.takeIf { v -> v != tagInfo?.lyricist },
                     copyright = copyright.takeIf { v -> v != tagInfo?.copyright },
                     comment = comment.takeIf { v -> v != tagInfo?.comment },
+                    lyrics = lyrics.takeIf { v -> v != initialLyrics },
                     rating = rating.takeIf { v -> v != tagInfo?.rating },
                     customTags = ctMap
                 )
@@ -370,18 +409,70 @@ private fun SectionHeader(title: String) {
     )
 }
 
+private val ttmlLyricTagKeys = setOf(
+    "TTML LYRICS",
+    "TTML LYRIC",
+    "TTMLLYRICS",
+    "TTMLLYRIC",
+    "TTML"
+)
+
+private val standardLyricTagKeys = listOf(
+    "SYNCEDLYRICS",
+    "UNSYNCEDLYRICS",
+    "UNSYNCED LYRICS",
+    "LYRICS",
+    "USLT",
+    "SYLT",
+    "©lyr",
+    "\u00a9lyr",
+    "LYRIC"
+)
+
+private fun AudioTagInfo?.standardEmbeddedLyrics(): String {
+    if (this == null) return ""
+    customTags.firstMatchingValue(standardLyricTagKeys)?.let { return it }
+    return lyrics.orEmpty().takeUnless { it.looksLikeTtmlLyrics() }.orEmpty()
+}
+
+private fun AudioTagInfo?.ttmlEmbeddedLyrics(): String {
+    if (this == null) return ""
+    customTags.firstMatchingValue(ttmlLyricTagKeys)?.let { return it }
+    return lyrics.orEmpty().takeIf { it.looksLikeTtmlLyrics() }.orEmpty()
+}
+
+private fun AudioTagInfo?.ttmlEmbeddedLyricTagKey(): String? =
+    this?.customTags?.keys?.firstOrNull { it.isTtmlLyricTag() }
+
+private fun Map<String, List<String>>.firstMatchingValue(keys: Iterable<String>): String? =
+    entries.firstNotNullOfOrNull { (key, values) ->
+        values.firstOrNull { value ->
+            keys.any { wanted -> key.equals(wanted, ignoreCase = true) } && value.isNotBlank()
+        }
+    }
+
+private fun String.isTtmlLyricTag(): Boolean =
+    ttmlLyricTagKeys.any { equals(it, ignoreCase = true) }
+
+private fun String.looksLikeTtmlLyrics(): Boolean =
+    contains("<tt", ignoreCase = true) && contains("</tt", ignoreCase = true)
+
 @Composable
 private fun MetadataField(
     label: String,
     value: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
     onValueChange: (String) -> Unit
 ) {
     EllaMiuixTextField(
         value = value,
         onValueChange = onValueChange,
         label = label,
+        singleLine = singleLine,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 2.dp)
+            .then(modifier)
     )
 }

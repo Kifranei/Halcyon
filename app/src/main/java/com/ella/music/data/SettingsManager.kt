@@ -73,9 +73,16 @@ class SettingsManager(private val context: Context) {
         val KEY_DESKTOP_LYRIC_ENABLED = booleanPreferencesKey("desktop_lyric_enabled")
         val KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED = booleanPreferencesKey("desktop_lyric_hide_when_paused")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_MODE = booleanPreferencesKey("desktop_lyric_status_bar_mode")
+        val KEY_DESKTOP_LYRIC_WIDTH = intPreferencesKey("desktop_lyric_width")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET = intPreferencesKey("desktop_lyric_status_bar_top_offset")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION = intPreferencesKey("desktop_lyric_status_bar_position")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_WIDTH = intPreferencesKey("desktop_lyric_status_bar_width")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_X_OFFSET = intPreferencesKey("desktop_lyric_status_bar_x_offset")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_TEXT_ALIGN = intPreferencesKey("desktop_lyric_status_bar_text_align")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_VERTICAL_ALIGN = intPreferencesKey("desktop_lyric_status_bar_vertical_align")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY = intPreferencesKey("desktop_lyric_status_bar_secondary")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY_OPACITY = intPreferencesKey("desktop_lyric_status_bar_secondary_opacity")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_MERGE_SECONDARY = booleanPreferencesKey("desktop_lyric_status_bar_merge_secondary")
         val KEY_DESKTOP_LYRIC_LOCKED = booleanPreferencesKey("desktop_lyric_locked")
         val KEY_DESKTOP_LYRIC_FONT_SCALE = intPreferencesKey("desktop_lyric_font_scale")
         val KEY_DESKTOP_LYRIC_TRANSLATION_SCALE = intPreferencesKey("desktop_lyric_translation_scale")
@@ -97,6 +104,7 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRICO_PLUGIN_ENABLED_IDS = stringPreferencesKey("lyrico_plugin_enabled_ids")
         val KEY_IGNORE_SPL_METADATA_LINES = booleanPreferencesKey("ignore_spl_metadata_lines")
         val KEY_LYRIC_OFFSET_OVERRIDES = stringPreferencesKey("lyric_offset_overrides")
+        val KEY_PLAYER_LYRIC_TEXT_ALIGN = intPreferencesKey("player_lyric_text_align")
         val KEY_LYRIC_PAGE_TRANSLATION = booleanPreferencesKey("lyric_page_translation")
         val KEY_LYRIC_PAGE_KEEP_SCREEN_ON = booleanPreferencesKey("lyric_page_keep_screen_on")
         val KEY_MINI_PLAYER_LYRIC_TRANSLATION = booleanPreferencesKey("mini_player_lyric_translation")
@@ -107,6 +115,7 @@ class SettingsManager(private val context: Context) {
         val KEY_TRANSPORT_BUTTON_OUTLINES = booleanPreferencesKey("transport_button_outlines")
         val KEY_PLAYER_TAP_SEEK_ENABLED = booleanPreferencesKey("player_tap_seek_enabled")
         val KEY_PLAYER_SHOW_TOTAL_DURATION = booleanPreferencesKey("player_show_total_duration")
+        val KEY_PLAYER_SHOW_SONG_ANNOTATION = booleanPreferencesKey("player_show_song_annotation")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
         val KEY_PLAYER_IMMERSIVE_COVER = booleanPreferencesKey("player_immersive_cover")
         val KEY_HIDE_SYSTEM_BARS = booleanPreferencesKey("hide_system_bars")
@@ -144,6 +153,7 @@ class SettingsManager(private val context: Context) {
         val KEY_PLAYLIST_CUSTOM_ORDER = stringPreferencesKey("playlist_custom_order")
         val KEY_SHOW_PLAY_NEXT_IN_LISTS = booleanPreferencesKey("show_play_next_in_lists")
         val KEY_PLAY_NEXT_MODE = intPreferencesKey("play_next_mode")
+        val KEY_ADD_TO_PLAYLIST_APPEND_TO_END = booleanPreferencesKey("add_to_playlist_append_to_end")
         val KEY_LYRIC_SHARE_CUSTOM_INFO = stringPreferencesKey("lyric_share_custom_info")
         val KEY_LYRIC_SHARE_USE_LYRIC_FONT = booleanPreferencesKey("lyric_share_use_lyric_font")
         val KEY_SHOW_ALBUM_ARTISTS = booleanPreferencesKey("show_album_artists")
@@ -216,6 +226,8 @@ class SettingsManager(private val context: Context) {
         val KEY_HOME_HIDDEN_SECTIONS = stringPreferencesKey("home_hidden_sections")
         val KEY_HOME_LIBRARY_TILE_ORDER = stringPreferencesKey("home_library_tile_order")
         val KEY_HOME_HIDDEN_LIBRARY_TILES = stringPreferencesKey("home_hidden_library_tiles")
+        val KEY_HOME_ONLINE_TILE_ORDER = stringPreferencesKey("home_online_tile_order")
+        val KEY_HOME_HIDDEN_ONLINE_TILES = stringPreferencesKey("home_hidden_online_tiles")
         val KEY_HOME_TILE_PIN_BUTTONS_VISIBLE = booleanPreferencesKey("home_tile_pin_buttons_visible")
         val KEY_NOTIFICATION_PERMISSION_PROMPT_HANDLED = booleanPreferencesKey("notification_permission_prompt_handled")
 
@@ -276,6 +288,15 @@ class SettingsManager(private val context: Context) {
         const val DESKTOP_LYRIC_STATUS_POSITION_LEFT = 0
         const val DESKTOP_LYRIC_STATUS_POSITION_CENTER = 1
         const val DESKTOP_LYRIC_STATUS_POSITION_RIGHT = 2
+        const val DESKTOP_LYRIC_STATUS_ALIGN_LEFT = 0
+        const val DESKTOP_LYRIC_STATUS_ALIGN_CENTER = 1
+        const val DESKTOP_LYRIC_STATUS_ALIGN_RIGHT = 2
+        const val PLAYER_LYRIC_ALIGN_LEFT = 0
+        const val PLAYER_LYRIC_ALIGN_CENTER = 1
+        const val PLAYER_LYRIC_ALIGN_RIGHT = 2
+        const val DESKTOP_LYRIC_STATUS_VERTICAL_TOP = 0
+        const val DESKTOP_LYRIC_STATUS_VERTICAL_CENTER = 1
+        const val DESKTOP_LYRIC_STATUS_VERTICAL_BOTTOM = 2
         const val DESKTOP_LYRIC_STATUS_SECONDARY_OFF = 0
         const val DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION = 1
         const val DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION = 2
@@ -308,6 +329,7 @@ class SettingsManager(private val context: Context) {
             context.getString(DEFAULT_SHORTCUT_FOLDER_LABEL_RES)
         const val DEFAULT_HOME_SECTION_ORDER = "library,online,recent"
         const val DEFAULT_HOME_LIBRARY_TILE_ORDER = "artist,album,folder,folder_tree,playlist,analytics,genre,year,composer,lyricist"
+        const val DEFAULT_HOME_ONLINE_TILE_ORDER = "lx,navidrome,emby,webdav"
 
         val LYRIC_SOURCE_PRIORITY_IDS = listOf(
             LYRIC_SOURCE_EMBEDDED_TTML,
@@ -398,12 +420,26 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED] ?: true }
     val desktopLyricStatusBarMode: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_STATUS_BAR_MODE] ?: false }
+    val desktopLyricWidth: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_WIDTH] ?: 72).coerceIn(40, 100) }
     val desktopLyricStatusBarTopOffset: Flow<Int> =
         context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET] ?: 16).coerceIn(0, 120) }
     val desktopLyricStatusBarPosition: Flow<Int> =
         context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION] ?: DESKTOP_LYRIC_STATUS_POSITION_CENTER).coerceIn(0, 2) }
+    val desktopLyricStatusBarWidth: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_WIDTH] ?: 72).coerceIn(40, 100) }
+    val desktopLyricStatusBarXOffset: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_X_OFFSET] ?: 0).coerceIn(-640, 640) }
+    val desktopLyricStatusBarTextAlign: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_TEXT_ALIGN] ?: DESKTOP_LYRIC_STATUS_ALIGN_LEFT).coerceIn(0, 2) }
+    val desktopLyricStatusBarVerticalAlign: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_VERTICAL_ALIGN] ?: DESKTOP_LYRIC_STATUS_VERTICAL_TOP).coerceIn(0, 2) }
     val desktopLyricStatusBarSecondary: Flow<Int> =
         context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY] ?: DESKTOP_LYRIC_STATUS_SECONDARY_OFF).coerceIn(0, 2) }
+    val desktopLyricStatusBarSecondaryOpacity: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY_OPACITY] ?: 67).coerceIn(20, 100) }
+    val desktopLyricStatusBarMergeSecondary: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_STATUS_BAR_MERGE_SECONDARY] ?: false }
     val desktopLyricLocked: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_LOCKED] ?: false }
     val desktopLyricFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_DESKTOP_LYRIC_FONT_SCALE] ?: 100 }
     val desktopLyricTranslationScale: Flow<Int> =
@@ -435,6 +471,8 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_IGNORE_SPL_METADATA_LINES] ?: false }
     val lyricOffsetOverrides: Flow<Map<String, Long>> =
         context.dataStore.data.map { parseLyricOffsetOverrides(it[KEY_LYRIC_OFFSET_OVERRIDES]) }
+    val playerLyricTextAlign: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_PLAYER_LYRIC_TEXT_ALIGN] ?: PLAYER_LYRIC_ALIGN_LEFT).coerceIn(0, 2) }
     val lyricPageTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PAGE_TRANSLATION] ?: true }
     val lyricPageKeepScreenOn: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_LYRIC_PAGE_KEEP_SCREEN_ON] ?: false }
@@ -461,6 +499,8 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_PLAYER_TAP_SEEK_ENABLED] ?: true }
     val playerShowTotalDuration: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_SHOW_TOTAL_DURATION] ?: false }
+    val playerShowSongAnnotation: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_PLAYER_SHOW_SONG_ANNOTATION] ?: true }
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
     val playerImmersiveCover: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_IMMERSIVE_COVER] ?: true }
@@ -663,6 +703,8 @@ class SettingsManager(private val context: Context) {
             .filter(String::isNotBlank)
     }
     val playlistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_DETAIL_SONG] ?: 2 }
+    val addToPlaylistAppendToEnd: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_ADD_TO_PLAYLIST_APPEND_TO_END] ?: false }
     val categoryGridColumns: Flow<Int> = context.dataStore.data.map {
         val tablet = context.resources.configuration.smallestScreenWidthDp >= 600
         if (tablet) {
@@ -683,6 +725,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_HOME_LIBRARY_TILE_ORDER] ?: DEFAULT_HOME_LIBRARY_TILE_ORDER }
     val homeHiddenLibraryTiles: Flow<String> =
         context.dataStore.data.map { it[KEY_HOME_HIDDEN_LIBRARY_TILES] ?: "" }
+    val homeOnlineTileOrder: Flow<String> =
+        context.dataStore.data.map { it[KEY_HOME_ONLINE_TILE_ORDER] ?: DEFAULT_HOME_ONLINE_TILE_ORDER }
+    val homeHiddenOnlineTiles: Flow<String> =
+        context.dataStore.data.map { it[KEY_HOME_HIDDEN_ONLINE_TILES] ?: "" }
     val homeTilePinButtonsVisible: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_HOME_TILE_PIN_BUTTONS_VISIBLE] ?: false }
     fun metadataCategorySortIndex(type: String): Flow<Int> =
@@ -797,6 +843,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_MODE] = enabled }
     }
 
+    suspend fun setDesktopLyricWidth(widthPercent: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_WIDTH] = widthPercent.coerceIn(40, 100) }
+    }
+
     suspend fun setDesktopLyricStatusBarTopOffset(offsetDp: Int) {
         context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET] = offsetDp.coerceIn(0, 120) }
     }
@@ -805,8 +855,36 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION] = position.coerceIn(0, 2) }
     }
 
+    suspend fun setDesktopLyricStatusBarWidth(widthPercent: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_WIDTH] = widthPercent.coerceIn(40, 100) }
+    }
+
+    suspend fun setDesktopLyricStatusBarXOffset(offsetDp: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_X_OFFSET] = offsetDp.coerceIn(-640, 640) }
+    }
+
+    suspend fun setDesktopLyricStatusBarTextAlign(align: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_TEXT_ALIGN] = align.coerceIn(0, 2) }
+    }
+
+    suspend fun setPlayerLyricTextAlign(align: Int) {
+        context.dataStore.edit { it[KEY_PLAYER_LYRIC_TEXT_ALIGN] = align.coerceIn(0, 2) }
+    }
+
+    suspend fun setDesktopLyricStatusBarVerticalAlign(align: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_VERTICAL_ALIGN] = align.coerceIn(0, 2) }
+    }
+
     suspend fun setDesktopLyricStatusBarSecondary(mode: Int) {
         context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY] = mode.coerceIn(0, 2) }
+    }
+
+    suspend fun setDesktopLyricStatusBarSecondaryOpacity(opacity: Int) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY_OPACITY] = opacity.coerceIn(20, 100) }
+    }
+
+    suspend fun setDesktopLyricStatusBarMergeSecondary(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_MERGE_SECONDARY] = enabled }
     }
 
     suspend fun setDesktopLyricLocked(locked: Boolean) {
@@ -1419,6 +1497,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_PLAYER_SHOW_TOTAL_DURATION] = enabled }
     }
 
+    suspend fun setPlayerShowSongAnnotation(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_PLAYER_SHOW_SONG_ANNOTATION] = enabled }
+    }
+
     suspend fun setLibrarySongSortIndex(index: Int) {
         context.dataStore.edit { it[KEY_SORT_LIBRARY_SONG] = index.coerceAtLeast(0) }
     }
@@ -1492,6 +1574,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_SORT_PLAYLIST_DETAIL_SONG] = index.coerceAtLeast(0) }
     }
 
+    suspend fun setAddToPlaylistAppendToEnd(appendToEnd: Boolean) {
+        context.dataStore.edit { it[KEY_ADD_TO_PLAYLIST_APPEND_TO_END] = appendToEnd }
+    }
+
     suspend fun setCategoryGridColumns(columns: Int) {
         val tablet = context.resources.configuration.smallestScreenWidthDp >= 600
         context.dataStore.edit { it[KEY_CATEGORY_GRID_COLUMNS] = columns.coerceIn(if (tablet) 5 else 1, if (tablet) 8 else 4) }
@@ -1519,6 +1605,14 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setHomeHiddenLibraryTiles(hidden: String) {
         context.dataStore.edit { it[KEY_HOME_HIDDEN_LIBRARY_TILES] = hidden.trim() }
+    }
+
+    suspend fun setHomeOnlineTileOrder(order: String) {
+        context.dataStore.edit { it[KEY_HOME_ONLINE_TILE_ORDER] = order.trim() }
+    }
+
+    suspend fun setHomeHiddenOnlineTiles(hidden: String) {
+        context.dataStore.edit { it[KEY_HOME_HIDDEN_ONLINE_TILES] = hidden.trim() }
     }
 
     suspend fun setHomeTilePinButtonsVisible(visible: Boolean) {
@@ -1616,6 +1710,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_DESKTOP_LYRIC_ENABLED)
             setBoolean(KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED)
             setBoolean(KEY_DESKTOP_LYRIC_STATUS_BAR_MODE)
+            setBoolean(KEY_DESKTOP_LYRIC_STATUS_BAR_MERGE_SECONDARY)
             setBoolean(KEY_DESKTOP_LYRIC_LOCKED)
             setBoolean(KEY_SUPER_LYRIC_ENABLED)
             setBoolean(KEY_SUPER_LYRIC_TRANSLATION)
@@ -1636,6 +1731,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_TRANSPORT_BUTTON_OUTLINES)
             setBoolean(KEY_PLAYER_TAP_SEEK_ENABLED)
             setBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION)
+            setBoolean(KEY_PLAYER_SHOW_SONG_ANNOTATION)
             setBoolean(KEY_PLAYER_HDR_GLOW)
             setBoolean(KEY_PLAYER_IMMERSIVE_COVER)
             setBoolean(KEY_HIDE_SYSTEM_BARS)
@@ -1684,6 +1780,7 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_STARTUP_PLAY_MODE)
             setInt(KEY_LYRIC_SOURCE_MODE)
             setInt(KEY_DESKTOP_LYRIC_FONT_SCALE)
+            setInt(KEY_DESKTOP_LYRIC_WIDTH)
             setInt(KEY_DESKTOP_LYRIC_TRANSLATION_SCALE)
             setInt(KEY_DESKTOP_LYRIC_OPACITY)
             setInt(KEY_DESKTOP_LYRIC_TEXT_COLOR)
@@ -1705,7 +1802,12 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_MINI_PLAYER_LYRIC_SECONDARY)
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET)
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_WIDTH)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_X_OFFSET)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_TEXT_ALIGN)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_VERTICAL_ALIGN)
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY_OPACITY)
             setInt(KEY_SLEEP_TIMER_CUSTOM_MINUTES)
             setInt(KEY_APP_WALLPAPER_OPACITY)
             setInt(KEY_APP_WALLPAPER_DIM)
@@ -1713,6 +1815,8 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_PLAYER_BACKGROUND_OPACITY)
             setInt(KEY_PLAYER_BACKGROUND_DIM)
             setInt(KEY_HOME_CARD_OPACITY)
+            setString(KEY_HOME_ONLINE_TILE_ORDER)
+            setString(KEY_HOME_HIDDEN_ONLINE_TILES)
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_SPEED)
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_BLUR)
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_BRIGHTNESS)

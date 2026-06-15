@@ -43,7 +43,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 class DesktopLyricService : Service() {
@@ -69,9 +68,16 @@ class DesktopLyricService : Service() {
     private var opacityPercent = 100
     private var lyricTextColor = Color.WHITE
     private var statusBarMode = false
+    private var desktopLyricWidthPercent = 72
     private var statusBarTopOffsetDp = 16
     private var statusBarPosition = SettingsManager.DESKTOP_LYRIC_STATUS_POSITION_CENTER
+    private var statusBarWidthPercent = 72
+    private var statusBarXOffsetDp = 0
+    private var statusBarTextAlign = SettingsManager.DESKTOP_LYRIC_STATUS_ALIGN_LEFT
+    private var statusBarVerticalAlign = SettingsManager.DESKTOP_LYRIC_STATUS_VERTICAL_TOP
     private var statusBarSecondaryMode = SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_OFF
+    private var statusBarSecondaryOpacity = 67
+    private var statusBarMergeSecondary = false
     private var lyricFontPath = ""
     private var lyricFontWeight = 800
     private var lyricFontItalic = false
@@ -196,16 +202,12 @@ class DesktopLyricService : Service() {
         val lyricWidth = if (statusBarMode) {
             statusLyricWidth
         } else {
-            max(dp(280), resources.displayMetrics.widthPixels - dp(32)).coerceAtMost(dp(660))
+            desktopLyricWidth()
         }
         val lyricHeight = if (statusBarMode) {
-            if (statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_OFF) {
-                max(statusBarHeight() + dp(2), dp(28))
-            } else {
-                max(statusBarHeight() + dp(12), dp(40))
-            }
+            statusBarLyricHeight()
         } else {
-            dp(150)
+            desktopLyricHeight()
         }
         val lyric = DesktopSmoothLyricView(this).apply {
             windowTouchHandler = ::onDrag
@@ -530,24 +532,51 @@ class DesktopLyricService : Service() {
         dp(if (statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_OFF) 6 else 4)
 
     private fun statusBarLyricWidth(): Int =
-        (resources.displayMetrics.widthPixels - dp(144)).coerceIn(dp(160), dp(520))
+        (resources.displayMetrics.widthPixels * statusBarWidthPercent.coerceIn(40, 100) / 100f)
+            .roundToInt()
+            .coerceIn(dp(160), resources.displayMetrics.widthPixels - dp(16))
+
+    private fun statusBarLyricHeight(): Int =
+        if (statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_OFF || statusBarMergeSecondary) {
+            dp(104)
+        } else {
+            dp(150)
+        }
+
+    private fun desktopLyricWidth(): Int =
+        (resources.displayMetrics.widthPixels * desktopLyricWidthPercent.coerceIn(40, 100) / 100f)
+            .roundToInt()
+            .coerceIn(dp(280), resources.displayMetrics.widthPixels - dp(16))
+
+    private fun desktopLyricHeight(): Int =
+        (resources.displayMetrics.heightPixels * 0.42f)
+            .roundToInt()
+            .coerceIn(dp(220), dp(520))
 
     private fun statusBarLyricX(lyricWidth: Int): Int {
         val sideOffset = ((resources.displayMetrics.widthPixels - lyricWidth) / 2 - dp(12)).coerceAtLeast(0)
-        return when (statusBarPosition) {
+        val anchoredX = when (statusBarPosition) {
             SettingsManager.DESKTOP_LYRIC_STATUS_POSITION_LEFT -> -sideOffset
             SettingsManager.DESKTOP_LYRIC_STATUS_POSITION_RIGHT -> sideOffset
             else -> 0
         }
+        return anchoredX + dp(statusBarXOffsetDp.coerceIn(-640, 640))
     }
 
     private fun loadSettingsFromStore() {
         runBlocking(Dispatchers.IO) {
             locked = settingsManager.desktopLyricLocked.first()
             statusBarMode = settingsManager.desktopLyricStatusBarMode.first()
+            desktopLyricWidthPercent = settingsManager.desktopLyricWidth.first()
             statusBarTopOffsetDp = settingsManager.desktopLyricStatusBarTopOffset.first()
             statusBarPosition = settingsManager.desktopLyricStatusBarPosition.first()
+            statusBarWidthPercent = settingsManager.desktopLyricStatusBarWidth.first()
+            statusBarXOffsetDp = settingsManager.desktopLyricStatusBarXOffset.first()
+            statusBarTextAlign = settingsManager.desktopLyricStatusBarTextAlign.first()
+            statusBarVerticalAlign = settingsManager.desktopLyricStatusBarVerticalAlign.first()
             statusBarSecondaryMode = settingsManager.desktopLyricStatusBarSecondary.first()
+            statusBarSecondaryOpacity = settingsManager.desktopLyricStatusBarSecondaryOpacity.first()
+            statusBarMergeSecondary = settingsManager.desktopLyricStatusBarMergeSecondary.first()
             fontScale = settingsManager.desktopLyricFontScale.first().coerceIn(80, 220) / 100f
             translationScale = settingsManager.desktopLyricTranslationScale.first().coerceIn(80, 220) / 100f
             opacityPercent = settingsManager.desktopLyricOpacity.first().coerceIn(35, 100)
@@ -579,6 +608,21 @@ class DesktopLyricService : Service() {
             val view = rootView
             val params = layoutParams
             if (view != null && params != null) {
+                lyricView?.layoutParams = lyricView?.layoutParams?.apply {
+                    width = statusBarLyricWidth()
+                    height = statusBarLyricHeight()
+                }
+                clampToScreen(view, params)
+                windowManager.updateViewLayout(view, params)
+            }
+        } else {
+            val view = rootView
+            val params = layoutParams
+            if (view != null && params != null) {
+                lyricView?.layoutParams = lyricView?.layoutParams?.apply {
+                    width = desktopLyricWidth()
+                    height = desktopLyricHeight()
+                }
                 clampToScreen(view, params)
                 windowManager.updateViewLayout(view, params)
             }
@@ -594,6 +638,10 @@ class DesktopLyricService : Service() {
             textColor = lyricTextColor,
             statusBarMode = statusBarMode,
             statusBarSecondaryMode = statusBarSecondaryMode,
+            statusBarSecondaryOpacity = statusBarSecondaryOpacity,
+            statusBarMergeSecondary = statusBarMergeSecondary,
+            statusBarTextAlign = statusBarTextAlign,
+            statusBarVerticalAlign = statusBarVerticalAlign,
             lyricFontPath = lyricFontPath,
             lyricFontWeight = lyricFontWeight,
             lyricFontItalic = lyricFontItalic
@@ -681,6 +729,10 @@ class DesktopLyricService : Service() {
         private var textColor = Color.WHITE
         private var statusBarMode = false
         private var statusBarSecondaryMode = SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_OFF
+        private var statusBarSecondaryOpacity = 67
+        private var statusBarMergeSecondary = false
+        private var statusBarTextAlign = SettingsManager.DESKTOP_LYRIC_STATUS_ALIGN_LEFT
+        private var statusBarVerticalAlign = SettingsManager.DESKTOP_LYRIC_STATUS_VERTICAL_TOP
         private var lyricFontPath = ""
         private var lyricFontWeight = 800
         private var lyricFontItalic = false
@@ -710,6 +762,10 @@ class DesktopLyricService : Service() {
             textColor: Int,
             statusBarMode: Boolean = false,
             statusBarSecondaryMode: Int = SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_OFF,
+            statusBarSecondaryOpacity: Int = 67,
+            statusBarMergeSecondary: Boolean = false,
+            statusBarTextAlign: Int = SettingsManager.DESKTOP_LYRIC_STATUS_ALIGN_LEFT,
+            statusBarVerticalAlign: Int = SettingsManager.DESKTOP_LYRIC_STATUS_VERTICAL_TOP,
             lyricFontPath: String = "",
             lyricFontWeight: Int = 800,
             lyricFontItalic: Boolean = false
@@ -720,7 +776,14 @@ class DesktopLyricService : Service() {
             this.textColor = textColor
             this.statusBarMode = statusBarMode
             this.statusBarSecondaryMode = statusBarSecondaryMode.coerceIn(0, 2)
-            lyricView.setMaxMainLines(1)
+            this.statusBarSecondaryOpacity = statusBarSecondaryOpacity.coerceIn(20, 100)
+            this.statusBarMergeSecondary = statusBarMergeSecondary
+            this.statusBarTextAlign = statusBarTextAlign.coerceIn(0, 2)
+            this.statusBarVerticalAlign = statusBarVerticalAlign.coerceIn(0, 2)
+            lyricView.setSingleLineMarqueeEnabled(statusBarMode)
+            lyricView.setMaxMainLines(if (statusBarMode) 1 else 0)
+            lyricView.setForcedTextAlignment(if (statusBarMode) this.statusBarTextAlign else -1)
+            lyricView.setForcedVerticalAlignment(if (statusBarMode) this.statusBarVerticalAlign else 0)
             this.lyricFontPath = lyricFontPath
             this.lyricFontWeight = lyricFontWeight.coerceIn(100, 900)
             this.lyricFontItalic = lyricFontItalic
@@ -791,13 +854,23 @@ class DesktopLyricService : Service() {
 
             currentLine = if (statusBarMode) {
                 val mainText = text.ifBlank { backgroundText }.ifBlank { "♪" }
+                val secondaryText = when (statusBarSecondaryMode) {
+                    SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION -> displayTranslation
+                    SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION -> inferredPronunciation
+                    else -> ""
+                }.trim()
+                val mergedMainText = if (statusBarMergeSecondary && secondaryText.isNotBlank()) {
+                    "$mainText  $secondaryText"
+                } else {
+                    mainText
+                }
                 LyricLine(
                     timeMs = inferredStart,
-                    text = mainText,
+                    text = mergedMainText,
                     words = if (text.isBlank() && backgroundText.isNotBlank()) backgroundWords else words,
-                    translation = if (statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION) displayTranslation else null,
-                    pronunciation = if (statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION) inferredPronunciation else null,
-                    pronunciationWords = if (statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION) pronunciationWords else emptyList(),
+                    translation = if (!statusBarMergeSecondary && statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION) displayTranslation else null,
+                    pronunciation = if (!statusBarMergeSecondary && statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION) inferredPronunciation else null,
+                    pronunciationWords = if (!statusBarMergeSecondary && statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION) pronunciationWords else emptyList(),
                     agent = null,
                     isTtml = isTtml,
                     endMs = inferredEnd
@@ -833,6 +906,11 @@ class DesktopLyricService : Service() {
             val scaledDensity = resources.displayMetrics.scaledDensity
             val primarySp = if (statusBarMode) 12.5f else 24f
             val secondarySp = if (statusBarMode) 9.5f else 14f
+            val secondaryAlpha = if (statusBarMode) {
+                (255 * (statusBarSecondaryOpacity / 100f)).roundToInt()
+            } else {
+                190
+            }
             val primaryTypeface = loadAndroidTypeface(
                 fontPath = lyricFontPath,
                 weight = lyricFontWeight,
@@ -852,7 +930,7 @@ class DesktopLyricService : Service() {
                     primaryTypeface = primaryTypeface,
                     secondaryTypeface = secondaryTypeface,
                     primaryTextColor = colorWithAlpha(textColor, 255),
-                    secondaryTextColor = colorWithAlpha(textColor, if (statusBarMode) 170 else 190),
+                    secondaryTextColor = colorWithAlpha(textColor, secondaryAlpha),
                     syllableHighlightColor = colorWithAlpha(textColor, 255),
                     syllableBackgroundColor = colorWithAlpha(textColor, if (statusBarMode) 42 else 88)
                 )
@@ -862,12 +940,12 @@ class DesktopLyricService : Service() {
         }
 
         private fun updateSong(force: Boolean) {
-            val key = "${currentLine.timeMs}|${currentLine.endMs}|${currentLine.text}|${currentLine.translation}|${currentLine.pronunciation}|${currentLine.backgroundText}|${currentLine.agent}|${currentLine.isTtml}|$statusBarMode|$statusBarSecondaryMode"
+            val key = "${currentLine.timeMs}|${currentLine.endMs}|${currentLine.text}|${currentLine.translation}|${currentLine.pronunciation}|${currentLine.backgroundText}|${currentLine.agent}|${currentLine.isTtml}|$statusBarMode|$statusBarSecondaryMode|$statusBarSecondaryOpacity|$statusBarMergeSecondary|$statusBarTextAlign|$statusBarVerticalAlign"
             if (!force && key == songKey) {
                 lyricView.setPosition(currentPositionMs)
                 return
             }
-            lyricView.setCenterUnalignedLinesEnabled(currentLine.shouldCenterUnalignedDesktopLine())
+            lyricView.setCenterUnalignedLinesEnabled(!statusBarMode && currentLine.shouldCenterUnalignedDesktopLine())
             val currentSong = listOf(currentLine).toLyriconSong(
                 songId = -1L,
                 songTitle = "Halcyon",
@@ -886,7 +964,12 @@ class DesktopLyricService : Service() {
 
         private fun updateLyricLayoutOffsets() {
             if (height <= 0) return
-            lyricView.updateAnchorOffset(if (statusBarMode) 0f else -height * 0.04f)
+            val statusOffset = when (statusBarVerticalAlign) {
+                SettingsManager.DESKTOP_LYRIC_STATUS_VERTICAL_CENTER -> 0f
+                SettingsManager.DESKTOP_LYRIC_STATUS_VERTICAL_BOTTOM -> height * 0.40f
+                else -> -height * 0.42f
+            }
+            lyricView.updateAnchorOffset(if (statusBarMode) statusOffset else 0f)
             lyricView.setTopContentPadding(0f)
         }
 

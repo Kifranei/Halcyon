@@ -41,6 +41,7 @@ import top.yukonga.miuix.kmp.icon.extended.Photos
 internal fun LandscapeLyricsOverlay(
     song: Song?,
     embeddedCover: Bitmap?,
+    paletteBitmap: Bitmap?,
     annotation: String,
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
@@ -54,6 +55,7 @@ internal fun LandscapeLyricsOverlay(
     fontPath: String,
     fontWeight: FontWeight,
     fontScale: Float,
+    lyricTextAlign: Int,
     showTotalDuration: Boolean,
     palette: PlayerPalette,
     flowEffectMode: Int,
@@ -76,7 +78,7 @@ internal fun LandscapeLyricsOverlay(
         if (beautifulLyricsBackground) {
             BeautifulLyricsDynamicBackground(
                 palette = palette,
-                coverBitmap = embeddedCover,
+                coverBitmap = embeddedCover ?: paletteBitmap,
                 positionMs = currentPosition,
                 isPlaying = isPlaying,
                 modifier = Modifier.fillMaxSize()
@@ -165,6 +167,7 @@ internal fun LandscapeLyricsOverlay(
                     fontScale = fontScale,
                     fontPath = fontPath,
                     fontWeight = fontWeight,
+                    lyricTextAlign = lyricTextAlign,
                     primaryTextSizeSp = 30f,
                     secondaryTextSizeSp = 15f,
                     anchorOffsetRatio = -0.06f,

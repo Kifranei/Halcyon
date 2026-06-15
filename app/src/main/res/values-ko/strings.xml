@@ -24,6 +24,11 @@
     <string name="album_count">%d 앨범</string>
     <string name="duration_format" formatted="false">%02d:%02d</string>
     <string name="no_lyrics">가사 없음</string>
+    <string name="settings_player_lyric_text_align">Player lyric alignment</string>
+    <string name="player_output_bluetooth">Bluetooth device</string>
+    <string name="player_output_headphones">Headphones</string>
+    <string name="player_output_usb_audio">USB audio</string>
+    <string name="player_output_speaker">Speaker</string>
     <string name="now_playing">지금 재생 중</string>
     <string name="play_all">모두 재생</string>
     <string name="album_play_all">모두 재생</string>
@@ -715,6 +720,17 @@
     <string name="library_search_songs">곡</string>
     <string name="library_search_albums">앨범</string>
     <string name="library_search_artists">아티스트</string>
+    <string name="library_search_playlists">플레이리스트</string>
+    <string name="library_search_folders">폴더</string>
+    <string name="library_search_composers">작곡가</string>
+    <string name="library_search_lyricists">작사가</string>
+    <string name="library_search_lyrics">가사</string>
+    <string name="library_search_genres">장르</string>
+    <string name="library_search_years">연도</string>
+    <string name="library_search_clear_history_title">검색 기록 지우기</string>
+    <string name="library_search_clear_history_message">모든 검색 기록을 지울까요? 이 작업은 되돌릴 수 없습니다.</string>
+    <string name="library_search_playlist_summary">%1$d곡</string>
+    <string name="library_search_category_summary">%1$d곡 · 앨범 %2$d개</string>
     <string name="library_search_empty_hint">음악 라이브러리를 검색하거나 중복된 곡을 빠르게 찾으세요</string>
     <string name="library_search_no_results">일치하는 결과가 없습니다</string>
     <string name="library_search_no_duplicates">동일한 제목과 앨범을 가진 중복 곡을 찾을 수 없습니다</string>
@@ -928,6 +944,7 @@
     <string name="analytics_heatmap_low">낮음</string>
     <string name="analytics_heatmap_high">높음</string>
     <string name="analytics_heatmap_today">오늘 %1$s</string>
+    <string name="analytics_heatmap_selected">%1$s listened for %2$s</string>
     <string name="analytics_view_all_records">모든 %1$d 기록 보기</string>
     <string name="analytics_history_empty">재생을 시작하면 최근에 재생한 항목이 여기에 표시됩니다</string>
     <string name="analytics_times_count">%1$d 재생</string>
@@ -1286,6 +1303,7 @@
 
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">플레이어 커버 블러 배경 및 가사 시각 효과에 대한 참조</string>
+    <string name="about_summary_beautiful_lyrics">동적 배경, 전체 화면 가사 및 가사 시각 경험에 대한 참조</string>
     <string name="about_summary_splayer">플레이어 애니메이션 및 가사 경험에 대한 참고 자료</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">일부 UI 시각적 요소 및 효과에 대한 참조</string>

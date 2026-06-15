@@ -1,6 +1,7 @@
 package com.ella.music.ui.player
 
 import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.util.Log
 import androidx.compose.animation.core.LinearEasing
@@ -126,24 +127,18 @@ internal fun BeautifulLyricsDynamicBackground(
     val speed by settingsManager.playerBeautifulLyricsSpeed.collectAsState(initial = 25)
     val blurPx by settingsManager.playerBeautifulLyricsBlur.collectAsState(initial = 32)
     val brightness by settingsManager.playerBeautifulLyricsBrightness.collectAsState(initial = 70)
-    val transition = rememberInfiniteTransition(label = "beautiful_lyrics_background")
-    val durationMs = (120_000 / speed.coerceIn(5, 60)).coerceIn(2_000, 24_000)
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = durationMs, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "beautiful_lyrics_background_drift"
+    val durationMs = (960_000 / speed.coerceIn(5, 60)).coerceIn(16_000, 192_000)
+    val activeDrift = rememberSharedFlowProgress(
+        durationMillis = durationMs,
+        animate = animate,
+        fallback = 0.42f
     )
-    val activeDrift = if (animate) drift else 0.42f
     val pulse = if (isPlaying) {
         0.5f + 0.5f * kotlin.math.sin(positionMs / 760.0).toFloat()
     } else {
         0.36f
     }
-    val scrim = if (palette.isLight) Color.White else Color.Black
+    
     val brightnessAlpha = (brightness.coerceIn(30, 120) / 100f).coerceIn(0.3f, 1.2f)
     val sampledColors = remember(coverBitmap, palette) { beautifulLyricsSampleColors(coverBitmap, palette) }
 
@@ -163,9 +158,9 @@ internal fun BeautifulLyricsDynamicBackground(
         drawRect(
             brush = Brush.linearGradient(
                 colors = listOf(
-                    sampledColors[0].copy(alpha = 0.96f),
-                    sampledColors[1].copy(alpha = if (palette.isLight) 0.42f else 0.58f),
-                    sampledColors[2].copy(alpha = 0.98f)
+                    sampledColors[0].copy(alpha = 1f),
+                    sampledColors[1].copy(alpha = (0.92f * brightnessAlpha).coerceIn(0.55f, 1f)),
+                    sampledColors[2].copy(alpha = 1f)
                 ),
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
@@ -174,22 +169,22 @@ internal fun BeautifulLyricsDynamicBackground(
 
         val blobs = listOf(
             Triple(
-                sampledColors[3].copy(alpha = (0.48f + pulse * 0.16f) * brightnessAlpha),
+                sampledColors[3].copy(alpha = (0.70f + pulse * 0.18f) * brightnessAlpha),
                 Offset((0.12f + 0.42f * kotlin.math.sin(t)) * w, (0.18f + 0.34f * kotlin.math.cos(t)) * h),
                 0.70f
             ),
             Triple(
-                sampledColors[4].copy(alpha = 0.46f * brightnessAlpha),
+                sampledColors[4].copy(alpha = 0.66f * brightnessAlpha),
                 Offset((0.86f + 0.36f * kotlin.math.cos(t * 0.7f)) * w, (0.26f + 0.36f * kotlin.math.sin(t * 0.8f)) * h),
                 0.62f
             ),
             Triple(
-                sampledColors[5].copy(alpha = (if (palette.isLight) 0.34f else 0.28f) * brightnessAlpha),
+                sampledColors[5].copy(alpha = 0.58f * brightnessAlpha),
                 Offset((0.44f + 0.46f * kotlin.math.sin(t * 0.55f)) * w, (0.58f + 0.32f * kotlin.math.cos(t * 0.9f)) * h),
                 0.58f
             ),
             Triple(
-                sampledColors[6].copy(alpha = 0.54f * brightnessAlpha),
+                sampledColors[6].copy(alpha = 0.72f * brightnessAlpha),
                 Offset((0.72f + 0.42f * kotlin.math.cos(t * 0.95f)) * w, (0.84f + 0.28f * kotlin.math.sin(t)) * h),
                 0.72f
             )
@@ -208,20 +203,33 @@ internal fun BeautifulLyricsDynamicBackground(
         }
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(
-                    scrim.copy(alpha = if (palette.isLight) 0.14f else 0.10f),
-                    Color.Transparent,
-                    scrim.copy(alpha = if (palette.isLight) 0.26f else 0.38f)
+                colorStops = arrayOf(
+                    0.0f to Color.Transparent,
+                    0.68f to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = 0.14f)
                 )
             )
         )
     }
 }
 
+private fun Color.beautifulLyricsVibrant(): Color {
+    val r = (red * 255f).toInt().coerceIn(0, 255)
+    val g = (green * 255f).toInt().coerceIn(0, 255)
+    val b = (blue * 255f).toInt().coerceIn(0, 255)
+    val hsv = FloatArray(3)
+    AndroidColor.RGBToHSV(r, g, b, hsv)
+    if (hsv[1] < 0.08f) return this
+    hsv[1] = (hsv[1] * 1.55f).coerceIn(0.42f, 1f)
+    hsv[2] = (hsv[2] * 1.18f).coerceIn(0.50f, 1f)
+    return Color(AndroidColor.HSVToColor(hsv))
+}
+
 private fun beautifulLyricsSampleColors(bitmap: Bitmap?, palette: PlayerPalette): List<Color> {
     if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) {
         return listOf(palette.top, palette.accent, palette.bottom, palette.accent, palette.top, Color.White, palette.bottom)
     }
+    beautifulLyricsNeutralPalette(bitmap, palette)?.let { return it }
     val points = listOf(
         0.18f to 0.18f,
         0.78f to 0.20f,
@@ -234,10 +242,73 @@ private fun beautifulLyricsSampleColors(bitmap: Bitmap?, palette: PlayerPalette)
     return points.map { (fx, fy) ->
         val x = (bitmap.width * fx).toInt().coerceIn(0, bitmap.width - 1)
         val y = (bitmap.height * fy).toInt().coerceIn(0, bitmap.height - 1)
-        Color(bitmap.getPixel(x, y)).boosted().let { color ->
-            if (palette.isLight) color.lighten(0.28f) else color
-        }
+        Color(bitmap.getPixel(x, y)).beautifulLyricsVibrant()
     }
+}
+
+private fun beautifulLyricsNeutralPalette(bitmap: Bitmap, palette: PlayerPalette): List<Color>? {
+    val sampleStep = (minOf(bitmap.width, bitmap.height) / 42).coerceAtLeast(1)
+    val hsv = FloatArray(3)
+    var total = 0
+    var neutral = 0
+    var brightNeutral = 0
+    var darkNeutral = 0
+    var saturated = 0
+    var rSum = 0L
+    var gSum = 0L
+    var bSum = 0L
+
+    var y = 0
+    while (y < bitmap.height) {
+        var x = 0
+        while (x < bitmap.width) {
+            val pixel = bitmap.getPixel(x, y)
+            val alpha = AndroidColor.alpha(pixel)
+            if (alpha > 24) {
+                val r = AndroidColor.red(pixel)
+                val g = AndroidColor.green(pixel)
+                val b = AndroidColor.blue(pixel)
+                AndroidColor.RGBToHSV(r, g, b, hsv)
+                total++
+                rSum += r.toLong()
+                gSum += g.toLong()
+                bSum += b.toLong()
+                if (hsv[1] < 0.22f) neutral++
+                if (hsv[2] > 0.72f && hsv[1] < 0.24f) brightNeutral++
+                if (hsv[2] < 0.28f && hsv[1] < 0.28f) darkNeutral++
+                if (hsv[1] > 0.30f && hsv[2] > 0.18f) saturated++
+            }
+            x += sampleStep
+        }
+        y += sampleStep
+    }
+    if (total == 0) return null
+    val neutralShare = neutral.toFloat() / total.toFloat()
+    val brightNeutralShare = brightNeutral.toFloat() / total.toFloat()
+    val darkNeutralShare = darkNeutral.toFloat() / total.toFloat()
+    val saturatedShare = saturated.toFloat() / total.toFloat()
+    if (neutralShare < 0.45f || saturatedShare > 0.38f || (brightNeutralShare < 0.32f && darkNeutralShare < 0.32f)) return null
+
+    val avgR = (rSum / total).toInt().coerceIn(0, 255)
+    val avgG = (gSum / total).toInt().coerceIn(0, 255)
+    val avgB = (bSum / total).toInt().coerceIn(0, 255)
+    val luma = (avgR * 0.299f + avgG * 0.587f + avgB * 0.114f).toInt().coerceIn(0, 255)
+    val base = Color(luma, luma, luma)
+    val soft = if (brightNeutralShare >= darkNeutralShare) {
+        Color(210, 210, 210)
+    } else {
+        Color(42, 42, 42)
+    }
+    val accentGray = if (brightNeutralShare >= darkNeutralShare) Color(150, 150, 150) else Color(92, 92, 92)
+    return listOf(
+        soft.lighten(0.10f),
+        base,
+        soft.darken(0.18f),
+        soft,
+        accentGray,
+        base,
+        soft.darken(0.28f)
+    )
 }
 
 @Composable

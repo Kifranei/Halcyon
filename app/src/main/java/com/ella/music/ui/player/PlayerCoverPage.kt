@@ -3,6 +3,7 @@ package com.ella.music.ui.player
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ internal fun CoverPlayerPage(
     playerViewModel: PlayerViewModel,
     song: Song?,
     embeddedCover: Bitmap?,
+    paletteBitmap: Bitmap?,
     annotation: String,
     dynamicCoverFailedPath: String?,
     dynamicCoverEnabled: Boolean,
@@ -77,6 +81,7 @@ internal fun CoverPlayerPage(
     fontPath: String,
     fontWeight: FontWeight,
     fontScale: Float,
+    lyricTextAlign: Int,
     playerTapSeekEnabled: Boolean,
     playerShowTotalDuration: Boolean,
     menuExpanded: Boolean,
@@ -108,6 +113,7 @@ internal fun CoverPlayerPage(
     onSeek: (Float) -> Unit,
     onCyclePlaybackMode: () -> Unit,
     onPrevious: () -> Unit,
+    onSwipePrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onQueueSongClick: (Int) -> Unit,
@@ -143,6 +149,7 @@ internal fun CoverPlayerPage(
     onPitch: (Float) -> Unit,
     onLyricOffset: (Long) -> Unit,
     actionMenuInitialPage: PlayerActionSheetPage,
+    drawBackground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val bluetoothDeviceName = rememberBluetoothOutputName()
@@ -167,6 +174,10 @@ internal fun CoverPlayerPage(
     }
     // Stable local so the null-checked usages below can smart-cast (delegated props can't).
     val resolvedDynamicCover = dynamicCoverSource
+    val coverSwipeModifier = rememberCoverSwipeModifier(
+        onSwipePrevious = onPrevious,
+        onSwipeNext = onNext
+    )
 
     BoxWithConstraints(modifier = modifier) {
         val useWidePlayer = maxWidth > maxHeight && maxWidth >= 700.dp
@@ -177,13 +188,23 @@ internal fun CoverPlayerPage(
         val compactWindow = !useWidePlayer && (maxHeight < 720.dp || maxWidth < 340.dp)
         val effectiveMiniLyricLine = miniLyricLine.takeUnless { isSmallWindow }
         val showHiResLogo = hiResLogoEnabled && audioInfo?.isHiResLogoTrack() == true
+        val pagePalette = palette
         val showCustomPlayerBackground =
             playerBackgroundEnabled && playerBackgroundUri.isNotBlank() && (useWidePlayer || !immersiveAlbumCover)
-        if (showCustomPlayerBackground && !useWidePlayer) {
-            PlayerCustomBackground(
-                uri = playerBackgroundUri,
-                imageAlpha = playerBackgroundOpacity,
-                dimAlpha = playerBackgroundDim,
+        if (drawBackground && !useWidePlayer && !immersiveAlbumCover) {
+            SharedPlayerPageBackground(
+                song = song,
+                embeddedCover = embeddedCover,
+                paletteBitmap = paletteBitmap,
+                palette = pagePalette,
+                currentPositionMs = currentPosition,
+                isPlaying = isPlaying,
+                playerBackgroundEnabled = playerBackgroundEnabled,
+                playerBackgroundUri = playerBackgroundUri,
+                playerBackgroundOpacity = playerBackgroundOpacity,
+                playerBackgroundDim = playerBackgroundDim,
+                beautifulLyricsBackground = beautifulLyricsBackground,
+                useBlurBackground = false,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -191,6 +212,7 @@ internal fun CoverPlayerPage(
             LandscapeCoverPlayerPage(
                 song = song,
                 embeddedCover = embeddedCover,
+                paletteBitmap = paletteBitmap,
                 annotation = annotation,
                 dynamicCoverSource = dynamicCoverSource,
                 isPlaying = isPlaying,
@@ -199,7 +221,7 @@ internal fun CoverPlayerPage(
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode,
                 audioInfo = audioInfo,
-                palette = palette,
+                palette = pagePalette,
                 flowEffectMode = flowEffectMode,
                 dynamicFlowEnabled = dynamicFlowEnabled,
                 customBackgroundUri = playerBackgroundUri.takeIf { showCustomPlayerBackground }.orEmpty(),
@@ -214,6 +236,7 @@ internal fun CoverPlayerPage(
                 fontPath = fontPath,
                 fontWeight = fontWeight,
                 fontScale = fontScale,
+                lyricTextAlign = lyricTextAlign,
                 showTotalDuration = playerShowTotalDuration,
                 playerTapSeekEnabled = playerTapSeekEnabled,
                 queueExpanded = queueExpanded,
@@ -232,6 +255,7 @@ internal fun CoverPlayerPage(
                 onSeek = onSeek,
                 onCyclePlaybackMode = onCyclePlaybackMode,
                 onPrevious = onPrevious,
+                onSwipePrevious = onSwipePrevious,
                 onPlayPause = onPlayPause,
                 onNext = onNext,
                 onQueueSongClick = onQueueSongClick,
@@ -241,6 +265,7 @@ internal fun CoverPlayerPage(
                 onClearQueue = onClearQueue,
                 onLineClick = onShowLyrics,
                 onArtist = onArtist,
+                drawBackground = drawBackground,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -252,7 +277,8 @@ internal fun CoverPlayerPage(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(1f),
+                            .aspectRatio(1f)
+                            .then(coverSwipeModifier),
                         contentAlignment = Alignment.Center
                     ) {
                         if (resolvedDynamicCover != null) {
@@ -287,9 +313,9 @@ internal fun CoverPlayerPage(
                                     Brush.verticalGradient(
                                         colorStops = arrayOf(
                                             0.0f to Color.Transparent,
-                                            0.48f to palette.middle.copy(alpha = 0.42f),
-                                            0.78f to palette.middle.copy(alpha = 0.86f),
-                                            1.0f to palette.middle
+                                            0.48f to pagePalette.middle.copy(alpha = 0.42f),
+                                            0.78f to pagePalette.middle.copy(alpha = 0.86f),
+                                            1.0f to pagePalette.middle
                                         )
                                     )
                                 )
@@ -299,7 +325,7 @@ internal fun CoverPlayerPage(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .background(playerContentSurfaceBrush(palette, flowEffectMode))
+                            .background(playerContentSurfaceBrush(pagePalette, flowEffectMode))
                             .windowInsetsPadding(WindowInsets.navigationBars)
                             .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -317,7 +343,7 @@ internal fun CoverPlayerPage(
                                 artistFontSize = 14.sp,
                                 artistAlpha = 0.54f,
                                 showArtistWithAnnotation = true,
-                                contentColor = palette.onBackground,
+                                contentColor = pagePalette.onBackground,
                                 onArtistClick = onArtist,
                                 modifier = Modifier
                                     .weight(1f)
@@ -347,8 +373,9 @@ internal fun CoverPlayerPage(
                                 fontPath = fontPath,
                                 fontWeight = fontWeight,
                                 fontScale = fontScale,
+                                lyricTextAlign = lyricTextAlign,
                                 compact = compactWindow,
-                                contentColor = palette.onBackground,
+                                contentColor = pagePalette.onBackground,
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -368,7 +395,7 @@ internal fun CoverPlayerPage(
                             duration = duration,
                             audioInfo = audioInfo,
                             bluetoothDeviceName = bluetoothDeviceName,
-                            palette = palette,
+                            palette = pagePalette,
                             allowTapSeek = playerTapSeekEnabled,
                             showTotalDuration = playerShowTotalDuration,
                             onSeek = onSeek
@@ -378,7 +405,7 @@ internal fun CoverPlayerPage(
                             isPlaying = isPlaying,
                             shuffleEnabled = shuffleEnabled,
                             repeatMode = repeatMode,
-                            palette = palette,
+                            palette = pagePalette,
                             queueExpanded = queueExpanded,
                             playlist = playlist,
                             currentSongId = song?.id,
@@ -417,12 +444,13 @@ internal fun CoverPlayerPage(
                             .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Spacer(modifier = Modifier.height(22.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(14.dp)),
+                                .clip(RoundedCornerShape(14.dp))
+                                .then(coverSwipeModifier),
                             contentAlignment = Alignment.Center
                         ) {
                             if (resolvedDynamicCover != null) {
@@ -455,7 +483,7 @@ internal fun CoverPlayerPage(
                                 artistFontSize = 14.sp,
                                 artistAlpha = 0.62f,
                                 showArtistWithAnnotation = true,
-                                contentColor = palette.onBackground,
+                                contentColor = pagePalette.onBackground,
                                 onArtistClick = onArtist,
                                 modifier = Modifier.weight(1f)
                             )
@@ -482,8 +510,9 @@ internal fun CoverPlayerPage(
                                 fontPath = fontPath,
                                 fontWeight = fontWeight,
                                 fontScale = fontScale,
+                                lyricTextAlign = lyricTextAlign,
                                 compact = compactWindow,
-                                contentColor = palette.onBackground,
+                                contentColor = pagePalette.onBackground,
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -514,7 +543,7 @@ internal fun CoverPlayerPage(
                             duration = duration,
                             audioInfo = audioInfo,
                             bluetoothDeviceName = bluetoothDeviceName,
-                            palette = palette,
+                            palette = pagePalette,
                             allowTapSeek = playerTapSeekEnabled,
                             showTotalDuration = playerShowTotalDuration,
                             onSeek = onSeek
@@ -524,7 +553,7 @@ internal fun CoverPlayerPage(
                             isPlaying = isPlaying,
                             shuffleEnabled = shuffleEnabled,
                             repeatMode = repeatMode,
-                            palette = palette,
+                            palette = pagePalette,
                             queueExpanded = queueExpanded,
                             playlist = playlist,
                             currentSongId = song?.id,
@@ -541,7 +570,7 @@ internal fun CoverPlayerPage(
                             onClearQueue = onClearQueue,
                             modifier = Modifier.height(92.dp)
                         )
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
             }
@@ -589,6 +618,32 @@ internal fun CoverPlayerPage(
             onLyricOffset = onLyricOffset,
             onVisualizerEnabled = onVisualizerEnabled,
             initialPage = actionMenuInitialPage
+        )
+    }
+}
+
+@Composable
+private fun rememberCoverSwipeModifier(
+    onSwipePrevious: () -> Unit,
+    onSwipeNext: () -> Unit
+): Modifier {
+    val thresholdPx = with(LocalDensity.current) { 84.dp.toPx() }
+    return Modifier.pointerInput(onSwipePrevious, onSwipeNext, thresholdPx) {
+        var dragTravel = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { dragTravel = 0f },
+            onHorizontalDrag = { change, amount ->
+                dragTravel += amount
+                change.consume()
+            },
+            onDragEnd = {
+                when {
+                    dragTravel <= -thresholdPx -> onSwipeNext()
+                    dragTravel >= thresholdPx -> onSwipePrevious()
+                }
+                dragTravel = 0f
+            },
+            onDragCancel = { dragTravel = 0f }
         )
     }
 }

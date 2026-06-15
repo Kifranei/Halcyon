@@ -2,6 +2,7 @@ package com.ella.music.ui.player
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,10 +24,16 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -38,12 +45,14 @@ import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.ui.components.SmoothLyricView
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 
 @Composable
 internal fun LandscapeCoverPlayerPage(
     song: Song?,
     embeddedCover: Bitmap?,
+    paletteBitmap: Bitmap?,
     annotation: String,
     dynamicCoverSource: DynamicCoverSource?,
     isPlaying: Boolean,
@@ -61,6 +70,7 @@ internal fun LandscapeCoverPlayerPage(
     fontPath: String,
     fontWeight: FontWeight,
     fontScale: Float,
+    lyricTextAlign: Int,
     showTotalDuration: Boolean,
     playerTapSeekEnabled: Boolean,
     queueExpanded: Boolean,
@@ -85,6 +95,7 @@ internal fun LandscapeCoverPlayerPage(
     onSeek: (Float) -> Unit,
     onCyclePlaybackMode: () -> Unit,
     onPrevious: () -> Unit,
+    onSwipePrevious: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onQueueSongClick: (Int) -> Unit,
@@ -95,38 +106,111 @@ internal fun LandscapeCoverPlayerPage(
     onLineClick: () -> Unit,
     onArtist: () -> Unit,
     onDismiss: () -> Unit = {},
+    drawBackground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val bluetoothDeviceName = rememberBluetoothOutputName()
-    Box(modifier = modifier.background(palette.middle)) {
-        LandscapeCoverModeBackground(
-            palette = palette,
-            embeddedCover = embeddedCover,
-            currentPosition = currentPosition,
-            isPlaying = isPlaying,
-            flowEffectMode = flowEffectMode,
-            dynamicFlowEnabled = dynamicFlowEnabled,
-            visualizerEnabled = visualizerEnabled,
-            customBackgroundUri = customBackgroundUri,
-            customBackgroundOpacity = customBackgroundOpacity,
-            customBackgroundDim = customBackgroundDim,
-            beautifulLyricsBackground = beautifulLyricsBackground,
-            modifier = Modifier.fillMaxSize()
-        )
+    val hasLyrics = lyrics.isNotEmpty()
+    val swipeThresholdPx = with(LocalDensity.current) { 84.dp.toPx() }
+    val swipeScope = rememberCoroutineScope()
+    val dragOffset = remember { androidx.compose.animation.core.Animatable(0f) }
+
+    Box(modifier = modifier.then(if (drawBackground) Modifier.background(palette.middle) else Modifier)) {
+        if (drawBackground) {
+            LandscapeCoverModeBackground(
+                palette = palette,
+                embeddedCover = embeddedCover,
+                paletteBitmap = paletteBitmap,
+                currentPosition = currentPosition,
+                isPlaying = isPlaying,
+                flowEffectMode = flowEffectMode,
+                dynamicFlowEnabled = dynamicFlowEnabled,
+                visualizerEnabled = visualizerEnabled,
+                customBackgroundUri = customBackgroundUri,
+                customBackgroundOpacity = customBackgroundOpacity,
+                customBackgroundDim = customBackgroundDim,
+                beautifulLyricsBackground = beautifulLyricsBackground,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Black.copy(alpha = 0.04f),
+                                0.34f to Color.Transparent,
+                                0.50f to palette.middle.copy(alpha = 0.08f),
+                                0.66f to Color.Transparent,
+                                1.00f to Color.Black.copy(alpha = 0.05f)
+                            )
+                        )
+                    )
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 32.dp, vertical = 22.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (hasLyrics) Arrangement.Start else Arrangement.Center
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .weight(0.38f),
+                    .then(if (hasLyrics) Modifier.weight(0.38f) else Modifier.fillMaxWidth(0.46f)),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                if (hasLyrics) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayerSongMetaText(
+                            song = song,
+                            annotation = annotation,
+                            titleFontSize = 20.sp,
+                            artistFontSize = 12.sp,
+                            artistAlpha = 0.56f,
+                            showArtistWithAnnotation = true,
+                            contentColor = palette.onBackground,
+                            onArtistClick = onArtist,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PlayerHeaderAction(
+                            kind = PlayerHeaderActionKind.Favorite,
+                            selected = isFavorite,
+                            onClick = onToggleFavorite
+                        )
+                        PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = onToggleMenu)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayerSongMetaText(
+                            song = song,
+                            annotation = annotation,
+                            titleFontSize = 24.sp,
+                            artistFontSize = 16.sp,
+                            artistAlpha = 0.62f,
+                            showArtistWithAnnotation = true,
+                            contentColor = palette.onBackground,
+                            onArtistClick = onArtist,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PlayerHeaderAction(
+                            kind = PlayerHeaderActionKind.Favorite,
+                            selected = isFavorite,
+                            onClick = onToggleFavorite
+                        )
+                        PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = onToggleMenu)
+                    }
+                }
+                Spacer(modifier = Modifier.height(22.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -135,9 +219,33 @@ internal fun LandscapeCoverPlayerPage(
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.88f)
+                            .fillMaxWidth(if (hasLyrics) 0.88f else 0.78f)
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(14.dp)),
+                            .clip(RoundedCornerShape(14.dp))
+                            .pointerInput(song?.id, onSwipePrevious, onNext) {
+                                detectHorizontalDragGestures(
+                                    onDragCancel = {
+                                        swipeScope.launch { dragOffset.animateTo(0f) }
+                                    },
+                                    onDragEnd = {
+                                        val travel = dragOffset.value
+                                        swipeScope.launch { dragOffset.animateTo(0f) }
+                                        when {
+                                            travel > swipeThresholdPx -> onSwipePrevious()
+                                            travel < -swipeThresholdPx -> onNext()
+                                        }
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        swipeScope.launch {
+                                            dragOffset.snapTo(dragOffset.value + dragAmount)
+                                        }
+                                    }
+                                )
+                            }
+                            .graphicsLayer {
+                                translationX = dragOffset.value * 0.35f
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         if (dynamicCoverSource != null) {
@@ -156,30 +264,7 @@ internal fun LandscapeCoverPlayerPage(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PlayerSongMetaText(
-                        song = song,
-                        annotation = annotation,
-                        titleFontSize = 20.sp,
-                        artistFontSize = 12.sp,
-                        artistAlpha = 0.56f,
-                        showArtistWithAnnotation = true,
-                        contentColor = palette.onBackground,
-                        onArtistClick = onArtist,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PlayerHeaderAction(
-                        kind = PlayerHeaderActionKind.Favorite,
-                        selected = isFavorite,
-                        onClick = onToggleFavorite
-                    )
-                    PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = onToggleMenu)
-                }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 PlayerProgressBlock(
                     currentPosition = currentPosition,
                     duration = duration,
@@ -212,39 +297,43 @@ internal fun LandscapeCoverPlayerPage(
                     onClearQueue = onClearQueue
                 )
             }
-            Spacer(modifier = Modifier.width(28.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .weight(0.62f)
-            ) {
-                SmoothLyricView(
-                    songId = song?.id ?: 0L,
-                    songTitle = song?.title.orEmpty(),
-                    songArtist = song?.artist.orEmpty(),
-                    lyrics = lyrics,
-                    currentIndex = currentLyricIndex,
-                    currentPositionMs = currentPosition,
-                    isPlaying = isPlaying,
-                    showTranslation = showTranslation,
-                    showPronunciation = showPronunciation,
-                    fontScale = fontScale,
-                    fontPath = fontPath,
-                    fontWeight = fontWeight,
-                    primaryTextSizeSp = 28f,
-                    secondaryTextSizeSp = 14f,
-                    anchorOffsetRatio = -0.08f,
-                    topContentPadding = 8.dp,
-                    contentColor = palette.onBackground,
-                    // A custom wallpaper is a busy background; blurring far lines makes them
-                    // unreadable, so keep all lines sharp when one is set.
-                    nonCurrentLineBlurEnabled = customBackgroundUri.isBlank(),
-                    onLineClick = onLyricLineClick,
-                    onLineLongClick = onLyricLineLongClick,
+            if (hasLyrics) {
+                Spacer(modifier = Modifier.width(48.dp))
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .fillMaxHeight()
-                )
+                        .weight(0.62f)
+                        .padding(start = 0.dp)
+                ) {
+                    SmoothLyricView(
+                        songId = song?.id ?: 0L,
+                        songTitle = song?.title.orEmpty(),
+                        songArtist = song?.artist.orEmpty(),
+                        lyrics = lyrics,
+                        currentIndex = currentLyricIndex,
+                        currentPositionMs = currentPosition,
+                        isPlaying = isPlaying,
+                        showTranslation = showTranslation,
+                        showPronunciation = showPronunciation,
+                        fontScale = fontScale,
+                        fontPath = fontPath,
+                        fontWeight = fontWeight,
+                        lyricTextAlign = lyricTextAlign,
+                        primaryTextSizeSp = 28f,
+                        secondaryTextSizeSp = 14f,
+                        anchorOffsetRatio = -0.08f,
+                        topContentPadding = 8.dp,
+                        contentColor = palette.onBackground,
+                        // A custom wallpaper is a busy background; blurring far lines makes them
+                        // unreadable, so keep all lines sharp when one is set.
+                        nonCurrentLineBlurEnabled = customBackgroundUri.isBlank(),
+                        onLineClick = onLyricLineClick,
+                        onLineLongClick = onLyricLineLongClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                    )
+                }
             }
         }
         AudioVisualizer(

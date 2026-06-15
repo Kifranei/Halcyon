@@ -40,6 +40,7 @@ internal fun CoverPageContent(
     scope: CoroutineScope,
     song: Song?,
     embeddedCover: Bitmap?,
+    paletteBitmap: Bitmap?,
     songAnnotation: String,
     dynamicCoverFailedPath: String?,
     dynamicCoverEnabled: Boolean,
@@ -68,6 +69,7 @@ internal fun CoverPageContent(
     effectiveLyricFontPath: String,
     lyricFontWeight: FontWeight,
     lyricFontScale: Float,
+    lyricTextAlign: Int,
     playerTapSeekEnabled: Boolean,
     playerShowTotalDuration: Boolean,
     menuExpanded: Boolean,
@@ -106,6 +108,8 @@ internal fun CoverPageContent(
     openLyricSharePicker: (LyricLine) -> Unit,
     navigateToArtistOrChoose: (String) -> Unit,
     onShowLyrics: () -> Unit,
+    onSwipePrevious: () -> Unit,
+    drawBackground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var actionMenuInitialPage by remember { mutableStateOf(PlayerActionSheetPage.Main) }
@@ -136,6 +140,7 @@ internal fun CoverPageContent(
         playerViewModel = playerViewModel,
         song = song,
         embeddedCover = embeddedCover,
+        paletteBitmap = paletteBitmap,
         annotation = songAnnotation,
         dynamicCoverFailedPath = dynamicCoverFailedPath,
         dynamicCoverEnabled = dynamicCoverEnabled,
@@ -153,7 +158,7 @@ internal fun CoverPageContent(
         shuffleEnabled = shuffleEnabled,
         repeatMode = repeatMode,
         audioInfo = audioInfo,
-        palette = palette,
+        palette = lyricPalette,
         flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
         dynamicFlowEnabled = false,
         lyrics = lyrics,
@@ -165,6 +170,7 @@ internal fun CoverPageContent(
         fontPath = effectiveLyricFontPath,
         fontWeight = lyricFontWeight,
         fontScale = lyricFontScale,
+        lyricTextAlign = lyricTextAlign,
         playerTapSeekEnabled = playerTapSeekEnabled,
         playerShowTotalDuration = playerShowTotalDuration,
         menuExpanded = menuExpanded,
@@ -193,6 +199,7 @@ internal fun CoverPageContent(
         onSeek = { fraction -> playerViewModel.seekTo((fraction * duration).toLong()) },
         onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
         onPrevious = { playerViewModel.skipToPrevious() },
+        onSwipePrevious = onSwipePrevious,
         onPlayPause = { playerViewModel.togglePlayPause() },
         onNext = { playerViewModel.skipToNext() },
         onQueueSongClick = { index ->
@@ -376,6 +383,7 @@ internal fun CoverPageContent(
         lyricTimingEditorId = lyricTimingEditorId,
         onVisualizerEnabled = onVisualizerEnabled,
         actionMenuInitialPage = actionMenuInitialPage,
+        drawBackground = drawBackground,
         modifier = modifier
     )
 }
@@ -384,6 +392,7 @@ internal fun CoverPageContent(
 internal fun LyricsPageContent(
     song: Song?,
     embeddedCover: Bitmap?,
+    paletteBitmap: Bitmap?,
     songAnnotation: String,
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
@@ -399,6 +408,7 @@ internal fun LyricsPageContent(
     lyricFontWeight: FontWeight,
     lyricFontScale: Float,
     lyricPerspectiveEffect: Boolean,
+    lyricTextAlign: Int,
     lyricPalette: PlayerPalette,
     isPlaying: Boolean,
     playerBackgroundEnabled: Boolean,
@@ -417,11 +427,13 @@ internal fun LyricsPageContent(
     onDismissLyrics: () -> Unit,
     enableSwipeDismiss: Boolean,
     immersiveAlbumCover: Boolean,
+    drawBackground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     LyricsPlayerPage(
         song = song,
         embeddedCover = embeddedCover,
+        paletteBitmap = paletteBitmap,
         annotation = songAnnotation,
         lyrics = lyrics,
         currentLyricIndex = currentLyricIndex,
@@ -438,6 +450,7 @@ internal fun LyricsPageContent(
         italic = false,
         fontScale = lyricFontScale,
         perspectiveEffect = lyricPerspectiveEffect,
+        lyricTextAlign = lyricTextAlign,
         palette = lyricPalette,
         flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
         currentPositionMs = currentPosition,
@@ -478,6 +491,7 @@ internal fun LyricsPageContent(
         },
         enableSwipeDismiss = enableSwipeDismiss,
         useBlurBackground = immersiveAlbumCover,
+        drawBackground = drawBackground,
         modifier = modifier
     )
 }
@@ -486,8 +500,14 @@ internal fun LyricsPageContent(
 internal fun DetailPageContent(
     context: Context,
     song: Song?,
+    embeddedCover: Bitmap?,
+    paletteBitmap: Bitmap?,
     tagInfo: SongTagInfo?,
     neteaseInfo: NeteaseKeyInfo?,
+    lyricPalette: PlayerPalette,
+    currentPosition: Long,
+    isPlaying: Boolean,
+    beautifulLyricsBackground: Boolean,
     playerBackgroundUri: String,
     playerBackgroundOpacity: Float,
     playerBackgroundDim: Float,
@@ -497,17 +517,27 @@ internal fun DetailPageContent(
     onNavigateToArtist: (String) -> Unit,
     onNavigateToMetadataCategory: (String, String) -> Unit,
     openNetease: (String?) -> Unit,
+    drawBackground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     PlayerDetailPage(
         song = song,
+        embeddedCover = embeddedCover,
+        paletteBitmap = paletteBitmap,
         tagInfo = tagInfo,
         neteaseInfo = neteaseInfo,
+        palette = lyricPalette,
+        currentPositionMs = currentPosition,
+        isPlaying = isPlaying,
+        beautifulLyricsBackground = beautifulLyricsBackground,
+        useBlurBackground = immersiveAlbumCover,
+        playerBackgroundEnabled = playerBackgroundEnabled,
         customBackgroundUri = playerBackgroundUri.takeIf {
             !immersiveAlbumCover && playerBackgroundEnabled && playerBackgroundUri.isNotBlank()
         }.orEmpty(),
         customBackgroundOpacity = playerBackgroundOpacity,
         customBackgroundDim = playerBackgroundDim,
+        drawBackground = drawBackground,
         onAlbum = {
             val albumId = song?.albumIdentityId() ?: 0L
             if (albumId > 0L) onNavigateToAlbum(albumId)

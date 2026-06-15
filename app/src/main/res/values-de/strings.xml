@@ -24,6 +24,11 @@
     <string name="album_count">%d Alben</string>
     <string name="duration_format" formatted="false">%02d:%02d</string>
     <string name="no_lyrics">Kein Liedtext</string>
+    <string name="settings_player_lyric_text_align">Player lyric alignment</string>
+    <string name="player_output_bluetooth">Bluetooth device</string>
+    <string name="player_output_headphones">Headphones</string>
+    <string name="player_output_usb_audio">USB audio</string>
+    <string name="player_output_speaker">Speaker</string>
     <string name="now_playing">Aktuelle Wiedergabe</string>
     <string name="play_all">Alle wiedergeben</string>
     <string name="album_play_all">Alle wiedergeben</string>
@@ -715,6 +720,17 @@
     <string name="library_search_songs">Titel</string>
     <string name="library_search_albums">Alben</string>
     <string name="library_search_artists">Künstler</string>
+    <string name="library_search_playlists">Wiedergabelisten</string>
+    <string name="library_search_folders">Ordner</string>
+    <string name="library_search_composers">Komponisten</string>
+    <string name="library_search_lyricists">Texter</string>
+    <string name="library_search_lyrics">Liedtexte</string>
+    <string name="library_search_genres">Genres</string>
+    <string name="library_search_years">Jahre</string>
+    <string name="library_search_clear_history_title">Suchverlauf löschen</string>
+    <string name="library_search_clear_history_message">Gesamten Suchverlauf löschen? Dies kann nicht rückgängig gemacht werden.</string>
+    <string name="library_search_playlist_summary">%1$d Titel</string>
+    <string name="library_search_category_summary">%1$d Titel · %2$d Alben</string>
     <string name="library_search_empty_hint">Musikmediathek durchsuchen oder doppelte Titel schnell finden</string>
     <string name="library_search_no_results">Keine passenden Ergebnisse</string>
     <string name="library_search_no_duplicates">Keine doppelten Titel mit gleichem Titel und Album gefunden</string>
@@ -928,6 +944,7 @@
     <string name="analytics_heatmap_low">Niedrig</string>
     <string name="analytics_heatmap_high">Hoch</string>
     <string name="analytics_heatmap_today">Heute %1$s</string>
+    <string name="analytics_heatmap_selected">%1$s listened for %2$s</string>
     <string name="analytics_view_all_records">Alle %1$d Einträge anzeigen</string>
     <string name="analytics_history_empty">Zuletzt wiedergegebene Elemente erscheinen hier, sobald du die Wiedergabe startest</string>
     <string name="analytics_times_count">%1$d Wiedergaben</string>
@@ -1286,6 +1303,7 @@
 
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Referenz für Cover-Weichzeichnung im Player-Hintergrund und visuelle Liedtexteffekte</string>
+    <string name="about_summary_beautiful_lyrics">Referenz für dynamische Hintergründe, Vollbild-Liedtexte und das Liedtext-Erlebnis</string>
     <string name="about_summary_splayer">Referenz für Player-Animationen und Liedtexterlebnis</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">Referenz für einige UI-Visuals und Effekte</string>

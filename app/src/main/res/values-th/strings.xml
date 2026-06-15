@@ -24,6 +24,11 @@
     <string name="album_count">%d อัลบั้ม</string>
     <string name="duration_format" formatted="false">%02d:%02d</string>
     <string name="no_lyrics">ไม่มีเนื้อเพลง</string>
+    <string name="settings_player_lyric_text_align">Player lyric alignment</string>
+    <string name="player_output_bluetooth">Bluetooth device</string>
+    <string name="player_output_headphones">Headphones</string>
+    <string name="player_output_usb_audio">USB audio</string>
+    <string name="player_output_speaker">Speaker</string>
     <string name="now_playing">กำลังเล่น</string>
     <string name="play_all">เล่นทั้งหมด</string>
     <string name="album_play_all">เล่นทั้งหมด</string>
@@ -715,6 +720,17 @@
     <string name="library_search_songs">Songs</string>
     <string name="library_search_albums">Albums</string>
     <string name="library_search_artists">Artists</string>
+    <string name="library_search_playlists">เพลย์ลิสต์</string>
+    <string name="library_search_folders">โฟลเดอร์</string>
+    <string name="library_search_composers">ผู้แต่งเพลง</string>
+    <string name="library_search_lyricists">ผู้แต่งเนื้อร้อง</string>
+    <string name="library_search_lyrics">เนื้อเพลง</string>
+    <string name="library_search_genres">แนวเพลง</string>
+    <string name="library_search_years">ปี</string>
+    <string name="library_search_clear_history_title">ล้างประวัติการค้นหา</string>
+    <string name="library_search_clear_history_message">ล้างประวัติการค้นหาทั้งหมดหรือไม่? การดำเนินการนี้ไม่สามารถยกเลิกได้</string>
+    <string name="library_search_playlist_summary">%1$d เพลง</string>
+    <string name="library_search_category_summary">%1$d เพลง · %2$d อัลบั้ม</string>
     <string name="library_search_empty_hint">Search the music library, or quickly find duplicate songs</string>
     <string name="library_search_no_results">No matching results</string>
     <string name="library_search_no_duplicates">No duplicate songs with the same title and album were found</string>
@@ -928,6 +944,7 @@
     <string name="analytics_heatmap_low">ต่ำ</string>
     <string name="analytics_heatmap_high">สูง</string>
     <string name="analytics_heatmap_today">วันนี้ %1$s</string>
+    <string name="analytics_heatmap_selected">%1$s listened for %2$s</string>
     <string name="analytics_view_all_records">ดูบันทึกทั้งหมด %1$d รายการ</string>
     <string name="analytics_history_empty">รายการที่เล่นล่าสุดจะปรากฏที่นี่หลังจากเริ่มเล่น</string>
     <string name="analytics_times_count">เล่น %1$d ครั้ง</string>
@@ -1286,6 +1303,7 @@
 
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Reference for player cover blur background and lyric visual effects</string>
+    <string name="about_summary_beautiful_lyrics">Reference for dynamic backgrounds, fullscreen lyrics, and lyric visual experience</string>
     <string name="about_summary_splayer">Reference for player animations and lyric experience</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">Reference for some UI visuals and effects</string>

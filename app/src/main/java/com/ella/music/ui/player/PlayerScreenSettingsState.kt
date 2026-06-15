@@ -30,6 +30,7 @@ internal data class PlayerScreenSettings(
     val playerBackgroundOpacity: Int = 100,
     val playerBackgroundDim: Int = 26,
     val beautifulLyricsBackground: Boolean = false,
+    val showSongAnnotation: Boolean = true,
     val hiResLogoEnabled: Boolean = false,
     val hiResLogoUri: String = "",
     val lyricShareCustomInfo: String = "",
@@ -38,7 +39,8 @@ internal data class PlayerScreenSettings(
     val sleepTimerCustomMinutes: Int = 45,
     val sleepTimerStopAfterCurrent: Boolean = false,
     val lyricPageKeepScreenOn: Boolean = false,
-    val lyricPerspectiveEffect: Boolean = false
+    val lyricPerspectiveEffect: Boolean = false,
+    val playerLyricTextAlign: Int = SettingsManager.PLAYER_LYRIC_ALIGN_LEFT
 )
 
 private data class PlayerSettingsGroupA(
@@ -56,6 +58,7 @@ private data class PlayerSettingsGroupB(
     val playerBackgroundOpacity: Int,
     val playerBackgroundDim: Int,
     val beautifulLyricsBackground: Boolean,
+    val showSongAnnotation: Boolean,
     val hiResLogoEnabled: Boolean,
     val hiResLogoUri: String
 )
@@ -70,6 +73,7 @@ private data class PlayerSettingsGroupBBase(
 
 private data class PlayerSettingsGroupBExtra(
     val beautifulLyricsBackground: Boolean,
+    val showSongAnnotation: Boolean,
     val hiResLogoEnabled: Boolean,
     val hiResLogoUri: String
 )
@@ -84,7 +88,8 @@ private data class PlayerSettingsGroupC(
 
 private data class PlayerSettingsGroupD(
     val lyricPageKeepScreenOn: Boolean,
-    val lyricPerspectiveEffect: Boolean
+    val lyricPerspectiveEffect: Boolean,
+    val playerLyricTextAlign: Int
 )
 
 @Composable
@@ -110,10 +115,11 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
         }
         val groupBExtra = combine(
             settingsManager.playerBeautifulLyricsBackground,
+            settingsManager.playerShowSongAnnotation,
             settingsManager.hiResLogoEnabled,
             settingsManager.hiResLogoUri
-        ) { beautifulLyrics, hiResEnabled, hiResUri ->
-            PlayerSettingsGroupBExtra(beautifulLyrics, hiResEnabled, hiResUri)
+        ) { beautifulLyrics, showAnnotation, hiResEnabled, hiResUri ->
+            PlayerSettingsGroupBExtra(beautifulLyrics, showAnnotation, hiResEnabled, hiResUri)
         }
         val groupB = combine(groupBBase, groupBExtra) { base, extra ->
             PlayerSettingsGroupB(
@@ -123,6 +129,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerBackgroundOpacity = base.playerBackgroundOpacity,
                 playerBackgroundDim = base.playerBackgroundDim,
                 beautifulLyricsBackground = extra.beautifulLyricsBackground,
+                showSongAnnotation = extra.showSongAnnotation,
                 hiResLogoEnabled = extra.hiResLogoEnabled,
                 hiResLogoUri = extra.hiResLogoUri
             )
@@ -138,9 +145,10 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
         }
         val groupD = combine(
             settingsManager.lyricPageKeepScreenOn,
-            settingsManager.lyricPerspectiveEffect
-        ) { keepScreenOn, perspective ->
-            PlayerSettingsGroupD(keepScreenOn, perspective)
+            settingsManager.lyricPerspectiveEffect,
+            settingsManager.playerLyricTextAlign
+        ) { keepScreenOn, perspective, lyricTextAlign ->
+            PlayerSettingsGroupD(keepScreenOn, perspective, lyricTextAlign)
         }
         combine(groupA, groupB, groupC, groupD) { a, b, c, d ->
             PlayerScreenSettings(
@@ -155,6 +163,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerBackgroundOpacity = b.playerBackgroundOpacity,
                 playerBackgroundDim = b.playerBackgroundDim,
                 beautifulLyricsBackground = b.beautifulLyricsBackground,
+                showSongAnnotation = b.showSongAnnotation,
                 hiResLogoEnabled = b.hiResLogoEnabled,
                 hiResLogoUri = b.hiResLogoUri,
                 lyricShareCustomInfo = c.lyricShareCustomInfo,
@@ -163,7 +172,8 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 sleepTimerCustomMinutes = c.sleepTimerCustomMinutes,
                 sleepTimerStopAfterCurrent = c.sleepTimerStopAfterCurrent,
                 lyricPageKeepScreenOn = d.lyricPageKeepScreenOn,
-                lyricPerspectiveEffect = d.lyricPerspectiveEffect
+                lyricPerspectiveEffect = d.lyricPerspectiveEffect,
+                playerLyricTextAlign = d.playerLyricTextAlign
             )
         }
     }

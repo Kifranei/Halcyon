@@ -24,6 +24,11 @@
     <string name="album_count">Album %d</string>
     <string name="duration_format" formatted="false">%02d:%02d</string>
     <string name="no_lyrics">Không có lời bài hát</string>
+    <string name="settings_player_lyric_text_align">Player lyric alignment</string>
+    <string name="player_output_bluetooth">Bluetooth device</string>
+    <string name="player_output_headphones">Headphones</string>
+    <string name="player_output_usb_audio">USB audio</string>
+    <string name="player_output_speaker">Speaker</string>
     <string name="now_playing">Đang chơi</string>
     <string name="play_all">Chơi tất cả</string>
     <string name="album_play_all">Chơi tất cả</string>
@@ -715,6 +720,17 @@
     <string name="library_search_songs">Bài hát</string>
     <string name="library_search_albums">Album</string>
     <string name="library_search_artists">nghệ sĩ</string>
+    <string name="library_search_playlists">Danh sách phát</string>
+    <string name="library_search_folders">Thư mục</string>
+    <string name="library_search_composers">Nhạc sĩ</string>
+    <string name="library_search_lyricists">Người viết lời</string>
+    <string name="library_search_lyrics">Lời bài hát</string>
+    <string name="library_search_genres">Thể loại</string>
+    <string name="library_search_years">Năm</string>
+    <string name="library_search_clear_history_title">Xóa lịch sử tìm kiếm</string>
+    <string name="library_search_clear_history_message">Xóa toàn bộ lịch sử tìm kiếm? Không thể hoàn tác.</string>
+    <string name="library_search_playlist_summary">%1$d bài hát</string>
+    <string name="library_search_category_summary">%1$d bài hát · %2$d album</string>
     <string name="library_search_empty_hint">Tìm kiếm thư viện nhạc hoặc tìm nhanh các bài hát trùng lặp</string>
     <string name="library_search_no_results">Không có kết quả phù hợp</string>
     <string name="library_search_no_duplicates">Không tìm thấy bài hát trùng lặp có cùng tiêu đề và album</string>
@@ -928,6 +944,7 @@
     <string name="analytics_heatmap_low">Thấp</string>
     <string name="analytics_heatmap_high">Cao</string>
     <string name="analytics_heatmap_today">Hôm nay %1$s</string>
+    <string name="analytics_heatmap_selected">%1$s listened for %2$s</string>
     <string name="analytics_view_all_records">Xem tất cả các bản ghi %1$d</string>
     <string name="analytics_history_empty">Các mục đã phát gần đây sẽ xuất hiện ở đây sau khi bạn bắt đầu phát lại</string>
     <string name="analytics_times_count">%1$d phát</string>
@@ -1286,6 +1303,7 @@
 
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Tham khảo về nền mờ của trình phát và hiệu ứng hình ảnh lời bài hát</string>
+    <string name="about_summary_beautiful_lyrics">Tham khảo về nền động, lời bài hát toàn màn hình và trải nghiệm hình ảnh lời bài hát</string>
     <string name="about_summary_splayer">Tài liệu tham khảo về hoạt ảnh của người chơi và trải nghiệm lời bài hát</string>
     <string name="about_title_lightcone">Nhạc Lightcone</string>
     <string name="about_summary_lightcone">Tham khảo một số hình ảnh và hiệu ứng UI</string>

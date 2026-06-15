@@ -28,6 +28,7 @@ import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.repository.CoverUsage
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.data.tagIdentityKey
+import com.ella.music.ui.analytics.prewarmLibraryAnalysisCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -146,6 +147,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         preloadLibrarySearchSnapshot()
+        withContext(Dispatchers.IO) {
+            prewarmLibraryAnalysisCache(getApplication(), songs.value, this@MainViewModel)
+        }
     }
 
     fun loadCachedLibrary() {
@@ -236,9 +240,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun getCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song, 128, CoverUsage.ListThumbnail)
 
+    fun getCoverArtBitmap(song: Song, maxSize: Int) = repository.getCoverArtBitmap(song, maxSize, CoverUsage.ListThumbnail)
+
     fun getAlbumCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song, 512, CoverUsage.AlbumGrid)
 
     fun getLargeCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song, 1200, CoverUsage.Player)
+
+    fun getMetadataEditorCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song, 1600, CoverUsage.Player)
 
     fun getReplayGain(song: Song): Float? {
         return repository.getReplayGain(song)

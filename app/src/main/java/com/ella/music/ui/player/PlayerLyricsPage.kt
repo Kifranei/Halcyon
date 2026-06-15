@@ -36,6 +36,7 @@ import kotlin.math.abs
 internal fun LyricsPlayerPage(
     song: Song?,
     embeddedCover: Bitmap?,
+    paletteBitmap: Bitmap?,
     annotation: String,
     lyrics: List<LyricLine>,
     currentLyricIndex: Int,
@@ -52,6 +53,7 @@ internal fun LyricsPlayerPage(
     italic: Boolean,
     fontScale: Float,
     perspectiveEffect: Boolean,
+    lyricTextAlign: Int,
     palette: PlayerPalette,
     flowEffectMode: Int,
     currentPositionMs: Long,
@@ -78,6 +80,7 @@ internal fun LyricsPlayerPage(
     onArtist: () -> Unit,
     enableSwipeDismiss: Boolean,
     useBlurBackground: Boolean,
+    drawBackground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var lyricMenuExpanded by remember { mutableStateOf(false) }
@@ -85,8 +88,12 @@ internal fun LyricsPlayerPage(
     val activeAgentLabel = remember(lyrics, currentPosition) {
         lyrics.activeTtmlAgentLabel(currentPosition)
     }
-
-    val lyricBackgroundMotion = 0.42f
+    val headerAnnotation = remember(activeAgentLabel, annotation) {
+        listOfNotNull(
+            activeAgentLabel?.takeIf { it.isNotBlank() },
+            annotation.takeIf { it.isNotBlank() }
+        ).distinct().joinToString(" · ")
+    }
 
     val swipeDismissModifier = if (enableSwipeDismiss) {
         Modifier.pointerInput(onDismissLyrics) {
@@ -113,28 +120,20 @@ internal fun LyricsPlayerPage(
 
     Box(modifier = modifier.then(swipeDismissModifier)) {
         val useCustomPlayerBackground = playerBackgroundEnabled && playerBackgroundUri.isNotBlank() && !useBlurBackground
-        if (useCustomPlayerBackground) {
-            PlayerCustomBackground(
-                uri = playerBackgroundUri,
-                imageAlpha = playerBackgroundOpacity,
-                dimAlpha = playerBackgroundDim,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else if (beautifulLyricsBackground) {
-            BeautifulLyricsDynamicBackground(
-                palette = palette,
-                coverBitmap = embeddedCover,
-                positionMs = currentPositionMs,
-                isPlaying = isPlaying,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else if (useBlurBackground) {
-            PlayerBlurBackground(
+        if (drawBackground) {
+            SharedPlayerPageBackground(
                 song = song,
                 embeddedCover = embeddedCover,
+                paletteBitmap = paletteBitmap,
                 palette = palette,
-                motion = lyricBackgroundMotion,
+                currentPositionMs = currentPositionMs,
                 isPlaying = isPlaying,
+                playerBackgroundEnabled = playerBackgroundEnabled,
+                playerBackgroundUri = playerBackgroundUri,
+                playerBackgroundOpacity = playerBackgroundOpacity,
+                playerBackgroundDim = playerBackgroundDim,
+                beautifulLyricsBackground = beautifulLyricsBackground,
+                useBlurBackground = useBlurBackground,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -148,7 +147,7 @@ internal fun LyricsPlayerPage(
             LyricsPlayerHeader(
                 song = song,
                 embeddedCover = embeddedCover,
-                annotation = activeAgentLabel ?: annotation,
+                annotation = headerAnnotation,
                 isFavorite = isFavorite,
                 onDismissLyrics = onDismissLyrics,
                 onArtist = onArtist,
@@ -176,6 +175,7 @@ internal fun LyricsPlayerPage(
                     fontPath = fontPath,
                     fontWeight = fontWeight,
                     italic = italic,
+                    lyricTextAlign = lyricTextAlign,
                     contentColor = palette.onBackground,
                     // Keep far lines sharp over a busy custom wallpaper so they stay readable.
                     nonCurrentLineBlurEnabled = !useCustomPlayerBackground,

@@ -24,6 +24,11 @@
     <string name="album_count">%d album</string>
     <string name="duration_format" formatted="false">%02d:%02d</string>
     <string name="no_lyrics">Tidak ada lirik</string>
+    <string name="settings_player_lyric_text_align">Player lyric alignment</string>
+    <string name="player_output_bluetooth">Bluetooth device</string>
+    <string name="player_output_headphones">Headphones</string>
+    <string name="player_output_usb_audio">USB audio</string>
+    <string name="player_output_speaker">Speaker</string>
     <string name="now_playing">Sedang diputar</string>
     <string name="play_all">Putar semua</string>
     <string name="album_play_all">Putar semua</string>
@@ -715,6 +720,17 @@
     <string name="library_search_songs">Lagu</string>
     <string name="library_search_albums">Album</string>
     <string name="library_search_artists">Artis</string>
+    <string name="library_search_playlists">Daftar putar</string>
+    <string name="library_search_folders">Folder</string>
+    <string name="library_search_composers">Komposer</string>
+    <string name="library_search_lyricists">Penulis lirik</string>
+    <string name="library_search_lyrics">Lirik</string>
+    <string name="library_search_genres">Genre</string>
+    <string name="library_search_years">Tahun</string>
+    <string name="library_search_clear_history_title">Hapus riwayat pencarian</string>
+    <string name="library_search_clear_history_message">Hapus seluruh riwayat pencarian? Tindakan ini tidak dapat dibatalkan.</string>
+    <string name="library_search_playlist_summary">%1$d lagu</string>
+    <string name="library_search_category_summary">%1$d lagu · %2$d album</string>
     <string name="library_search_empty_hint">Cari di pustaka musik, atau temukan lagu duplikat dengan cepat</string>
     <string name="library_search_no_results">Tidak ada hasil yang cocok</string>
     <string name="library_search_no_duplicates">Tidak ditemukan lagu duplikat dengan judul dan album yang sama</string>
@@ -928,6 +944,7 @@
     <string name="analytics_heatmap_low">Rendah</string>
     <string name="analytics_heatmap_high">Tinggi</string>
     <string name="analytics_heatmap_today">Hari ini %1$s</string>
+    <string name="analytics_heatmap_selected">%1$s listened for %2$s</string>
     <string name="analytics_view_all_records">Lihat semua %1$d catatan</string>
     <string name="analytics_history_empty">Item yang baru diputar akan muncul di sini setelah Anda memulai pemutaran</string>
     <string name="analytics_times_count">%1$d putaran</string>
@@ -1286,6 +1303,7 @@
 
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Referensi untuk latar belakang blur cover pemutar dan efek visual lirik</string>
+    <string name="about_summary_beautiful_lyrics">Referensi untuk latar dinamis, lirik layar penuh, dan pengalaman visual lirik</string>
     <string name="about_summary_splayer">Referensi untuk animasi pemutar dan pengalaman lirik</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">Referensi untuk beberapa visual dan efek UI</string>

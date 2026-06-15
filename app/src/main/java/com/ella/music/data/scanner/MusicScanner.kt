@@ -44,6 +44,10 @@ class MusicScanner(private val context: Context) {
 
     companion object {
         private const val TAG = "MusicScanner"
+
+        private val DEFAULT_EXCLUDE_FOLDERS = listOf(
+            "/storage/emulated/0/Music/Recordings"
+        )
     }
 
     suspend fun enumerateAudioFiles(
@@ -52,7 +56,7 @@ class MusicScanner(private val context: Context) {
     ): List<MediaStoreAudioItem> = withContext(Dispatchers.IO) {
         val items = mutableListOf<MediaStoreAudioItem>()
         val normalizedIncludeFolders = includeFolders.mapNotNull { it.normalizedFolderPath() }
-        val normalizedExcludeFolders = excludeFolders.mapNotNull { it.normalizedFolderPath() }
+        val normalizedExcludeFolders = (DEFAULT_EXCLUDE_FOLDERS + excludeFolders).mapNotNull { it.normalizedFolderPath() }
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -96,6 +100,7 @@ class MusicScanner(private val context: Context) {
                 if (!file.exists()) continue
 
                 val rawTrackNumber = cursor.getInt(trackCol)
+                val dateModified = maxOf(cursor.getLong(dateModifiedCol) * 1000L, file.lastModified())
                 items += MediaStoreAudioItem(
                     id = cursor.getLong(idCol),
                     title = cursor.getString(titleCol).orEmpty(),
@@ -108,7 +113,7 @@ class MusicScanner(private val context: Context) {
                     fileSize = cursor.getLong(sizeCol),
                     mimeType = cursor.getString(mimeCol).orEmpty(),
                     dateAdded = cursor.getLong(dateAddedCol) * 1000L,
-                    dateModified = cursor.getLong(dateModifiedCol) * 1000L,
+                    dateModified = dateModified,
                     trackNumber = rawTrackNumber.normalizedTrackNumber(),
                     discNumber = rawTrackNumber.normalizedDiscNumber()
                 )
@@ -250,7 +255,7 @@ class MusicScanner(private val context: Context) {
     ): List<Song> = withContext(Dispatchers.IO) {
         val songs = mutableListOf<Song>()
         val normalizedIncludeFolders = includeFolders.mapNotNull { it.normalizedFolderPath() }
-        val normalizedExcludeFolders = excludeFolders.mapNotNull { it.normalizedFolderPath() }
+        val normalizedExcludeFolders = (DEFAULT_EXCLUDE_FOLDERS + excludeFolders).mapNotNull { it.normalizedFolderPath() }
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -304,15 +309,14 @@ class MusicScanner(private val context: Context) {
                 val size = cursor.getLong(sizeCol)
                 val mime = cursor.getString(mimeCol) ?: ""
                 val dateAdded = cursor.getLong(dateAddedCol) * 1000L
-                val dateModified = cursor.getLong(dateModifiedCol) * 1000L
-                val rawTrackNumber = cursor.getInt(trackCol)
-                var trackNumber = rawTrackNumber.normalizedTrackNumber()
-                var discNumber = rawTrackNumber.normalizedDiscNumber()
-
                 if (path.isEmpty()) continue
                 if (!path.isAllowedByFolderFilters(normalizedIncludeFolders, normalizedExcludeFolders)) continue
                 val file = File(path)
                 if (!file.exists()) continue
+                val rawTrackNumber = cursor.getInt(trackCol)
+                var trackNumber = rawTrackNumber.normalizedTrackNumber()
+                var discNumber = rawTrackNumber.normalizedDiscNumber()
+                val dateModified = maxOf(cursor.getLong(dateModifiedCol) * 1000L, file.lastModified())
 
                 val shouldDeepRead = deepMetadata ||
                     isMissingTag(title, file.name) ||

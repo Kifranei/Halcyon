@@ -204,6 +204,7 @@ fun PlayerScreen(
     val showLyricPronunciation by playerViewModel.showLyricPronunciation.collectAsState()
     val lyricPageKeepScreenOn = playerSettings.lyricPageKeepScreenOn
     val lyricPerspectiveEffect = playerSettings.lyricPerspectiveEffect
+    val playerLyricTextAlign = playerSettings.playerLyricTextAlign
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val sleepTimerEndRealtimeMs by playerViewModel.sleepTimerEndRealtimeMs.collectAsState()
     val stopAfterCurrentEnabled by playerViewModel.stopAfterCurrentEnabled.collectAsState()
@@ -277,6 +278,7 @@ fun PlayerScreen(
     val audioInfo = songPresentation.audioInfo
     val tagInfo = songPresentation.tagInfo
     val songAnnotation = songPresentation.annotation
+    val displayAnnotation = if (playerSettings.showSongAnnotation) songAnnotation else ""
     val neteaseInfo = songPresentation.neteaseInfo
     var lyricShareInitialLine by remember { mutableStateOf<LyricLine?>(null) }
     fun openLyricSharePicker(line: LyricLine) {
@@ -375,6 +377,23 @@ fun PlayerScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            if (!immersiveAlbumCover) {
+                SharedPlayerPageBackground(
+                    song = song,
+                    embeddedCover = embeddedCover,
+                    paletteBitmap = paletteBitmap,
+                    palette = lyricPalette,
+                    currentPositionMs = currentPosition,
+                    isPlaying = isPlaying,
+                    playerBackgroundEnabled = playerBackgroundEnabled,
+                    playerBackgroundUri = playerBackgroundUri,
+                    playerBackgroundOpacity = playerBackgroundOpacity,
+                    playerBackgroundDim = playerBackgroundDim,
+                    beautifulLyricsBackground = beautifulLyricsBackground,
+                    useBlurBackground = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             PlayerScreenPageHost(
                 immersiveAlbumCover = immersiveAlbumCover,
@@ -398,7 +417,8 @@ fun PlayerScreen(
                         scope = scope,
                         song = song,
                         embeddedCover = embeddedCover,
-                        songAnnotation = songAnnotation,
+                        paletteBitmap = paletteBitmap,
+                        songAnnotation = displayAnnotation,
                         dynamicCoverFailedPath = uiState.dynamicCoverFailedPath,
                         dynamicCoverEnabled = dynamicCoverEnabled,
                         immersiveAlbumCover = immersiveAlbumCover,
@@ -426,6 +446,7 @@ fun PlayerScreen(
                         effectiveLyricFontPath = effectiveLyricFontPath,
                         lyricFontWeight = lyricFontWeight,
                         lyricFontScale = lyricFontScale,
+                        lyricTextAlign = playerLyricTextAlign,
                         playerTapSeekEnabled = playerTapSeekEnabled,
                         playerShowTotalDuration = playerShowTotalDuration,
                         menuExpanded = uiState.menuExpanded,
@@ -464,6 +485,8 @@ fun PlayerScreen(
                         openLyricSharePicker = ::openLyricSharePicker,
                         navigateToArtistOrChoose = ::navigateToArtistOrChoose,
                         onShowLyrics = onShowLyrics,
+                        onSwipePrevious = { playerViewModel.skipToPreviousTrack() },
+                        drawBackground = immersiveAlbumCover,
                         modifier = pageModifier
                     )
                 },
@@ -471,7 +494,8 @@ fun PlayerScreen(
                     LyricsPageContent(
                         song = song,
                         embeddedCover = embeddedCover,
-                        songAnnotation = songAnnotation,
+                        paletteBitmap = paletteBitmap,
+                        songAnnotation = displayAnnotation,
                         lyrics = lyrics,
                         currentLyricIndex = currentLyricIndex,
                         currentPosition = currentPosition,
@@ -486,6 +510,7 @@ fun PlayerScreen(
                         lyricFontWeight = lyricFontWeight,
                         lyricFontScale = lyricFontScale,
                         lyricPerspectiveEffect = lyricPerspectiveEffect,
+                        lyricTextAlign = playerLyricTextAlign,
                         lyricPalette = lyricPalette,
                         isPlaying = isPlaying,
                         playerBackgroundEnabled = playerBackgroundEnabled,
@@ -504,6 +529,7 @@ fun PlayerScreen(
                         onDismissLyrics = onDismissLyrics,
                         enableSwipeDismiss = enableSwipeDismiss,
                         immersiveAlbumCover = immersiveAlbumCover,
+                        drawBackground = immersiveAlbumCover,
                         modifier = pageModifier
                     )
                 },
@@ -511,8 +537,14 @@ fun PlayerScreen(
                     DetailPageContent(
                         context = context,
                         song = song,
+                        embeddedCover = embeddedCover,
+                        paletteBitmap = paletteBitmap,
                         tagInfo = tagInfo,
                         neteaseInfo = neteaseInfo,
+                        lyricPalette = lyricPalette,
+                        currentPosition = currentPosition,
+                        isPlaying = isPlaying,
+                        beautifulLyricsBackground = beautifulLyricsBackground,
                         playerBackgroundUri = playerBackgroundUri,
                         playerBackgroundOpacity = playerBackgroundOpacity,
                         playerBackgroundDim = playerBackgroundDim,
@@ -522,6 +554,7 @@ fun PlayerScreen(
                         onNavigateToArtist = onNavigateToArtist,
                         onNavigateToMetadataCategory = onNavigateToMetadataCategory,
                         openNetease = ::openNetease,
+                        drawBackground = immersiveAlbumCover,
                         modifier = pageModifier
                     )
                 },
@@ -535,7 +568,8 @@ fun PlayerScreen(
                 dynamicCoverEnabled = dynamicCoverEnabled,
                 song = song,
                 embeddedCover = embeddedCover,
-                annotation = songAnnotation,
+                paletteBitmap = paletteBitmap,
+                annotation = displayAnnotation,
                 dynamicCoverFailedPath = uiState.dynamicCoverFailedPath,
                 isPlaying = isPlaying,
                 currentPosition = currentPosition,
@@ -552,6 +586,7 @@ fun PlayerScreen(
                 fontPath = effectiveLyricFontPath,
                 fontWeight = lyricFontWeight,
                 fontScale = lyricFontScale,
+                lyricTextAlign = playerLyricTextAlign,
                 showTotalDuration = playerShowTotalDuration,
                 queueExpanded = uiState.queueExpanded,
                 playlist = playlist,

@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,6 +114,8 @@ internal fun FloatingBottomControls(
     var queueSongsToAdd by remember { mutableStateOf<List<Song>?>(null) }
     var queueSongsForNewPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     val playlist by playerViewModel.playlist.collectAsState()
+    val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsState()
+    val repeatMode by playerViewModel.repeatMode.collectAsState()
     val userPlaylists by mainViewModel.playlists.collectAsState()
     val currentSongId = currentSong?.id
     val effectiveMode = if (showMiniPlayer && canCompact) bottomDockMode else BottomDockMode.Expanded
@@ -248,6 +251,9 @@ internal fun FloatingBottomControls(
             com.ella.music.ui.player.PlayerQueueMenu(
                 playlist = playlist,
                 currentSongId = currentSongId,
+                shuffleEnabled = shuffleEnabled,
+                repeatMode = repeatMode,
+                onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
                 onSongClick = { index ->
                     queueSheetExpanded = false
                     playerViewModel.playQueueIndex(index)
@@ -341,6 +347,7 @@ private fun CompactBottomDock(
     onNavigateSearch: () -> Unit,
     onExpand: () -> Unit
 ) {
+    val showCompactLyrics = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val isHomeSelected = currentTabRoute == Screen.Home.route
     val leftIcon = if (isHomeSelected) MiuixIcons.Regular.Music else MiuixIcons.Regular.Playlist
     val leftLabel = if (isHomeSelected) stringResource(R.string.tab_home) else stringResource(R.string.tab_library)
@@ -371,9 +378,9 @@ private fun CompactBottomDock(
             song = song,
             isPlaying = isPlaying,
             progress = progress,
-            lyricText = null,
-            lyricTranslation = null,
-            lyricProgress = 0f,
+            lyricText = if (showCompactLyrics) lyricText else null,
+            lyricTranslation = if (showCompactLyrics) lyricTranslation else null,
+            lyricProgress = if (showCompactLyrics) lyricProgress else 0f,
             coverRotationEnabled = coverRotationEnabled,
             albumArtUri = albumArtUri,
             loadCoverArt = loadCoverArt,

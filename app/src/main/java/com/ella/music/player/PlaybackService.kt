@@ -53,12 +53,29 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import android.os.Bundle
+
+data class PlaybackExternalSnapshot(
+    val mediaItem: MediaItem?,
+    val mediaItemIndex: Int,
+    val mediaItemCount: Int,
+    val positionMs: Long,
+    val durationMs: Long,
+    val repeatMode: Int,
+    val isPlaying: Boolean,
+    val playbackState: Int
+)
+
+data class PlaybackModeExternalSnapshot(
+    val shuffle: Boolean,
+    val repeatMode: Int
+)
 
 class PlaybackService : MediaLibraryService() {
 
@@ -70,9 +87,21 @@ class PlaybackService : MediaLibraryService() {
         private const val KEY_APP_SHUFFLE = "app_shuffle_enabled"
         const val ACTION_TOGGLE_FAVORITE = "com.ella.music.action.TOGGLE_FAVORITE"
         const val ACTION_TOGGLE_SHUFFLE = "com.ella.music.action.TOGGLE_SHUFFLE"
+        const val ACTION_SKIP_PREVIOUS = "com.ella.music.action.SKIP_PREVIOUS"
+        const val ACTION_PLAY_PAUSE = "com.ella.music.action.PLAY_PAUSE"
+        const val ACTION_SKIP_NEXT = "com.ella.music.action.SKIP_NEXT"
         private const val TIMING_TAG = "EllaPlaybackTiming"
 
         val bluetoothConnectEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val externalPlaybackChangeEvent = MutableSharedFlow<PlaybackExternalSnapshot>(extraBufferCapacity = 8)
+        val externalPlaybackModeEvent = MutableSharedFlow<PlaybackModeExternalSnapshot>(extraBufferCapacity = 4)
+
+        fun isXiaomiFamilyDevice(): Boolean {
+            val manufacturer = android.os.Build.MANUFACTURER.orEmpty().lowercase()
+            val brand = android.os.Build.BRAND.orEmpty().lowercase()
+            return manufacturer in setOf("xiaomi", "redmi", "poco") ||
+                brand in setOf("xiaomi", "redmi", "poco")
+        }
     }
 
     private var mediaSession: MediaLibrarySession? = null
@@ -193,6 +222,7 @@ class PlaybackService : MediaLibraryService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 Log.d(TIMING_TAG, "service media transition reason=$reason mediaId=${mediaItem?.mediaId}")
                 updateMediaButtonPreferences()
+                publishExternalPlaybackSnapshot(player)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -205,6 +235,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                     Player.STATE_ENDED -> Log.d(TIMING_TAG, "player state ENDED mediaId=${player.currentMediaItem?.mediaId}")
                 }
+                publishExternalPlaybackSnapshot(player)
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -213,6 +244,7 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onRepeatModeChanged(repeatMode: Int) {
                 updateMediaButtonPreferences()
+                publishExternalPlaybackSnapshot(player)
             }
         })
 
@@ -224,7 +256,11 @@ class PlaybackService : MediaLibraryService() {
 
         mediaSession = MediaLibrarySession.Builder(
             this,
-            RepeatOneLockingPlayer(player) { previousButtonAction },
+            RepeatOneLockingPlayer(
+                player = player,
+                previousButtonActionProvider = { previousButtonAction },
+                onExternalPlaybackChanged = ::scheduleExternalPlaybackRefresh
+            ),
             EllaLibrarySessionCallback(this)
         )
             .setSessionActivity(pendingIntent)
@@ -313,6 +349,7 @@ class PlaybackService : MediaLibraryService() {
                 AppLogStore.info(this, TAG, "NotificationAction playback mode clicked")
                 mediaSession?.player?.let { player ->
                     player.cycleNotificationPlaybackMode()
+                    publishExternalPlaybackModeSnapshot(player)
                 }
                 updateMediaButtonPreferences()
                 notificationProvider.refresh()
@@ -339,6 +376,33 @@ class PlaybackService : MediaLibraryService() {
                 true
             }
 
+            ACTION_SKIP_PREVIOUS -> {
+                AppLogStore.info(this, TAG, "NotificationAction previous clicked")
+                mediaSession?.player?.seekToPreviousMediaItem()
+                scheduleExternalPlaybackRefresh()
+                true
+            }
+
+            ACTION_PLAY_PAUSE -> {
+                AppLogStore.info(this, TAG, "NotificationAction play/pause clicked")
+                mediaSession?.player?.let { player ->
+                    if (player.isPlaying) {
+                        player.pause()
+                    } else {
+                        player.play()
+                    }
+                }
+                scheduleExternalPlaybackRefresh()
+                true
+            }
+
+            ACTION_SKIP_NEXT -> {
+                AppLogStore.info(this, TAG, "NotificationAction next clicked")
+                mediaSession?.player?.seekToNextMediaItem()
+                scheduleExternalPlaybackRefresh()
+                true
+            }
+
             else -> false
         }
     }
@@ -355,52 +419,51 @@ class PlaybackService : MediaLibraryService() {
 
         appShuffleEnabled = loadAppShuffleEnabled()
         val playbackModeAction = player.notificationPlaybackModeAction()
+        val buttons = mutableListOf<CommandButton>()
 
-        session.setMediaButtonPreferences(
-            ImmutableList.of(
-                CommandButton.Builder()
-                    .setDisplayName(if (isFavorite) getString(R.string.common_unfavorite) else getString(R.string.common_favorite))
-                    .setIconResId(
-                        if (isFavorite) {
-                            R.drawable.ic_notification_favorite_filled
-                        } else {
-                            R.drawable.ic_notification_favorite
-                        }
-                    )
-                    .setSessionCommand(SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY))
-                    .build(),
-
-                CommandButton.Builder()
-                    .setDisplayName(getString(R.string.common_previous))
-                    .setIconResId(R.drawable.ic_skip_previous)
-                    .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                    .build(),
-
-                CommandButton.Builder()
-                    .setDisplayName(if (player.isPlaying) getString(R.string.common_pause) else getString(R.string.common_play))
-                    .setIconResId(
-                        if (player.isPlaying) {
-                            R.drawable.ic_player_pause
-                        } else {
-                            R.drawable.ic_player_play
-                        }
-                    )
-                    .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
-                    .build(),
-
-                CommandButton.Builder()
-                    .setDisplayName(getString(R.string.common_next))
-                    .setIconResId(R.drawable.ic_skip_next)
-                    .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                    .build(),
-
-                CommandButton.Builder()
-                    .setDisplayName(playbackModeAction.title)
-                    .setIconResId(playbackModeAction.icon)
-                    .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
-                    .build()
+        buttons += CommandButton.Builder()
+            .setDisplayName(if (isFavorite) getString(R.string.common_unfavorite) else getString(R.string.common_favorite))
+            .setIconResId(
+                if (isFavorite) {
+                    R.drawable.ic_notification_favorite_filled
+                } else {
+                    R.drawable.ic_notification_favorite
+                }
             )
-        )
+            .setSessionCommand(SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY))
+            .build()
+
+        buttons += CommandButton.Builder()
+            .setDisplayName(getString(R.string.common_previous))
+            .setIconResId(R.drawable.ic_skip_previous)
+            .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
+            .build()
+
+        buttons += CommandButton.Builder()
+            .setDisplayName(if (player.isPlaying) getString(R.string.common_pause) else getString(R.string.common_play))
+            .setIconResId(
+                if (player.isPlaying) {
+                    R.drawable.ic_player_pause
+                } else {
+                    R.drawable.ic_player_play
+                }
+            )
+            .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
+            .build()
+
+        buttons += CommandButton.Builder()
+            .setDisplayName(getString(R.string.common_next))
+            .setIconResId(R.drawable.ic_skip_next)
+            .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
+            .build()
+
+        buttons += CommandButton.Builder()
+            .setDisplayName(playbackModeAction.title)
+            .setIconResId(playbackModeAction.icon)
+            .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+            .build()
+
+        session.setMediaButtonPreferences(ImmutableList.copyOf(buttons))
     }
 
     private data class MediaButtonPlaybackModeAction(
@@ -644,7 +707,8 @@ class PlaybackService : MediaLibraryService() {
     @OptIn(UnstableApi::class)
     private class RepeatOneLockingPlayer(
         player: Player,
-        private val previousButtonActionProvider: () -> Int
+        private val previousButtonActionProvider: () -> Int,
+        private val onExternalPlaybackChanged: () -> Unit
     ) : ForwardingPlayer(player) {
         override fun seekToNextMediaItem() {
             Log.d(TIMING_TAG, "skipNext command received mediaId=${currentMediaItem?.mediaId}")
@@ -685,6 +749,7 @@ class PlaybackService : MediaLibraryService() {
             if (mediaItemCount <= 0 || index !in 0 until mediaItemCount) return false
             seekToDefaultPosition(index)
             play()
+            onExternalPlaybackChanged()
             return true
         }
 
@@ -697,10 +762,56 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 Math.floorMod(index + offset, mediaItemCount)
             }
-            seekToDefaultPosition(targetIndex)
-            play()
+            reopenQueueAt(targetIndex)
+            onExternalPlaybackChanged()
             return true
         }
+
+        private fun reopenQueueAt(targetIndex: Int) {
+            val items = (0 until mediaItemCount).map { getMediaItemAt(it) }
+            if (items.isEmpty()) return
+            setMediaItems(items, targetIndex.coerceIn(items.indices), 0L)
+            prepare()
+            play()
+        }
+    }
+
+    private fun scheduleExternalPlaybackRefresh() {
+        serviceScope.launch {
+            repeat(5) { attempt ->
+                if (attempt > 0) delay(90L + attempt * 70L)
+                updateMediaButtonPreferences()
+                notificationProvider.refresh()
+                publishExternalPlaybackSnapshot()
+            }
+        }
+    }
+
+    private fun publishExternalPlaybackSnapshot(player: Player? = mediaSession?.player) {
+        val current = player ?: return
+        externalPlaybackChangeEvent.tryEmit(
+            PlaybackExternalSnapshot(
+                mediaItem = current.currentMediaItem,
+                mediaItemIndex = current.currentMediaItemIndex,
+                mediaItemCount = current.mediaItemCount,
+                positionMs = current.currentPosition.coerceAtLeast(0L),
+                durationMs = current.duration.coerceAtLeast(0L),
+                repeatMode = current.repeatMode,
+                isPlaying = current.isPlaying,
+                playbackState = current.playbackState
+            )
+        )
+    }
+
+    private fun publishExternalPlaybackModeSnapshot(player: Player? = mediaSession?.player) {
+        val current = player ?: return
+        appShuffleEnabled = loadAppShuffleEnabled()
+        externalPlaybackModeEvent.tryEmit(
+            PlaybackModeExternalSnapshot(
+                shuffle = appShuffleEnabled,
+                repeatMode = current.repeatMode
+            )
+        )
     }
 
     private class NoArtworkMediaNotificationProvider(
@@ -765,20 +876,6 @@ class PlaybackService : MediaLibraryService() {
 
             val compactIndices = mutableListOf<Int>()
             var actionCount = 0
-            fun addAction(command: Int, icon: Int, title: String, compact: Boolean = true) {
-                if (!player.isCommandAvailable(command)) return
-                val index = actionCount++
-                builder.addAction(
-                    actionFactory.createMediaAction(
-                        mediaSession,
-                        IconCompat.createWithResource(service, icon),
-                        title,
-                        command
-                    )
-                )
-                if (compact) compactIndices += index
-            }
-
             fun addCustomAction(action: String, icon: Int, title: String, compact: Boolean = false) {
                 val index = actionCount++
                 builder.addAction(
@@ -806,14 +903,15 @@ class PlaybackService : MediaLibraryService() {
                 compact = false
             )
 
-            addAction(
-                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            addCustomAction(
+                ACTION_SKIP_PREVIOUS,
                 R.drawable.ic_skip_previous,
-                service.getString(R.string.common_previous)
+                service.getString(R.string.common_previous),
+                compact = true
             )
 
-            addAction(
-                Player.COMMAND_PLAY_PAUSE,
+            addCustomAction(
+                ACTION_PLAY_PAUSE,
                 if (player.isPlaying) {
                     R.drawable.ic_player_pause
                 } else {
@@ -822,10 +920,11 @@ class PlaybackService : MediaLibraryService() {
                 if (player.isPlaying) service.getString(R.string.common_pause) else service.getString(R.string.common_play)
             )
 
-            addAction(
-                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            addCustomAction(
+                ACTION_SKIP_NEXT,
                 R.drawable.ic_skip_next,
-                service.getString(R.string.common_next)
+                service.getString(R.string.common_next),
+                compact = true
             )
 
             addCustomAction(

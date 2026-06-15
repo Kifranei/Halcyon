@@ -24,6 +24,11 @@
     <string name="album_count">%d albums</string>
     <string name="duration_format" formatted="false">%02d:%02d</string>
     <string name="no_lyrics">Aucune parole</string>
+    <string name="settings_player_lyric_text_align">Player lyric alignment</string>
+    <string name="player_output_bluetooth">Bluetooth device</string>
+    <string name="player_output_headphones">Headphones</string>
+    <string name="player_output_usb_audio">USB audio</string>
+    <string name="player_output_speaker">Speaker</string>
     <string name="now_playing">Lecture en cours</string>
     <string name="play_all">Tout lire</string>
     <string name="album_play_all">Tout lire</string>
@@ -715,6 +720,17 @@
     <string name="library_search_songs">Titres</string>
     <string name="library_search_albums">Albums</string>
     <string name="library_search_artists">Artistes</string>
+    <string name="library_search_playlists">Listes de lecture</string>
+    <string name="library_search_folders">Dossiers</string>
+    <string name="library_search_composers">Compositeurs</string>
+    <string name="library_search_lyricists">Paroliers</string>
+    <string name="library_search_lyrics">Paroles</string>
+    <string name="library_search_genres">Genres</string>
+    <string name="library_search_years">Années</string>
+    <string name="library_search_clear_history_title">Effacer l\'historique de recherche</string>
+    <string name="library_search_clear_history_message">Effacer tout l\'historique de recherche ? Cette action est irréversible.</string>
+    <string name="library_search_playlist_summary">%1$d titres</string>
+    <string name="library_search_category_summary">%1$d titres · %2$d albums</string>
     <string name="library_search_empty_hint">Rechercher dans la bibliothèque musicale ou trouver rapidement les titres en double</string>
     <string name="library_search_no_results">Aucun résultat correspondant</string>
     <string name="library_search_no_duplicates">Aucun titre en double avec le même titre et le même album n’a été trouvé</string>
@@ -928,6 +944,7 @@
     <string name="analytics_heatmap_low">Faible</string>
     <string name="analytics_heatmap_high">Élevé</string>
     <string name="analytics_heatmap_today">Aujourd’hui %1$s</string>
+    <string name="analytics_heatmap_selected">%1$s listened for %2$s</string>
     <string name="analytics_view_all_records">Voir les %1$d entrées</string>
     <string name="analytics_history_empty">Les éléments récemment lus apparaîtront ici après le démarrage de la lecture</string>
     <string name="analytics_times_count">%1$d lectures</string>
@@ -1286,6 +1303,7 @@
 
     <!-- i18n : remerciements et résumés des projets open source de l’écran À propos -->
     <string name="about_summary_betterlyrics">Référence pour le fond flouté de pochette du lecteur et les effets visuels des paroles</string>
+    <string name="about_summary_beautiful_lyrics">Référence pour les arrière-plans dynamiques, les paroles plein écran et l’expérience visuelle des paroles</string>
     <string name="about_summary_splayer">Référence pour les animations du lecteur et l’expérience des paroles</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">Référence pour certains visuels et effets de l’interface</string>

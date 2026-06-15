@@ -78,6 +78,9 @@ class RawsLyricView @JvmOverloads constructor(
         private const val INTERLUDE_EXTRA_DP = 48f
         private const val INTERLUDE_EXPAND_MS = 500L
         private const val INTERLUDE_COLLAPSE_MS = 300L
+        private const val MARQUEE_HOLD_MS = 900L
+        private const val MARQUEE_SPEED_DP_PER_SEC = 36f
+        private const val MARQUEE_RESTART_GAP_DP = 48f
         private const val LINE_BLUR_RADIUS_DP = 4f
         private const val LINE_OFFSET_MIN_MS = 480L
         private const val LINE_OFFSET_MAX_MS = 750L
@@ -143,7 +146,10 @@ class RawsLyricView @JvmOverloads constructor(
     private var autoScrollResumeEnabled = true
     private var userScrollEnabled = true
     private var centerUnalignedLinesEnabled = false
+    private var forcedTextAlignment = -1 // -1 = lyric metadata, 0 = left, 1 = center, 2 = right
+    private var forcedVerticalAlignment = -1 // -1 = lyric scroll anchor, 0 = top, 1 = center, 2 = bottom
     private var maxMainLines = 0 // 0 = unlimited
+    private var singleLineMarqueeEnabled = false
     private var placeholderFormat = PlaceholderFormat.NAME_ARTIST
     private var currentStyleConfig: RichLyricLineConfig? = null
     private var songName: String? = null
@@ -278,10 +284,35 @@ class RawsLyricView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setForcedTextAlignment(alignment: Int) {
+        val safeAlignment = alignment.coerceIn(-1, 2)
+        if (forcedTextAlignment == safeAlignment) return
+        forcedTextAlignment = safeAlignment
+        rebuildEntries()
+        invalidate()
+    }
+
+    fun setForcedVerticalAlignment(alignment: Int) {
+        val safeAlignment = alignment.coerceIn(-1, 2)
+        if (forcedVerticalAlignment == safeAlignment) return
+        forcedVerticalAlignment = safeAlignment
+        rebuildEntries()
+        scrollToCurrentLine(false)
+        invalidate()
+    }
+
     fun setMaxMainLines(lines: Int) {
         if (maxMainLines == lines) return
         maxMainLines = lines
         rebuildEntries()
+        invalidate()
+    }
+
+    fun setSingleLineMarqueeEnabled(enabled: Boolean) {
+        if (singleLineMarqueeEnabled == enabled) return
+        singleLineMarqueeEnabled = enabled
+        rebuildEntries()
+        scrollToCurrentLine(false)
         invalidate()
     }
 
@@ -640,18 +671,34 @@ class RawsLyricView @JvmOverloads constructor(
                     secondaryWords = line.secondaryWords,
                     secondaryStart = secondaryStart,
                     secondaryEnd = secondaryEnd,
-                    alignedRight = line.isAlignedRight,
-                    centered = centerUnalignedLinesEnabled && !line.isAlignedRight,
+                    alignedRight = forcedTextAlignment == 2 || (forcedTextAlignment < 0 && line.isAlignedRight),
+                    centered = forcedTextAlignment == 1 || (forcedTextAlignment < 0 && centerUnalignedLinesEnabled && !line.isAlignedRight),
                     begin = line.begin,
                     end = line.end
                 )
             )
             y += totalH
         }
-        entries = result
-        totalHeight = y
+        entries = result.applyForcedVerticalAlignment()
+        totalHeight = entries.maxOfOrNull { it.yTop + it.totalH } ?: y
         val bottomPad = if (height > 0) height * BOTTOM_OFFSET_RATIO else 0f
         maxScrollY = max(0f, totalHeight + bottomPad - height)
+    }
+
+    private fun MutableList<LineEntry>.applyForcedVerticalAlignment(): List<LineEntry> {
+        if (forcedVerticalAlignment < 0 || height <= 0 || isEmpty()) return this
+        val firstTop = first().yTop
+        val lastBottom = maxOf { it.yTop + it.totalH }
+        val contentHeight = (lastBottom - firstTop).coerceAtLeast(0f)
+        val available = (height - contentHeight).coerceAtLeast(0f)
+        val targetTop = when (forcedVerticalAlignment) {
+            1 -> available / 2f
+            2 -> available
+            else -> 0f
+        }
+        val delta = targetTop - firstTop
+        if (abs(delta) < 0.5f) return this
+        return map { it.copy(yTop = it.yTop + delta) }
     }
 
     private fun updateSecondaryVisibilityIfNeeded() {
@@ -681,6 +728,7 @@ class RawsLyricView @JvmOverloads constructor(
     }
 
     private fun measureMainHeight(text: String): Float {
+        if (singleLineMarqueeEnabled) return mainPaint.fontSpacing
         val w = width - paddingLeft - paddingRight
         if (w <= 0) return mainPaint.fontSpacing
         val layout = buildLayout(text, mainPaint, w, forMain = true)
@@ -696,6 +744,7 @@ class RawsLyricView @JvmOverloads constructor(
     }
 
     private fun measureTransHeight(text: String): Float {
+        if (singleLineMarqueeEnabled) return transPaint.fontSpacing
         val w = width - paddingLeft - paddingRight
         if (w <= 0) return transPaint.fontSpacing
         val layout = buildLayout(text, transPaint, w)
@@ -703,6 +752,7 @@ class RawsLyricView @JvmOverloads constructor(
     }
 
     private fun measureWordsHeight(words: List<LyricWord>?, paint: TextPaint): Float {
+        if (singleLineMarqueeEnabled) return 0f
         if (words.isNullOrEmpty()) return 0f
         val availW = (width - paddingLeft - paddingRight).toFloat()
         if (availW <= 0f) return paint.fontSpacing
@@ -831,7 +881,7 @@ class RawsLyricView @JvmOverloads constructor(
     private fun scrollToCurrentLine(animated: Boolean) {
         if (currentIndex < 0 || currentIndex >= entries.size) return
         val entry = entries[currentIndex]
-        val anchorY = (height / 2f + anchorOffsetPx).coerceIn(height * 0.32f, height * 0.62f)
+        val anchorY = (height / 2f + anchorOffsetPx).coerceIn(height * 0.08f, height * 0.92f)
         val target = (entry.yTop + entry.totalH / 2f - anchorY).coerceIn(0f, maxScrollY)
         if (animated) {
             animateScrollTo(target)
@@ -925,6 +975,7 @@ class RawsLyricView @JvmOverloads constructor(
 
     private fun postFrame() {
         val needFrame = (playbackActive && continuousFrameUpdatesEnabled && lyrics.any { it.words?.isNotEmpty() == true || it.secondaryWords?.isNotEmpty() == true }) ||
+                (playbackActive && singleLineMarqueeEnabled && entries.isNotEmpty()) ||
                 (autoScrollResumeEnabled && isUserScrolling) ||
                 !scroller.isFinished ||
                 popAnimators.isNotEmpty() ||
@@ -1066,7 +1117,7 @@ class RawsLyricView @JvmOverloads constructor(
         // 但卡拉OK直接用 baseline 绘制，不含 topPad，所以需要分开处理
         val topPad = mainPaint.fontMetrics.let { it.top - it.ascent }.coerceAtLeast(0f)
         val mainBaseline = mainTopY + topPad + (-mainPaint.fontMetrics.ascent)
-        if (!entry.words.isNullOrEmpty() && isCurrent) {
+        if (!singleLineMarqueeEnabled && !entry.words.isNullOrEmpty() && isCurrent) {
             drawKaraokeWords(canvas, entry, index, textStartX, mainBaseline, entry.alignedRight, entry.centered)
         } else {
             val paint = when {
@@ -1092,7 +1143,7 @@ class RawsLyricView @JvmOverloads constructor(
         if (entry.secondaryText != null && shouldDrawSecondary) {
             val secondaryBaseline = secondaryBaseY + transGapPx + (-transPaint.fontMetrics.ascent)
             val tPaint = if (isCurrent) hlTransPaint else dimTransPaint
-            if (!entry.secondaryWords.isNullOrEmpty() && isCurrent) {
+            if (!singleLineMarqueeEnabled && !entry.secondaryWords.isNullOrEmpty() && isCurrent) {
                 drawKaraokeWords(canvas, entry, index, textStartX, secondaryBaseline, entry.alignedRight, entry.centered, useSecondary = true)
             } else {
                 drawTextAligned(canvas, entry.secondaryText, tPaint, textStartX, secondaryBaseline, entry.alignedRight, entry.centered, farBlur)
@@ -1139,6 +1190,11 @@ class RawsLyricView @JvmOverloads constructor(
         if (w <= 0) return
         val oldMask = paint.maskFilter
         if (blur) paint.maskFilter = distantLineBlur
+        if (singleLineMarqueeEnabled) {
+            drawSingleLineMarqueeText(canvas, text, paint, startX, baseline, w.toFloat(), alignedRight, centered)
+            paint.maskFilter = oldMask
+            return
+        }
         val layout = buildLayout(text, paint, w, alignedRight, centered, forMain)
         canvas.save()
         // StaticLayout line 0 baseline is at getLineTop(0) + getLineBaseline(0) - getLineTop(0)
@@ -1149,6 +1205,54 @@ class RawsLyricView @JvmOverloads constructor(
         layout.draw(canvas)
         canvas.restore()
         paint.maskFilter = oldMask
+    }
+
+    private fun drawSingleLineMarqueeText(
+        canvas: Canvas,
+        text: String,
+        paint: TextPaint,
+        startX: Float,
+        baseline: Float,
+        availableWidth: Float,
+        alignedRight: Boolean,
+        centered: Boolean,
+    ) {
+        if (text.isBlank() || availableWidth <= 0f) return
+        val textWidth = paint.measureText(text)
+        val drawX = if (textWidth <= availableWidth) {
+            when {
+                alignedRight -> startX + availableWidth - textWidth
+                centered -> startX + (availableWidth - textWidth) / 2f
+                else -> startX
+            }
+        } else {
+            startX - marqueeOffsetPx(textWidth, availableWidth)
+        }
+        val fm = paint.fontMetrics
+        canvas.save()
+        canvas.clipRect(
+            startX,
+            baseline + fm.top - density * 2f,
+            startX + availableWidth,
+            baseline + fm.bottom + density * 2f
+        )
+        canvas.drawText(text, drawX, baseline, paint)
+        canvas.restore()
+    }
+
+    private fun marqueeOffsetPx(textWidth: Float, availableWidth: Float): Float {
+        val overflow = (textWidth - availableWidth).coerceAtLeast(0f)
+        if (overflow <= 0f) return 0f
+        val speed = (MARQUEE_SPEED_DP_PER_SEC * density).coerceAtLeast(1f)
+        val restartGap = MARQUEE_RESTART_GAP_DP * density
+        val scrollDistance = overflow + restartGap
+        val scrollMs = ((scrollDistance / speed) * 1000f).toLong().coerceAtLeast(1L)
+        val cycleMs = MARQUEE_HOLD_MS + scrollMs
+        val phase = SystemClock.uptimeMillis() % cycleMs
+        return when {
+            phase < MARQUEE_HOLD_MS -> 0f
+            else -> scrollDistance * ((phase - MARQUEE_HOLD_MS).toFloat() / scrollMs.toFloat())
+        }
     }
 
     private fun clearBlurCache() {
@@ -1747,7 +1851,13 @@ class RawsLyricView @JvmOverloads constructor(
         }.coerceIn(0f, 1f)
         if (edgeFade <= 0f) return
 
-        val glowColor = Color.argb((82 * edgeFade).toInt().coerceIn(0, 110), 255, 255, 255)
+        val baseColor = sourcePaint.color
+        val glowColor = Color.argb(
+            (82 * edgeFade).toInt().coerceIn(0, 110),
+            Color.red(baseColor),
+            Color.green(baseColor),
+            Color.blue(baseColor)
+        )
         canvas.save()
         canvas.clipRect(x - 8f * density, 0f, x + width + 8f * density, height.toFloat())
         sustainPaint.set(sourcePaint)
