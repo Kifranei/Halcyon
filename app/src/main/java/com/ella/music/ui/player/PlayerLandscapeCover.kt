@@ -70,13 +70,16 @@ internal fun LandscapeCoverPlayerPage(
     fontPath: String,
     fontWeight: FontWeight,
     fontScale: Float,
+    secondaryFontScale: Float,
     lyricTextAlign: Int,
     showTotalDuration: Boolean,
     playerTapSeekEnabled: Boolean,
+    coverSwipeEnabled: Boolean,
     queueExpanded: Boolean,
     playlist: List<Song>,
     audioSessionId: Int,
     visualizerEnabled: Boolean,
+    visualizerOpacity: Float,
     flowEffectMode: Int,
     dynamicFlowEnabled: Boolean,
     customBackgroundUri: String,
@@ -126,6 +129,7 @@ internal fun LandscapeCoverPlayerPage(
                 flowEffectMode = flowEffectMode,
                 dynamicFlowEnabled = dynamicFlowEnabled,
                 visualizerEnabled = visualizerEnabled,
+                visualizerOpacity = visualizerOpacity,
                 customBackgroundUri = customBackgroundUri,
                 customBackgroundOpacity = customBackgroundOpacity,
                 customBackgroundDim = customBackgroundDim,
@@ -176,6 +180,7 @@ internal fun LandscapeCoverPlayerPage(
                             artistAlpha = 0.56f,
                             showArtistWithAnnotation = true,
                             contentColor = palette.onBackground,
+                            fontFamily = fontFamily,
                             onArtistClick = onArtist,
                             modifier = Modifier.weight(1f)
                         )
@@ -199,6 +204,7 @@ internal fun LandscapeCoverPlayerPage(
                             artistAlpha = 0.62f,
                             showArtistWithAnnotation = true,
                             contentColor = palette.onBackground,
+                            fontFamily = fontFamily,
                             onArtistClick = onArtist,
                             modifier = Modifier.weight(1f)
                         )
@@ -222,27 +228,33 @@ internal fun LandscapeCoverPlayerPage(
                             .fillMaxWidth(if (hasLyrics) 0.88f else 0.78f)
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .pointerInput(song?.id, onSwipePrevious, onNext) {
-                                detectHorizontalDragGestures(
-                                    onDragCancel = {
-                                        swipeScope.launch { dragOffset.animateTo(0f) }
-                                    },
-                                    onDragEnd = {
-                                        val travel = dragOffset.value
-                                        swipeScope.launch { dragOffset.animateTo(0f) }
-                                        when {
-                                            travel > swipeThresholdPx -> onSwipePrevious()
-                                            travel < -swipeThresholdPx -> onNext()
-                                        }
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        swipeScope.launch {
-                                            dragOffset.snapTo(dragOffset.value + dragAmount)
-                                        }
+                            .then(
+                                if (coverSwipeEnabled) {
+                                    Modifier.pointerInput(song?.id, onSwipePrevious, onNext) {
+                                        detectHorizontalDragGestures(
+                                            onDragCancel = {
+                                                swipeScope.launch { dragOffset.animateTo(0f) }
+                                            },
+                                            onDragEnd = {
+                                                val travel = dragOffset.value
+                                                swipeScope.launch { dragOffset.animateTo(0f) }
+                                                when {
+                                                    travel > swipeThresholdPx -> onSwipePrevious()
+                                                    travel < -swipeThresholdPx -> onNext()
+                                                }
+                                            },
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                swipeScope.launch {
+                                                    dragOffset.snapTo(dragOffset.value + dragAmount)
+                                                }
+                                            }
+                                        )
                                     }
-                                )
-                            }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .graphicsLayer {
                                 translationX = dragOffset.value * 0.35f
                             },
@@ -316,6 +328,7 @@ internal fun LandscapeCoverPlayerPage(
                         showTranslation = showTranslation,
                         showPronunciation = showPronunciation,
                         fontScale = fontScale,
+                        secondaryFontScale = secondaryFontScale,
                         fontPath = fontPath,
                         fontWeight = fontWeight,
                         lyricTextAlign = lyricTextAlign,
@@ -341,6 +354,7 @@ internal fun LandscapeCoverPlayerPage(
             audioSessionId = audioSessionId,
             isPlaying = isPlaying,
             positionMs = currentPosition,
+            opacity = visualizerOpacity,
             accent = Color.White.copy(alpha = 0.72f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)

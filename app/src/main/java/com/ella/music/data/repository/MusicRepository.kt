@@ -48,8 +48,11 @@ import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -77,6 +80,21 @@ enum class CoverUsage {
     Notification,
     ShareCard
 }
+
+data class MusicScanSummary(
+    val total: Int,
+    val added: Int = 0,
+    val updated: Int = 0,
+    val deleted: Int = 0,
+    val failed: Int = 0,
+    val fullRescan: Boolean = false
+)
+
+private data class RatingSnapshotEntry(
+    val rating: Int,
+    val dateModified: Long,
+    val fileSize: Long
+)
 
 private sealed class CoverDataState {
     data object Found : CoverDataState()
@@ -161,11 +179,15 @@ class MusicRepository(private val context: Context) {
     private val _scanProgress = MutableStateFlow(0)
     val scanProgress: StateFlow<Int> = _scanProgress.asStateFlow()
 
-    private val lyricsCache = mutableMapOf<String, List<LyricLine>>()
-    private val lyricFormatAvailabilityCache = mutableMapOf<String, LyricFormatAvailability>()
-    private val audioInfoCache = mutableMapOf<Long, AudioInfo>()
-    private val tagInfoCache = mutableMapOf<String, SongTagInfo>()
-    private val replayGainCache = mutableMapOf<Long, Float?>()
+    private val _scanSummaryEvents = MutableSharedFlow<MusicScanSummary>(extraBufferCapacity = 1)
+    val scanSummaryEvents: SharedFlow<MusicScanSummary> = _scanSummaryEvents.asSharedFlow()
+
+    private val lyricsCache = ConcurrentHashMap<String, List<LyricLine>>()
+    private val lyricFormatAvailabilityCache = ConcurrentHashMap<String, LyricFormatAvailability>()
+    private val audioInfoCache = ConcurrentHashMap<Long, AudioInfo>()
+    private val tagInfoCache = ConcurrentHashMap<String, SongTagInfo>()
+    private val replayGainCache = ConcurrentHashMap<Long, Float>()
+    private val replayGainMissingCache = ConcurrentHashMap.newKeySet<Long>()
     private val coverArtCache = object : LruCache<String, ByteArray>(8 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size / 1024
     }
@@ -176,11 +198,17 @@ class MusicRepository(private val context: Context) {
     private val coverDataStates = ConcurrentHashMap<String, CoverDataState>()
     private val libraryCacheFile = File(context.filesDir, "music_library_cache.json")
     private val librarySearchSnapshotFile = File(context.filesDir, "library_search_snapshot.json")
+    private val libraryRatingSnapshotFile = File(context.filesDir, "library_rating_snapshot.json")
     private val searchTextCache = ConcurrentHashMap<String, String>()
+    private val ratingSnapshotCache = ConcurrentHashMap<String, RatingSnapshotEntry>()
     @Volatile
     private var searchSnapshotLoaded = false
     @Volatile
     private var searchSnapshotDirty = false
+    @Volatile
+    private var ratingSnapshotLoaded = false
+    @Volatile
+    private var ratingSnapshotDirty = false
     private val remoteAudioCacheDir = File(context.cacheDir, "webdav_audio")
     private val remoteMetadataHeaderCacheDir = File(context.cacheDir, "webdav_metadata_headers")
 
@@ -195,20 +223,25 @@ class MusicRepository(private val context: Context) {
         _scanProgress.value = 0
         try {
             val mode = if (includeFolders.isEmpty()) "media_library" else "custom_folders"
+            val previousSongs = _songs.value.takeIf { it.isNotEmpty() } ?: readCachedSongs()
             AppLogStore.info(
                 context,
                 "MusicScanner",
                 "Start scan mode=$mode minDuration=${minDurationMs}ms include=${includeFolders.size} exclude=${excludeFolders.size} fullRescan=$fullRescan deepRescan=$deepRescan",
                 AppLogType.LIBRARY
             )
-            val scannedSongs = if (fullRescan || deepRescan) {
-                scanner.scanAllSongs(
+            val scanResult = if (fullRescan || deepRescan) {
+                val scannedSongs = scanner.scanAllSongs(
                     minDurationMs = minDurationMs,
                     includeFolders = includeFolders,
                     excludeFolders = excludeFolders,
                     deepMetadata = true
                 ) { count -> _scanProgress.value = count }
                     .map { song -> song.withRepositoryTags() }
+                LibraryScanResult(
+                    songs = scannedSongs,
+                    summary = buildFullScanSummary(previousSongs, scannedSongs, fullRescan = true)
+                )
             } else {
                 synchronizeLibrary(
                     minDurationMs = minDurationMs,
@@ -216,9 +249,11 @@ class MusicRepository(private val context: Context) {
                     excludeFolders = excludeFolders
                 )
             }
+            val scannedSongs = scanResult.songs
             _songs.value = scannedSongs
             _albums.value = scannedSongs.toAlbums()
             saveLibraryCache(scannedSongs, _albums.value)
+            _scanSummaryEvents.tryEmit(scanResult.summary.copy(total = scannedSongs.size))
             AppLogStore.info(
                 context,
                 "MusicScanner",
@@ -278,6 +313,12 @@ class MusicRepository(private val context: Context) {
                 _songs.value = merged
                 _albums.value = merged.toAlbums()
                 saveLibraryCache(merged, _albums.value)
+                _scanSummaryEvents.tryEmit(
+                    MusicScanSummary(
+                        total = merged.size,
+                        added = usbSongs.size
+                    )
+                )
                 AppLogStore.info(
                     context,
                     "MusicScanner",
@@ -304,7 +345,7 @@ class MusicRepository(private val context: Context) {
         minDurationMs: Long,
         includeFolders: List<String>,
         excludeFolders: List<String>
-    ): List<Song> = withContext(Dispatchers.IO) {
+    ): LibraryScanResult = withContext(Dispatchers.IO) {
         val cachedSongs = _songs.value.takeIf { it.isNotEmpty() } ?: readCachedSongs()
         val refreshedMediaStoreFiles = refreshRecentlyChangedLocalAudioFiles(cachedSongs, includeFolders, excludeFolders)
         if (refreshedMediaStoreFiles > 0) {
@@ -403,8 +444,45 @@ class MusicRepository(private val context: Context) {
             "MusicScanner",
             "Incremental scan finished total=${currentItems.size} added=$addedCount updated=$updatedCount reused=$reusedCount deleted=$deletedCount failed=$failedCount"
         )
-        mergedSongs
+        LibraryScanResult(
+            songs = mergedSongs,
+            summary = MusicScanSummary(
+                total = mergedSongs.size,
+                added = addedCount,
+                updated = updatedCount,
+                deleted = deletedCount,
+                failed = failedCount
+            )
+        )
     }
+
+    private fun buildFullScanSummary(
+        previousSongs: List<Song>,
+        scannedSongs: List<Song>,
+        fullRescan: Boolean
+    ): MusicScanSummary {
+        val previousByKey = previousSongs.associateBy { it.librarySyncKey() }
+        val scannedByKey = scannedSongs.associateBy { it.librarySyncKey() }
+        val added = scannedByKey.keys.count { it !in previousByKey }
+        val deleted = previousByKey.keys.count { it !in scannedByKey }
+        val updated = scannedByKey.count { (key, song) ->
+            val previous = previousByKey[key]
+            previous != null && previous.toLibrarySyncInfo() != song.toLibrarySyncInfo()
+        }
+        return MusicScanSummary(
+            total = scannedSongs.size,
+            added = added,
+            updated = updated,
+            deleted = deleted,
+            failed = 0,
+            fullRescan = fullRescan
+        )
+    }
+
+    private data class LibraryScanResult(
+        val songs: List<Song>,
+        val summary: MusicScanSummary
+    )
 
     private suspend fun refreshRecentlyChangedLocalAudioFiles(
         cachedSongs: List<Song>,
@@ -542,8 +620,8 @@ class MusicRepository(private val context: Context) {
     ): List<LyricLine> = withContext(Dispatchers.IO) {
         val safeMode = sourceMode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
         val sourcePriority = settingsManager.lyricSourcePriority.first()
-        val ignoreSplMetadataLines = settingsManager.ignoreSplMetadataLines.first()
-        val cacheKey = "${song.id}:$safeMode:$sourcePriority:spl=$ignoreSplMetadataLines"
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val cacheKey = "${song.id}:$safeMode:$sourcePriority:$ignoreHeaderTags"
         lyricsCache[cacheKey]?.let { return@withContext it }
 
         Log.d("MusicRepo", "Loading lyrics for: ${song.title} path=${song.path}")
@@ -557,7 +635,7 @@ class MusicRepository(private val context: Context) {
 
         val effectivePath = song.effectiveLocalPathForMetadata()
         for (sourceId in orderedLyricSourceIds(sourcePriority, safeMode)) {
-            loadLyricsBySourceId(song, effectivePath, sourceId, ignoreSplMetadataLines)?.let { lyrics ->
+            loadLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags)?.let { lyrics ->
                 lyricsCache[cacheKey] = lyrics
                 return@withContext lyrics
             }
@@ -587,17 +665,17 @@ class MusicRepository(private val context: Context) {
         song: Song,
         effectivePath: String,
         sourceId: String,
-        ignoreSplMetadataLines: Boolean
+        ignoreHeaderTags: Boolean
     ): List<LyricLine>? {
         return when (sourceId) {
             SettingsManager.LYRIC_SOURCE_EMBEDDED_TTML ->
-                loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreSplMetadataLines)
+                loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
             SettingsManager.LYRIC_SOURCE_EMBEDDED_PLAIN ->
-                loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreSplMetadataLines)
+                loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
             SettingsManager.LYRIC_SOURCE_EXTERNAL_TTML ->
-                loadExternalLyricsByFormat(song, effectivePath, preferTtml = true, ignoreSplMetadataLines)
+                loadExternalLyricsByFormat(song, effectivePath, preferTtml = true)
             SettingsManager.LYRIC_SOURCE_EXTERNAL_PLAIN ->
-                loadExternalLyricsByFormat(song, effectivePath, preferTtml = false, ignoreSplMetadataLines)
+                loadExternalLyricsByFormat(song, effectivePath, preferTtml = false)
             else -> null
         }
     }
@@ -605,14 +683,10 @@ class MusicRepository(private val context: Context) {
     private fun loadExternalLyricsByFormat(
         song: Song,
         effectivePath: String,
-        preferTtml: Boolean,
-        ignoreSplMetadataLines: Boolean
+        preferTtml: Boolean
     ): List<LyricLine>? {
         val content = findExternalLyricContentByFormat(effectivePath, preferTtml) ?: return null
-        val parsed = LrcParser.parse(
-            content,
-            ignoreSplMetadataLines = ignoreSplMetadataLines
-        )
+        val parsed = LrcParser.parse(content)
         val lyrics = parsed.lyrics.takeIf { it.isNotEmpty() } ?: return null
         return lyrics.takeIf { lines -> lines.any { it.isTtml } == preferTtml }
             .also { Log.d("MusicRepo", "External lyric format ${if (preferTtml) "TTML" else "LRC/ELRC"} parsed: ${lyrics.size} lines for ${song.title}") }
@@ -622,21 +696,21 @@ class MusicRepository(private val context: Context) {
         song: Song,
         effectivePath: String,
         preferTtml: Boolean,
-        ignoreSplMetadataLines: Boolean
+        ignoreHeaderTags: Boolean
     ): List<LyricLine>? {
         val embedded = audioTagRepository.readTagsBlocking(effectivePath)
             ?.embeddedLyricsContent(preferTtml = preferTtml)
             ?: return null
-        val parsed = parseEmbeddedLyrics(song, embedded, ignoreSplMetadataLines) ?: return null
+        val parsed = parseEmbeddedLyrics(song, embedded, ignoreHeaderTags) ?: return null
         return parsed.takeIf { lines -> lines.any { it.isTtml } == preferTtml }
     }
 
     private fun parseEmbeddedLyrics(
         song: Song,
         embedded: String,
-        ignoreSplMetadataLines: Boolean
+        ignoreHeaderTags: Boolean
     ): List<LyricLine>? {
-        val parsed = LrcParser.parse(embedded, ignoreSplMetadataLines = ignoreSplMetadataLines)
+        val parsed = LrcParser.parse(embedded)
         if (parsed.lyrics.isNotEmpty()) {
             Log.d("MusicRepo", "Embedded lyrics parsed: ${parsed.lyrics.size} lines for ${song.title}")
             return parsed.lyrics
@@ -647,8 +721,7 @@ class MusicRepository(private val context: Context) {
         var timeOffset = 0L
         embedded.lines().forEach { line ->
             val trimmed = line.trim()
-            if (ignoreSplMetadataLines && EllaLyricsParser.isSplMetadataLine(trimmed)) return@forEach
-            if (trimmed.isNotEmpty()) {
+            if (trimmed.isNotEmpty() && (!ignoreHeaderTags || !EllaLyricsParser.isIgnorableRawLyricLine(trimmed))) {
                 result.add(LyricLine(timeMs = timeOffset, text = trimmed, words = emptyList()))
                 timeOffset += 3000L
             }
@@ -659,31 +732,30 @@ class MusicRepository(private val context: Context) {
     suspend fun reloadLyrics(song: Song, sourceMode: Int): List<LyricLine> = withContext(Dispatchers.IO) {
         val safeMode = sourceMode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
         val sourcePriority = settingsManager.lyricSourcePriority.first()
-        val ignoreSplMetadataLines = settingsManager.ignoreSplMetadataLines.first()
-        lyricsCache.remove("${song.id}:$safeMode:$sourcePriority:spl=$ignoreSplMetadataLines")
-        lyricFormatAvailabilityCache.keys.removeAll { it.startsWith("${song.id}:availability:") }
+        lyricsCache.removeKeysMatching { it.startsWith("${song.id}:$safeMode:$sourcePriority:") }
+        lyricFormatAvailabilityCache.removeKeysMatching { it.startsWith("${song.id}:availability:") }
         getLyrics(song, safeMode)
     }
 
     suspend fun getLyricFormatAvailability(song: Song): LyricFormatAvailability = withContext(Dispatchers.IO) {
-        val ignoreSplMetadataLines = settingsManager.ignoreSplMetadataLines.first()
-        val cacheKey = "${song.id}:availability:spl=$ignoreSplMetadataLines"
+        val cacheKey = "${song.id}:availability"
         lyricFormatAvailabilityCache[cacheKey]?.let { return@withContext it }
         val effectivePath = song.effectiveLocalPathForMetadata()
-        val ttml = loadExternalLyricsByFormat(song, effectivePath, preferTtml = true, ignoreSplMetadataLines)
-            ?: loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreSplMetadataLines)
-        val plain = loadExternalLyricsByFormat(song, effectivePath, preferTtml = false, ignoreSplMetadataLines)
-            ?: loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreSplMetadataLines)
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val ttml = loadExternalLyricsByFormat(song, effectivePath, preferTtml = true)
+            ?: loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
+        val plain = loadExternalLyricsByFormat(song, effectivePath, preferTtml = false)
+            ?: loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
         LyricFormatAvailability(hasTtml = !ttml.isNullOrEmpty(), hasPlain = !plain.isNullOrEmpty())
             .also { lyricFormatAvailabilityCache[cacheKey] = it }
     }
 
     suspend fun reloadLyricsByFormat(song: Song, preferTtml: Boolean): List<LyricLine> = withContext(Dispatchers.IO) {
         val sourcePriority = settingsManager.lyricSourcePriority.first()
-        val ignoreSplMetadataLines = settingsManager.ignoreSplMetadataLines.first()
-        val cacheKey = "${song.id}:format:$preferTtml:$sourcePriority:spl=$ignoreSplMetadataLines"
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val cacheKey = "${song.id}:format:$preferTtml:$sourcePriority:$ignoreHeaderTags"
         lyricsCache.remove(cacheKey)
-        lyricFormatAvailabilityCache.keys.removeAll { it.startsWith("${song.id}:availability:") }
+        lyricFormatAvailabilityCache.removeKeysMatching { it.startsWith("${song.id}:availability:") }
         val effectivePath = song.effectiveLocalPathForMetadata()
         val lyrics = orderedLyricSourceIds(sourcePriority, SettingsManager.LYRIC_SOURCE_AUTO)
             .filter { id ->
@@ -693,7 +765,7 @@ class MusicRepository(private val context: Context) {
                     id == SettingsManager.LYRIC_SOURCE_EMBEDDED_PLAIN || id == SettingsManager.LYRIC_SOURCE_EXTERNAL_PLAIN
                 }
             }
-            .firstNotNullOfOrNull { sourceId -> loadLyricsBySourceId(song, effectivePath, sourceId, ignoreSplMetadataLines) }
+            .firstNotNullOfOrNull { sourceId -> loadLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags) }
             ?: emptyList()
         lyricsCache[cacheKey] = lyrics
         lyrics
@@ -728,8 +800,15 @@ class MusicRepository(private val context: Context) {
 
     fun getReplayGain(song: Song): Float? {
         replayGainCache[song.id]?.let { return it }
+        if (replayGainMissingCache.contains(song.id)) return null
         val gain = scanner.extractReplayGain(song.effectiveLocalPathForMetadata())
-        replayGainCache[song.id] = gain
+        if (gain == null) {
+            replayGainCache.remove(song.id)
+            replayGainMissingCache.add(song.id)
+        } else {
+            replayGainCache[song.id] = gain
+            replayGainMissingCache.remove(song.id)
+        }
         return gain
     }
 
@@ -879,10 +958,29 @@ class MusicRepository(private val context: Context) {
         searchSnapshotLoaded = true
         searchSnapshotDirty = false
         if (librarySearchSnapshotFile.exists()) librarySearchSnapshotFile.delete()
+        ratingSnapshotCache.clear()
+        ratingSnapshotLoaded = true
+        ratingSnapshotDirty = false
+        if (libraryRatingSnapshotFile.exists()) libraryRatingSnapshotFile.delete()
     }
 
     fun getSongRating(song: Song): Int {
-        return getSongTagInfo(song).rating
+        ensureRatingSnapshotLoaded()
+        val key = song.searchSnapshotKey()
+        ratingSnapshotCache[key]?.takeIf { it.isFreshFor(song) }?.let { return it.rating }
+        val rating = getSongTagInfo(song).rating
+        updateRatingSnapshot(song, rating)
+        return rating
+    }
+
+    suspend fun preloadSongRatings(songs: List<Song>) = withContext(Dispatchers.IO) {
+        ensureRatingSnapshotLoaded()
+        songs.forEach { song ->
+            val key = song.searchSnapshotKey()
+            if (ratingSnapshotCache[key]?.isFreshFor(song) == true) return@forEach
+            updateRatingSnapshot(song, getSongTagInfo(song).rating)
+        }
+        saveRatingSnapshot()
     }
 
     suspend fun writeSongRating(song: Song, rating: Int): Result<Song?> = withContext(Dispatchers.IO) {
@@ -900,7 +998,11 @@ class MusicRepository(private val context: Context) {
         result.writePermissionRequestIfNeeded(song)?.let { return@withContext it }
         result.map {
             val immediate = updateSongAfterLocalTagWrite(song)
-            refreshSongAfterExternalEdit(immediate) ?: immediate
+            updateRatingSnapshot(immediate, safeRating)
+            val refreshed = refreshSongAfterExternalEdit(immediate) ?: immediate
+            updateRatingSnapshot(refreshed, safeRating)
+            saveRatingSnapshot()
+            refreshed
         }
     }
 
@@ -937,7 +1039,12 @@ class MusicRepository(private val context: Context) {
         result.writePermissionRequestIfNeeded(song)?.let { return@withContext it }
         result.map {
             val immediate = updateSongAfterLocalTagWrite(song)
-            refreshSongAfterExternalEdit(immediate) ?: immediate
+            val refreshed = refreshSongAfterExternalEdit(immediate) ?: immediate
+            tags.rating?.let { rating ->
+                updateRatingSnapshot(refreshed, rating.coerceIn(0, 5))
+                saveRatingSnapshot()
+            }
+            refreshed
         }
     }
 
@@ -1428,17 +1535,32 @@ class MusicRepository(private val context: Context) {
         audioInfoCache.clear()
         tagInfoCache.clear()
         replayGainCache.clear()
+        replayGainMissingCache.clear()
+        ratingSnapshotCache.clear()
+        ratingSnapshotLoaded = false
+        ratingSnapshotDirty = false
         coverArtCache.evictAll()
         coverBitmapCache.evictAll()
         coverDataStates.clear()
     }
 
+    private fun <K, V> ConcurrentHashMap<K, V>.removeKeysMatching(predicate: (K) -> Boolean) {
+        keys.toList().forEach { key ->
+            if (predicate(key)) remove(key)
+        }
+    }
+
     fun clearMetadataCache(song: Song) {
-        lyricsCache.keys.removeAll { it.startsWith("${song.id}:") }
-        lyricFormatAvailabilityCache.keys.removeAll { it.startsWith("${song.id}:") }
+        lyricsCache.removeKeysMatching { it.startsWith("${song.id}:") }
+        lyricFormatAvailabilityCache.removeKeysMatching { it.startsWith("${song.id}:") }
         audioInfoCache.remove(song.id)
-        tagInfoCache.keys.removeAll { it.startsWith("${song.id}:") }
+        tagInfoCache.removeKeysMatching { it.startsWith("${song.id}:") }
         replayGainCache.remove(song.id)
+        replayGainMissingCache.remove(song.id)
+        ensureRatingSnapshotLoaded()
+        ratingSnapshotCache.keys.removeAll { it == song.searchSnapshotKey() || it.startsWith("${song.id}|") }
+        ratingSnapshotDirty = true
+        saveRatingSnapshot()
         ensureSearchSnapshotLoaded()
         searchTextCache.keys.removeAll { it == song.searchSnapshotKey() || it.startsWith("${song.id}|") }
         saveSearchSnapshot()
@@ -1807,14 +1929,27 @@ class MusicRepository(private val context: Context) {
 
     private fun AudioTagInfo.embeddedLyricsContent(preferTtml: Boolean): String? {
         val names = if (preferTtml) {
-            listOf("TTML LYRICS", "TTML LYRIC", "TTMLLYRICS", "TTMLLYRIC", "TTML")
+            listOf(
+                "TTML LYRICS",
+                "TTML LYRIC",
+                "TTMLLYRICS",
+                "TTMLLYRIC",
+                "TTML",
+                "SYNCEDLYRICS",
+                "UNSYNCEDLYRICS",
+                "UNSYNCED LYRICS",
+                "LYRICS",
+                "USLT",
+                "SYLT",
+                "LYRIC"
+            )
         } else {
-            listOf("SPL LYRICS", "SPLLYRICS", "SYNCEDLYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "LYRICS", "USLT", "SYLT", "LYRIC")
+            listOf("SYNCEDLYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "LYRICS", "USLT", "SYLT", "LYRIC")
         }
         names.forEach { target ->
-            customTags.firstMatchingTagValue(target)?.let { return it }
+            customTags.firstMatchingTagValue(target)?.takeIf { it.looksLikeTtmlLyrics() == preferTtml }?.let { return it }
         }
-        return lyrics?.takeIf { it.isNotBlank() && (preferTtml == it.contains("<tt", ignoreCase = true)) }
+        return lyrics?.takeIf { it.isNotBlank() && (preferTtml == it.looksLikeTtmlLyrics()) }
     }
 
     private fun Map<String, List<String>>.firstMatchingTagValue(target: String): String? {
@@ -1827,8 +1962,11 @@ class MusicRepository(private val context: Context) {
     private fun String.normalizedTagName(): String =
         uppercase().filter { it.isLetterOrDigit() }
 
+    private fun String.looksLikeTtmlLyrics(): Boolean =
+        contains("<tt", ignoreCase = true) && contains("</tt", ignoreCase = true)
+
     private fun findExternalLyricContentByFormat(songPath: String, preferTtml: Boolean): String? {
-        val extensions = if (preferTtml) listOf("ttml") else listOf("lrc", "elrc", "spl")
+        val extensions = if (preferTtml) listOf("ttml") else listOf("lrc", "elrc")
         val baseName = songPath.substringBeforeLast('.')
         extensions.forEach { ext ->
             readTextIfExists("$baseName.$ext")?.let { return it }
@@ -1885,6 +2023,63 @@ class MusicRepository(private val context: Context) {
             Log.w("MusicRepo", "Failed to save library search snapshot", it)
         }
     }
+
+    private fun ensureRatingSnapshotLoaded() {
+        if (ratingSnapshotLoaded) return
+        synchronized(ratingSnapshotCache) {
+            if (ratingSnapshotLoaded) return
+            if (libraryRatingSnapshotFile.exists()) {
+                runCatching {
+                    val root = JSONObject(libraryRatingSnapshotFile.readText())
+                    root.keys().forEach { key ->
+                        val value = root.optJSONObject(key) ?: return@forEach
+                        ratingSnapshotCache[key] = RatingSnapshotEntry(
+                            rating = value.optInt("rating", 0).coerceIn(0, 5),
+                            dateModified = value.optLong("dateModified", 0L),
+                            fileSize = value.optLong("fileSize", 0L)
+                        )
+                    }
+                }.onFailure {
+                    Log.w("MusicRepo", "Failed to load library rating snapshot", it)
+                    ratingSnapshotCache.clear()
+                }
+            }
+            ratingSnapshotLoaded = true
+        }
+    }
+
+    private fun updateRatingSnapshot(song: Song, rating: Int) {
+        ensureRatingSnapshotLoaded()
+        ratingSnapshotCache[song.searchSnapshotKey()] = RatingSnapshotEntry(
+            rating = rating.coerceIn(0, 5),
+            dateModified = song.dateModified,
+            fileSize = song.fileSize
+        )
+        ratingSnapshotDirty = true
+    }
+
+    private fun saveRatingSnapshot() {
+        if (!ratingSnapshotDirty) return
+        runCatching {
+            val root = JSONObject()
+            ratingSnapshotCache.forEach { (key, value) ->
+                root.put(
+                    key,
+                    JSONObject()
+                        .put("rating", value.rating)
+                        .put("dateModified", value.dateModified)
+                        .put("fileSize", value.fileSize)
+                )
+            }
+            libraryRatingSnapshotFile.writeText(root.toString())
+            ratingSnapshotDirty = false
+        }.onFailure {
+            Log.w("MusicRepo", "Failed to save library rating snapshot", it)
+        }
+    }
+
+    private fun RatingSnapshotEntry.isFreshFor(song: Song): Boolean =
+        dateModified == song.dateModified && fileSize == song.fileSize
 
     private fun Song.librarySyncKey(): String =
         if (id > 0L) {

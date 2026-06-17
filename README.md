@@ -15,6 +15,11 @@
 </p>
 
 <p align="center">
+  <a href="https://qm.qq.com/q/6MHSXRrjTq"><img src="https://img.shields.io/badge/QQ交流群-0084FF?style=flat&logo=qq&logoColor=white" alt="QQ Group"></a>
+  <!-- <a href="https://t.me/halcyonplayer"><img src="https://img.shields.io/badge/Telegram-0084FF?style=flat&logo=telegram&logoColor=white" alt="Telegram"></a> -->
+</p>
+
+<p align="center">
   <b>本地音乐 · 在线曲库 · 动态播放页 · 逐字歌词 · 桌面歌词 · 状态栏歌词 · 多语言界面</b>
 </p>
 
@@ -234,13 +239,21 @@ Halcyon 主项目以 **Apache-2.0** 协议开源。第三方组件保留其各�
 
 - **BetterLyrics** — 为模糊封面背景和歌词展示提供视觉参考。
 - **Beautiful Lyrics** — 为动态背景、全屏歌词与歌词视觉体验提供参考。
-- **SPlayer** — 为播放页动效和歌词体验提供视觉参考。
 - **Lyrico** — 为外部标签编辑器适配、歌曲标签读取和日志页面交互提供参考。
 - **LX Music Mobile** — 提供 LX Music API 兼容实现与测试参考。
 - **光锥音乐** — 界面设计与功能实现参考。
 - 感谢 Halcyon 所使用的 Miuix、Media3、FFmpeg、Lyricon、SuperLyricApi、LyricGetter-API、lyrico-audiotag / Lyrico、TagLib、163KeyDecrypter、Kyant Backdrop、Coil、OkHttp、Reorderable、accompanist-lyrics-core、accompanist-lyrics-ui、Beautiful Lyrics 以及其它开源项目。
 
+* 以及感谢各位群友积极的测试反馈。Halcyon 的开发与测试过程，也离不开各位群友的支持与鼓励。
+
 ---
+
+## 赞助
+
+此项目确实让我感受到个人开发者的艰难。开发不易，即使是用 Codex/Claude Code去处理 issue，有些问题也并非一次就能解决的。且已经为爱发电一个多月了。如果您觉得 Halcyon 对您有帮助，欢迎赞助支持，谢谢。
+
+<img src="./fundingimg/alipay.jpg" alt="支付宝" width="200" />
+<img src="./fundingimg/weixin.png" alt="微信赞赏码" width="200" />
 
 ## ⭐ Star History
 

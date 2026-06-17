@@ -134,6 +134,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var superLyricPronunciationEnabled = false
     private var lyricSourceMode = SettingsManager.LYRIC_SOURCE_AUTO
     private var lyricOffsetOverrides = emptyMap<String, Long>()
+    private var lyricBlacklistRules = emptyList<LyricBlacklistRule>()
     private var appliedDecoderMode: Int? = null
     private var appliedAudioFocusDisabled: Boolean? = null
     private var appliedLyricSourceMode: Int? = null
@@ -164,7 +165,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         initAudioFocusMode()
         initReplayGain()
         initLyricSourceMode()
-        initLyricParsingOptions()
+        initLyricLineBlacklist()
+        initLyricHeaderTagFilter()
         initLyricOffsetOverrides()
         initBluetoothAutoPlay()
         initExternalPlaybackSync()
@@ -481,20 +483,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun initLyricParsingOptions() {
-        viewModelScope.launch {
-            var initialized = false
-            settingsManager.ignoreSplMetadataLines.distinctUntilChanged().collect {
-                if (!initialized) {
-                    initialized = true
-                    return@collect
-                }
-                _preferTtmlLyrics.value = null
-                currentSong.value?.let { song -> reloadLyrics(song, force = true) }
-            }
-        }
-    }
-
     private fun initLyricOffsetOverrides() {
         viewModelScope.launch {
             settingsManager.lyricOffsetOverrides.distinctUntilChanged().collect { overrides ->
@@ -514,6 +502,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     playerManager.play()
                     AppLogStore.info(getApplication(), "BtAutoPlay", "Restored saved queue on Bluetooth connect")
                 }
+            }
+        }
+    }
+
+    private fun initLyricLineBlacklist() {
+        viewModelScope.launch {
+            var initialized = false
+            settingsManager.lyricLineBlacklist.distinctUntilChanged().collect { rules ->
+                lyricBlacklistRules = rules.map(::LyricBlacklistRule)
+                if (!initialized) {
+                    initialized = true
+                    applyCurrentLyricOffset(notifyExternal = false)
+                    return@collect
+                }
+                applyCurrentLyricOffset(notifyExternal = true)
+            }
+        }
+    }
+
+    private fun initLyricHeaderTagFilter() {
+        viewModelScope.launch {
+            var initialized = false
+            settingsManager.ignoreLyricHeaderTags.distinctUntilChanged().collect {
+                if (!initialized) {
+                    initialized = true
+                    return@collect
+                }
+                currentSong.value?.let { song -> reloadLyrics(song, force = true) }
             }
         }
     }
@@ -568,17 +584,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun startPositionUpdates() {
+        if (positionUpdateJob?.isActive == true) return
         positionUpdateJob = viewModelScope.launch {
             while (isActive) {
-                playerManager.updatePosition()
-                updateCurrentLyricIndex()
-                updatePlaybackStats()
-                updateSleepTimer()
+                runCatching {
+                    playerManager.updatePosition()
+                    updateCurrentLyricIndex()
+                    updatePlaybackStats()
+                    updateSleepTimer()
 
-                if (lyriconBridge.isEnabled()) {
-                    lyriconBridge.sendPosition(playerManager.currentPosition.value)
+                    if (lyriconBridge.isEnabled()) {
+                        lyriconBridge.sendPosition(playerManager.currentPosition.value)
+                    }
+                    updateDesktopLyricFrame()
+                }.onFailure { error ->
+                    AppLogStore.warn(
+                        getApplication(),
+                        "PlayerPosition",
+                        "Position update loop iteration failed; keeping ticker alive",
+                        error
+                    )
                 }
-                updateDesktopLyricFrame()
 
                 delay(50)
             }
@@ -810,16 +836,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (song == null) {
             _currentLyricOffsetMs.value = 0L
-            _lyrics.value = _rawLyrics.value
-            _currentLyricIndex.value = -1
+            val nextLyrics = _rawLyrics.value.preparedForDisplay()
+            if (_lyrics.value != nextLyrics) {
+                _lyrics.value = nextLyrics
+                _currentLyricIndex.value = -1
+            }
             return
         }
         val offsetMs = lyricOffsetOverrides[song.lyricIdentityKey()] ?: 0L
         _currentLyricOffsetMs.value = offsetMs
-        _lyrics.value = _rawLyrics.value.shiftedBy(offsetMs)
-        _currentLyricIndex.value = -1
-        lastTickerPayload = null
-        lastBluetoothLyricPayload = null
+        val nextLyrics = _rawLyrics.value
+            .filterBlacklistedLyricLines()
+            .shiftedBy(offsetMs)
+            .withImplicitLineEndTimes()
+        val lyricsChanged = _lyrics.value != nextLyrics
+        if (lyricsChanged) {
+            _lyrics.value = nextLyrics
+            _currentLyricIndex.value = -1
+            updateCurrentLyricIndex()
+            lastTickerPayload = null
+            lastBluetoothLyricPayload = null
+        }
         if (!notifyExternal) return
         if (lyriconBridge.isEnabled()) lyriconBridge.sendSong(song, _lyrics.value)
         superLyricBridge.sendSong(song)
@@ -847,6 +884,88 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 resendBluetoothLyric(force = true)
                 resendLyricGetter(force = true)
             }
+        }
+    }
+
+    private fun List<LyricLine>.filterBlacklistedLyricLines(): List<LyricLine> {
+        val rules = lyricBlacklistRules
+        if (isEmpty() || rules.isEmpty()) return this
+        return mapNotNull { line -> line.withoutBlacklistedParts(rules) }
+    }
+
+    private fun LyricLine.withoutBlacklistedParts(rules: List<LyricBlacklistRule>): LyricLine? {
+        fun blocked(text: String?): Boolean = rules.any { it.matches(text) }
+        val textBlocked = blocked(text)
+        val translationBlocked = blocked(translation)
+        val pronunciationBlocked = blocked(pronunciation)
+        val backgroundBlocked = blocked(backgroundText)
+        val backgroundTranslationBlocked = blocked(backgroundTranslation)
+
+        val remainingText = text.takeUnless { textBlocked }.orEmpty()
+        val remainingTranslation = translation.takeUnless { translationBlocked }
+        val remainingPronunciation = pronunciation.takeUnless { pronunciationBlocked }
+        val remainingBackgroundText = backgroundText.takeUnless { backgroundBlocked }
+        val remainingBackgroundTranslation = backgroundTranslation.takeUnless { backgroundTranslationBlocked }
+
+        val promotedText = remainingText.ifBlank {
+            remainingTranslation
+                ?.takeIf { it.isNotBlank() }
+                ?: remainingPronunciation?.takeIf { it.isNotBlank() }
+                ?: remainingBackgroundText?.takeIf { it.isNotBlank() }
+                ?: ""
+        }
+        val promotedFromTranslation = remainingText.isBlank() && promotedText == remainingTranslation
+        val promotedFromPronunciation = remainingText.isBlank() && promotedText == remainingPronunciation
+        val promotedFromBackground = remainingText.isBlank() && promotedText == remainingBackgroundText
+
+        val filtered = copy(
+            text = promotedText,
+            words = if (textBlocked || promotedText != text) emptyList() else words,
+            translation = remainingTranslation.takeUnless { promotedFromTranslation },
+            pronunciation = remainingPronunciation.takeUnless { promotedFromPronunciation },
+            pronunciationWords = if (pronunciationBlocked || promotedFromPronunciation) emptyList() else pronunciationWords,
+            backgroundText = remainingBackgroundText.takeUnless { promotedFromBackground },
+            backgroundWords = if (backgroundBlocked || promotedFromBackground) emptyList() else backgroundWords,
+            backgroundTranslation = remainingBackgroundTranslation
+        )
+        return filtered.takeIf {
+            it.text.isNotBlank() ||
+                !it.translation.isNullOrBlank() ||
+                !it.pronunciation.isNullOrBlank() ||
+                !it.backgroundText.isNullOrBlank() ||
+                !it.backgroundTranslation.isNullOrBlank()
+        }
+    }
+
+    private fun List<LyricLine>.preparedForDisplay(): List<LyricLine> =
+        filterBlacklistedLyricLines().withImplicitLineEndTimes()
+
+    private fun List<LyricLine>.withImplicitLineEndTimes(): List<LyricLine> {
+        if (isEmpty()) return this
+        return mapIndexed { index, line ->
+            val nextStartMs = getOrNull(index + 1)?.timeMs
+            if (
+                !line.isTtml &&
+                line.endMs == null &&
+                nextStartMs != null &&
+                nextStartMs > line.timeMs &&
+                line.words.isEmpty() &&
+                line.backgroundWords.isEmpty()
+            ) {
+                line.copy(endMs = nextStartMs)
+            } else {
+                line
+            }
+        }
+    }
+
+    private class LyricBlacklistRule(rawRule: String) {
+        private val raw = rawRule.trim()
+        private val regex = runCatching { Regex(raw, RegexOption.IGNORE_CASE) }.getOrNull()
+
+        fun matches(text: String?): Boolean {
+            if (raw.isEmpty() || text.isNullOrBlank()) return false
+            return regex?.containsMatchIn(text) ?: text.contains(raw, ignoreCase = true)
         }
     }
 
@@ -1017,7 +1136,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     /** Re-establish the media controller if the playback session was torn down in the background. */
     fun ensurePlayerConnected() {
         playerManager.ensureConnected()
+        startPositionUpdates()
     }
+
+    fun livePositionMs(): Long = playerManager.livePositionMs()
 
     fun playQueueIndex(index: Int) {
         if (!lazyOnlineQueueController.playIndex(index)) playerManager.playQueueIndex(index)

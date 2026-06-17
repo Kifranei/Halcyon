@@ -257,7 +257,7 @@
     <string name="bottom_bar_glass_effect_blur">Gaussian Blur</string>
     <string name="bottom_bar_glass_effect_liquid">แก้วน้ำ</string>
     <string name="settings_bottom_dock_items">รายการแถบล่าง</string>
-    <string name="settings_bottom_dock_items_summary">แสดงสูงสุด 4 รายการ; ค้นหาใช้พื้นที่หนึ่งช่องด้วย</string>
+    <string name="settings_bottom_dock_items_summary">แสดงสูงสุด 5 รายการ; ค้นหาใช้พื้นที่หนึ่งช่องด้วย</string>
     <string name="settings_bottom_dock_slot">รายการแถบล่างที่ %1$d</string>
     <string name="settings_bottom_dock_item_none">ซ่อน</string>
     <string name="settings_theme_mode">โหมดธีม</string>
@@ -420,6 +420,7 @@
     <string name="folder_full_scan">Full scan</string>
     <string name="folder_add_custom_directory">Add custom directory</string>
     <string name="folder_scanning_library">กำลังสแกนคลังเพลง...</string>
+    <string name="library_scan_finished_summary">สแกนเสร็จสิ้น: ทั้งหมด %1$d เพลง\nเพิ่ม %2$d อัปเดต %3$d ลบ %4$d</string>
     <string name="folder_use_android_media_library">Use Android media library</string>
     <string name="folder_scan_android_media_summary">Scan all music in the system media library</string>
     <string name="folder_scan_custom_folders_summary">Only scan %1$d added custom folders</string>
@@ -844,8 +845,6 @@
     <string name="settings_tag_ignore_case_summary">รวมแท็กที่ต่างกันเฉพาะตัวพิมพ์เล็ก-ใหญ่ เช่น LiSA และ LISA</string>
     <string name="settings_mini_player_lyrics">แสดงเนื้อเพลงในมินิเพลย์เยอร์</string>
     <string name="settings_mini_player_lyrics_summary">แสดงเนื้อเพลงปัจจุบันในมินิเพลย์เยอร์ขณะเล่น ปิดเพื่อแสดงชื่อเพลงและศิลปิน</string>
-    <string name="settings_ignore_spl_metadata_lines">ละเว้นแท็กส่วนหัว SPL</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">ข้ามบรรทัดส่วนหัว Salt Player เช่น [kana:], [trans:] และ [roma:] ขณะอ่านเนื้อเพลง LRC/ELRC ปิดเป็นค่าเริ่มต้นเพื่อหลีกเลี่ยงผลกระทบต่อไฟล์ ELRC ปกติ</string>
     <string name="settings_lyric_source_priority">ลำดับความสำคัญแหล่งเนื้อเพลง</string>
     <string name="settings_lyric_source_priority_summary">เปิดแล้วกดค้างลากเพื่อปรับลำดับการโหลด</string>
     <string name="settings_lyric_source_embedded_ttml">TTML Lyrics ในตัว</string>
@@ -899,6 +898,8 @@
     <string name="settings_status_bar_phonetic_secondary">แสดงการออกเสียงหรือบรรทัดที่สองบนแถบสถานะ</string>
     <string name="settings_status_bar_phonetic_secondary_summary">ส่งบรรทัดการออกเสียงหรือคำแปลเป็นบรรทัดที่สองของเนื้อเพลงบนแถบสถานะ</string>
     <string name="settings_heads_up_lyric_secondary">บรรทัดที่สองของเนื้อเพลงแบบ heads-up</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">เนื้อเพลง Lock Screen Island ของ ColorOS</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">ส่งเนื้อเพลง LRC ทั้งเพลงไปยัง Lock Screen Island ของ ColorOS ผ่าน MediaMetadata[&quot;lyricInfo&quot;] บางเวอร์ชันของระบบอาจยังจำกัดแอปที่รองรับ</string>
     <string name="settings_enable_bluetooth_lyric">เปิดใช้งานเนื้อเพลงในการแจ้งเตือนสื่อ</string>
     <string name="settings_enable_bluetooth_lyric_summary">เขียนเนื้อเพลงปัจจุบันลงในชื่อการแจ้งเตือนสื่อสำหรับอุปกรณ์ Bluetooth ชุดเครื่องเสียงรถยนต์ หรือศูนย์สื่อ</string>
     <string name="settings_bluetooth_lyric_translation">ส่งคำแปลไปยังเนื้อเพลงในการแจ้งเตือนสื่อ</string>
@@ -1304,7 +1305,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Reference for player cover blur background and lyric visual effects</string>
     <string name="about_summary_beautiful_lyrics">Reference for dynamic backgrounds, fullscreen lyrics, and lyric visual experience</string>
-    <string name="about_summary_splayer">Reference for player animations and lyric experience</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">Reference for some UI visuals and effects</string>
     <string name="about_summary_miuix">MIUI/HyperOS-style Compose UI component library (Apache-2.0)</string>
@@ -1363,7 +1363,7 @@
     <string name="equalizer_section_eq">อีควอไลเซอร์</string>
     <string name="equalizer_unavailable">อุปกรณ์นี้ไม่รองรับเอฟเฟกต์เสียง หรือเริ่มเล่นก่อนแล้วจึงปรับ</string>
     <string name="equalizer_virtualizer">เสียงรอบทิศทาง</string>
-    <string name="settings_audio_equalizer_summary">อีควอไลเซอร์ เพิ่มเสียงเบส เสียงรอบทิศทาง</string>
+    <string name="settings_audio_equalizer_summary">อีควอไลเซอร์</string>
     <string name="settings_font_screen_title">แบบอักษร</string>
     <string name="settings_font_settings">ตั้งค่าแบบอักษร</string>
     <string name="settings_font_system_empty">ไม่พบแบบอักษรของระบบ</string>
@@ -1453,5 +1453,3 @@
     <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
 </resources>
-
-

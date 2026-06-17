@@ -81,9 +81,13 @@ internal fun CoverPlayerPage(
     fontPath: String,
     fontWeight: FontWeight,
     fontScale: Float,
+    secondaryFontScale: Float,
     lyricTextAlign: Int,
     playerTapSeekEnabled: Boolean,
     playerShowTotalDuration: Boolean,
+    coverSwipeEnabled: Boolean,
+    showPlayerKeepScreenOnAction: Boolean,
+    playerKeepScreenOn: Boolean,
     menuExpanded: Boolean,
     queueExpanded: Boolean,
     playlist: List<Song>,
@@ -96,10 +100,14 @@ internal fun CoverPlayerPage(
     isFavorite: Boolean,
     audioSessionId: Int,
     visualizerEnabled: Boolean,
+    visualizerOpacity: Float,
+    visualizerOpacityPercent: Int,
     lyricOffsetMs: Long,
     metadataEditorId: String,
     lyricTimingEditorId: String,
     onVisualizerEnabled: (Boolean) -> Unit,
+    onVisualizerOpacityChange: (Int) -> Unit,
+    onPlayerKeepScreenOnChange: (Boolean) -> Unit,
     onDynamicCoverFailed: (String) -> Unit,
     onMatchDynamicCover: () -> Unit,
     onToggleMenu: () -> Unit,
@@ -174,10 +182,14 @@ internal fun CoverPlayerPage(
     }
     // Stable local so the null-checked usages below can smart-cast (delegated props can't).
     val resolvedDynamicCover = dynamicCoverSource
-    val coverSwipeModifier = rememberCoverSwipeModifier(
-        onSwipePrevious = onPrevious,
-        onSwipeNext = onNext
-    )
+    val coverSwipeModifier = if (coverSwipeEnabled) {
+        rememberCoverSwipeModifier(
+            onSwipePrevious = onSwipePrevious,
+            onSwipeNext = onNext
+        )
+    } else {
+        Modifier
+    }
 
     BoxWithConstraints(modifier = modifier) {
         val useWidePlayer = maxWidth > maxHeight && maxWidth >= 700.dp
@@ -236,13 +248,16 @@ internal fun CoverPlayerPage(
                 fontPath = fontPath,
                 fontWeight = fontWeight,
                 fontScale = fontScale,
+                secondaryFontScale = secondaryFontScale,
                 lyricTextAlign = lyricTextAlign,
                 showTotalDuration = playerShowTotalDuration,
                 playerTapSeekEnabled = playerTapSeekEnabled,
+                coverSwipeEnabled = coverSwipeEnabled,
                 queueExpanded = queueExpanded,
                 playlist = playlist,
                 audioSessionId = audioSessionId,
                 visualizerEnabled = visualizerEnabled,
+                visualizerOpacity = visualizerOpacity,
                 onDynamicCoverFailed = onDynamicCoverFailed,
                 isFavorite = isFavorite,
                 onToggleMenu = onToggleMenu,
@@ -344,6 +359,7 @@ internal fun CoverPlayerPage(
                                 artistAlpha = 0.54f,
                                 showArtistWithAnnotation = true,
                                 contentColor = pagePalette.onBackground,
+                                fontFamily = fontFamily,
                                 onArtistClick = onArtist,
                                 modifier = Modifier
                                     .weight(1f)
@@ -373,6 +389,7 @@ internal fun CoverPlayerPage(
                                 fontPath = fontPath,
                                 fontWeight = fontWeight,
                                 fontScale = fontScale,
+                                secondaryFontScale = secondaryFontScale,
                                 lyricTextAlign = lyricTextAlign,
                                 compact = compactWindow,
                                 contentColor = pagePalette.onBackground,
@@ -428,6 +445,7 @@ internal fun CoverPlayerPage(
                                 audioSessionId = audioSessionId,
                                 isPlaying = isPlaying,
                                 positionMs = currentPosition,
+                                opacity = visualizerOpacity,
                                 accent = Color.White.copy(alpha = 0.86f),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -444,7 +462,7 @@ internal fun CoverPlayerPage(
                             .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(22.dp))
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -484,6 +502,7 @@ internal fun CoverPlayerPage(
                                 artistAlpha = 0.62f,
                                 showArtistWithAnnotation = true,
                                 contentColor = pagePalette.onBackground,
+                                fontFamily = fontFamily,
                                 onArtistClick = onArtist,
                                 modifier = Modifier.weight(1f)
                             )
@@ -510,6 +529,7 @@ internal fun CoverPlayerPage(
                                 fontPath = fontPath,
                                 fontWeight = fontWeight,
                                 fontScale = fontScale,
+                                secondaryFontScale = secondaryFontScale,
                                 lyricTextAlign = lyricTextAlign,
                                 compact = compactWindow,
                                 contentColor = pagePalette.onBackground,
@@ -570,7 +590,7 @@ internal fun CoverPlayerPage(
                             onClearQueue = onClearQueue,
                             modifier = Modifier.height(92.dp)
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
             }
@@ -582,10 +602,13 @@ internal fun CoverPlayerPage(
             playbackSpeed = playbackSpeed,
             playbackPitch = playbackPitch,
             visualizerEnabled = visualizerEnabled,
-            visualizerAvailable = immersiveAlbumCover,
+            visualizerAvailable = immersiveAlbumCover || showPlayerKeepScreenOnAction,
+            visualizerOpacity = visualizerOpacityPercent,
             lyricOffsetMs = lyricOffsetMs,
             metadataEditorId = metadataEditorId,
             lyricTimingEditorId = lyricTimingEditorId,
+            showPlayerKeepScreenOnAction = showPlayerKeepScreenOnAction,
+            playerKeepScreenOn = playerKeepScreenOn,
             sleepTimerEndRealtimeMs = sleepTimerEndRealtimeMs,
             stopAfterCurrentEnabled = stopAfterCurrentEnabled,
             sleepTimerCustomMinutes = sleepTimerCustomMinutes,
@@ -617,6 +640,8 @@ internal fun CoverPlayerPage(
             onPitch = onPitch,
             onLyricOffset = onLyricOffset,
             onVisualizerEnabled = onVisualizerEnabled,
+            onVisualizerOpacityChange = onVisualizerOpacityChange,
+            onPlayerKeepScreenOnChange = onPlayerKeepScreenOnChange,
             initialPage = actionMenuInitialPage
         )
     }

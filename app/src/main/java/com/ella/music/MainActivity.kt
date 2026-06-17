@@ -377,7 +377,14 @@ fun EllaApp(
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
+    val currentRoute = when (val route = navBackStackEntry?.destination?.route) {
+        Screen.MetadataCategory.route -> navBackStackEntry
+            ?.arguments
+            ?.getString("type")
+            ?.let(Screen.MetadataCategory::createRoute)
+            ?: route
+        else -> route
+    }
     val view = LocalView.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -423,11 +430,32 @@ fun EllaApp(
     var showInitialScanPrompt by remember { mutableStateOf(false) }
     var showLocalPlaylistScanPrompt by remember { mutableStateOf(false) }
     var localPlaylistAutoScanHandled by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(isScanning) {
+        if (isScanning) {
+            Toast.makeText(context, context.getString(R.string.library_scan_started), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(mainViewModel) {
+        mainViewModel.scanSummaryEvents.collect { summary ->
+            Toast.makeText(
+                context,
+                context.getString(
+                    R.string.library_scan_finished_summary,
+                    summary.total,
+                    summary.added,
+                    summary.updated,
+                    summary.deleted
+                ),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     LaunchedEffect(currentProcessingIntent.value) {
         val activity = context as? Activity
-        val shortcutAction = currentProcessingIntent.value?.getStringExtra(EXTRA_SHORTCUT_ACTION)
-            ?: currentProcessingIntent.value?.getStringExtra(EXTRA_SHORTCUT_ACTION_NEW)
-            .orEmpty()
+        val shortcutAction = currentProcessingIntent.value?.resolveShortcutAction().orEmpty()
         when (shortcutAction) {
             SHORTCUT_ACTION_PLAY -> {
                 when {
@@ -460,8 +488,10 @@ fun EllaApp(
         if (shortcutRoute.isNotBlank()) {
             runCatching {
                 navController.navigate(shortcutRoute) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = false
+                    }
                     launchSingleTop = true
-                    restoreState = true
                 }
             }
         }
@@ -693,8 +723,13 @@ fun EllaApp(
             icon = MiuixIcons.Regular.Playlist
         ),
         SettingsManager.BOTTOM_DOCK_ITEM_FOLDER to BottomDockTab(
-            route = Screen.Folder.createRoute(fromDock = true),
+            route = Screen.MetadataCategory.createRoute("folder", fromDock = true),
             label = stringResource(R.string.category_folder),
+            icon = MiuixIcons.Regular.Folder
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_FOLDER_TREE to BottomDockTab(
+            route = Screen.Folder.createRoute(fromDock = true),
+            label = stringResource(R.string.category_folder_tree),
             icon = MiuixIcons.Regular.Folder
         ),
         SettingsManager.BOTTOM_DOCK_ITEM_ARTIST to BottomDockTab(
@@ -706,11 +741,46 @@ fun EllaApp(
             route = Screen.Album.createRoute(fromDock = true),
             label = stringResource(R.string.category_album),
             icon = MiuixIcons.Regular.Album
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_SCAN_SETTINGS to BottomDockTab(
+            route = Screen.ScanSettings.route,
+            label = stringResource(R.string.folder_scan_settings),
+            icon = MiuixIcons.Regular.Settings
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_SETTINGS to BottomDockTab(
+            route = Screen.Settings.route,
+            label = stringResource(R.string.settings),
+            icon = MiuixIcons.Regular.Settings
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_YEAR to BottomDockTab(
+            route = Screen.MetadataCategory.createRoute("year", fromDock = true),
+            label = stringResource(R.string.category_year),
+            icon = MiuixIcons.Regular.Album
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_GENRE to BottomDockTab(
+            route = Screen.MetadataCategory.createRoute("genre", fromDock = true),
+            label = stringResource(R.string.category_genre),
+            icon = MiuixIcons.Regular.Music
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_COMPOSER to BottomDockTab(
+            route = Screen.MetadataCategory.createRoute("composer", fromDock = true),
+            label = stringResource(R.string.category_composer),
+            icon = MiuixIcons.Regular.ContactsCircle
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_LYRICIST to BottomDockTab(
+            route = Screen.MetadataCategory.createRoute("lyricist", fromDock = true),
+            label = stringResource(R.string.category_lyricist),
+            icon = MiuixIcons.Regular.ContactsCircle
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_ANALYTICS to BottomDockTab(
+            route = Screen.Analytics.route,
+            label = stringResource(R.string.analytics_title),
+            icon = MiuixIcons.Regular.Music
         )
     )
     val tabs = bottomDockItemIds
         .mapNotNull { bottomDockSpecs[it] }
-        .take(4)
+        .take(SettingsManager.MAX_BOTTOM_DOCK_ITEMS)
         .ifEmpty {
             listOfNotNull(
                 bottomDockSpecs[SettingsManager.BOTTOM_DOCK_ITEM_HOME],
@@ -834,10 +904,9 @@ fun EllaApp(
                         if (!currentRoute.matchesRoute(route)) {
                             navController.navigate(route) {
                                 popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+                                    saveState = false
                                 }
                                 launchSingleTop = true
-                                restoreState = true
                             }
                         }
                     },
@@ -847,10 +916,9 @@ fun EllaApp(
                         if (!currentRoute.matchesRoute(route)) {
                             navController.navigate(route) {
                                 popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+                                    saveState = false
                                 }
                                 launchSingleTop = true
-                                restoreState = true
                             }
                         }
                     },

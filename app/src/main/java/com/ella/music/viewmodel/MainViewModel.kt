@@ -69,6 +69,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val isScanning: StateFlow<Boolean> = repository.isScanning
     val scanProgress: StateFlow<Int> = repository.scanProgress
+    val scanSummaryEvents = repository.scanSummaryEvents
     val playbackStats: StateFlow<List<SongPlaybackStats>> = playbackStatsStore.stats
     val playbackHistory: StateFlow<List<PlaybackHistoryEntry>> = playbackStatsStore.history
     val dailyListenMs: StateFlow<Map<String, Long>> = playbackStatsStore.dailyListenMs
@@ -168,6 +169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // cover decoding aren't starved by this disk I/O. Search still works before
             // this completes: the snapshot is built lazily per song on demand.
             delay(2000)
+            repository.preloadSongRatings(currentSongs)
             repository.preloadLibrarySearchSnapshot(currentSongs)
         }
     }

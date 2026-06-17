@@ -275,7 +275,7 @@
     <string name="bottom_bar_glass_effect_blur">Gaussian Blur</string>
     <string name="bottom_bar_glass_effect_liquid">Liquid Glass</string>
     <string name="settings_bottom_dock_items">Bottom bar entries</string>
-    <string name="settings_bottom_dock_items_summary">Show up to 4 entries; search also takes one slot</string>
+    <string name="settings_bottom_dock_items_summary">Show up to 5 entries; search also takes one slot</string>
     <string name="settings_bottom_dock_slot">Bottom bar entry %1$d</string>
     <string name="settings_bottom_dock_item_none">Hidden</string>
     <string name="settings_theme_mode">Theme mode</string>
@@ -309,7 +309,7 @@
     <string name="aspect_pro_open_failed">Could not open Aspect Pro. Make sure it is installed</string>
 
     <string name="player_need_record_audio_permission">Audio recording permission is required to enable visualization</string>
-    <string name="player_visualizer_immersive_only">Visualization is only available in immersive cover mode</string>
+    <string name="player_visualizer_immersive_only">Visualization is available in immersive cover mode or landscape playback on large-screen devices</string>
     <string name="player_no_artist_jump">This song has no artist information to open</string>
     <string name="player_no_album_jump">This song has no album information to open</string>
     <string name="player_no_netease_jump">No NetEase Cloud Music information available</string>
@@ -335,6 +335,8 @@
     <string name="player_no_equalizer">No system equalizer found</string>
     <string name="player_no_audio_session">No audio session is available right now</string>
     <string name="player_visualizer_settings">Visualizer settings</string>
+    <string name="player_visualizer_opacity">Visualizer opacity</string>
+    <string name="player_visualizer_opacity_summary">Adjust the opacity of the player visualizer waveform and flowing background</string>
     <string name="player_match_dynamic_cover">Match dynamic cover</string>
     <string name="player_dynamic_cover_downloading">Downloading dynamic cover…</string>
     <string name="player_dynamic_cover_downloaded">Dynamic cover saved</string>
@@ -438,6 +440,8 @@
     <string name="folder_full_scan">Full scan</string>
     <string name="folder_add_custom_directory">Add custom directory</string>
     <string name="folder_scanning_library">Scanning music library...</string>
+    <string name="library_scan_started">Scanning music library…</string>
+    <string name="library_scan_finished_summary">Scan complete: %1$d songs\n%2$d added, %3$d updated, %4$d deleted</string>
     <string name="folder_use_android_media_library">Use Android media library</string>
     <string name="folder_scan_android_media_summary">Scan all music in the system media library</string>
     <string name="folder_scan_custom_folders_summary">Only scan %1$d added custom folders</string>
@@ -762,6 +766,18 @@
     <string name="library_search_song_count_unit">songs</string>
     <string name="library_search_artist_summary">%1$d songs · %2$d participated albums</string>
     <string name="library_search_lyric_prefix">Lyrics: </string>
+    <string name="library_search_match_title">Title</string>
+    <string name="library_search_match_artist">Artist</string>
+    <string name="library_search_match_album">Album</string>
+    <string name="library_search_match_album_artist">Album artist</string>
+    <string name="library_search_match_genre">Genre</string>
+    <string name="library_search_match_year">Year</string>
+    <string name="library_search_match_composer">Composer</string>
+    <string name="library_search_match_lyricist">Lyricist</string>
+    <string name="library_search_match_file_name">File name</string>
+    <string name="library_search_match_comment">Comment</string>
+    <string name="library_search_match_alias">Alias</string>
+    <string name="library_search_match_tag">Tag</string>
     <string name="rating_filter_all">All ratings</string>
     <string name="rating_filter_unrated">Unrated</string>
     <string name="rating_filter_star">%1$d stars</string>
@@ -796,6 +812,8 @@
     <string name="settings_player_immersive_cover_summary">Extend the album cover to the top of the player; disable it to use the compact rounded cover layout</string>
     <string name="settings_player_tap_seek">Tap progress bar to seek</string>
     <string name="settings_player_tap_seek_summary">When off, only dragging changes playback progress. When on, tapping anywhere on the playback-page progress bar seeks directly.</string>
+    <string name="settings_player_cover_swipe">Swipe cover to change songs</string>
+    <string name="settings_player_cover_swipe_summary">Turn off to stop album covers from changing songs on horizontal swipes and avoid accidental skips.</string>
     <string name="settings_player_show_total_duration">Show total song duration on the progress bar</string>
     <string name="settings_player_show_total_duration_summary">When off, the right side shows remaining time. When on, it shows the total song duration.</string>
     <string name="settings_player_show_song_annotation">Show song annotation on player pages</string>
@@ -870,8 +888,6 @@
     <string name="settings_tag_ignore_case_summary">Merge tags that differ only by letter case, such as LiSA and LISA</string>
     <string name="settings_mini_player_lyrics">Show lyrics in mini player</string>
     <string name="settings_mini_player_lyrics_summary">Show the current lyric in the mini player while playing; disable it to show the song title and artist</string>
-    <string name="settings_ignore_spl_metadata_lines">Ignore SPL header tags</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">Skip Salt Player header lines such as [kana:], [trans:], and [roma:] when reading LRC/ELRC lyrics. Off by default to avoid affecting regular ELRC files.</string>
     <string name="settings_lyric_source_priority">Lyric source priority</string>
     <string name="settings_lyric_source_priority_summary">Open it, then long press and drag an item to adjust the loading order</string>
     <string name="settings_lyric_source_embedded_ttml">TTML Lyrics embedded</string>
@@ -925,6 +941,8 @@
     <string name="settings_status_bar_phonetic_secondary">Show pronunciation or secondary line in status bar</string>
     <string name="settings_status_bar_phonetic_secondary_summary">Send the pronunciation or translation secondary line as the second line of the status bar lyric.</string>
     <string name="settings_heads_up_lyric_secondary">Heads-up lyric secondary line</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">ColorOS Lock Screen Island lyrics</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">Send full LRC lyrics to ColorOS Lock Screen Island through MediaMetadata[&quot;lyricInfo&quot;]. Some system builds may still restrict supported apps.</string>
     <string name="settings_enable_bluetooth_lyric">Enable media notification lyrics</string>
     <string name="settings_enable_bluetooth_lyric_summary">Write the current lyric into the media notification title for Bluetooth devices, car head units, or media centers.</string>
     <string name="settings_bluetooth_lyric_translation">Send translation to media notification lyrics</string>
@@ -1005,7 +1023,10 @@
     <string name="player_show_translation">Show translation</string>
     <string name="player_disable_keep_screen_on">Disable lyrics screen always-on</string>
     <string name="player_enable_keep_screen_on">Enable lyrics screen always-on</string>
+    <string name="player_disable_playback_keep_screen_on">Disable player always-on</string>
+    <string name="player_enable_playback_keep_screen_on">Enable player always-on</string>
     <string name="player_lyric_font_size">Lyric font size</string>
+    <string name="player_lyric_secondary_font_size">Translation/Romanization size</string>
     <string name="player_lyric_source">Lyric source</string>
     <string name="player_lyric_format">Lyric format</string>
     <string name="player_lyric_format_ttml">TTML</string>
@@ -1091,8 +1112,11 @@
     <string name="playlist_song_sort_title">Song title</string>
     <string name="playlist_song_sort_file_name">File name</string>
     <string name="playlist_song_sort_duration">Song duration</string>
+    <string name="playlist_song_sort_year">Release date</string>
     <string name="playlist_song_sort_year_asc">Release date ascending</string>
     <string name="playlist_song_sort_year_desc">Release date descending</string>
+    <string name="common_sort_ascending">Ascending</string>
+    <string name="common_sort_descending">Descending</string>
     <string name="playlist_song_sort_date_added">Date added</string>
     <string name="playlist_song_sort_date_added_asc">Date added ascending</string>
     <string name="playlist_song_sort_date_modified">Date modified</string>
@@ -1330,7 +1354,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Reference for player cover blur background and lyric visual effects</string>
     <string name="about_summary_beautiful_lyrics">Reference for dynamic backgrounds, fullscreen lyrics, and lyric visual experience</string>
-    <string name="about_summary_splayer">Reference for player animations and lyric experience</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">Reference for some UI visuals and effects</string>
     <string name="about_summary_miuix">MIUI/HyperOS-style Compose UI component library (Apache-2.0)</string>
@@ -1389,7 +1412,7 @@
     <string name="equalizer_section_eq">Equalizer</string>
     <string name="equalizer_unavailable">Audio effects are not supported on this device, or start playback and then adjust.</string>
     <string name="equalizer_virtualizer">Surround Sound</string>
-    <string name="settings_audio_equalizer_summary">Equalizer, bass boost, surround sound</string>
+    <string name="settings_audio_equalizer_summary">Equalizer</string>
     <string name="settings_font_screen_title">Font</string>
     <string name="settings_font_settings">Font settings</string>
     <string name="settings_font_system_empty">No system fonts found</string>
@@ -1417,6 +1440,11 @@
     <string name="settings_lyric_plugin_sources">Online lyric sources</string>
     <string name="settings_lyric_plugin_sources_summary">Manage Lyrico plugin sources used to match lyrics for local songs</string>
     <string name="settings_lyric_plugin_sources_empty">No lyric source plugins imported yet</string>
+    <string name="settings_ignore_lyric_header_tags">Do not treat header tags as lyrics</string>
+    <string name="settings_ignore_lyric_header_tags_summary">Ignore [ti:], [ar:], [trans:], empty timestamps, //, and other header or placeholder lines</string>
+    <string name="settings_lyric_line_blacklist">Filtered lyric-line blacklist</string>
+    <string name="settings_lyric_line_blacklist_summary">%1$d rule(s) added; regular expressions are supported, and matching whole lyric lines are hidden and not sent to external lyric outputs</string>
+    <string name="settings_lyric_line_blacklist_editor_hint">One regex or keyword per line, for example: ^(Lyrics by|Composer|Studio)</string>
     <string name="settings_lyric_plugin_import">Import plugin</string>
     <string name="settings_lyric_plugin_import_success">Imported %1$s</string>
     <string name="settings_lyric_plugin_import_failed">Plugin import failed</string>
@@ -1481,5 +1509,3 @@
     <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
 </resources>
-
-

@@ -102,7 +102,8 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_SOURCE_MODE = intPreferencesKey("lyric_source_mode")
         val KEY_LYRIC_SOURCE_PRIORITY = stringPreferencesKey("lyric_source_priority")
         val KEY_LYRICO_PLUGIN_ENABLED_IDS = stringPreferencesKey("lyrico_plugin_enabled_ids")
-        val KEY_IGNORE_SPL_METADATA_LINES = booleanPreferencesKey("ignore_spl_metadata_lines")
+        val KEY_IGNORE_LYRIC_HEADER_TAGS = booleanPreferencesKey("ignore_lyric_header_tags")
+        val KEY_LYRIC_LINE_BLACKLIST = stringPreferencesKey("lyric_line_blacklist")
         val KEY_LYRIC_OFFSET_OVERRIDES = stringPreferencesKey("lyric_offset_overrides")
         val KEY_PLAYER_LYRIC_TEXT_ALIGN = intPreferencesKey("player_lyric_text_align")
         val KEY_LYRIC_PAGE_TRANSLATION = booleanPreferencesKey("lyric_page_translation")
@@ -116,11 +117,14 @@ class SettingsManager(private val context: Context) {
         val KEY_PLAYER_TAP_SEEK_ENABLED = booleanPreferencesKey("player_tap_seek_enabled")
         val KEY_PLAYER_SHOW_TOTAL_DURATION = booleanPreferencesKey("player_show_total_duration")
         val KEY_PLAYER_SHOW_SONG_ANNOTATION = booleanPreferencesKey("player_show_song_annotation")
+        val KEY_PLAYER_COVER_SWIPE_ENABLED = booleanPreferencesKey("player_cover_swipe_enabled")
+        val KEY_PLAYER_KEEP_SCREEN_ON = booleanPreferencesKey("player_keep_screen_on")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
         val KEY_PLAYER_IMMERSIVE_COVER = booleanPreferencesKey("player_immersive_cover")
         val KEY_HIDE_SYSTEM_BARS = booleanPreferencesKey("hide_system_bars")
         val KEY_PLAYER_DYNAMIC_FLOW_ENABLED = booleanPreferencesKey("player_dynamic_flow_enabled")
         val KEY_AUDIO_VISUALIZER_ENABLED = booleanPreferencesKey("audio_visualizer_enabled")
+        val KEY_AUDIO_VISUALIZER_OPACITY = intPreferencesKey("audio_visualizer_opacity")
         val KEY_EQ_ENABLED = booleanPreferencesKey("audio_eq_enabled")
         val KEY_EQ_PRESET = intPreferencesKey("audio_eq_preset")
         val KEY_EQ_BANDS = stringPreferencesKey("audio_eq_bands")
@@ -195,6 +199,7 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_FONT_PATH = stringPreferencesKey("lyric_font_path")
         val KEY_LYRIC_FONT_WEIGHT = intPreferencesKey("lyric_font_weight")
         val KEY_LYRIC_FONT_SCALE = intPreferencesKey("lyric_font_scale")
+        val KEY_LYRIC_SECONDARY_FONT_SCALE = intPreferencesKey("lyric_secondary_font_scale")
         val KEY_LYRIC_FONT_ITALIC = booleanPreferencesKey("lyric_font_italic")
         val KEY_LYRIC_FONT_APPLY_TO_PAGE = booleanPreferencesKey("lyric_font_apply_to_page")
         val KEY_LYRIC_PERSPECTIVE_EFFECT = booleanPreferencesKey("lyric_perspective_effect")
@@ -234,6 +239,7 @@ class SettingsManager(private val context: Context) {
         val KEY_BLUETOOTH_LYRIC_ENABLED = booleanPreferencesKey("bluetooth_lyric_enabled")
         val KEY_BLUETOOTH_LYRIC_TRANSLATION = booleanPreferencesKey("bluetooth_lyric_translation")
         val KEY_BLUETOOTH_LYRIC_PRONUNCIATION = booleanPreferencesKey("bluetooth_lyric_pronunciation")
+        val KEY_COLOROS_LOCK_SCREEN_LYRIC_ENABLED = booleanPreferencesKey("coloros_lock_screen_lyric_enabled")
 
         const val SHUFFLE_MODE_PSEUDO = 0
         const val SHUFFLE_MODE_TRUE_RANDOM = 1
@@ -282,8 +288,17 @@ class SettingsManager(private val context: Context) {
         const val BOTTOM_DOCK_ITEM_SEARCH = "search"
         const val BOTTOM_DOCK_ITEM_PLAYLISTS = "playlists"
         const val BOTTOM_DOCK_ITEM_FOLDER = "folder"
+        const val BOTTOM_DOCK_ITEM_FOLDER_TREE = "folder_tree"
         const val BOTTOM_DOCK_ITEM_ARTIST = "artist"
         const val BOTTOM_DOCK_ITEM_ALBUM = "album"
+        const val BOTTOM_DOCK_ITEM_SCAN_SETTINGS = "scan_settings"
+        const val BOTTOM_DOCK_ITEM_SETTINGS = "settings"
+        const val BOTTOM_DOCK_ITEM_YEAR = "year"
+        const val BOTTOM_DOCK_ITEM_GENRE = "genre"
+        const val BOTTOM_DOCK_ITEM_COMPOSER = "composer"
+        const val BOTTOM_DOCK_ITEM_LYRICIST = "lyricist"
+        const val BOTTOM_DOCK_ITEM_ANALYTICS = "analytics"
+        const val MAX_BOTTOM_DOCK_ITEMS = 5
         const val DEFAULT_BOTTOM_DOCK_ITEMS = "$BOTTOM_DOCK_ITEM_HOME,$BOTTOM_DOCK_ITEM_LIBRARY,$BOTTOM_DOCK_ITEM_SEARCH"
         const val DESKTOP_LYRIC_STATUS_POSITION_LEFT = 0
         const val DESKTOP_LYRIC_STATUS_POSITION_CENTER = 1
@@ -343,8 +358,16 @@ class SettingsManager(private val context: Context) {
             BOTTOM_DOCK_ITEM_SEARCH,
             BOTTOM_DOCK_ITEM_PLAYLISTS,
             BOTTOM_DOCK_ITEM_FOLDER,
+            BOTTOM_DOCK_ITEM_FOLDER_TREE,
             BOTTOM_DOCK_ITEM_ARTIST,
-            BOTTOM_DOCK_ITEM_ALBUM
+            BOTTOM_DOCK_ITEM_ALBUM,
+            BOTTOM_DOCK_ITEM_SCAN_SETTINGS,
+            BOTTOM_DOCK_ITEM_SETTINGS,
+            BOTTOM_DOCK_ITEM_YEAR,
+            BOTTOM_DOCK_ITEM_GENRE,
+            BOTTOM_DOCK_ITEM_COMPOSER,
+            BOTTOM_DOCK_ITEM_LYRICIST,
+            BOTTOM_DOCK_ITEM_ANALYTICS
         )
 
         fun normalizeLyricSourcePriority(value: String): String {
@@ -363,7 +386,7 @@ class SettingsManager(private val context: Context) {
                 .map { it.trim().lowercase(Locale.ROOT) }
                 .filter { it in BOTTOM_DOCK_ITEM_IDS }
                 .distinct()
-                .take(4)
+                .take(MAX_BOTTOM_DOCK_ITEMS)
             return requested
                 .ifEmpty { DEFAULT_BOTTOM_DOCK_ITEMS.split(',') }
                 .joinToString(",")
@@ -467,8 +490,10 @@ class SettingsManager(private val context: Context) {
         }
     val lyricoPluginEnabledIds: Flow<Set<String>> =
         context.dataStore.data.map { LyricoPluginManager.normalizeEnabledIds(it[KEY_LYRICO_PLUGIN_ENABLED_IDS]) }
-    val ignoreSplMetadataLines: Flow<Boolean> =
-        context.dataStore.data.map { it[KEY_IGNORE_SPL_METADATA_LINES] ?: false }
+    val ignoreLyricHeaderTags: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_IGNORE_LYRIC_HEADER_TAGS] ?: true }
+    val lyricLineBlacklist: Flow<List<String>> =
+        context.dataStore.data.map { parseLyricLineBlacklist(it[KEY_LYRIC_LINE_BLACKLIST]) }
     val lyricOffsetOverrides: Flow<Map<String, Long>> =
         context.dataStore.data.map { parseLyricOffsetOverrides(it[KEY_LYRIC_OFFSET_OVERRIDES]) }
     val playerLyricTextAlign: Flow<Int> =
@@ -501,6 +526,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_PLAYER_SHOW_TOTAL_DURATION] ?: false }
     val playerShowSongAnnotation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_SHOW_SONG_ANNOTATION] ?: true }
+    val playerCoverSwipeEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_PLAYER_COVER_SWIPE_ENABLED] ?: true }
+    val playerKeepScreenOn: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_PLAYER_KEEP_SCREEN_ON] ?: false }
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
     val playerImmersiveCover: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_IMMERSIVE_COVER] ?: true }
@@ -511,6 +540,8 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_PLAYER_DYNAMIC_FLOW_ENABLED] ?: false }
     val audioVisualizerEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_AUDIO_VISUALIZER_ENABLED] ?: false }
+    val audioVisualizerOpacity: Flow<Int> =
+        context.dataStore.data.map { it[KEY_AUDIO_VISUALIZER_OPACITY]?.coerceIn(20, 100) ?: 100 }
 
     val eqEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_EQ_ENABLED] ?: false }
@@ -666,6 +697,7 @@ class SettingsManager(private val context: Context) {
     val lyricFontPath: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_FONT_PATH] ?: "" }
     val lyricFontWeight: Flow<Int> = context.dataStore.data.map { it[KEY_LYRIC_FONT_WEIGHT] ?: 800 }
     val lyricFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_LYRIC_FONT_SCALE] ?: 100 }
+    val lyricSecondaryFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_LYRIC_SECONDARY_FONT_SCALE] ?: 100 }
     val lyricFontItalic: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_FONT_ITALIC] ?: false }
     val lyricFontApplyToPage: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_FONT_APPLY_TO_PAGE] ?: true }
     val lyricShareUseLyricFont: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_SHARE_USE_LYRIC_FONT] ?: false }
@@ -746,6 +778,8 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_TRANSLATION] ?: true }
     val bluetoothLyricPronunciation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_PRONUNCIATION] ?: false }
+    val colorOsLockScreenLyricEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_COLOROS_LOCK_SCREEN_LYRIC_ENABLED] ?: false }
     suspend fun setLyriconEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRICON_ENABLED] = enabled }
     }
@@ -871,6 +905,21 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_PLAYER_LYRIC_TEXT_ALIGN] = align.coerceIn(0, 2) }
     }
 
+    suspend fun setLyricLineBlacklist(lines: List<String>) {
+        val normalized = normalizeLyricLineBlacklist(lines.asSequence())
+        context.dataStore.edit { prefs ->
+            if (normalized.isEmpty()) {
+                prefs.remove(KEY_LYRIC_LINE_BLACKLIST)
+            } else {
+                prefs[KEY_LYRIC_LINE_BLACKLIST] = normalized.joinToString("\n")
+            }
+        }
+    }
+
+    suspend fun setIgnoreLyricHeaderTags(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_IGNORE_LYRIC_HEADER_TAGS] = enabled }
+    }
+
     suspend fun setDesktopLyricStatusBarVerticalAlign(align: Int) {
         context.dataStore.edit { it[KEY_DESKTOP_LYRIC_STATUS_BAR_VERTICAL_ALIGN] = align.coerceIn(0, 2) }
     }
@@ -949,6 +998,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_BLUETOOTH_LYRIC_PRONUNCIATION] = enabled }
     }
 
+    suspend fun setColorOsLockScreenLyricEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_COLOROS_LOCK_SCREEN_LYRIC_ENABLED] = enabled }
+    }
+
     suspend fun setMinDurationSec(seconds: Int) {
         context.dataStore.edit { it[KEY_MIN_DURATION] = seconds }
     }
@@ -987,10 +1040,6 @@ class SettingsManager(private val context: Context) {
             if (enabled) current += pluginId else current -= pluginId
             prefs[KEY_LYRICO_PLUGIN_ENABLED_IDS] = current.joinToString(",")
         }
-    }
-
-    suspend fun setIgnoreSplMetadataLines(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_IGNORE_SPL_METADATA_LINES] = enabled }
     }
 
     suspend fun setLyricOffsetOverride(songKey: String, offsetMs: Long) {
@@ -1061,6 +1110,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setAudioVisualizerEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_AUDIO_VISUALIZER_ENABLED] = enabled }
+    }
+
+    suspend fun setAudioVisualizerOpacity(opacity: Int) {
+        context.dataStore.edit { it[KEY_AUDIO_VISUALIZER_OPACITY] = opacity.coerceIn(20, 100) }
     }
 
     suspend fun setEqEnabled(enabled: Boolean) {
@@ -1481,6 +1534,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_LYRIC_FONT_SCALE] = scale.coerceIn(75, 130) }
     }
 
+    suspend fun setLyricSecondaryFontScale(scale: Int) {
+        context.dataStore.edit { it[KEY_LYRIC_SECONDARY_FONT_SCALE] = scale.coerceIn(70, 150) }
+    }
+
     suspend fun setLyricFontItalic(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRIC_FONT_ITALIC] = enabled }
     }
@@ -1499,6 +1556,14 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setPlayerShowSongAnnotation(enabled: Boolean) {
         context.dataStore.edit { it[KEY_PLAYER_SHOW_SONG_ANNOTATION] = enabled }
+    }
+
+    suspend fun setPlayerCoverSwipeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_PLAYER_COVER_SWIPE_ENABLED] = enabled }
+    }
+
+    suspend fun setPlayerKeepScreenOn(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_PLAYER_KEEP_SCREEN_ON] = enabled }
     }
 
     suspend fun setLibrarySongSortIndex(index: Int) {
@@ -1718,7 +1783,6 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_LYRIC_GETTER_ENABLED)
             setBoolean(KEY_REPLAYGAIN_ENABLED)
             setBoolean(KEY_AUDIO_FOCUS_DISABLED)
-            setBoolean(KEY_IGNORE_SPL_METADATA_LINES)
             setBoolean(KEY_LYRIC_PAGE_TRANSLATION)
             setBoolean(KEY_LYRIC_PAGE_KEEP_SCREEN_ON)
             setBoolean(KEY_LYRIC_FONT_ITALIC)
@@ -1732,6 +1796,8 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_PLAYER_TAP_SEEK_ENABLED)
             setBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION)
             setBoolean(KEY_PLAYER_SHOW_SONG_ANNOTATION)
+            setBoolean(KEY_PLAYER_COVER_SWIPE_ENABLED)
+            setBoolean(KEY_PLAYER_KEEP_SCREEN_ON)
             setBoolean(KEY_PLAYER_HDR_GLOW)
             setBoolean(KEY_PLAYER_IMMERSIVE_COVER)
             setBoolean(KEY_HIDE_SYSTEM_BARS)
@@ -1755,6 +1821,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_BLUETOOTH_LYRIC_ENABLED)
             setBoolean(KEY_BLUETOOTH_LYRIC_TRANSLATION)
             setBoolean(KEY_BLUETOOTH_LYRIC_PRONUNCIATION)
+            setBoolean(KEY_COLOROS_LOCK_SCREEN_LYRIC_ENABLED)
             setBoolean(KEY_BLUETOOTH_AUTO_PLAY)
             setBoolean(KEY_OPEN_PLAYER_ON_PLAY)
             setBoolean(KEY_STARTUP_AUTO_PLAY)
@@ -1789,6 +1856,7 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_DECODER_MODE)
             setInt(KEY_LYRIC_FONT_WEIGHT)
             setInt(KEY_LYRIC_FONT_SCALE)
+            setInt(KEY_LYRIC_SECONDARY_FONT_SCALE)
             setInt(KEY_SORT_LIBRARY_SONG)
             setInt(KEY_SORT_ALBUM_LIST)
             setInt(KEY_SORT_ARTIST_LIST)
@@ -1814,6 +1882,7 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_APP_WALLPAPER_CONTENT_OVERLAY)
             setInt(KEY_PLAYER_BACKGROUND_OPACITY)
             setInt(KEY_PLAYER_BACKGROUND_DIM)
+            setInt(KEY_AUDIO_VISUALIZER_OPACITY)
             setInt(KEY_HOME_CARD_OPACITY)
             setString(KEY_HOME_ONLINE_TILE_ORDER)
             setString(KEY_HOME_HIDDEN_ONLINE_TILES)
@@ -1858,6 +1927,7 @@ class SettingsManager(private val context: Context) {
             setString(KEY_OPENAI_BASE_URL)
             setString(KEY_OPENAI_MODEL)
             setString(KEY_LYRIC_SOURCE_PRIORITY)
+            setString(KEY_LYRIC_LINE_BLACKLIST)
             setString(KEY_LYRIC_FONT_NAME)
             setString(KEY_LYRIC_FONT_PATH)
             setString(KEY_LYRIC_SHARE_CUSTOM_INFO)
@@ -1991,5 +2061,15 @@ class SettingsManager(private val context: Context) {
                 .toMap()
         }.getOrDefault(emptyMap())
     }
+
+    private fun parseLyricLineBlacklist(raw: String?): List<String> =
+        normalizeLyricLineBlacklist(raw.orEmpty().lineSequence())
+
+    private fun normalizeLyricLineBlacklist(lines: Sequence<String>): List<String> =
+        lines
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
 
 }

@@ -72,11 +72,14 @@ internal fun LandscapeCoverPlaybackOverlay(
     fontPath: String,
     fontWeight: FontWeight,
     fontScale: Float,
+    secondaryFontScale: Float,
     showTotalDuration: Boolean,
     queueExpanded: Boolean,
     playlist: List<Song>,
     audioSessionId: Int,
     visualizerEnabled: Boolean,
+    visualizerOpacity: Float,
+    coverSwipeEnabled: Boolean,
     flowEffectMode: Int,
     beautifulLyricsBackground: Boolean,
     onDynamicCoverFailed: (String) -> Unit,
@@ -141,9 +144,15 @@ internal fun LandscapeCoverPlaybackOverlay(
     Box(
         modifier = modifier
             .background(palette.middle)
-            .pointerInput(onSwipePrevious, onNext) {
-                detectCoverSwipeToSkip()
-            }
+            .then(
+                if (coverSwipeEnabled) {
+                    Modifier.pointerInput(onSwipePrevious, onNext) {
+                        detectCoverSwipeToSkip()
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         LandscapeCoverModeBackground(
             palette = palette,
@@ -154,6 +163,7 @@ internal fun LandscapeCoverPlaybackOverlay(
             flowEffectMode = flowEffectMode,
             dynamicFlowEnabled = false,
             visualizerEnabled = visualizerEnabled,
+            visualizerOpacity = visualizerOpacity,
             customBackgroundUri = "",
             beautifulLyricsBackground = beautifulLyricsBackground,
             modifier = Modifier.fillMaxSize()
@@ -192,9 +202,15 @@ internal fun LandscapeCoverPlaybackOverlay(
                     // Follow the finger (damped) so swiping the cover wall feels direct; the
                     // offset springs back to 0 on release while the song change re-centers.
                     .graphicsLayer { translationX = dragOffset.value * 0.5f }
-                    .pointerInput(onSwipePrevious, onNext) {
-                        detectCoverSwipeToSkip()
-                    },
+                    .then(
+                        if (coverSwipeEnabled) {
+                            Modifier.pointerInput(onSwipePrevious, onNext) {
+                                detectCoverSwipeToSkip()
+                            }
+                        } else {
+                            Modifier
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 LandscapeCoverStack(

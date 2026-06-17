@@ -257,7 +257,7 @@
     <string name="bottom_bar_glass_effect_blur">Размытие по Гауссу</string>
     <string name="bottom_bar_glass_effect_liquid">Жидкое стекло</string>
     <string name="settings_bottom_dock_items">Записи нижней панели</string>
-    <string name="settings_bottom_dock_items_summary">Показать до 4 записей; поиск тоже занимает один слот</string>
+    <string name="settings_bottom_dock_items_summary">Показать до 5 записей; поиск тоже занимает один слот</string>
     <string name="settings_bottom_dock_slot">Ввод нижней панели %1$d</string>
     <string name="settings_bottom_dock_item_none">Скрытый</string>
     <string name="settings_theme_mode">Тематический режим</string>
@@ -418,6 +418,7 @@
     <string name="folder_full_scan">Полное сканирование</string>
     <string name="folder_add_custom_directory">Добавить собственный каталог</string>
     <string name="folder_scanning_library">Сканирование музыкальной библиотеки...</string>
+    <string name="library_scan_finished_summary">Сканирование завершено: %1$d треков\n%2$d добавлено, %3$d обновлено, %4$d удалено</string>
     <string name="folder_use_android_media_library">Используйте медиа-библиотеку Android.</string>
     <string name="folder_scan_android_media_summary">Сканировать всю музыку в системной медиатеке</string>
     <string name="folder_scan_custom_folders_summary">Сканировать только добавленные %1$d пользовательские папки.</string>
@@ -842,8 +843,6 @@
     <string name="settings_tag_ignore_case_summary">Объедините теги, которые различаются только регистром букв, например LiSA и LISA.</string>
     <string name="settings_mini_player_lyrics">Показать тексты песен в мини-плеере</string>
     <string name="settings_mini_player_lyrics_summary">Показывать текущий текст в мини-плеере во время игры; отключите его, чтобы показать название песни и исполнителя</string>
-    <string name="settings_ignore_spl_metadata_lines">Игнорировать теги заголовков SPL</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">Пропускайте строки заголовков Salt Player, такие как [kana:], [trans:] и [roma:] при чтении текстов LRC/ELRC. По умолчанию отключено, чтобы не влиять на обычные файлы ELRC.</string>
     <string name="settings_lyric_source_priority">Приоритет источника текста</string>
     <string name="settings_lyric_source_priority_summary">Откройте его, затем нажмите и удерживайте элемент и перетащите его, чтобы изменить порядок загрузки.</string>
     <string name="settings_lyric_source_embedded_ttml">Тексты песен TTML встроены</string>
@@ -897,6 +896,8 @@
     <string name="settings_status_bar_phonetic_secondary">Показывать произношение или дополнительную строку в строке состояния</string>
     <string name="settings_status_bar_phonetic_secondary_summary">Отправьте второстепенную строку произношения или перевода в качестве второй строки текста строки состояния.</string>
     <string name="settings_heads_up_lyric_secondary">Лирическая второстепенная линия хедз-ап</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">Тексты Lock Screen Island ColorOS</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">Отправляет полный LRC-текст в Lock Screen Island ColorOS через MediaMetadata[&quot;lyricInfo&quot;]. Некоторые версии системы могут по-прежнему ограничивать поддерживаемые приложения.</string>
     <string name="settings_enable_bluetooth_lyric">Включить тексты медиа-уведомлений</string>
     <string name="settings_enable_bluetooth_lyric_summary">Впишите текущий текст в заголовок медиа-уведомления для устройств Bluetooth, автомобильных головных устройств или медиацентров.</string>
     <string name="settings_bluetooth_lyric_translation">Отправить перевод в уведомление СМИ</string>
@@ -1293,7 +1294,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Справочник по размытию фона обложки проигрывателя и лирическим визуальным эффектам</string>
     <string name="about_summary_beautiful_lyrics">Справочник по динамическим фонам, полноэкранным текстам и визуальному опыту текстов</string>
-    <string name="about_summary_splayer">Справочник по анимации игроков и текстам.</string>
     <string name="about_title_lightcone">Лайткоун Музыка</string>
     <string name="about_summary_lightcone">Справочник по некоторым визуальным элементам и эффектам пользовательского интерфейса.</string>
     <string name="about_summary_miuix">Библиотека компонентов Compose пользовательского интерфейса в стиле MIUI/HyperOS (Apache-2.0)</string>
@@ -1350,7 +1350,7 @@
     <string name="equalizer_section_eq">Эквалайзер</string>
     <string name="equalizer_unavailable">Аудиоэффекты не поддерживаются на этом устройстве, или начните воспроизведение и затем настройте.</string>
     <string name="equalizer_virtualizer">Объёмный звук</string>
-    <string name="settings_audio_equalizer_summary">Эквалайзер, усиление баса, объёмный звук</string>
+    <string name="settings_audio_equalizer_summary">Эквалайзер</string>
     <string name="settings_font_screen_title">Шрифт</string>
     <string name="settings_font_settings">Настройки шрифта</string>
     <string name="settings_font_system_empty">Системные шрифты не найдены</string>
@@ -1440,5 +1440,3 @@
     <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
 </resources>
-
-

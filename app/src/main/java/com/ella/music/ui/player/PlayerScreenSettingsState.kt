@@ -23,6 +23,7 @@ internal data class PlayerScreenSettings(
     val playerShowTotalDuration: Boolean = false,
     val lyricSourceMode: Int = SettingsManager.LYRIC_SOURCE_AUTO,
     val audioVisualizerEnabled: Boolean = false,
+    val audioVisualizerOpacity: Int = 100,
     val dynamicCoverEnabled: Boolean = false,
     val immersiveAlbumCover: Boolean = true,
     val playerBackgroundEnabled: Boolean = false,
@@ -31,6 +32,8 @@ internal data class PlayerScreenSettings(
     val playerBackgroundDim: Int = 26,
     val beautifulLyricsBackground: Boolean = false,
     val showSongAnnotation: Boolean = true,
+    val coverSwipeEnabled: Boolean = true,
+    val playerKeepScreenOn: Boolean = false,
     val hiResLogoEnabled: Boolean = false,
     val hiResLogoUri: String = "",
     val lyricShareCustomInfo: String = "",
@@ -48,7 +51,13 @@ private data class PlayerSettingsGroupA(
     val playerShowTotalDuration: Boolean,
     val lyricSourceMode: Int,
     val audioVisualizerEnabled: Boolean,
+    val audioVisualizerOpacity: Int,
     val dynamicCoverEnabled: Boolean
+)
+
+private data class PlayerSettingsVisualizer(
+    val enabled: Boolean,
+    val opacity: Int
 )
 
 private data class PlayerSettingsGroupB(
@@ -59,6 +68,8 @@ private data class PlayerSettingsGroupB(
     val playerBackgroundDim: Int,
     val beautifulLyricsBackground: Boolean,
     val showSongAnnotation: Boolean,
+    val coverSwipeEnabled: Boolean,
+    val playerKeepScreenOn: Boolean,
     val hiResLogoEnabled: Boolean,
     val hiResLogoUri: String
 )
@@ -74,6 +85,20 @@ private data class PlayerSettingsGroupBBase(
 private data class PlayerSettingsGroupBExtra(
     val beautifulLyricsBackground: Boolean,
     val showSongAnnotation: Boolean,
+    val coverSwipeEnabled: Boolean,
+    val playerKeepScreenOn: Boolean,
+    val hiResLogoEnabled: Boolean,
+    val hiResLogoUri: String
+)
+
+private data class PlayerSettingsGroupBFlags(
+    val beautifulLyricsBackground: Boolean,
+    val showSongAnnotation: Boolean,
+    val coverSwipeEnabled: Boolean,
+    val playerKeepScreenOn: Boolean
+)
+
+private data class PlayerSettingsGroupBHiRes(
     val hiResLogoEnabled: Boolean,
     val hiResLogoUri: String
 )
@@ -95,14 +120,20 @@ private data class PlayerSettingsGroupD(
 @Composable
 internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): PlayerScreenSettings {
     val flow: Flow<PlayerScreenSettings> = remember(settingsManager) {
+        val visualizer = combine(
+            settingsManager.audioVisualizerEnabled,
+            settingsManager.audioVisualizerOpacity
+        ) { enabled, opacity ->
+            PlayerSettingsVisualizer(enabled, opacity)
+        }
         val groupA = combine(
             settingsManager.playerTapSeekEnabled,
             settingsManager.playerShowTotalDuration,
             settingsManager.lyricSourceMode,
-            settingsManager.audioVisualizerEnabled,
+            visualizer,
             settingsManager.dynamicCoverEnabled
-        ) { tapSeek, showTotal, lyricSource, visualizer, dynamicCover ->
-            PlayerSettingsGroupA(tapSeek, showTotal, lyricSource, visualizer, dynamicCover)
+        ) { tapSeek, showTotal, lyricSource, visualizerState, dynamicCover ->
+            PlayerSettingsGroupA(tapSeek, showTotal, lyricSource, visualizerState.enabled, visualizerState.opacity, dynamicCover)
         }
         val groupBBase = combine(
             settingsManager.playerImmersiveCover,
@@ -113,13 +144,29 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
         ) { immersive, bgEnabled, bgUri, bgOpacity, bgDim ->
             PlayerSettingsGroupBBase(immersive, bgEnabled, bgUri, bgOpacity, bgDim)
         }
-        val groupBExtra = combine(
+        val groupBFlags = combine(
             settingsManager.playerBeautifulLyricsBackground,
             settingsManager.playerShowSongAnnotation,
+            settingsManager.playerCoverSwipeEnabled,
+            settingsManager.playerKeepScreenOn
+        ) { beautifulLyrics, showAnnotation, coverSwipe, keepScreenOn ->
+            PlayerSettingsGroupBFlags(beautifulLyrics, showAnnotation, coverSwipe, keepScreenOn)
+        }
+        val groupBHiRes = combine(
             settingsManager.hiResLogoEnabled,
             settingsManager.hiResLogoUri
-        ) { beautifulLyrics, showAnnotation, hiResEnabled, hiResUri ->
-            PlayerSettingsGroupBExtra(beautifulLyrics, showAnnotation, hiResEnabled, hiResUri)
+        ) { hiResEnabled, hiResUri ->
+            PlayerSettingsGroupBHiRes(hiResEnabled, hiResUri)
+        }
+        val groupBExtra = combine(groupBFlags, groupBHiRes) { flags, hiRes ->
+            PlayerSettingsGroupBExtra(
+                beautifulLyricsBackground = flags.beautifulLyricsBackground,
+                showSongAnnotation = flags.showSongAnnotation,
+                coverSwipeEnabled = flags.coverSwipeEnabled,
+                playerKeepScreenOn = flags.playerKeepScreenOn,
+                hiResLogoEnabled = hiRes.hiResLogoEnabled,
+                hiResLogoUri = hiRes.hiResLogoUri
+            )
         }
         val groupB = combine(groupBBase, groupBExtra) { base, extra ->
             PlayerSettingsGroupB(
@@ -130,6 +177,8 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerBackgroundDim = base.playerBackgroundDim,
                 beautifulLyricsBackground = extra.beautifulLyricsBackground,
                 showSongAnnotation = extra.showSongAnnotation,
+                coverSwipeEnabled = extra.coverSwipeEnabled,
+                playerKeepScreenOn = extra.playerKeepScreenOn,
                 hiResLogoEnabled = extra.hiResLogoEnabled,
                 hiResLogoUri = extra.hiResLogoUri
             )
@@ -156,6 +205,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerShowTotalDuration = a.playerShowTotalDuration,
                 lyricSourceMode = a.lyricSourceMode,
                 audioVisualizerEnabled = a.audioVisualizerEnabled,
+                audioVisualizerOpacity = a.audioVisualizerOpacity,
                 dynamicCoverEnabled = a.dynamicCoverEnabled,
                 immersiveAlbumCover = b.immersiveAlbumCover,
                 playerBackgroundEnabled = b.playerBackgroundEnabled,
@@ -164,6 +214,8 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerBackgroundDim = b.playerBackgroundDim,
                 beautifulLyricsBackground = b.beautifulLyricsBackground,
                 showSongAnnotation = b.showSongAnnotation,
+                coverSwipeEnabled = b.coverSwipeEnabled,
+                playerKeepScreenOn = b.playerKeepScreenOn,
                 hiResLogoEnabled = b.hiResLogoEnabled,
                 hiResLogoUri = b.hiResLogoUri,
                 lyricShareCustomInfo = c.lyricShareCustomInfo,

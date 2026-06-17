@@ -257,7 +257,7 @@
     <string name="bottom_bar_glass_effect_blur">Gaussian Blur</string>
     <string name="bottom_bar_glass_effect_liquid">Liquid Glass</string>
     <string name="settings_bottom_dock_items">하단 표시줄 항목</string>
-    <string name="settings_bottom_dock_items_summary">최대 4개의 항목을 표시합니다. 검색에도 하나의 슬롯이 사용됩니다.</string>
+    <string name="settings_bottom_dock_items_summary">최대 5개의 항목을 표시합니다. 검색에도 하나의 슬롯이 사용됩니다.</string>
     <string name="settings_bottom_dock_slot">하단 바 항목 %1$d</string>
     <string name="settings_bottom_dock_item_none">숨김</string>
     <string name="settings_theme_mode">테마 모드</string>
@@ -420,6 +420,7 @@
     <string name="folder_full_scan">전체 스캔</string>
     <string name="folder_add_custom_directory">사용자 지정 디렉터리 추가</string>
     <string name="folder_scanning_library">음악 라이브러리 검색 중...</string>
+    <string name="library_scan_finished_summary">스캔 완료: 총 %1$d곡\n%2$d개 추가, %3$d개 업데이트, %4$d개 삭제</string>
     <string name="folder_use_android_media_library">Android 미디어 라이브러리 사용</string>
     <string name="folder_scan_android_media_summary">시스템 미디어 라이브러리의 모든 음악을 스캔합니다</string>
     <string name="folder_scan_custom_folders_summary">추가한 사용자 지정 폴더 %1$d개만 스캔</string>
@@ -844,8 +845,6 @@
     <string name="settings_tag_ignore_case_summary">LiSA, LISA 등 대소문자만 다른 태그를 병합합니다</string>
     <string name="settings_mini_player_lyrics">미니 플레이어에 가사 표시</string>
     <string name="settings_mini_player_lyrics_summary">재생하는 동안 미니 플레이어에 현재 가사를 표시합니다. 곡 제목과 아티스트를 표시하려면 비활성화하세요.</string>
-    <string name="settings_ignore_spl_metadata_lines">SPL 헤더 태그 무시</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">LRC/ELRC 가사를 읽을 때 [kana:], [trans:], [roma:] 같은 Salt Player 헤더 줄을 건너뜁니다. 일반 ELRC에 영향을 주지 않도록 기본값은 꺼짐입니다.</string>
     <string name="settings_lyric_source_priority">가사 소스 우선순위</string>
     <string name="settings_lyric_source_priority_summary">항목을 연 다음 항목을 길게 누르고 드래그하여 로딩 순서를 조정하세요.</string>
     <string name="settings_lyric_source_embedded_ttml">TTML 가사 삽입</string>
@@ -899,6 +898,8 @@
     <string name="settings_status_bar_phonetic_secondary">상태 표시줄에 발음 또는 보조 줄 표시</string>
     <string name="settings_status_bar_phonetic_secondary_summary">상태 표시줄 가사의 두 번째 줄에 발음이나 번역 보조 줄을 보냅니다.</string>
     <string name="settings_heads_up_lyric_secondary">헤드업 가사 보조 줄</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">ColorOS 잠금 화면 아일랜드 가사</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">MediaMetadata[&quot;lyricInfo&quot;]를 통해 전체 LRC 가사를 ColorOS 잠금 화면 아일랜드로 보냅니다. 일부 시스템 버전에서는 지원 앱이 계속 제한될 수 있습니다.</string>
     <string name="settings_enable_bluetooth_lyric">미디어 알림 가사 활성화</string>
     <string name="settings_enable_bluetooth_lyric_summary">블루투스 기기, 자동차 헤드 유닛, 미디어 가운데의 미디어 알림 제목에 현재 가사를 입력하세요.</string>
     <string name="settings_bluetooth_lyric_translation">미디어 알림 가사로 번역 보내기</string>
@@ -1304,7 +1305,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">플레이어 커버 블러 배경 및 가사 시각 효과에 대한 참조</string>
     <string name="about_summary_beautiful_lyrics">동적 배경, 전체 화면 가사 및 가사 시각 경험에 대한 참조</string>
-    <string name="about_summary_splayer">플레이어 애니메이션 및 가사 경험에 대한 참고 자료</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">일부 UI 시각적 요소 및 효과에 대한 참조</string>
     <string name="about_summary_miuix">MIUI/HyperOS 스타일 Compose UI 구성 요소 라이브러리(Apache-2.0)</string>
@@ -1363,7 +1363,7 @@
     <string name="equalizer_section_eq">이퀄라이저</string>
     <string name="equalizer_unavailable">이 기기는 음향 효과를 지원하지 않거나, 재생을 시작한 후 조절하세요.</string>
     <string name="equalizer_virtualizer">서라운드</string>
-    <string name="settings_audio_equalizer_summary">이퀄라이저, 베이스 부스트, 서라운드</string>
+    <string name="settings_audio_equalizer_summary">이퀄라이저</string>
     <string name="settings_font_screen_title">글꼴</string>
     <string name="settings_font_settings">글꼴 설정</string>
     <string name="settings_font_system_empty">사용 가능한 시스템 글꼴이 없습니다</string>
@@ -1453,5 +1453,3 @@
     <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
 </resources>
-
-

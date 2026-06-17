@@ -257,7 +257,7 @@
     <string name="bottom_bar_glass_effect_blur">Làm mờ Gaussian</string>
     <string name="bottom_bar_glass_effect_liquid">Thủy tinh lỏng</string>
     <string name="settings_bottom_dock_items">Các mục thanh dưới cùng</string>
-    <string name="settings_bottom_dock_items_summary">Hiển thị tối đa 4 mục; tìm kiếm cũng chiếm một vị trí</string>
+    <string name="settings_bottom_dock_items_summary">Hiển thị tối đa 5 mục; tìm kiếm cũng chiếm một vị trí</string>
     <string name="settings_bottom_dock_slot">Mục nhập thanh dưới cùng %1$d</string>
     <string name="settings_bottom_dock_item_none">Ẩn giấu</string>
     <string name="settings_theme_mode">Chế độ chủ đề</string>
@@ -420,6 +420,7 @@
     <string name="folder_full_scan">Quét toàn bộ</string>
     <string name="folder_add_custom_directory">Thêm thư mục tùy chỉnh</string>
     <string name="folder_scanning_library">Đang quét thư viện nhạc...</string>
+    <string name="library_scan_finished_summary">Quét xong: %1$d bài hát\nĐã thêm %2$d, cập nhật %3$d, xóa %4$d</string>
     <string name="folder_use_android_media_library">Sử dụng thư viện phương tiện Android</string>
     <string name="folder_scan_android_media_summary">Quét tất cả nhạc trong thư viện phương tiện hệ thống</string>
     <string name="folder_scan_custom_folders_summary">Chỉ quét các thư mục tùy chỉnh được thêm vào %1$d</string>
@@ -844,8 +845,6 @@
     <string name="settings_tag_ignore_case_summary">Hợp nhất các thẻ chỉ khác nhau theo kiểu chữ cái, chẳng hạn như LiSA và LISA</string>
     <string name="settings_mini_player_lyrics">Hiển thị lời bài hát trong trình phát mini</string>
     <string name="settings_mini_player_lyrics_summary">Hiển thị lời bài hát hiện tại trong trình phát mini khi chơi; tắt nó đi để hiển thị tên bài hát và nghệ sĩ</string>
-    <string name="settings_ignore_spl_metadata_lines">Bỏ qua thẻ tiêu đề SPL</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">Bỏ qua các dòng tiêu đề của Salt Player như [kana:], [trans:] và [roma:] khi đọc lời bài hát LRC/ELRC. Tắt theo mặc định để tránh ảnh hưởng đến các file ELRC thông thường.</string>
     <string name="settings_lyric_source_priority">Ưu tiên nguồn lời bài hát</string>
     <string name="settings_lyric_source_priority_summary">Mở nó, sau đó nhấn và kéo một mục để điều chỉnh thứ tự tải</string>
     <string name="settings_lyric_source_embedded_ttml">Lời bài hát TTML được nhúng</string>
@@ -899,6 +898,8 @@
     <string name="settings_status_bar_phonetic_secondary">Hiển thị cách phát âm hoặc dòng phụ trên thanh trạng thái</string>
     <string name="settings_status_bar_phonetic_secondary_summary">Gửi dòng phụ phát âm hoặc dịch làm dòng thứ hai của lời bài hát trên thanh trạng thái.</string>
     <string name="settings_heads_up_lyric_secondary">Dòng lời bài hát hướng dẫn phụ</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">Lời bài hát Lock Screen Island ColorOS</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">Gửi toàn bộ lời bài hát LRC tới Lock Screen Island ColorOS qua MediaMetadata[&quot;lyricInfo&quot;]. Một số phiên bản hệ thống vẫn có thể giới hạn ứng dụng được hỗ trợ.</string>
     <string name="settings_enable_bluetooth_lyric">Bật lời bài hát thông báo phương tiện</string>
     <string name="settings_enable_bluetooth_lyric_summary">Viết lời bài hát hiện tại vào tiêu đề thông báo phương tiện cho thiết bị Bluetooth, bộ phận đầu ô tô hoặc trung tâm truyền thông.</string>
     <string name="settings_bluetooth_lyric_translation">Gửi bản dịch tới lời bài hát thông báo trên phương tiện truyền thông</string>
@@ -1304,7 +1305,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Tham khảo về nền mờ của trình phát và hiệu ứng hình ảnh lời bài hát</string>
     <string name="about_summary_beautiful_lyrics">Tham khảo về nền động, lời bài hát toàn màn hình và trải nghiệm hình ảnh lời bài hát</string>
-    <string name="about_summary_splayer">Tài liệu tham khảo về hoạt ảnh của người chơi và trải nghiệm lời bài hát</string>
     <string name="about_title_lightcone">Nhạc Lightcone</string>
     <string name="about_summary_lightcone">Tham khảo một số hình ảnh và hiệu ứng UI</string>
     <string name="about_summary_miuix">Thư viện thành phần giao diện người dùng Compose kiểu MIUI/HyperOS (Apache-2.0)</string>
@@ -1363,7 +1363,7 @@
     <string name="equalizer_section_eq">Bộ chỉnh âm</string>
     <string name="equalizer_unavailable">Thiết bị này không hỗ trợ hiệu ứng âm thanh, hoặc hãy bắt đầu phát rồi điều chỉnh.</string>
     <string name="equalizer_virtualizer">Âm thanh vòm</string>
-    <string name="settings_audio_equalizer_summary">Bộ chỉnh âm, tăng cường âm trầm, âm thanh vòm</string>
+    <string name="settings_audio_equalizer_summary">Bộ chỉnh âm</string>
     <string name="settings_font_screen_title">Phông chữ</string>
     <string name="settings_font_settings">Cài đặt phông chữ</string>
     <string name="settings_font_system_empty">Không tìm thấy phông chữ hệ thống</string>
@@ -1453,5 +1453,3 @@
     <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
 </resources>
-
-

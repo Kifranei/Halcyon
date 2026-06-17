@@ -257,7 +257,7 @@
     <string name="bottom_bar_glass_effect_blur">Gaussian Blur</string>
     <string name="bottom_bar_glass_effect_liquid">Liquid Glass</string>
     <string name="settings_bottom_dock_items">Entri bilah bawah</string>
-    <string name="settings_bottom_dock_items_summary">Tampilkan hingga 4 entri; pencarian juga mengambil satu slot</string>
+    <string name="settings_bottom_dock_items_summary">Tampilkan hingga 5 entri; pencarian juga mengambil satu slot</string>
     <string name="settings_bottom_dock_slot">Entri bilah bawah %1$d</string>
     <string name="settings_bottom_dock_item_none">Tersembunyi</string>
     <string name="settings_theme_mode">Mode tema</string>
@@ -420,6 +420,7 @@
     <string name="folder_full_scan">Pindai penuh</string>
     <string name="folder_add_custom_directory">Tambah direktori kustom</string>
     <string name="folder_scanning_library">Memindai pustaka musik...</string>
+    <string name="library_scan_finished_summary">Pemindaian selesai: %1$d lagu\n%2$d ditambahkan, %3$d diperbarui, %4$d dihapus</string>
     <string name="folder_use_android_media_library">Gunakan pustaka media Android</string>
     <string name="folder_scan_android_media_summary">Pindai semua musik di pustaka media sistem</string>
     <string name="folder_scan_custom_folders_summary">Hanya memindai %1$d folder kustom yang ditambahkan</string>
@@ -844,8 +845,6 @@
     <string name="settings_tag_ignore_case_summary">Gabungkan tag yang hanya berbeda dalam huruf besar kecil, seperti LiSA dan LISA</string>
     <string name="settings_mini_player_lyrics">Tampilkan lirik di mini pemutar</string>
     <string name="settings_mini_player_lyrics_summary">Tampilkan lirik saat ini di mini pemutar saat memutar; nonaktifkan untuk menampilkan judul lagu dan artis</string>
-    <string name="settings_ignore_spl_metadata_lines">Abaikan tag header SPL</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">Lewati baris header Salt Player seperti [kana:], [trans:], dan [roma:] saat membaca lirik LRC/ELRC. Mati secara default untuk menghindari pengaruh pada berkas ELRC biasa.</string>
     <string name="settings_lyric_source_priority">Prioritas sumber lirik</string>
     <string name="settings_lyric_source_priority_summary">Buka, lalu tekan lama dan seret item untuk menyesuaikan urutan pemuatan</string>
     <string name="settings_lyric_source_embedded_ttml">TTML Lirik tertanam</string>
@@ -899,6 +898,8 @@
     <string name="settings_status_bar_phonetic_secondary">Tampilkan pelafalan atau baris sekunder di bilah status</string>
     <string name="settings_status_bar_phonetic_secondary_summary">Kirim baris pelafalan atau terjemahan sekunder sebagai baris kedua lirik bilah status.</string>
     <string name="settings_heads_up_lyric_secondary">Baris sekunder lirik heads-up</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">Lirik Lock Screen Island ColorOS</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">Kirim lirik LRC penuh ke Lock Screen Island ColorOS melalui MediaMetadata[&quot;lyricInfo&quot;]. Beberapa versi sistem mungkin masih membatasi aplikasi yang didukung.</string>
     <string name="settings_enable_bluetooth_lyric">Aktifkan lirik notifikasi media</string>
     <string name="settings_enable_bluetooth_lyric_summary">Tuliskan lirik saat ini ke judul notifikasi media untuk perangkat Bluetooth, head unit mobil, atau pusat media.</string>
     <string name="settings_bluetooth_lyric_translation">Kirim terjemahan ke lirik notifikasi media</string>
@@ -1304,7 +1305,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Referensi untuk latar belakang blur cover pemutar dan efek visual lirik</string>
     <string name="about_summary_beautiful_lyrics">Referensi untuk latar dinamis, lirik layar penuh, dan pengalaman visual lirik</string>
-    <string name="about_summary_splayer">Referensi untuk animasi pemutar dan pengalaman lirik</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">Referensi untuk beberapa visual dan efek UI</string>
     <string name="about_summary_miuix">Pustaka komponen Compose UI bergaya MIUI/HyperOS (Apache-2.0)</string>
@@ -1363,7 +1363,7 @@
     <string name="equalizer_section_eq">Ekualiser</string>
     <string name="equalizer_unavailable">Efek audio tidak didukung di perangkat ini, atau mulai pemutaran lalu sesuaikan.</string>
     <string name="equalizer_virtualizer">Suara Surround</string>
-    <string name="settings_audio_equalizer_summary">Ekualiser, penguat bass, suara surround</string>
+    <string name="settings_audio_equalizer_summary">Ekualiser</string>
     <string name="settings_font_screen_title">Font</string>
     <string name="settings_font_settings">Pengaturan font</string>
     <string name="settings_font_system_empty">Tidak ada font sistem yang ditemukan</string>
@@ -1453,5 +1453,3 @@
     <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
 </resources>
-
-

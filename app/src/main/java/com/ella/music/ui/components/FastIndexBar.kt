@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.floor
@@ -50,14 +51,17 @@ import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+val SideIndexListEndPadding: Dp = 8.dp
+
 @Composable
 fun FastIndexBar(
     letters: List<String>,
     onLetterClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    reverse: Boolean = false
 ) {
     val view = LocalView.current
-    val indexLetters = remember(letters) { letters.toFastIndexLetters() }
+    val indexLetters = remember(letters, reverse) { letters.toFastIndexLetters(reverse) }
     var heightPx by remember { mutableStateOf(1) }
     var contentHeightPx by remember { mutableStateOf(1) }
     var lastSelectedLetter by remember { mutableStateOf<String?>(null) }
@@ -181,7 +185,7 @@ fun FastIndexBar(
     }
 }
 
-fun List<String>.toFastIndexLetters(): List<String> =
+fun List<String>.toFastIndexLetters(reverse: Boolean = false): List<String> =
     map { it.trim().ifBlank { "#" } }
         .distinct()
         .sortedWith(
@@ -194,6 +198,7 @@ fun List<String>.toFastIndexLetters(): List<String> =
                 }
             }.thenBy { if (it == "#") "ZZZ" else it.uppercase() }
         )
+        .let { if (reverse) it.asReversed() else it }
 
 fun String.toFastIndexSection(): String {
     val value = trim().removeFastIndexSortPrefix()
@@ -304,6 +309,8 @@ private fun ScrollIndicator(
     var hasScrollActivity by remember(totalCount, visibleCount) { mutableStateOf(false) }
     val thumbAlpha by animateFloatAsState(targetValue = if (visible) 1f else 0f, label = "scrollThumbAlpha")
     val currentOnDragToIndex by rememberUpdatedState(onDragToIndex)
+    val currentMaxFirst by rememberUpdatedState(maxFirst)
+    val currentTrackHeightPx by rememberUpdatedState(trackHeightPx)
     val scrollSignature = remember(firstVisibleIndex, firstVisibleOffset) {
         firstVisibleIndex to firstVisibleOffset
     }
@@ -324,7 +331,7 @@ private fun ScrollIndicator(
             .fillMaxHeight()
             .padding(start = 16.dp, end = 2.dp, top = 28.dp, bottom = 28.dp)
             .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
-            .pointerInput(totalCount, visibleCount, maxFirst, trackHeightPx) {
+            .pointerInput(Unit) {
                 if (currentOnDragToIndex == null) return@pointerInput
                 coroutineScope {
                     val targetIndices = Channel<Int>(Channel.CONFLATED)
@@ -338,10 +345,13 @@ private fun ScrollIndicator(
                             var lastIndex = -1
                             var lastDispatchTimeMs = 0L
 
-                            fun calculateIndex(y: Float): Int =
-                                ((y.coerceIn(0f, trackHeightPx.toFloat()) / trackHeightPx.toFloat()) * maxFirst)
+                            fun calculateIndex(y: Float): Int {
+                                val safeTrackHeightPx = currentTrackHeightPx.coerceAtLeast(1)
+                                val safeMaxFirst = currentMaxFirst.coerceAtLeast(1)
+                                return ((y.coerceIn(0f, safeTrackHeightPx.toFloat()) / safeTrackHeightPx.toFloat()) * safeMaxFirst)
                                     .roundToInt()
-                                    .coerceIn(0, maxFirst)
+                                    .coerceIn(0, safeMaxFirst)
+                            }
 
                             fun dispatch(y: Float, force: Boolean = false) {
                                 val targetIndex = calculateIndex(y)

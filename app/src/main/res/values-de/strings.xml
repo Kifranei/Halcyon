@@ -257,7 +257,7 @@
     <string name="bottom_bar_glass_effect_blur">Gaußscher Weichzeichner</string>
     <string name="bottom_bar_glass_effect_liquid">Liquid Glass</string>
     <string name="settings_bottom_dock_items">Einträge der unteren Leiste</string>
-    <string name="settings_bottom_dock_items_summary">Bis zu 4 Einträge anzeigen; die Suche belegt ebenfalls einen Platz</string>
+    <string name="settings_bottom_dock_items_summary">Bis zu 5 Einträge anzeigen; die Suche belegt ebenfalls einen Platz</string>
     <string name="settings_bottom_dock_slot">Eintrag %1$d der unteren Leiste</string>
     <string name="settings_bottom_dock_item_none">Ausgeblendet</string>
     <string name="settings_theme_mode">Designmodus</string>
@@ -420,6 +420,7 @@
     <string name="folder_full_scan">Vollständiger Scan</string>
     <string name="folder_add_custom_directory">Eigenen Ordner hinzufügen</string>
     <string name="folder_scanning_library">Musikmediathek wird gescannt…</string>
+    <string name="library_scan_finished_summary">Scan abgeschlossen: %1$d Titel\n%2$d hinzugefügt, %3$d aktualisiert, %4$d gelöscht</string>
     <string name="folder_use_android_media_library">Android-Medienbibliothek verwenden</string>
     <string name="folder_scan_android_media_summary">Alle Musiktitel in der System-Medienbibliothek scannen</string>
     <string name="folder_scan_custom_folders_summary">Nur %1$d hinzugefügte eigene Ordner scannen</string>
@@ -844,8 +845,6 @@
     <string name="settings_tag_ignore_case_summary">Tags zusammenführen, die sich nur durch Groß-/Kleinschreibung unterscheiden, etwa LiSA und LISA</string>
     <string name="settings_mini_player_lyrics">Liedtext im Miniplayer anzeigen</string>
     <string name="settings_mini_player_lyrics_summary">Während der Wiedergabe die aktuelle Liedtextzeile im Miniplayer anzeigen; deaktivieren, um Titel und Künstler anzuzeigen</string>
-    <string name="settings_ignore_spl_metadata_lines">SPL-Kopfzeilen ignorieren</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">Salt-Player-Kopfzeilen wie [kana:], [trans:] und [roma:] beim Lesen von LRC/ELRC überspringen. Standardmäßig deaktiviert, damit normale ELRC-Dateien nicht beeinflusst werden.</string>
     <string name="settings_lyric_source_priority">Priorität der Liedtextquellen</string>
     <string name="settings_lyric_source_priority_summary">Öffnen, dann ein Element lange drücken und ziehen, um die Ladereihenfolge anzupassen</string>
     <string name="settings_lyric_source_embedded_ttml">Eingebettete TTML-Liedtexte</string>
@@ -899,6 +898,8 @@
     <string name="settings_status_bar_phonetic_secondary">Aussprache oder zweite Zeile in der Statusleiste anzeigen</string>
     <string name="settings_status_bar_phonetic_secondary_summary">Aussprache oder Übersetzung als zweite Zeile der Statusleisten-Lyrics senden.</string>
     <string name="settings_heads_up_lyric_secondary">Zweite Zeile für Heads-up-Liedtext</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">ColorOS-Sperrbildschirm-Insel-Liedtexte</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">Sendet vollständige LRC-Liedtexte über MediaMetadata[&quot;lyricInfo&quot;] an die ColorOS-Sperrbildschirm-Insel. Einige Systemversionen können unterstützte Apps weiterhin einschränken.</string>
     <string name="settings_enable_bluetooth_lyric">Liedtexte in Medienbenachrichtigung aktivieren</string>
     <string name="settings_enable_bluetooth_lyric_summary">Aktuellen Liedtext als Titel der Medienbenachrichtigung für Bluetooth-Geräte, Auto-Headunits oder Medienzentren schreiben.</string>
     <string name="settings_bluetooth_lyric_translation">Übersetzung an Medienbenachrichtigungs-Lyrics senden</string>
@@ -1304,7 +1305,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">Referenz für Cover-Weichzeichnung im Player-Hintergrund und visuelle Liedtexteffekte</string>
     <string name="about_summary_beautiful_lyrics">Referenz für dynamische Hintergründe, Vollbild-Liedtexte und das Liedtext-Erlebnis</string>
-    <string name="about_summary_splayer">Referenz für Player-Animationen und Liedtexterlebnis</string>
     <string name="about_title_lightcone">Lightcone Music</string>
     <string name="about_summary_lightcone">Referenz für einige UI-Visuals und Effekte</string>
     <string name="about_summary_miuix">Compose-UI-Komponentenbibliothek im MIUI-/HyperOS-Stil (Apache-2.0)</string>
@@ -1363,7 +1363,7 @@
     <string name="equalizer_section_eq">Equalizer</string>
     <string name="equalizer_unavailable">Audioeffekte werden auf diesem Gerät nicht unterstützt, oder starte zuerst die Wiedergabe und passe sie dann an.</string>
     <string name="equalizer_virtualizer">Raumklang</string>
-    <string name="settings_audio_equalizer_summary">Equalizer, Bassverstärkung, Raumklang</string>
+    <string name="settings_audio_equalizer_summary">Equalizer</string>
     <string name="settings_font_screen_title">Schriftart</string>
     <string name="settings_font_settings">Schrifteinstellungen</string>
     <string name="settings_font_system_empty">Keine Systemschriftarten gefunden</string>
@@ -1453,5 +1453,3 @@
     <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
 </resources>
-
-

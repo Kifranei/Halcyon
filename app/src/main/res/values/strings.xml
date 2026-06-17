@@ -275,7 +275,7 @@
     <string name="bottom_bar_glass_effect_blur">高斯模糊</string>
     <string name="bottom_bar_glass_effect_liquid">液态玻璃</string>
     <string name="settings_bottom_dock_items">底栏入口</string>
-    <string name="settings_bottom_dock_items_summary">最多显示 4 个入口；搜索也会占用一个入口</string>
+    <string name="settings_bottom_dock_items_summary">最多显示 5 个入口；搜索也会占用一个入口</string>
     <string name="settings_bottom_dock_slot">底栏入口 %1$d</string>
     <string name="settings_bottom_dock_item_none">不显示</string>
     <string name="settings_theme_mode">主题模式</string>
@@ -314,7 +314,7 @@
     <string name="aspect_pro_open_failed">未能打开 Aspect Pro，请确认已安装</string>
 
     <string name="player_need_record_audio_permission">需要录音权限才能开启音频可视化</string>
-    <string name="player_visualizer_immersive_only">沉浸封面模式下才能使用可视化</string>
+    <string name="player_visualizer_immersive_only">沉浸封面或大屏横屏播放时才能使用可视化</string>
     <string name="player_no_artist_jump">这首歌没有可跳转的歌手信息</string>
     <string name="player_no_album_jump">这首歌没有可跳转的专辑信息</string>
     <string name="player_no_netease_jump">没有可跳转的网易云信息</string>
@@ -340,6 +340,8 @@
     <string name="player_no_equalizer">未找到系统均衡器</string>
     <string name="player_no_audio_session">当前没有可用的音频会话</string>
     <string name="player_visualizer_settings">可视化设置</string>
+    <string name="player_visualizer_opacity">可视化透明度</string>
+    <string name="player_visualizer_opacity_summary">调整播放器可视化波形与流光背景的显示透明度</string>
     <string name="player_match_dynamic_cover">匹配动态封面</string>
     <string name="player_dynamic_cover_downloading">正在下载动态封面…</string>
     <string name="player_dynamic_cover_downloaded">动态封面已保存</string>
@@ -443,6 +445,8 @@
     <string name="folder_full_scan">全量扫描</string>
     <string name="folder_add_custom_directory">添加自定义目录</string>
     <string name="folder_scanning_library">正在扫描音乐库...</string>
+    <string name="library_scan_started">正在扫描音乐库…</string>
+    <string name="library_scan_finished_summary">扫描完成：共 %1$d 首\n新增 %2$d，修改 %3$d，删除 %4$d</string>
     <string name="folder_use_android_media_library">使用 Android 媒体库</string>
     <string name="folder_scan_android_media_summary">扫描系统媒体库中的所有音乐</string>
     <string name="folder_scan_custom_folders_summary">仅扫描已添加的 %1$d 个自定义文件夹</string>
@@ -517,7 +521,7 @@
     <string name="desktop_lyric_pin_top">快速置顶</string>
     <string name="settings_current_value">当前：%1$s</string>
     <string name="settings_audio_screen_title">音频</string>
-    <string name="settings_audio_equalizer_summary">均衡器、低音增强、环绕声</string>
+    <string name="settings_audio_equalizer_summary">均衡器</string>
     <string name="equalizer_screen_title">均衡器</string>
     <string name="equalizer_section_eq">均衡器</string>
     <string name="equalizer_section_effects">音效</string>
@@ -784,6 +788,18 @@
     <string name="library_search_song_count_unit">首歌曲</string>
     <string name="library_search_artist_summary">%1$d 首歌曲 · %2$d 张参与专辑</string>
     <string name="library_search_lyric_prefix">歌词：</string>
+    <string name="library_search_match_title">歌名</string>
+    <string name="library_search_match_artist">歌手</string>
+    <string name="library_search_match_album">专辑</string>
+    <string name="library_search_match_album_artist">专辑艺术家</string>
+    <string name="library_search_match_genre">流派</string>
+    <string name="library_search_match_year">年份</string>
+    <string name="library_search_match_composer">作曲</string>
+    <string name="library_search_match_lyricist">作词</string>
+    <string name="library_search_match_file_name">文件名</string>
+    <string name="library_search_match_comment">注释</string>
+    <string name="library_search_match_alias">别名</string>
+    <string name="library_search_match_tag">标签</string>
     <string name="rating_filter_all">全部星级</string>
     <string name="rating_filter_unrated">未评分</string>
     <string name="rating_filter_star">%1$d 星</string>
@@ -840,6 +856,8 @@
     <string name="settings_player_immersive_cover_summary">开启后播放页封面延伸到顶部；关闭后使用收敛的圆角封面布局</string>
     <string name="settings_player_tap_seek">点击进度条跳转播放进度</string>
     <string name="settings_player_tap_seek_summary">关闭后仅支持拖动进度条跳转；开启后可直接点击播放页进度条任意位置跳转</string>
+    <string name="settings_player_cover_swipe">封面左右滑动切歌</string>
+    <string name="settings_player_cover_swipe_summary">关闭后播放页封面不再响应左右滑动切歌，避免误触</string>
     <string name="settings_player_show_total_duration">进度条显示歌曲播放的总时长</string>
     <string name="settings_player_show_total_duration_summary">关闭后右侧显示剩余时间；开启后显示歌曲总时长</string>
     <string name="settings_player_show_song_annotation">播放页显示歌曲注释</string>
@@ -920,8 +938,6 @@
     <string name="settings_tag_ignore_case_summary">开启后 LiSA 与 LISA 等大小写不同的标签会合并显示</string>
     <string name="settings_mini_player_lyrics">迷你播放条显示歌词</string>
     <string name="settings_mini_player_lyrics_summary">播放时在迷你播放条显示当前歌词；关闭后显示歌曲标题和歌手</string>
-    <string name="settings_ignore_spl_metadata_lines">忽略 SPL 头部标签</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">开启后读取 LRC/ELRC 时跳过 [kana:]、[trans:]、[roma:] 等 Salt Player 头部行；默认关闭以避免影响普通 ELRC</string>
     <string name="settings_lyric_source_priority">歌词来源优先级</string>
     <string name="settings_lyric_source_priority_summary">打开后长按条目拖动调整读取顺序</string>
     <string name="settings_lyric_source_embedded_ttml">TTML Lyrics 内嵌</string>
@@ -975,6 +991,8 @@
     <string name="settings_status_bar_phonetic_secondary">状态栏显示注音/副行</string>
     <string name="settings_status_bar_phonetic_secondary_summary">开启后将注音或翻译副行作为状态栏歌词的第二行传递。</string>
     <string name="settings_heads_up_lyric_secondary">浮动通知歌词副行内容</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">ColorOS 锁屏岛歌词</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">通过 MediaMetadata[&quot;lyricInfo&quot;] 向 ColorOS 锁屏岛传递整首 LRC 歌词，部分系统版本可能仍受白名单限制。</string>
     <string name="settings_enable_bluetooth_lyric">启用媒体通知歌词</string>
     <string name="settings_enable_bluetooth_lyric_summary">将当前歌词写入媒体通知标题，供蓝牙设备、车机或媒体中心显示。</string>
     <string name="settings_bluetooth_lyric_translation">媒体通知歌词传递翻译</string>
@@ -1055,7 +1073,10 @@
     <string name="player_show_translation">显示翻译</string>
     <string name="player_disable_keep_screen_on">关闭歌词页常亮</string>
     <string name="player_enable_keep_screen_on">开启歌词页常亮</string>
+    <string name="player_disable_playback_keep_screen_on">关闭播放页常亮</string>
+    <string name="player_enable_playback_keep_screen_on">开启播放页常亮</string>
     <string name="player_lyric_font_size">歌词字号</string>
+    <string name="player_lyric_secondary_font_size">翻译/罗马音字号</string>
     <string name="player_lyric_source">歌词来源</string>
     <string name="player_lyric_format">歌词格式</string>
     <string name="player_lyric_format_ttml">TTML</string>
@@ -1141,8 +1162,11 @@
     <string name="playlist_song_sort_title">歌曲名称</string>
     <string name="playlist_song_sort_file_name">文件名</string>
     <string name="playlist_song_sort_duration">歌曲时长</string>
+    <string name="playlist_song_sort_year">发行时间</string>
     <string name="playlist_song_sort_year_asc">发行时间正序</string>
     <string name="playlist_song_sort_year_desc">发行时间倒序</string>
+    <string name="common_sort_ascending">升序</string>
+    <string name="common_sort_descending">降序</string>
     <string name="playlist_song_sort_date_added">添加时间</string>
     <string name="playlist_song_sort_date_added_asc">添加时间升序</string>
     <string name="playlist_song_sort_date_modified">修改时间</string>
@@ -1397,7 +1421,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">播放页封面模糊背景和歌词视觉效果参考</string>
     <string name="about_summary_beautiful_lyrics">动态背景、全屏歌词与歌词视觉体验参考</string>
-    <string name="about_summary_splayer">播放页动效和歌词体验参考</string>
     <string name="about_title_lightcone">光锥音乐</string>
     <string name="about_summary_lightcone">部分界面视觉与 UI 效果参考</string>
     <string name="about_summary_miuix">MIUI/HyperOS 风格 Compose UI 组件库（Apache-2.0）</string>
@@ -1450,6 +1473,11 @@
     <string name="settings_lyric_plugin_sources">歌词匹配在线源管理</string>
     <string name="settings_lyric_plugin_sources_summary">管理用于本地歌曲单曲匹配歌词的 Lyrico 插件源</string>
     <string name="settings_lyric_plugin_sources_empty">还没有导入歌词源插件</string>
+    <string name="settings_ignore_lyric_header_tags">不将头部标签作为歌词内容</string>
+    <string name="settings_ignore_lyric_header_tags_summary">忽略 [ti:]、[ar:]、[trans:]、空时间戳和 // 等头部或占位行</string>
+    <string name="settings_lyric_line_blacklist">过滤歌词单行黑名单</string>
+    <string name="settings_lyric_line_blacklist_summary">已添加 %1$d 条规则；支持正则表达式，命中的整行歌词不会显示或发送到外部词幕</string>
+    <string name="settings_lyric_line_blacklist_editor_hint">每行一条正则或关键词，例如：^(作词|作曲|录音室)：</string>
     <string name="settings_lyric_plugin_import_later">右上角可导入 Lyrico 插件 zip；导入后会出现在这里并参与单曲歌词匹配。</string>
     <string name="settings_lyric_plugin_import">导入插件</string>
     <string name="settings_lyric_plugin_import_success">已导入 %1$s</string>

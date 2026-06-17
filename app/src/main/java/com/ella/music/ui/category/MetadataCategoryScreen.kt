@@ -89,6 +89,7 @@ import com.ella.music.ui.components.EllaMiuixTextField
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.LazyGridScrollIndicator
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
+import com.ella.music.ui.components.SideIndexListEndPadding
 import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.SortDropdownItem
@@ -96,6 +97,9 @@ import com.ella.music.ui.components.SortDropdownMenu
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.wallpaperContentOverlayColor
 import com.ella.music.ui.components.requestPinnedEllaShortcut
+import com.ella.music.ui.folder.FolderBlockDialog
+import com.ella.music.ui.folder.normalizeFolderPath
+import com.ella.music.ui.folder.toFolderSettingList
 import com.ella.music.ui.navigation.Screen
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
@@ -115,6 +119,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
@@ -123,6 +128,7 @@ fun MetadataCategoryScreen(
     mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
     onBack: () -> Unit,
+    showBackButton: Boolean = true,
     onCategoryClick: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -138,6 +144,8 @@ fun MetadataCategoryScreen(
     val sortMode = availableSortModes.getOrElse(sortIndex) { MetadataCategorySortMode.Name }
     val sortedItems = remember(items, sortMode) { items.sortedForCategory(sortMode) }
     val playlists by mainViewModel.playlists.collectAsState()
+    val scanExcludeFolders by mainViewModel.settingsManager.scanExcludeFolders.collectAsState(initial = "")
+    val blockedFolders = remember(scanExcludeFolders) { scanExcludeFolders.toFolderSettingList() }
     val pinnedCategoryKeys by mainViewModel.settingsManager
         .pinnedKeysFlow("category:$type")
         .collectAsState(initial = emptyList())
@@ -156,6 +164,7 @@ fun MetadataCategoryScreen(
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var categoryMenuItem by remember { mutableStateOf<MetadataCategoryItem?>(null) }
+    var folderToBlock by remember { mutableStateOf<String?>(null) }
     var playlistPickerSongs by remember { mutableStateOf<List<Song>?>(null) }
     var createPlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
     var pendingDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
@@ -192,8 +201,9 @@ fun MetadataCategoryScreen(
                 LibrarySortUiState.metadataCategoryScrollPositions[categoryScrollKey] = position
             }
     }
-    BackHandler(enabled = sortExpanded || searchExpanded) {
+    BackHandler(enabled = sortExpanded || searchExpanded || folderToBlock != null) {
         when {
+            folderToBlock != null -> folderToBlock = null
             searchExpanded -> {
                 searchExpanded = false
                 searchQuery = ""
@@ -221,13 +231,15 @@ fun MetadataCategoryScreen(
                 title = type.categoryTitle(),
                 color = pageBackground,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Regular.Back,
-                            contentDescription = stringResource(R.string.common_back),
-                            tint = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(24.dp)
-                        )
+                    if (showBackButton) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = MiuixIcons.Regular.Back,
+                                contentDescription = stringResource(R.string.common_back),
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -330,12 +342,13 @@ fun MetadataCategoryScreen(
                     categoryIndexLetters.forEachIndexed { index, letter -> putIfAbsent(letter, index) }
                 }
             }
+            val showCategorySideIndex = displayedItems.size > 30
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(safeGridColumns),
                     state = gridState,
                     contentPadding = PaddingValues(
-                        end = if (showCategoryIndexBar) 36.dp else 0.dp,
+                        end = if (showCategorySideIndex) SideIndexListEndPadding else 0.dp,
                         bottom = 120.dp
                     )
                 ) {
@@ -379,7 +392,7 @@ fun MetadataCategoryScreen(
                             }
                         }
                     )
-                } else if (displayedItems.size > 30) {
+                } else if (showCategorySideIndex) {
                     LazyGridScrollIndicator(
                         state = gridState,
                         modifier = Modifier
@@ -414,6 +427,12 @@ fun MetadataCategoryScreen(
                         mainViewModel.settingsManager.setPinned("category:$type", item.name, !isPinned)
                     }
                     categoryMenuItem = null
+                }
+                if (type == "folder") {
+                    CategorySheetItem(stringResource(R.string.folder_block_folder)) {
+                        folderToBlock = item.name.normalizeFolderPath()
+                        categoryMenuItem = null
+                    }
                 }
                 CategorySheetItem(stringResource(R.string.common_share)) {
                     val selectedSongs = mainViewModel.getSongsForMetadataCategory(type, item.name)
@@ -467,6 +486,25 @@ fun MetadataCategoryScreen(
                 }
             }
         }
+    }
+
+    folderToBlock?.let { folderPath ->
+        FolderBlockDialog(
+            folderPath = folderPath,
+            onDismiss = { folderToBlock = null },
+            onBlock = {
+                scope.launch {
+                    val normalizedPath = folderPath.normalizeFolderPath()
+                    mainViewModel.settingsManager.setScanExcludeFolders(
+                        (blockedFolders + normalizedPath)
+                            .distinctBy { it.normalizeFolderPath().lowercase(Locale.ROOT) }
+                            .joinToString("；")
+                    )
+                    mainViewModel.scanMusic()
+                }
+                folderToBlock = null
+            }
+        )
     }
 
     playlistPickerSongs?.let { songs ->

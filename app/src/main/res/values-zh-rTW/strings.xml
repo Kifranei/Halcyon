@@ -257,7 +257,7 @@
     <string name="bottom_bar_glass_effect_blur">高斯模糊</string>
     <string name="bottom_bar_glass_effect_liquid">液態玻璃</string>
     <string name="settings_bottom_dock_items">底部列入口</string>
-    <string name="settings_bottom_dock_items_summary">最多顯示 4 個入口；搜尋也會佔用一個入口</string>
+    <string name="settings_bottom_dock_items_summary">最多顯示 5 個入口；搜尋也會佔用一個入口</string>
     <string name="settings_bottom_dock_slot">底部列入口 %1$d</string>
     <string name="settings_bottom_dock_item_none">不顯示</string>
     <string name="settings_theme_mode">主題模式</string>
@@ -420,6 +420,7 @@
     <string name="folder_full_scan">完整掃描</string>
     <string name="folder_add_custom_directory">新增自訂目錄</string>
     <string name="folder_scanning_library">正在掃描音樂庫…</string>
+    <string name="library_scan_finished_summary">掃描完成：共 %1$d 首\n新增 %2$d，更新 %3$d，刪除 %4$d</string>
     <string name="folder_use_android_media_library">使用 Android 媒體庫</string>
     <string name="folder_scan_android_media_summary">掃描系統媒體庫中的所有音樂</string>
     <string name="folder_scan_custom_folders_summary">只掃描已新增的 %1$d 個自訂資料夾</string>
@@ -844,8 +845,6 @@
     <string name="settings_tag_ignore_case_summary">開啟後 LiSA 與 LISA 等大小寫不同的標籤會合併顯示</string>
     <string name="settings_mini_player_lyrics">迷你播放列顯示歌詞</string>
     <string name="settings_mini_player_lyrics_summary">播放時在迷你播放列顯示目前歌詞；關閉後顯示歌曲標題和藝人</string>
-    <string name="settings_ignore_spl_metadata_lines">忽略 SPL 頭部標籤</string>
-    <string name="settings_ignore_spl_metadata_lines_summary">開啟後讀取 LRC/ELRC 時跳過 [kana:]、[trans:]、[roma:] 等 Salt Player 頭部行；預設關閉，避免影響一般 ELRC</string>
     <string name="settings_lyric_source_priority">歌詞來源優先順序</string>
     <string name="settings_lyric_source_priority_summary">開啟後長按項目並拖曳，即可調整讀取順序</string>
     <string name="settings_lyric_source_embedded_ttml">TTML Lyrics 內嵌</string>
@@ -899,6 +898,8 @@
     <string name="settings_status_bar_phonetic_secondary">狀態列顯示發音/副行</string>
     <string name="settings_status_bar_phonetic_secondary_summary">開啟後將發音或翻譯副行作為狀態列歌詞的第二行傳送。</string>
     <string name="settings_heads_up_lyric_secondary">橫幅歌詞通知副行內容</string>
+    <string name="settings_enable_coloros_lock_screen_lyric">ColorOS 鎖屏島歌詞</string>
+    <string name="settings_enable_coloros_lock_screen_lyric_summary">透過 MediaMetadata[&quot;lyricInfo&quot;] 向 ColorOS 鎖屏島傳送整首 LRC 歌詞，部分系統版本可能仍受白名單限制。</string>
     <string name="settings_enable_bluetooth_lyric">啟用媒體通知歌詞</string>
     <string name="settings_enable_bluetooth_lyric_summary">將目前歌詞寫入媒體通知標題，供藍牙裝置、車用主機或媒體中心顯示。</string>
     <string name="settings_bluetooth_lyric_translation">媒體通知歌詞傳送翻譯</string>
@@ -1304,7 +1305,6 @@
     <!-- i18n: About screen acknowledgements and open-source project summaries -->
     <string name="about_summary_betterlyrics">播放頁封面模糊背景和歌詞視覺效果參考</string>
     <string name="about_summary_beautiful_lyrics">動態背景、全螢幕歌詞與歌詞視覺體驗參考</string>
-    <string name="about_summary_splayer">播放頁動效和歌詞體驗參考</string>
     <string name="about_title_lightcone">光錐音樂</string>
     <string name="about_summary_lightcone">部分介面視覺與 UI 效果參考</string>
     <string name="about_summary_miuix">MIUI/HyperOS 風格 Compose UI 元件庫（Apache-2.0）</string>
@@ -1363,7 +1363,7 @@
     <string name="equalizer_section_eq">等化器</string>
     <string name="equalizer_unavailable">目前裝置暫不支援音效，或開始播放後再來調整。</string>
     <string name="equalizer_virtualizer">環繞音效</string>
-    <string name="settings_audio_equalizer_summary">等化器、重低音增強、環繞音效</string>
+    <string name="settings_audio_equalizer_summary">等化器</string>
     <string name="settings_font_screen_title">字型</string>
     <string name="settings_font_settings">字型設定</string>
     <string name="settings_font_system_empty">找不到可用的系統字型</string>
@@ -1453,5 +1453,3 @@
     <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
 </resources>
-
-

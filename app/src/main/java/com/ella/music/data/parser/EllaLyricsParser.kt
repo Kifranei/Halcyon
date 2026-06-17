@@ -14,7 +14,7 @@ import kotlin.math.abs
 internal object EllaLyricsParser {
     private val lrcTimePattern = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,6}))?]""")
     private val lrcMetaPattern = Regex("""\[(ti|ar|al|by|offset|re|ve):\s*(.*)]""", RegexOption.IGNORE_CASE)
-    private val splMetadataPattern = Regex("""\[(ti|ar|al|by|offset|kana|trans|roma):\s*.*]""", RegexOption.IGNORE_CASE)
+    private val lrcGenericMetaPattern = Regex("""^\[[A-Za-z][A-Za-z0-9 _\-]*:[^\]]*]$""")
     private val timedWordMarkerPattern = Regex("""<([^>]+)>|\[([^\]]+)]""")
     private val backgroundLinePattern = Regex("""^\[bg:\s*(.*)]$""", RegexOption.IGNORE_CASE)
     private val lyricifySyllablePattern = Regex("""(.*?)\((\d+),(\d+)\)""")
@@ -22,21 +22,15 @@ internal object EllaLyricsParser {
     private val timestampOnlyPattern = Regex("""\d+(?::\d{1,2}){1,2}(?:[.:]\d{1,6})?""")
     private val unknownTtmlAgentIdPattern = Regex("""v\d+|agent\d+""", RegexOption.IGNORE_CASE)
 
-    fun parse(
-        content: String,
-        ignoreSplMetadataLines: Boolean = false
-    ): LrcParser.LrcResult {
+    fun parse(content: String): LrcParser.LrcResult {
         parseTtml(content)?.let { return it }
         if (lyricifySyllablePattern.containsMatchIn(content)) {
             parseLyricify(content)?.let { return it }
         }
-        return parseLrc(content, ignoreSplMetadataLines)
+        return parseLrc(content)
     }
 
-    private fun parseLrc(
-        content: String,
-        ignoreSplMetadataLines: Boolean
-    ): LrcParser.LrcResult {
+    private fun parseLrc(content: String): LrcParser.LrcResult {
         val lines = mutableListOf<LyricLine>()
         var title: String? = null
         var artist: String? = null
@@ -61,11 +55,6 @@ internal object EllaLyricsParser {
                 companionTargetIndexes = emptyList()
                 return@forEach
             }
-            if (ignoreSplMetadataLines && isSplMetadataLine(line)) {
-                companionTargetIndexes = emptyList()
-                return@forEach
-            }
-
             parseTimestampOnlyLine(line)?.let { endMs ->
                 lines.applyLineEnd(companionTargetIndexes, endMs)
                 companionTargetIndexes = emptyList()
@@ -83,7 +72,9 @@ internal object EllaLyricsParser {
         }
 
         return LrcParser.LrcResult(
-            lyrics = mergeCompanionLines(lines).shiftedBy(-offset),
+            lyrics = mergeCompanionLines(lines)
+                .filterNot { it.isSynchronizedCreditLine() }
+                .shiftedBy(-offset),
             title = title,
             artist = artist,
             album = album,
@@ -116,7 +107,7 @@ internal object EllaLyricsParser {
         if (indexes.isEmpty()) return false
         val (_, content) = rawLine.extractLrcAgent()
         val text = content.cleanLyricText()
-        if (text.isBlank() || text.isMusicSymbolOnly()) return false
+        if (text.isIgnorableLyricText()) return false
         indexes.forEach { index ->
             val line = getOrNull(index) ?: return@forEach
             this[index] = line.copy(
@@ -137,7 +128,7 @@ internal object EllaLyricsParser {
             val content = match.groupValues[1].trim()
             val words = parseEnhancedWords(content, 0L)
             val text = if (words.isNotEmpty()) words.joinLyricText() else content.cleanLyricText()
-            if (text.isBlank() || text.isMusicSymbolOnly()) return emptyList()
+            if (text.isIgnorableLyricText()) return emptyList()
             return listOf(
                 LyricLine(
                     timeMs = words.firstOrNull()?.startMs ?: 0L,
@@ -164,7 +155,7 @@ internal object EllaLyricsParser {
             val start = parseLrcTime(timeMatch.groupValues)
             val words = parseEnhancedWords(content, start)
             val text = if (words.isNotEmpty()) words.joinLyricText() else content.cleanLyricText()
-            if (text.isBlank() || text.isMusicSymbolOnly()) return@mapNotNull null
+            if (text.isIgnorableLyricText()) return@mapNotNull null
             if (embeddedBackground != null) {
                 return@mapNotNull LyricLine(
                     timeMs = words.firstOrNull()?.startMs ?: start,
@@ -275,6 +266,7 @@ internal object EllaLyricsParser {
                 val isBackground = attr != null && attr !in 0..5
                 val agent = if (attr == 2 || attr == 5 || attr == 8) "v2" else "v1"
                 val text = words.joinLyricText()
+                if (text.isIgnorableLyricText()) return@mapNotNull null
 
                 if (isBackground) {
                     LyricLine(
@@ -329,6 +321,7 @@ internal object EllaLyricsParser {
                 val words = mutableListOf<LyricWord>()
                 val rubyPronunciationWords = mutableListOf<LyricWord>()
                 val text = collectTtmlMainText(p, words, end, rubyPronunciationWords).cleanLyricText()
+                val displayText = text.takeUnless { it.isIgnorableLyricText() }.orEmpty()
                 val inlineTranslation = p.childrenElements()
                     .firstOrNull { it.hasRole("x-translation") && !it.hasRole("x-bg") }
                     ?.textContent
@@ -351,12 +344,12 @@ internal object EllaLyricsParser {
                     ?: rubyPronunciationWords.joinLyricText().takeIf { it.isNotBlank() }
                     ?: pronunciationWords.joinLyricText().takeIf { it.isNotBlank() }
 
-                if (text.isBlank() && bg == null) return@mapNotNull null
+                if (displayText.isBlank() && bg == null) return@mapNotNull null
 
                 LyricLine(
                     timeMs = start,
-                    text = text,
-                    words = words.toDisplayWords(text),
+                    text = displayText,
+                    words = if (displayText.isBlank()) emptyList() else words.toDisplayWords(displayText),
                     translation = inlineTranslation?.takeUsefulText() ?: translations[key]?.splitAppleTranslation()?.first,
                     pronunciation = pronunciation?.takeUsefulText(),
                     pronunciationWords = pronunciationWords.toDisplayWords(pronunciation.orEmpty()),
@@ -885,8 +878,21 @@ internal object EllaLyricsParser {
             .replace(Regex("""[ \t\r\n]+"""), " ")
             .trim()
 
-    fun isSplMetadataLine(line: String): Boolean =
-        splMetadataPattern.matches(line.trim())
+    fun isPlaceholderOnlyLine(line: String): Boolean =
+        line.cleanLyricText()
+            .replace(Regex("""\s+"""), "")
+            .let { it == "//" || it == "／／" }
+
+    fun isIgnorableRawLyricLine(line: String): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.isBlank()) return true
+        if (lrcGenericMetaPattern.matches(trimmed)) return true
+        val withoutTimes = lrcTimePattern.replace(trimmed, "").trim()
+        return withoutTimes != trimmed && (
+            withoutTimes.isBlank() ||
+                isPlaceholderOnlyLine(withoutTimes)
+            )
+    }
 
     private fun String.cleanTimedLyricText(): String =
         replace(timedWordMarkerPattern) { match ->
@@ -910,7 +916,10 @@ internal object EllaLyricsParser {
             .replace(Regex("""[ \t\r\n]+"""), " ")
 
     private fun String.takeUsefulText(): String? =
-        cleanLyricText().takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+        cleanLyricText().takeIf { !it.isIgnorableLyricText() }
+
+    private fun String.isIgnorableLyricText(): Boolean =
+        isBlank() || isMusicSymbolOnly() || isPlaceholderOnlyLine(this) || lrcGenericMetaPattern.matches(cleanLyricText())
 
     private fun String.splitAppleTranslation(): Pair<String?, String?> {
         val text = cleanLyricText()
@@ -991,6 +1000,47 @@ internal object EllaLyricsParser {
         (text.cleanLyricText().length * 150L).coerceIn(180L, 2_200L)
 
     private fun String.isUsefulMainText(): Boolean = isNotBlank() && !isMusicSymbolOnly()
+
+    private fun LyricLine.isSynchronizedCreditLine(): Boolean {
+        if (isTtml || backgroundText?.isNotBlank() == true) return false
+        val primary = text.cleanLyricText()
+        val secondary = translation?.cleanLyricText().orEmpty()
+        if (secondary.looksLikeCreditText()) return true
+        if (!primary.looksLikeCreditText()) return false
+        return secondary.isBlank()
+    }
+
+    private fun String.looksLikeCreditText(): Boolean {
+        val normalized = cleanLyricText()
+            .replace('：', ':')
+            .trim()
+        if (normalized.isBlank()) return false
+        val compact = normalized.replace(Regex("""\s+"""), " ")
+        val lower = compact.lowercase()
+        return lower.startsWith("lyrics by:") ||
+            lower.startsWith("lyric by:") ||
+            lower.startsWith("written by:") ||
+            lower.startsWith("writer:") ||
+            lower.startsWith("composer:") ||
+            lower.startsWith("composed by:") ||
+            lower.startsWith("produced by:") ||
+            lower.startsWith("producer:") ||
+            lower.startsWith("arranged by:") ||
+            lower.startsWith("arranger:") ||
+            lower.startsWith("music by:") ||
+            lower.startsWith("vocal:") ||
+            lower.startsWith("vocals:") ||
+            lower.startsWith("作词:") ||
+            lower.startsWith("作曲:") ||
+            lower.startsWith("编曲:") ||
+            lower.startsWith("制作人:") ||
+            lower.startsWith("制作:") ||
+            lower.startsWith("原唱:") ||
+            lower.startsWith("演唱:") ||
+            lower.startsWith("词:") ||
+            lower.startsWith("曲:") ||
+            lower.contains("享有本翻译作品的著作权")
+    }
 
     private fun String.isMusicSymbolOnly(): Boolean {
         val content = trim()
