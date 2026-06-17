@@ -13,6 +13,7 @@ import com.ella.music.data.model.Song
 import com.ella.music.data.model.UserPlaylist
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.model.shiftedBy
+import com.ella.music.data.parser.EllaLyricsParser
 import com.ella.music.data.repository.CoverUsage
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.player.DesktopLyricBridge
@@ -887,14 +888,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun List<LyricLine>.filterBlacklistedLyricLines(): List<LyricLine> {
-        val rules = lyricBlacklistRules
-        if (isEmpty() || rules.isEmpty()) return this
-        return mapNotNull { line -> line.withoutBlacklistedParts(rules) }
-    }
+    private fun List<LyricLine>.filterBlacklistedLyricLines(): List<LyricLine> =
+        filterBlacklistedLyricLines(lyricBlacklistRules)
 
     private fun LyricLine.withoutBlacklistedParts(rules: List<LyricBlacklistRule>): LyricLine? {
-        fun blocked(text: String?): Boolean = rules.any { it.matches(text) }
+        fun blocked(text: String?): Boolean =
+            text?.let {
+                EllaLyricsParser.isIgnorableRawLyricLine(it) || EllaLyricsParser.isPlaceholderOnlyLine(it)
+            } == true || rules.any { it.matches(text) }
         val textBlocked = blocked(text)
         val translationBlocked = blocked(translation)
         val pronunciationBlocked = blocked(pronunciation)
@@ -938,7 +939,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun List<LyricLine>.preparedForDisplay(): List<LyricLine> =
-        filterBlacklistedLyricLines().withImplicitLineEndTimes()
+        preparedForDisplay(lyricBlacklistRules)
 
     private fun List<LyricLine>.withImplicitLineEndTimes(): List<LyricLine> {
         if (isEmpty()) return this
@@ -956,16 +957,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 line
             }
-        }
-    }
-
-    private class LyricBlacklistRule(rawRule: String) {
-        private val raw = rawRule.trim()
-        private val regex = runCatching { Regex(raw, RegexOption.IGNORE_CASE) }.getOrNull()
-
-        fun matches(text: String?): Boolean {
-            if (raw.isEmpty() || text.isNullOrBlank()) return false
-            return regex?.containsMatchIn(text) ?: text.contains(raw, ignoreCase = true)
         }
     }
 
@@ -1223,7 +1214,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val current = currentSong.value ?: return
         viewModelScope.launch {
             val updated = updatedFromLibrary
-                ?.takeIf { it.id == current.id || it.path == current.path }
+                ?.takeIf { it.lyricIdentityKey() == current.lyricIdentityKey() }
                 ?: repository.refreshSongAfterExternalEdit(current)
                 ?: current
             repository.clearMetadataCache(current)

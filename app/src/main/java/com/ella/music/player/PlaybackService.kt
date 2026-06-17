@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.AuxEffectInfo
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
@@ -99,7 +100,6 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_PLAY_PAUSE = "com.ella.music.action.PLAY_PAUSE"
         const val ACTION_SKIP_NEXT = "com.ella.music.action.SKIP_NEXT"
         private const val TIMING_TAG = "EllaPlaybackTiming"
-        private const val OPLUS_LYRIC_INFO_KEY = "lyricInfo"
 
         val bluetoothConnectEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val externalPlaybackChangeEvent = MutableSharedFlow<PlaybackExternalSnapshot>(extraBufferCapacity = 8)
@@ -121,16 +121,7 @@ class PlaybackService : MediaLibraryService() {
     private var bluetoothReceiver: BluetoothAutoPlayReceiver? = null
     private var openedAudioEffectSessionId = -1
     private val audioEffectController = AudioEffectController()
-    private var oplusLyricInfoJob: Job? = null
-    private var oplusLyricInfoReapplyJob: Job? = null
-    private var oplusLyricInfoRefreshJob: Job? = null
-    private var oplusLyricInfoPendingSongKey: String? = null
-    private var oplusLyricInfoSongKey: String? = null
-    private var oplusLyricInfoJson: String? = null
-    private val oplusLyricInfoPrefetchJobs = mutableMapOf<String, Job>()
-    private val oplusLyricInfoCache = object : LinkedHashMap<String, String?>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String?>): Boolean = size > 24
-    }
+    private lateinit var oplusLyricHandler: OPlusLyricHandler
     @Volatile
     private var colorOsLockScreenLyricEnabled = false
     @Volatile
@@ -147,6 +138,7 @@ class PlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(notificationProvider)
         settingsManager = SettingsManager.getInstance(this)
         musicRepository = MusicRepository.getInstance(this)
+        oplusLyricHandler = OPlusLyricHandler(settingsManager, musicRepository, serviceScope) { mediaSession?.player }
         var webDavConfig = currentWebDavConfig(settingsManager)
         appShuffleEnabled = loadAppShuffleEnabled()
         previousButtonAction = runBlocking(Dispatchers.IO) {
@@ -174,10 +166,11 @@ class PlaybackService : MediaLibraryService() {
         serviceScope.launch {
             settingsManager.colorOsLockScreenLyricEnabled.collect { enabled ->
                 colorOsLockScreenLyricEnabled = enabled
+                oplusLyricHandler.colorOsLockScreenLyricEnabled = enabled
                 if (enabled) {
-                    refreshCurrentOplusLyricInfo()
+                    oplusLyricHandler.refreshCurrentOplusLyricInfo()
                 } else {
-                    clearCurrentOplusLyricInfo()
+                    oplusLyricHandler.clearCurrentOplusLyricInfo()
                 }
             }
         }
@@ -225,19 +218,26 @@ class PlaybackService : MediaLibraryService() {
         player.repeatMode = Player.REPEAT_MODE_ALL
         PlaybackAudioSession.update(player.audioSessionId)
         audioEffectController.bind(player.audioSessionId)
+        player.applyReverbAuxEffect()
         serviceScope.launch {
             PlaybackAudioSession.audioSessionId.collect { sessionId ->
-                if (sessionId > 0) audioEffectController.bind(sessionId)
+                if (sessionId > 0) {
+                    audioEffectController.bind(sessionId)
+                    player.applyReverbAuxEffect()
+                }
             }
         }
         serviceScope.launch {
             settingsManager.audioEffectSettings.collect { settings ->
                 audioEffectController.apply(settings)
+                player.applyReverbAuxEffect()
             }
         }
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 PlaybackAudioSession.update(audioSessionId)
+                audioEffectController.bind(audioSessionId)
+                player.applyReverbAuxEffect()
                 if (player.isPlaying) openAudioEffectSession(audioSessionId)
             }
 
@@ -246,6 +246,7 @@ class PlaybackService : MediaLibraryService() {
                     // Retry attaching effects now that the audio track is live: some ROMs
                     // (e.g. ColorOS/OxygenOS) reject Equalizer creation before playback starts.
                     audioEffectController.bind(player.audioSessionId)
+                    player.applyReverbAuxEffect()
                     openAudioEffectSession(player.audioSessionId)
                 } else {
                     closeAudioEffectSession()
@@ -254,17 +255,17 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 notifyLibraryChanged(player.mediaItemCount)
-                refreshCurrentOplusLyricInfo(player)
+                oplusLyricHandler.refreshCurrentOplusLyricInfo(player)
             }
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-                scheduleOplusLyricInfoRefreshBurst(player)
+                oplusLyricHandler.scheduleOplusLyricInfoRefreshBurst(player)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 Log.d(TIMING_TAG, "service media transition reason=$reason mediaId=${mediaItem?.mediaId}")
                 updateMediaButtonPreferences()
-                scheduleOplusLyricInfoRefreshBurst(player)
+                oplusLyricHandler.scheduleOplusLyricInfoRefreshBurst(player)
                 publishExternalPlaybackSnapshot(player)
             }
 
@@ -273,9 +274,9 @@ class PlaybackService : MediaLibraryService() {
                     Player.STATE_BUFFERING -> Log.d(TIMING_TAG, "player state BUFFERING mediaId=${player.currentMediaItem?.mediaId}")
                     Player.STATE_READY -> {
                         Log.d(TIMING_TAG, "player state READY mediaId=${player.currentMediaItem?.mediaId}")
-                        // Audio track exists once READY; retry effect attach for ROMs that reject it earlier.
                         audioEffectController.bind(player.audioSessionId)
-                        scheduleOplusLyricInfoRefreshBurst(player)
+                        player.applyReverbAuxEffect()
+                        oplusLyricHandler.scheduleOplusLyricInfoRefreshBurst(player)
                     }
                     Player.STATE_ENDED -> Log.d(TIMING_TAG, "player state ENDED mediaId=${player.currentMediaItem?.mediaId}")
                 }
@@ -387,6 +388,16 @@ class PlaybackService : MediaLibraryService() {
         openedAudioEffectSessionId = -1
     }
 
+    @OptIn(UnstableApi::class)
+    private fun ExoPlayer.applyReverbAuxEffect() {
+        val info = audioEffectController.reverbAuxEffectInfo()
+        if (info == null) {
+            clearAuxEffectInfo()
+        } else {
+            setAuxEffectInfo(AuxEffectInfo(info.effectId, info.sendLevel))
+        }
+    }
+
     fun handleNotificationCustomAction(action: String): Boolean {
         return when (action) {
             ACTION_TOGGLE_SHUFFLE -> {
@@ -448,367 +459,6 @@ class PlaybackService : MediaLibraryService() {
             }
 
             else -> false
-        }
-    }
-
-    private fun refreshCurrentOplusLyricInfo(player: Player? = mediaSession?.player) {
-        val currentPlayer = player ?: return
-        val currentItem = currentPlayer.currentMediaItem
-        val song = currentItem?.toSongFromMediaItemExtras()
-
-        if (!colorOsLockScreenLyricEnabled) {
-            clearCurrentOplusLyricInfo(currentPlayer)
-            return
-        }
-
-        if (currentItem == null || song == null) {
-            clearOplusLyricInfoState()
-            return
-        }
-
-        val songKey = song.playbackStackKey()
-        val existingLyricInfoJson = currentItem.oplusLyricInfoJsonFor(song)
-        if (existingLyricInfoJson != null) {
-            oplusLyricInfoCache[songKey] = existingLyricInfoJson
-            oplusLyricInfoSongKey = songKey
-            oplusLyricInfoJson = existingLyricInfoJson
-            prefetchAdjacentOplusLyricInfo(currentPlayer)
-            return
-        }
-
-        if (oplusLyricInfoSongKey == songKey) {
-            applyCurrentOplusLyricInfo(currentPlayer, song, oplusLyricInfoJson)
-            prefetchAdjacentOplusLyricInfo(currentPlayer)
-            return
-        }
-
-        if (oplusLyricInfoCache.containsKey(songKey)) {
-            val cachedJson = oplusLyricInfoCache[songKey]
-            oplusLyricInfoSongKey = songKey
-            oplusLyricInfoJson = cachedJson
-            applyCurrentOplusLyricInfo(currentPlayer, song, cachedJson)
-            prefetchAdjacentOplusLyricInfo(currentPlayer)
-            return
-        }
-        if (oplusLyricInfoPendingSongKey == songKey) return
-
-        oplusLyricInfoJob?.cancel()
-        oplusLyricInfoPendingSongKey = songKey
-        oplusLyricInfoJob = serviceScope.launch {
-            try {
-                val lyricInfoJson = runCatching {
-                    loadOplusLyricInfoJson(song)
-                }.getOrElse { error ->
-                    Log.w(TAG, "Failed to prepare OPlus lyricInfo for ${song.title}", error)
-                    null
-                }
-
-                val latestPlayer = mediaSession?.player ?: return@launch
-                val latestSong = latestPlayer.currentMediaItem?.toSongFromMediaItemExtras()
-                if (latestSong?.playbackStackKey() != songKey) return@launch
-
-                oplusLyricInfoSongKey = songKey
-                oplusLyricInfoJson = lyricInfoJson
-                oplusLyricInfoCache[songKey] = lyricInfoJson
-                applyCurrentOplusLyricInfo(latestPlayer, latestSong, lyricInfoJson)
-                scheduleOplusLyricInfoReapply(songKey)
-                prefetchAdjacentOplusLyricInfo(latestPlayer)
-            } finally {
-                if (oplusLyricInfoPendingSongKey == songKey) {
-                    oplusLyricInfoPendingSongKey = null
-                }
-            }
-        }
-    }
-
-    private fun scheduleOplusLyricInfoRefreshBurst(player: Player? = mediaSession?.player) {
-        if (!colorOsLockScreenLyricEnabled) {
-            clearCurrentOplusLyricInfo(player)
-            return
-        }
-
-        refreshCurrentOplusLyricInfo(player)
-        oplusLyricInfoRefreshJob?.cancel()
-        oplusLyricInfoRefreshJob = serviceScope.launch {
-            for (delayMs in listOf(120L, 420L, 1_000L, 2_200L)) {
-                delay(delayMs)
-                refreshCurrentOplusLyricInfo()
-            }
-        }
-    }
-
-    private fun scheduleOplusLyricInfoReapply(songKey: String) {
-        oplusLyricInfoReapplyJob?.cancel()
-        if (oplusLyricInfoJson.isNullOrBlank()) return
-
-        oplusLyricInfoReapplyJob = serviceScope.launch {
-            for (delayMs in listOf(600L, 1_600L, 3_500L, 7_000L, 12_000L)) {
-                delay(delayMs)
-                if (!colorOsLockScreenLyricEnabled || oplusLyricInfoSongKey != songKey) return@launch
-                val player = mediaSession?.player ?: return@launch
-                val song = player.currentMediaItem?.toSongFromMediaItemExtras() ?: return@launch
-                if (song.playbackStackKey() != songKey) return@launch
-                applyCurrentOplusLyricInfo(player, song, oplusLyricInfoJson)
-            }
-        }
-    }
-
-    private fun clearOplusLyricInfoState() {
-        oplusLyricInfoJob?.cancel()
-        oplusLyricInfoReapplyJob?.cancel()
-        oplusLyricInfoRefreshJob?.cancel()
-        cancelOplusLyricInfoPrefetchJobs()
-        oplusLyricInfoPendingSongKey = null
-        oplusLyricInfoSongKey = null
-        oplusLyricInfoJson = null
-    }
-
-    private fun clearCurrentOplusLyricInfo(player: Player? = mediaSession?.player) {
-        oplusLyricInfoJob?.cancel()
-        oplusLyricInfoReapplyJob?.cancel()
-        oplusLyricInfoRefreshJob?.cancel()
-        cancelOplusLyricInfoPrefetchJobs()
-        oplusLyricInfoPendingSongKey = null
-        oplusLyricInfoSongKey = null
-        oplusLyricInfoJson = null
-
-        val currentPlayer = player ?: return
-        val song = currentPlayer.currentMediaItem?.toSongFromMediaItemExtras() ?: return
-        applyCurrentOplusLyricInfo(currentPlayer, song, null)
-    }
-
-    private fun cancelOplusLyricInfoPrefetchJobs() {
-        oplusLyricInfoPrefetchJobs.values.forEach { it.cancel() }
-        oplusLyricInfoPrefetchJobs.clear()
-    }
-
-    private fun prefetchAdjacentOplusLyricInfo(player: Player? = mediaSession?.player) {
-        val currentPlayer = player ?: return
-        if (!colorOsLockScreenLyricEnabled || currentPlayer.mediaItemCount < 2) return
-
-        for (targetIndex in currentPlayer.oplusLyricPrefetchIndices()) {
-            val targetItem = currentPlayer.getMediaItemAt(targetIndex)
-            val targetSong = targetItem.toSongFromMediaItemExtras() ?: continue
-            val targetSongKey = targetSong.playbackStackKey()
-
-            if (targetItem.oplusLyricInfoJsonFor(targetSong) != null) continue
-            if (oplusLyricInfoCache.containsKey(targetSongKey)) {
-                oplusLyricInfoCache[targetSongKey]?.let { cachedJson ->
-                    applyOplusLyricInfoToQueueItem(currentPlayer, targetIndex, targetSong, cachedJson)
-                }
-                continue
-            }
-            if (oplusLyricInfoPrefetchJobs.containsKey(targetSongKey)) continue
-
-            lateinit var prefetchJob: Job
-            prefetchJob = serviceScope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    val lyricInfoJson = runCatching {
-                        loadOplusLyricInfoJson(targetSong)
-                    }.getOrElse { error ->
-                        Log.w(TAG, "Failed to prefetch OPlus lyricInfo for ${targetSong.title}", error)
-                        null
-                    }
-                    oplusLyricInfoCache[targetSongKey] = lyricInfoJson
-                    if (lyricInfoJson.isNullOrBlank()) return@launch
-
-                    val latestPlayer = mediaSession?.player ?: return@launch
-                    if (targetIndex >= latestPlayer.mediaItemCount) return@launch
-                    val latestItem = latestPlayer.getMediaItemAt(targetIndex)
-                    if (!latestItem.matchesSong(targetSong)) return@launch
-                    applyOplusLyricInfoToQueueItem(latestPlayer, targetIndex, targetSong, lyricInfoJson)
-                } finally {
-                    if (oplusLyricInfoPrefetchJobs[targetSongKey] === prefetchJob) {
-                        oplusLyricInfoPrefetchJobs.remove(targetSongKey)
-                    }
-                }
-            }
-            oplusLyricInfoPrefetchJobs[targetSongKey] = prefetchJob
-            prefetchJob.start()
-        }
-    }
-
-    private fun Player.oplusLyricPrefetchIndices(): List<Int> {
-        val currentIndex = currentMediaItemIndex
-        if (currentIndex == C.INDEX_UNSET || mediaItemCount <= 1) return emptyList()
-        val previousIndex = when {
-            currentIndex - 1 >= 0 -> currentIndex - 1
-            repeatMode == Player.REPEAT_MODE_ALL -> mediaItemCount - 1
-            else -> null
-        }
-        val nextIndex = when {
-            currentIndex + 1 < mediaItemCount -> currentIndex + 1
-            repeatMode == Player.REPEAT_MODE_ALL -> 0
-            else -> null
-        }
-        return listOfNotNull(previousIndex, nextIndex)
-            .filter { it != currentIndex }
-            .distinct()
-    }
-
-    private fun applyCurrentOplusLyricInfo(player: Player, song: Song, lyricInfoJson: String?) {
-        val index = player.currentMediaItemIndex
-        val currentItem = player.currentMediaItem ?: return
-        if (index == C.INDEX_UNSET || !currentItem.matchesSong(song)) return
-
-        val extras = Bundle(currentItem.mediaMetadata.extras ?: Bundle.EMPTY)
-        val currentJson = extras.getString(OPLUS_LYRIC_INFO_KEY)
-        if (lyricInfoJson.isNullOrBlank()) {
-            if (!extras.containsKey(OPLUS_LYRIC_INFO_KEY)) return
-            extras.remove(OPLUS_LYRIC_INFO_KEY)
-        } else {
-            if (currentJson == lyricInfoJson) return
-            extras.putString(OPLUS_LYRIC_INFO_KEY, lyricInfoJson)
-        }
-
-        val updatedMetadata = currentItem.mediaMetadata.buildUpon()
-            .setExtras(extras)
-            .build()
-        val updatedItem = currentItem.buildUpon()
-            .setMediaMetadata(updatedMetadata)
-            .build()
-
-        runCatching {
-            player.replaceMediaItem(index, updatedItem)
-            Log.d(TIMING_TAG, "OPlus lyricInfo metadata updated mediaId=${song.id} hasLyric=${!lyricInfoJson.isNullOrBlank()}")
-        }.onFailure { error ->
-            Log.w(TAG, "Failed to update OPlus lyricInfo metadata for ${song.title}", error)
-        }
-    }
-
-    private fun applyOplusLyricInfoToQueueItem(player: Player, index: Int, song: Song, lyricInfoJson: String) {
-        if (index < 0 || index >= player.mediaItemCount) return
-        val mediaItem = player.getMediaItemAt(index)
-        if (!mediaItem.matchesSong(song)) return
-        val extras = Bundle(mediaItem.mediaMetadata.extras ?: Bundle.EMPTY)
-        if (extras.getString(OPLUS_LYRIC_INFO_KEY) == lyricInfoJson) return
-        extras.putString(OPLUS_LYRIC_INFO_KEY, lyricInfoJson)
-
-        val updatedItem = mediaItem.buildUpon()
-            .setMediaMetadata(
-                mediaItem.mediaMetadata.buildUpon()
-                    .setExtras(extras)
-                    .build()
-            )
-            .build()
-
-        runCatching {
-            player.replaceMediaItem(index, updatedItem)
-            Log.d(TIMING_TAG, "OPlus lyricInfo prefetched mediaId=${song.id} index=$index")
-        }.onFailure { error ->
-            Log.w(TAG, "Failed to prefetch OPlus lyricInfo metadata for ${song.title}", error)
-        }
-    }
-
-    private fun MediaItem.matchesSong(song: Song): Boolean {
-        if (song.id > 0L && mediaId == song.id.toString()) return true
-        val itemSong = toSongFromMediaItemExtras()
-        if (itemSong != null) return itemSong.isSamePlaybackIdentity(song)
-        return localConfiguration?.uri?.toString().orEmpty() == song.path
-    }
-
-    private fun MediaItem.oplusLyricInfoJsonFor(song: Song): String? {
-        val raw = mediaMetadata.extras
-            ?.getString(OPLUS_LYRIC_INFO_KEY)
-            ?.takeIf { it.isNotBlank() }
-            ?: return null
-        return raw.takeIf { it.matchesOplusLyricSong(song) }
-    }
-
-    private suspend fun loadOplusLyricInfoJson(song: Song): String? {
-        val sourceMode = settingsManager.lyricSourceMode.first()
-        val offsetMs = settingsManager.lyricOffsetOverrides.first()[song.oplusLyricOffsetKey()] ?: 0L
-        return musicRepository.getLyrics(song, sourceMode)
-            .shiftedBy(offsetMs)
-            .toOplusLyricInfoJson(song)
-    }
-
-    private fun List<LyricLine>.toOplusLyricInfoJson(song: Song): String? {
-        val lrc = toOplusLrc().takeIf { it.isNotBlank() } ?: return null
-        return JSONObject()
-            .put("songName", song.title)
-            .put("artist", song.artist)
-            .put("songId", song.oplusLyricSongId())
-            .put("lyric", lrc)
-            .toString()
-    }
-
-    private fun String.matchesOplusLyricSong(song: Song): Boolean {
-        return runCatching {
-            val json = JSONObject(this)
-            val songId = json.optString("songId").takeIf { it.isNotBlank() }
-            when {
-                songId != null -> songId == song.oplusLyricSongId()
-                else -> {
-                    val songName = json.optString("songName")
-                    val artist = json.optString("artist")
-                    songName == song.title && artist == song.artist
-                }
-            }
-        }.getOrDefault(false)
-    }
-
-    private fun List<LyricLine>.toOplusLrc(): String {
-        return mapNotNull { line ->
-            val primaryText = listOf(line.text, line.translation.orEmpty())
-                .mapNotNull { it.toOplusLrcTextOrNull() }
-                .distinct()
-                .joinToString(" / ")
-                .takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
-            line.timeMs.coerceAtLeast(0L) to primaryText
-        }
-            .sortedBy { it.first }
-            .joinToString("\n") { (timeMs, text) ->
-                "${timeMs.toOplusLrcTimestamp()}$text"
-            }
-    }
-
-    private fun String.toOplusLrcTextOrNull(): String? {
-        return lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
-            .stripInlineOplusLrcTimestamps()
-            .takeIf { it.isNotBlank() }
-    }
-
-    private fun String.stripInlineOplusLrcTimestamps(): String {
-        fun String.isOplusTimestampMarker(): Boolean {
-            return matches(Regex("""\d{1,3}:\d{1,2}(?:[.:]\d{1,6})?"""))
-        }
-
-        return replace(Regex("""\[([^\]]+)]|<([^>]+)>""")) { match ->
-            val marker = match.groupValues.getOrNull(1).orEmpty()
-                .ifBlank { match.groupValues.getOrNull(2).orEmpty() }
-                .trim()
-                .replace(',', '.')
-            if (marker.isOplusTimestampMarker()) "" else match.value
-        }
-            .replace(Regex("""[ \t\r\n]+"""), " ")
-            .trim()
-    }
-
-    private fun Long.toOplusLrcTimestamp(): String {
-        val safeMs = coerceAtLeast(0L)
-        val minutes = safeMs / 60_000L
-        val seconds = (safeMs % 60_000L) / 1_000L
-        val centiseconds = (safeMs % 1_000L) / 10L
-        return "[%02d:%02d.%02d]".format(Locale.US, minutes, seconds, centiseconds)
-    }
-
-    private fun Song.oplusLyricSongId(): String = when {
-        onlineSource.isNotBlank() && onlineId.isNotBlank() -> "$onlineSource:$onlineId"
-        id > 0L -> id.toString()
-        path.isNotBlank() -> path
-        else -> "$title|$artist|$album"
-    }
-
-    private fun Song.oplusLyricOffsetKey(): String {
-        return when {
-            onlineSource.isNotBlank() || onlineId.isNotBlank() -> "online:$onlineSource:$onlineId:$path"
-            path.isNotBlank() -> "path:$path"
-            else -> "id:$id"
         }
     }
 
@@ -1167,17 +817,10 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 Math.floorMod(index + offset, mediaItemCount)
             }
-            reopenQueueAt(targetIndex)
+            seekToDefaultPosition(targetIndex)
+            play()
             onExternalPlaybackChanged()
             return true
-        }
-
-        private fun reopenQueueAt(targetIndex: Int) {
-            val items = (0 until mediaItemCount).map { getMediaItemAt(it) }
-            if (items.isEmpty()) return
-            setMediaItems(items, targetIndex.coerceIn(items.indices), 0L)
-            prepare()
-            play()
         }
     }
 

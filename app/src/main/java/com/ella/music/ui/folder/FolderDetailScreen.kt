@@ -81,6 +81,7 @@ import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.SortDropdownItem
 import com.ella.music.ui.components.SortDropdownMenu
+import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.toFastIndexSection
 import com.ella.music.ui.components.wallpaperContentOverlayColor
@@ -103,7 +104,6 @@ import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.icon.extended.Sort
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.util.Locale
 
 @Composable
 fun FolderDetailScreen(
@@ -149,7 +149,7 @@ fun FolderDetailScreen(
     var scrollToTopRequest by remember { mutableStateOf(0) }
 
     val childFolders = remember(songs, normalizedFolderPath) {
-        songs.childFoldersOf(context, normalizedFolderPath).sortedBy { it.name.lowercase(Locale.ROOT) }
+        songs.childFoldersOf(context, normalizedFolderPath).sortedBy { it.name.musicSortKey() }
     }
     val directSongs = remember(songs, normalizedFolderPath) {
         songs.directSongsInFolder(normalizedFolderPath)
@@ -753,14 +753,12 @@ fun FolderDetailScreen(
                 songCount = songsToAdd.size,
                 onDismiss = { createPlaylistSongs = null },
                 onCreate = { name ->
-                    mainViewModel.createPlaylist(name) { playlist ->
-                        if (playlist != null) {
-                            mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd)
-                            Toast.makeText(context, context.getString(R.string.player_added_to_playlist_named, playlist.name), Toast.LENGTH_SHORT).show()
-                            clearSelection()
-                        }
+                    mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->
+                        mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd)
+                        Toast.makeText(context, context.getString(R.string.player_added_to_playlist_named, playlist.name), Toast.LENGTH_SHORT).show()
+                        createPlaylistSongs = null
+                        clearSelection()
                     }
-                    createPlaylistSongs = null
                 }
             )
         }
