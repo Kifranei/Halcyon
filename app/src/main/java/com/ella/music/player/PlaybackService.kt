@@ -53,6 +53,8 @@ import com.ella.music.data.webdav.WebDavConfig
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +67,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import android.os.Bundle
 import org.json.JSONObject
 import java.util.Locale
@@ -93,6 +96,8 @@ class PlaybackService : MediaLibraryService() {
         private const val LIBRARY_QUEUE_ID = "ella_music_current_queue"
         private const val PLAYBACK_PREFS = "ella_playback_state"
         private const val KEY_APP_SHUFFLE = "app_shuffle_enabled"
+        const val ACTION_TOGGLE_TRANSLATION =
+            "io.github.andrealtb.lockscreenlyrics.action.TOGGLE_TRANSLATION"
         const val ACTION_TOGGLE_FAVORITE = "com.ella.music.action.TOGGLE_FAVORITE"
         const val ACTION_TOGGLE_SHUFFLE = "com.ella.music.action.TOGGLE_SHUFFLE"
         const val ACTION_SKIP_PREVIOUS = "com.ella.music.action.SKIP_PREVIOUS"
@@ -137,7 +142,16 @@ class PlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(notificationProvider)
         settingsManager = SettingsManager.getInstance(this)
         musicRepository = MusicRepository.getInstance(this)
-        oplusLyricHandler = OPlusLyricHandler(settingsManager, musicRepository, serviceScope) { mediaSession?.player }
+        oplusLyricHandler = OPlusLyricHandler(
+            settingsManager,
+            musicRepository,
+            serviceScope,
+            playerProvider = { mediaSession?.player },
+            onCurrentLyricInfoApplied = {
+                updateMediaButtonPreferences()
+                notificationProvider.refresh()
+            }
+        )
         var webDavConfig = currentWebDavConfig(settingsManager)
         appShuffleEnabled = loadAppShuffleEnabled()
         previousButtonAction = runBlocking(Dispatchers.IO) {
@@ -146,6 +160,7 @@ class PlaybackService : MediaLibraryService() {
         colorOsLockScreenLyricEnabled = runBlocking(Dispatchers.IO) {
             settingsManager.colorOsLockScreenLyricEnabled.first()
         }
+        oplusLyricHandler.colorOsLockScreenLyricEnabled = colorOsLockScreenLyricEnabled
         oplusLyricHandler.colorOsLockScreenLyricMode = runBlocking(Dispatchers.IO) {
             settingsManager.colorOsLockScreenLyricMode.first()
         }
@@ -174,6 +189,7 @@ class PlaybackService : MediaLibraryService() {
                 } else {
                     oplusLyricHandler.clearCurrentOplusLyricInfo()
                 }
+                updateMediaButtonPreferences()
             }
         }
         serviceScope.launch {
@@ -184,6 +200,7 @@ class PlaybackService : MediaLibraryService() {
                     oplusLyricHandler.clearCurrentOplusLyricInfo()
                     oplusLyricHandler.refreshCurrentOplusLyricInfo()
                 }
+                updateMediaButtonPreferences()
             }
         }
         serviceScope.launch {
@@ -266,6 +283,7 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                updateMediaButtonPreferences()
                 oplusLyricHandler.scheduleOplusLyricInfoRefreshBurst(player)
             }
 
@@ -454,6 +472,11 @@ class PlaybackService : MediaLibraryService() {
                 true
             }
 
+            ACTION_TOGGLE_TRANSLATION -> {
+                AppLogStore.info(this, TAG, "Lockscreen translation action delegated to bridge module")
+                true
+            }
+
             else -> false
         }
     }
@@ -471,6 +494,14 @@ class PlaybackService : MediaLibraryService() {
         appShuffleEnabled = loadAppShuffleEnabled()
         val playbackModeAction = player.notificationPlaybackModeAction()
         val buttons = mutableListOf<CommandButton>()
+
+        if (player.shouldPublishOplusTranslationAction()) {
+            buttons += CommandButton.Builder()
+                .setDisplayName(getString(R.string.settings_status_secondary_translation))
+                .setIconResId(R.drawable.ic_shortcut_lyricist)
+                .setSessionCommand(SessionCommand(ACTION_TOGGLE_TRANSLATION, Bundle.EMPTY))
+                .build()
+        }
 
         buttons += CommandButton.Builder()
             .setDisplayName(if (isFavorite) getString(R.string.common_unfavorite) else getString(R.string.common_favorite))
@@ -515,6 +546,16 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
         session.setMediaButtonPreferences(ImmutableList.copyOf(buttons))
+    }
+
+    private fun Player.shouldPublishOplusTranslationAction(): Boolean {
+        val lyricInfoJson = currentMediaItem?.mediaMetadata?.extras
+            ?.getString(OPlusLyricHandler.OPLUS_LYRIC_INFO_KEY)
+        return OPlusTranslationActionPolicy.shouldPublish(
+            colorOsLyricEnabled = colorOsLockScreenLyricEnabled,
+            deliveryMode = oplusLyricHandler.colorOsLockScreenLyricMode,
+            lyricInfoJson = lyricInfoJson
+        )
     }
 
     private data class MediaButtonPlaybackModeAction(
@@ -676,6 +717,7 @@ class PlaybackService : MediaLibraryService() {
         ): MediaSession.ConnectionResult {
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                 .buildUpon()
+                .add(SessionCommand(ACTION_TOGGLE_TRANSLATION, Bundle.EMPTY))
                 .add(SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY))
                 .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
                 .build()
@@ -697,6 +739,44 @@ class PlaybackService : MediaLibraryService() {
                 SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED)
             }
             return Futures.immediateFuture(result)
+        }
+
+        override fun onSetMediaItems(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            val job = service.serviceScope.launch(Dispatchers.IO) {
+                val preparedItems = try {
+                    withTimeoutOrNull(1_500L) {
+                        service.oplusLyricHandler.prepareInitialOplusLyricInfo(mediaItems, startIndex)
+                    } ?: mediaItems
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    Log.w(TAG, "Failed to attach OPlus lyricInfo before initial publish", error)
+                    mediaItems
+                }
+                result.set(
+                    MediaSession.MediaItemsWithStartPosition(
+                        preparedItems,
+                        startIndex,
+                        startPositionMs
+                    )
+                )
+            }
+            job.invokeOnCompletion { cause ->
+                if (cause == null || result.isDone) return@invokeOnCompletion
+                if (cause is CancellationException) {
+                    result.cancel(false)
+                } else {
+                    result.setException(cause)
+                }
+            }
+            return result
         }
 
         override fun onGetLibraryRoot(

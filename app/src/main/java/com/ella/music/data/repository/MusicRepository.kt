@@ -199,6 +199,9 @@ class MusicRepository(private val context: Context) {
             "Start scan mode=$mode minDuration=${minDurationMs}ms include=${includeFolders.size} exclude=${excludeFolders.size} fullRescan=$fullRescan deepRescan=$deepRescan",
             AppLogType.LIBRARY
         )
+        if (fullRescan || deepRescan) {
+            clearScanMetadataCaches()
+        }
         val scanResult = if (fullRescan || deepRescan) {
             val scannedSongs = scanner.scanAllSongs(
                 minDurationMs = minDurationMs,
@@ -1015,6 +1018,17 @@ class MusicRepository(private val context: Context) {
         lyricsManager.clearCache()
         coverArtManager.clearCache()
         snapshotManager.clearCache()
+        audioTagRepository.clearCache()
+        audioInfoCache.clear()
+        tagInfoCache.clear()
+        replayGainCache.clear()
+        replayGainMissingCache.clear()
+    }
+
+    private fun clearScanMetadataCaches() {
+        lyricsManager.clearCache()
+        coverArtManager.clearCache()
+        audioTagRepository.clearCache()
         audioInfoCache.clear()
         tagInfoCache.clear()
         replayGainCache.clear()
@@ -1228,7 +1242,7 @@ class MusicRepository(private val context: Context) {
             ?: "Unknown Artist"
         val mergedAlbum = tagInfo?.album.takeIf { it.isUsableAlbumText() }
             ?: wavMetadata?.album.takeIf { it.isUsableAlbumText() }
-            ?: album.takeIf { it.isUsableAlbumText() && !it.looksLikeLastFolderName(path) }
+            ?: album.takeIf { it.isUsableAlbumText() }
             ?: "Unknown Album"
         val mergedAlbumArtist = tagInfo?.albumArtist.takeIf { it.isUsableArtistText() }
             ?: wavMetadata?.albumArtist.takeIf { it.isUsableArtistText() }
@@ -1254,7 +1268,7 @@ class MusicRepository(private val context: Context) {
 
     private fun Song.withFinalLibraryFallbacks(): Song {
         val fallbackArtist = artist.takeIf { it.isUsableArtistText() } ?: "Unknown Artist"
-        val fallbackAlbum = album.takeIf { it.isUsableAlbumText() && !it.looksLikeLastFolderName(path) }
+        val fallbackAlbum = album.takeIf { it.isUsableAlbumText() }
             ?: "Unknown Album"
         return copy(
             title = title.takeIf { it.isUsableTagText() } ?: fileName.substringBeforeLast('.').ifBlank { path.substringAfterLast('/') },
@@ -1417,15 +1431,15 @@ class MusicRepository(private val context: Context) {
                 "TTMLLYRIC",
                 "TTML",
                 "SYNCEDLYRICS",
+                "LYRICS",
                 "UNSYNCEDLYRICS",
                 "UNSYNCED LYRICS",
-                "LYRICS",
                 "USLT",
                 "SYLT",
                 "LYRIC"
             )
         } else {
-            listOf("SYNCEDLYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "LYRICS", "USLT", "SYLT", "LYRIC")
+            listOf("SYNCEDLYRICS", "LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "USLT", "SYLT", "LYRIC")
         }
         names.forEach { target ->
             customTags.firstMatchingTagValue(target)?.takeIf { it.looksLikeTtmlLyrics() == preferTtml }?.let { return it }

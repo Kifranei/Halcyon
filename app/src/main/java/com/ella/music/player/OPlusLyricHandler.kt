@@ -11,6 +11,7 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.shiftedBy
 import com.ella.music.data.repository.MusicRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -22,7 +23,8 @@ internal class OPlusLyricHandler(
     private val settingsManager: SettingsManager,
     private val musicRepository: MusicRepository,
     private val serviceScope: CoroutineScope,
-    private val playerProvider: () -> Player?
+    private val playerProvider: () -> Player?,
+    private val onCurrentLyricInfoApplied: () -> Unit = {}
 ) {
     companion object {
         private const val TAG = "PlaybackService"
@@ -47,6 +49,38 @@ internal class OPlusLyricHandler(
     var colorOsLockScreenLyricEnabled = false
     @Volatile
     var colorOsLockScreenLyricMode = SettingsManager.OPLUS_LYRIC_MODE_SYSTEM
+
+    suspend fun prepareInitialOplusLyricInfo(
+        mediaItems: List<MediaItem>,
+        startIndex: Int
+    ): List<MediaItem> {
+        if (!colorOsLockScreenLyricEnabled || startIndex !in mediaItems.indices) return mediaItems
+        val item = mediaItems[startIndex]
+        val song = item.toSongFromMediaItemExtras() ?: return mediaItems
+        val deliveryMode = colorOsLockScreenLyricMode
+        val existing = item.oplusLyricInfoJsonFor(song, deliveryMode)
+        if (existing != null) return mediaItems
+        val lyricInfoJson = try {
+            loadOplusLyricInfoJson(song, deliveryMode)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            Log.w(TAG, "Failed to prepare initial OPlus lyricInfo for ${song.title}", error)
+            null
+        } ?: return mediaItems
+
+        val extras = Bundle(item.mediaMetadata.extras ?: Bundle.EMPTY).apply {
+            putString(OPLUS_LYRIC_INFO_KEY, lyricInfoJson)
+            OPlusLyricPayload.rawLyric(lyricInfoJson)?.let {
+                putString(OPLUS_RAW_LYRIC_KEY, it)
+            }
+        }
+        val preparedItem = item.buildUpon()
+            .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build())
+            .build()
+        Log.d(TIMING_TAG, "OPlus lyricInfo attached before initial publish mediaId=${song.id}")
+        return mediaItems.toMutableList().apply { this[startIndex] = preparedItem }
+    }
 
     fun refreshCurrentOplusLyricInfo(player: Player? = playerProvider()) {
         val currentPlayer = player ?: return
@@ -155,12 +189,14 @@ internal class OPlusLyricHandler(
         if (oplusLyricInfoJson.isNullOrBlank()) return
 
         oplusLyricInfoReapplyJob = serviceScope.launch {
-            delay(OPlusLyricPublishPolicy.COMPAT_REAPPLY_DELAY_MS)
-            if (!colorOsLockScreenLyricEnabled || oplusLyricInfoSongKey != songKey) return@launch
-            val player = playerProvider() ?: return@launch
-            val song = player.currentMediaItem?.toSongFromMediaItemExtras() ?: return@launch
-            if (song.oplusLyricCacheKey(colorOsLockScreenLyricMode) != songKey) return@launch
-            applyCurrentOplusLyricInfo(player, song, oplusLyricInfoJson, force = true)
+            for (delayMs in OPlusLyricPublishPolicy.COMPAT_REAPPLY_DELAYS_MS) {
+                delay(delayMs)
+                if (!colorOsLockScreenLyricEnabled || oplusLyricInfoSongKey != songKey) return@launch
+                val player = playerProvider() ?: return@launch
+                val song = player.currentMediaItem?.toSongFromMediaItemExtras() ?: return@launch
+                if (song.oplusLyricCacheKey(colorOsLockScreenLyricMode) != songKey) return@launch
+                applyCurrentOplusLyricInfo(player, song, oplusLyricInfoJson, force = true)
+            }
         }
     }
 
@@ -288,6 +324,7 @@ internal class OPlusLyricHandler(
 
         runCatching {
             player.replaceMediaItem(index, updatedItem)
+            onCurrentLyricInfoApplied()
             Log.d(TIMING_TAG, "OPlus lyricInfo metadata updated mediaId=${song.id} hasLyric=${!lyricInfoJson.isNullOrBlank()}")
         }.onFailure { error ->
             Log.w(TAG, "Failed to update OPlus lyricInfo metadata for ${song.title}", error)

@@ -72,11 +72,12 @@ internal fun SettingsAppearanceSection(
     val playerBackgroundUri by settingsManager.playerBackgroundUri.collectAsState(initial = "")
     val playerBackgroundOpacity by settingsManager.playerBackgroundOpacity.collectAsState(initial = 100)
     val playerBackgroundDim by settingsManager.playerBackgroundDim.collectAsState(initial = 26)
-    val beautifulLyricsBackground by settingsManager.playerBeautifulLyricsBackground.collectAsState(initial = false)
+    val beautifulLyricsBackground by settingsManager.playerBeautifulLyricsBackground.collectAsState(initial = true)
     val beautifulLyricsSpeed by settingsManager.playerBeautifulLyricsSpeed.collectAsState(initial = 25)
     val beautifulLyricsBlur by settingsManager.playerBeautifulLyricsBlur.collectAsState(initial = 32)
     val beautifulLyricsBrightness by settingsManager.playerBeautifulLyricsBrightness.collectAsState(initial = 70)
     val homeCardColor by settingsManager.homeCardColor.collectAsState(initial = "")
+    val playerProgressBarStyle by settingsManager.playerProgressBarStyle.collectAsState(initial = SettingsManager.PROGRESS_BAR_STYLE_GLOW)
     val homeCardOpacity by settingsManager.homeCardOpacity.collectAsState(initial = 58)
     val dynamicCoverEnabled by settingsManager.dynamicCoverEnabled.collectAsState(initial = false)
     val hiResLogoEnabled by settingsManager.hiResLogoEnabled.collectAsState(initial = false)
@@ -89,10 +90,10 @@ internal fun SettingsAppearanceSection(
     val playerCoverSwipeEnabled by settingsManager.playerCoverSwipeEnabled.collectAsState(initial = true)
     val playlistSpecialEntriesVisible by settingsManager.playlistSpecialEntriesVisible.collectAsState(initial = false)
     val showPlayNextInLists by settingsManager.showPlayNextInLists.collectAsState(initial = false)
-    val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = false)
+    val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = true)
     val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val categoryGridColumns by settingsManager.categoryGridColumns.collectAsState(initial = 2)
-    val playerBgTheme by settingsManager.playerBackgroundTheme.collectAsState(initial = SettingsManager.PLAYER_BG_THEME_DARK)
+    val playerBgTheme by settingsManager.playerBackgroundTheme.collectAsState(initial = SettingsManager.PLAYER_BG_THEME_FOLLOW_SYSTEM)
 
     val themeLabels = listOf(
         stringResource(R.string.theme_follow_system),
@@ -321,6 +322,22 @@ internal fun SettingsAppearanceSection(
                     }
                 )
             }
+            WindowSpinnerPreference(
+                title = stringResource(R.string.settings_progress_bar_style),
+                summary = if (playerProgressBarStyle == SettingsManager.PROGRESS_BAR_STYLE_GLOW) {
+                    stringResource(R.string.settings_progress_bar_glow)
+                } else {
+                    stringResource(R.string.settings_progress_bar_comet)
+                },
+                items = listOf(
+                    DropdownItem(title = stringResource(R.string.settings_progress_bar_glow)),
+                    DropdownItem(title = stringResource(R.string.settings_progress_bar_comet)),
+                ),
+                selectedIndex = playerProgressBarStyle,
+                onSelectedIndexChange = { index ->
+                    scope.launch { settingsManager.setPlayerProgressBarStyle(index) }
+                }
+            )
             SwitchPreference(
                 title = stringResource(R.string.settings_hide_system_bars),
                 summary = stringResource(R.string.settings_hide_system_bars_summary),
