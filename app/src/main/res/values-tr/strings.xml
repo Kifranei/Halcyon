@@ -495,6 +495,16 @@
     <string name="settings_audio_screen_title">Ses</string>
     <string name="settings_replay_gain">ReplayGain tesviye</string>
     <string name="settings_replay_gain_summary">Oynatma ses düzeyini ses etiketlerinden otomatik olarak ayarlayın</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">Karışık modu</string>
     <string name="settings_play_next_mode">Sonraki modu oyna</string>
     <string name="settings_previous_button">Önceki düğmesi</string>
@@ -781,8 +791,6 @@
     <string name="settings_lyric_font_system_default_summary">Şarkı sözlerini varsayılan uygulama yazı tipiyle oluştur</string>
     <string name="settings_lyric_font_system_default_applied">Varsayılan uygulama yazı tipini kullanma</string>
     <string name="settings_lyric_font_apply_to_page">Şarkı sözü sayfasına uygula</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">Şarkı sözü sayfasına özel yazı tipi stili uygulanır</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">Şarkı sözü sayfası varsayılan yazı tipi stilini korur</string>
     <string name="settings_lyric_font_italic">italik</string>
     <string name="settings_lyric_font_italic_summary_enabled">Şarkı sözü sayfasında italik stil kullanın</string>
     <string name="settings_lyric_font_italic_summary_disabled">Şarkı sözü sayfasında normal dikey stili kullanın</string>
@@ -1139,6 +1147,7 @@
     <string name="song_more_netease_song_id">NetEase şarkı kimliği: %1$s</string>
     <string name="song_more_view_netease_info">Bağlantılı NetEase bilgilerini görüntülemek için dokunun</string>
     <string name="song_more_detail_format">Biçim</string>
+    <string name="song_more_detail_bitrate">Bitrate</string>
     <string name="song_more_detail_duration">Süre</string>
     <string name="song_more_detail_size">Boyut</string>
     <string name="song_more_detail_modified_time">Değiştirilme zamanı</string>
@@ -1538,7 +1547,4 @@
     <string name="song_more_metadata_no_ttml_lyrics">无 TTML 歌词</string>
     <string name="song_more_metadata_section_lyrics">歌词</string>
     <string name="song_more_metadata_ttml_lyrics">TTML 歌词</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string></resources>
+</resources>

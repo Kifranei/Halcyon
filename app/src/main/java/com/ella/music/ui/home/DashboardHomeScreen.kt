@@ -92,6 +92,8 @@ fun HomeScreen(
     val appWallpaperUri by settingsManager.appWallpaperUri.collectAsState(initial = "")
     val homeCardColorRaw by settingsManager.homeCardColor.collectAsState(initial = "")
     val homeCardOpacity by settingsManager.homeCardOpacity.collectAsState(initial = 58)
+    val homeTileGradientEnabled by settingsManager.homeTileGradientEnabled.collectAsState(initial = false)
+    val homeTileGradientStartColorRaw by settingsManager.homeTileGradientStartColor.collectAsState(initial = "")
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     var aiPlaylistLoading by remember { mutableStateOf(false) }
     val pageBackground = ellaPageBackground()
@@ -99,11 +101,8 @@ fun HomeScreen(
     val wallpaperVisible = appWallpaperEnabled && appWallpaperUri.isNotBlank()
     val baseHomeCardColor = homeCardColorRaw.parseHomeCardColorOrNull()
         ?: MiuixTheme.colorScheme.surfaceContainer
-    val homeTileCardColor = if (wallpaperVisible || homeCardColorRaw.isNotBlank()) {
-        baseHomeCardColor.copy(alpha = homeCardOpacity.coerceIn(20, 100) / 100f)
-    } else {
-        baseHomeCardColor
-    }
+    val homeTileCardColor = baseHomeCardColor.copy(alpha = homeCardOpacity.coerceIn(20, 100) / 100f)
+    val homeTileGradientStartColor = homeTileGradientStartColorRaw.parseHomeCardColorOrNull()
     val customTileColors = remember(homeTileColorsRaw) { homeTileColorsRaw.parseHomeTileColors() }
     fun tileColor(id: String, fallback: Color): Color = customTileColors[id] ?: fallback
     val featuredSongs = remember(songs) {
@@ -262,6 +261,7 @@ fun HomeScreen(
                 context,
                 tileOrder,
                 hiddenTiles,
+                homeTileColorsRaw,
                 artistCount,
                 albums.size,
                 folderCount,
@@ -287,7 +287,7 @@ fun HomeScreen(
                 )
                 tileOrder.mapNotNull { all[it] }.filterNot { it.id in hiddenTiles }
             }
-            val onlineTiles = remember(context, onlineTileOrder, hiddenOnlineTiles) {
+            val onlineTiles = remember(context, onlineTileOrder, hiddenOnlineTiles, homeTileColorsRaw) {
                 val all = mapOf(
                     "lx" to HomeTileSpec("lx", "LX Music", context.getString(R.string.home_import_api_source), tileColor("lx", Color(0xFF00A896)), Screen.LxOnline.route, onNavigateToLxOnline),
                     "navidrome" to HomeTileSpec("navidrome", "Navidrome", context.getString(R.string.remote_source_navidrome_summary), tileColor("navidrome", Color(0xFF5E60CE)), Screen.NavidromeOnline.route, onNavigateToNavidrome),
@@ -304,7 +304,9 @@ fun HomeScreen(
                         libraryTiles,
                         context,
                         homeTilePinButtonsVisible,
-                        cardColor = homeTileCardColor
+                        cardColor = homeTileCardColor,
+                        gradientEnabled = homeTileGradientEnabled,
+                        gradientStartColor = homeTileGradientStartColor
                     )
                     "online" -> {
                         if (onlineTiles.isNotEmpty()) {
@@ -313,7 +315,9 @@ fun HomeScreen(
                                 tiles = onlineTiles,
                                 context = context,
                                 showPinButtons = homeTilePinButtonsVisible,
-                                cardColor = homeTileCardColor
+                                cardColor = homeTileCardColor,
+                                gradientEnabled = homeTileGradientEnabled,
+                                gradientStartColor = homeTileGradientStartColor
                             )
                         }
                     }

@@ -99,6 +99,8 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_GETTER_ENABLED = booleanPreferencesKey("lyric_getter_enabled")
         val KEY_MIN_DURATION = intPreferencesKey("min_duration_sec")
         val KEY_REPLAYGAIN_ENABLED = booleanPreferencesKey("replaygain_enabled")
+        val KEY_REPLAYGAIN_MODE = intPreferencesKey("replaygain_mode")
+        val KEY_RESUME_PLAYBACK_POSITION = booleanPreferencesKey("resume_playback_position")
         val KEY_AUDIO_FOCUS_DISABLED = booleanPreferencesKey("audio_focus_disabled")
         val KEY_SHUFFLE_MODE = intPreferencesKey("shuffle_mode")
         val KEY_PREVIOUS_BUTTON_ACTION = intPreferencesKey("previous_button_action")
@@ -117,13 +119,12 @@ class SettingsManager(private val context: Context) {
         val KEY_MINI_PLAYER_LYRICS_ENABLED = booleanPreferencesKey("mini_player_lyrics_enabled")
         val KEY_MINI_PLAYER_RIGHT_BUTTON = intPreferencesKey("mini_player_right_button")
         val KEY_TRANSPORT_BUTTON_OUTLINES = booleanPreferencesKey("transport_button_outlines")
-        val KEY_PLAYER_PROGRESS_BAR_STYLE = intPreferencesKey("player_progress_bar_style")
-        const val PROGRESS_BAR_STYLE_GLOW = 0
-        const val PROGRESS_BAR_STYLE_COMET = 1
         val KEY_PLAYER_TAP_SEEK_ENABLED = booleanPreferencesKey("player_tap_seek_enabled")
         val KEY_PLAYER_SHOW_TOTAL_DURATION = booleanPreferencesKey("player_show_total_duration")
         val KEY_PLAYER_SHOW_SONG_ANNOTATION = booleanPreferencesKey("player_show_song_annotation")
         val KEY_PLAYER_COVER_SWIPE_ENABLED = booleanPreferencesKey("player_cover_swipe_enabled")
+        val KEY_LYRIC_PARSER_ENGINE = intPreferencesKey("lyric_parser_engine")
+        val KEY_PLAYER_TITLE_POSITION = intPreferencesKey("player_title_position")
         val KEY_PLAYER_KEEP_SCREEN_ON = booleanPreferencesKey("player_keep_screen_on")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
         val KEY_PLAYER_IMMERSIVE_COVER = booleanPreferencesKey("player_immersive_cover")
@@ -140,6 +141,7 @@ class SettingsManager(private val context: Context) {
         val KEY_VIRTUALIZER_STRENGTH = intPreferencesKey("audio_virtualizer_strength")
         val KEY_REVERB_PRESET = intPreferencesKey("audio_reverb_preset")
         val KEY_DYNAMIC_COVER_ENABLED = booleanPreferencesKey("dynamic_cover_enabled")
+        val KEY_DYNAMIC_COVER_CUSTOM_FOLDERS = stringPreferencesKey("dynamic_cover_custom_folders")
         val KEY_STARTUP_POSTER_ENABLED = booleanPreferencesKey("startup_poster_enabled")
         val KEY_STARTUP_POSTER_URI = stringPreferencesKey("startup_poster_uri")
         val KEY_APP_WALLPAPER_ENABLED = booleanPreferencesKey("app_wallpaper_enabled")
@@ -158,12 +160,15 @@ class SettingsManager(private val context: Context) {
         val KEY_HOME_CARD_COLOR = stringPreferencesKey("home_card_color")
         val KEY_HOME_CARD_OPACITY = intPreferencesKey("home_card_opacity")
         val KEY_HOME_TILE_COLORS = stringPreferencesKey("home_tile_colors")
+        val KEY_HOME_TILE_GRADIENT_ENABLED = booleanPreferencesKey("home_tile_gradient_enabled")
+        val KEY_HOME_TILE_GRADIENT_START_COLOR = stringPreferencesKey("home_tile_gradient_start_color")
         val KEY_HI_RES_LOGO_ENABLED = booleanPreferencesKey("hi_res_logo_enabled")
         val KEY_HI_RES_LOGO_URI = stringPreferencesKey("hi_res_logo_uri")
         val KEY_MCP_SERVER_ENABLED = booleanPreferencesKey("mcp_server_enabled")
         val KEY_PLAYLIST_SPECIAL_ENTRIES_VISIBLE = booleanPreferencesKey("playlist_special_entries_visible")
         val KEY_PLAYLIST_CUSTOM_ORDER = stringPreferencesKey("playlist_custom_order")
         val KEY_SHOW_PLAY_NEXT_IN_LISTS = booleanPreferencesKey("show_play_next_in_lists")
+        val KEY_AUTO_SHOW_SEARCH_KEYBOARD = booleanPreferencesKey("auto_show_search_keyboard")
         val KEY_PLAY_NEXT_MODE = intPreferencesKey("play_next_mode")
         val KEY_ADD_TO_PLAYLIST_APPEND_TO_END = booleanPreferencesKey("add_to_playlist_append_to_end")
         val KEY_LYRIC_SHARE_CUSTOM_INFO = stringPreferencesKey("lyric_share_custom_info")
@@ -210,7 +215,9 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_SECONDARY_FONT_SCALE = intPreferencesKey("lyric_secondary_font_scale")
         val KEY_LYRIC_FONT_ITALIC = booleanPreferencesKey("lyric_font_italic")
         val KEY_LYRIC_FONT_APPLY_TO_PAGE = booleanPreferencesKey("lyric_font_apply_to_page")
+        val KEY_LYRIC_FONT_APPLY_TO_DESKTOP = booleanPreferencesKey("lyric_font_apply_to_desktop")
         val KEY_LYRIC_PERSPECTIVE_EFFECT = booleanPreferencesKey("lyric_perspective_effect")
+        val KEY_LYRIC_PERSPECTIVE_Y_ANGLE = intPreferencesKey("lyric_perspective_y_angle")
         val KEY_SCAN_INCLUDE_FOLDERS = stringPreferencesKey("scan_include_folders")
         val KEY_SCAN_EXCLUDE_FOLDERS = stringPreferencesKey("scan_exclude_folders")
         val KEY_USB_FOLDER_URIS = stringPreferencesKey("usb_folder_uris")
@@ -228,8 +235,10 @@ class SettingsManager(private val context: Context) {
         val KEY_SORT_ARTIST_LIST = intPreferencesKey("sort_artist_list")
         val KEY_SORT_ALBUM_DETAIL_SONG = intPreferencesKey("sort_album_detail_song")
         val KEY_SORT_ARTIST_DETAIL_SONG = intPreferencesKey("sort_artist_detail_song")
+        val KEY_SORT_ARTIST_DETAIL_ALBUM = intPreferencesKey("sort_artist_detail_album")
         val KEY_SORT_FOLDER_LIST = intPreferencesKey("sort_folder_list")
         val KEY_SORT_FOLDER_DETAIL_SONG = intPreferencesKey("sort_folder_detail_song")
+        val KEY_SORT_FOLDER_PLAYLIST_LIST = intPreferencesKey("sort_folder_playlist_list")
         val KEY_SORT_PLAYLIST_LIST = intPreferencesKey("sort_playlist_list")
         val KEY_SORT_PLAYLIST_DETAIL_SONG = intPreferencesKey("sort_playlist_detail_song")
         val KEY_CATEGORY_GRID_COLUMNS = intPreferencesKey("category_grid_columns")
@@ -253,6 +262,12 @@ class SettingsManager(private val context: Context) {
 
         const val SHUFFLE_MODE_PSEUDO = 0
         const val SHUFFLE_MODE_TRUE_RANDOM = 1
+        const val REPLAY_GAIN_OFF = 0
+        const val REPLAY_GAIN_TRACK = 1
+        const val REPLAY_GAIN_ALBUM = 2
+        const val REPLAY_GAIN_AUTO = 3
+        const val PLAYER_TITLE_POSITION_BELOW_COVER = 0
+        const val PLAYER_TITLE_POSITION_ABOVE_COVER = 1
 
         const val PREVIOUS_BUTTON_PREVIOUS = 0
         const val PREVIOUS_BUTTON_REPLAY_CURRENT = 1
@@ -275,6 +290,11 @@ class SettingsManager(private val context: Context) {
         const val LYRIC_SOURCE_AUTO = 0
         const val LYRIC_SOURCE_EXTERNAL = 1
         const val LYRIC_SOURCE_EMBEDDED = 2
+
+        // Lyric parser engine selection
+        const val LYRIC_PARSER_ENGINE_AUTO = 0
+        const val LYRIC_PARSER_ENGINE_ELLA = 1
+
         const val LYRIC_SOURCE_EMBEDDED_TTML = "embedded_ttml"
         const val LYRIC_SOURCE_EMBEDDED_PLAIN = "embedded_plain"
         const val LYRIC_SOURCE_EXTERNAL_TTML = "external_ttml"
@@ -508,6 +528,12 @@ class SettingsManager(private val context: Context) {
     val lyricGetterEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_GETTER_ENABLED] ?: false }
     val minDurationSec: Flow<Int> = context.dataStore.data.map { it[KEY_MIN_DURATION] ?: 15 }
     val replayGainEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_REPLAYGAIN_ENABLED] ?: false }
+    val replayGainMode: Flow<Int> = context.dataStore.data.map { preferences ->
+        preferences[KEY_REPLAYGAIN_MODE]
+            ?: if (preferences[KEY_REPLAYGAIN_ENABLED] == true) REPLAY_GAIN_AUTO else REPLAY_GAIN_OFF
+    }.map { it.coerceIn(REPLAY_GAIN_OFF, REPLAY_GAIN_AUTO) }
+    val resumePlaybackPosition: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_RESUME_PLAYBACK_POSITION] ?: false }
     val audioFocusDisabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_AUDIO_FOCUS_DISABLED] ?: false }
     val shuffleMode: Flow<Int> =
         context.dataStore.data.map { it[KEY_SHUFFLE_MODE] ?: SHUFFLE_MODE_PSEUDO }
@@ -551,8 +577,6 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_MINI_PLAYER_RIGHT_BUTTON] ?: MINI_PLAYER_RIGHT_NEXT }
     val transportButtonOutlines: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_TRANSPORT_BUTTON_OUTLINES] ?: false }
-    val playerProgressBarStyle: Flow<Int> =
-        context.dataStore.data.map { it[KEY_PLAYER_PROGRESS_BAR_STYLE] ?: PROGRESS_BAR_STYLE_GLOW }
     val playerTapSeekEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_TAP_SEEK_ENABLED] ?: true }
     val playerShowTotalDuration: Flow<Boolean> =
@@ -560,7 +584,15 @@ class SettingsManager(private val context: Context) {
     val playerShowSongAnnotation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_SHOW_SONG_ANNOTATION] ?: true }
     val playerCoverSwipeEnabled: Flow<Boolean> =
-        context.dataStore.data.map { it[KEY_PLAYER_COVER_SWIPE_ENABLED] ?: true }
+        context.dataStore.data.map { it[KEY_PLAYER_COVER_SWIPE_ENABLED] ?: false }
+
+    val lyricParserEngine: Flow<Int> =
+        context.dataStore.data.map { it[KEY_LYRIC_PARSER_ENGINE] ?: LYRIC_PARSER_ENGINE_ELLA }
+    val playerTitlePosition: Flow<Int> =
+        context.dataStore.data.map {
+            (it[KEY_PLAYER_TITLE_POSITION] ?: PLAYER_TITLE_POSITION_BELOW_COVER)
+                .coerceIn(PLAYER_TITLE_POSITION_BELOW_COVER, PLAYER_TITLE_POSITION_ABOVE_COVER)
+        }
     val playerKeepScreenOn: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_PLAYER_KEEP_SCREEN_ON] ?: false }
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
@@ -615,6 +647,10 @@ class SettingsManager(private val context: Context) {
     }
     val dynamicCoverEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_DYNAMIC_COVER_ENABLED] ?: false }
+    val dynamicCoverCustomFoldersRaw: Flow<String> =
+        context.dataStore.data.map { normalizeDynamicCoverCustomFolders(it[KEY_DYNAMIC_COVER_CUSTOM_FOLDERS]) }
+    val dynamicCoverCustomFolders: Flow<List<String>> =
+        dynamicCoverCustomFoldersRaw.map(::parseDynamicCoverCustomFolders)
     val mcpServerEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_MCP_SERVER_ENABLED] ?: false }
     val startupPosterEnabled: Flow<Boolean> =
@@ -653,6 +689,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_HOME_CARD_OPACITY]?.coerceIn(20, 100) ?: 58 }
     val homeTileColors: Flow<String> =
         context.dataStore.data.map { it[KEY_HOME_TILE_COLORS] ?: "" }
+    val homeTileGradientEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_HOME_TILE_GRADIENT_ENABLED] ?: false }
+    val homeTileGradientStartColor: Flow<String> =
+        context.dataStore.data.map { it[KEY_HOME_TILE_GRADIENT_START_COLOR] ?: "" }
     val hiResLogoEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_HI_RES_LOGO_ENABLED] ?: false }
     val hiResLogoUri: Flow<String> =
@@ -661,6 +701,8 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_PLAYLIST_SPECIAL_ENTRIES_VISIBLE] ?: false }
     val showPlayNextInLists: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_SHOW_PLAY_NEXT_IN_LISTS] ?: false }
+    val autoShowSearchKeyboard: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_AUTO_SHOW_SEARCH_KEYBOARD] ?: true }
     val playNextMode: Flow<Int> =
         context.dataStore.data.map {
             it[KEY_PLAY_NEXT_MODE]?.coerceIn(PLAY_NEXT_MODE_REVERSE_STACK, PLAY_NEXT_MODE_FORWARD_STACK)
@@ -739,8 +781,10 @@ class SettingsManager(private val context: Context) {
     val lyricSecondaryFontScale: Flow<Int> = context.dataStore.data.map { it[KEY_LYRIC_SECONDARY_FONT_SCALE] ?: 100 }
     val lyricFontItalic: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_FONT_ITALIC] ?: false }
     val lyricFontApplyToPage: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_FONT_APPLY_TO_PAGE] ?: true }
+    val lyricFontApplyToDesktop: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_FONT_APPLY_TO_DESKTOP] ?: true }
     val lyricShareUseLyricFont: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_SHARE_USE_LYRIC_FONT] ?: false }
     val lyricPerspectiveEffect: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PERSPECTIVE_EFFECT] ?: false }
+    val lyricPerspectiveYAngle: Flow<Int> = context.dataStore.data.map { it[KEY_LYRIC_PERSPECTIVE_Y_ANGLE] ?: 25 }
     val scanIncludeFolders: Flow<String> = context.dataStore.data.map { it[KEY_SCAN_INCLUDE_FOLDERS] ?: "" }
     val scanExcludeFolders: Flow<String> = context.dataStore.data.map { it[KEY_SCAN_EXCLUDE_FOLDERS] ?: "" }
     val usbFolderUris: Flow<String> = context.dataStore.data.map { it[KEY_USB_FOLDER_URIS] ?: "" }
@@ -763,8 +807,10 @@ class SettingsManager(private val context: Context) {
     val artistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_LIST] ?: 0 }
     val albumDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ALBUM_DETAIL_SONG] ?: 0 }
     val artistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_DETAIL_SONG] ?: 0 }
+    val artistDetailAlbumSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_DETAIL_ALBUM] ?: 0 }
     val folderListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_LIST] ?: 0 }
     val folderDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_DETAIL_SONG] ?: 0 }
+    val folderPlaylistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_PLAYLIST_LIST] ?: 2 }
     val playlistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_LIST] ?: 2 }
     val playlistCustomOrder: Flow<List<String>> = context.dataStore.data.map {
         it[KEY_PLAYLIST_CUSTOM_ORDER]
@@ -968,7 +1014,22 @@ class SettingsManager(private val context: Context) {
     }
 
     suspend fun setReplayGainEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_REPLAYGAIN_ENABLED] = enabled }
+        context.dataStore.edit {
+            it[KEY_REPLAYGAIN_ENABLED] = enabled
+            it[KEY_REPLAYGAIN_MODE] = if (enabled) REPLAY_GAIN_AUTO else REPLAY_GAIN_OFF
+        }
+    }
+
+    suspend fun setReplayGainMode(mode: Int) {
+        val safeMode = mode.coerceIn(REPLAY_GAIN_OFF, REPLAY_GAIN_AUTO)
+        context.dataStore.edit {
+            it[KEY_REPLAYGAIN_MODE] = safeMode
+            it[KEY_REPLAYGAIN_ENABLED] = safeMode != REPLAY_GAIN_OFF
+        }
+    }
+
+    suspend fun setResumePlaybackPosition(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_RESUME_PLAYBACK_POSITION] = enabled }
     }
 
     suspend fun setAudioFocusDisabled(disabled: Boolean) {
@@ -1025,6 +1086,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_LYRIC_PERSPECTIVE_EFFECT] = enabled }
     }
 
+    suspend fun setLyricPerspectiveYAngle(angle: Int) {
+        context.dataStore.edit { it[KEY_LYRIC_PERSPECTIVE_Y_ANGLE] = angle.coerceIn(0, 45) }
+    }
+
     suspend fun setMiniPlayerLyricTranslation(enabled: Boolean) {
         context.dataStore.edit { it[KEY_MINI_PLAYER_LYRIC_TRANSLATION] = enabled }
     }
@@ -1051,10 +1116,6 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setTransportButtonOutlines(enabled: Boolean) {
         context.dataStore.edit { it[KEY_TRANSPORT_BUTTON_OUTLINES] = enabled }
-    }
-
-    suspend fun setPlayerProgressBarStyle(style: Int) {
-        context.dataStore.edit { it[KEY_PLAYER_PROGRESS_BAR_STYLE] = style }
     }
 
     suspend fun setPlayerHdrGlow(enabled: Boolean) {
@@ -1147,6 +1208,17 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setDynamicCoverEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_DYNAMIC_COVER_ENABLED] = enabled }
+    }
+
+    suspend fun setDynamicCoverCustomFolders(folders: String) {
+        context.dataStore.edit { prefs ->
+            val normalized = normalizeDynamicCoverCustomFolders(folders)
+            if (normalized.isBlank()) {
+                prefs.remove(KEY_DYNAMIC_COVER_CUSTOM_FOLDERS)
+            } else {
+                prefs[KEY_DYNAMIC_COVER_CUSTOM_FOLDERS] = normalized
+            }
+        }
     }
 
     suspend fun setMcpServerEnabled(enabled: Boolean) {
@@ -1243,6 +1315,17 @@ class SettingsManager(private val context: Context) {
         }
     }
 
+    suspend fun setHomeTileGradientEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_HOME_TILE_GRADIENT_ENABLED] = enabled }
+    }
+
+    suspend fun setHomeTileGradientStartColor(color: String) {
+        context.dataStore.edit {
+            val safeColor = color.trim()
+            if (safeColor.isBlank()) it.remove(KEY_HOME_TILE_GRADIENT_START_COLOR) else it[KEY_HOME_TILE_GRADIENT_START_COLOR] = safeColor
+        }
+    }
+
     suspend fun setHiResLogoEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_HI_RES_LOGO_ENABLED] = enabled }
     }
@@ -1260,6 +1343,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setShowPlayNextInLists(enabled: Boolean) {
         context.dataStore.edit { it[KEY_SHOW_PLAY_NEXT_IN_LISTS] = enabled }
+    }
+
+    suspend fun setAutoShowSearchKeyboard(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_AUTO_SHOW_SEARCH_KEYBOARD] = enabled }
     }
 
     suspend fun setPlayNextMode(mode: Int) {
@@ -1538,6 +1625,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_LYRIC_FONT_APPLY_TO_PAGE] = enabled }
     }
 
+    suspend fun setLyricFontApplyToDesktop(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_LYRIC_FONT_APPLY_TO_DESKTOP] = enabled }
+    }
+
     suspend fun setPlayerTapSeekEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_PLAYER_TAP_SEEK_ENABLED] = enabled }
     }
@@ -1552,6 +1643,21 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setPlayerCoverSwipeEnabled(enabled: Boolean) {
         context.dataStore.edit { it[KEY_PLAYER_COVER_SWIPE_ENABLED] = enabled }
+    }
+
+    suspend fun setLyricParserEngine(engine: Int) {
+        context.dataStore.edit {
+            it[KEY_LYRIC_PARSER_ENGINE] = engine.coerceIn(LYRIC_PARSER_ENGINE_AUTO, LYRIC_PARSER_ENGINE_ELLA)
+        }
+    }
+
+    suspend fun setPlayerTitlePosition(position: Int) {
+        context.dataStore.edit {
+            it[KEY_PLAYER_TITLE_POSITION] = position.coerceIn(
+                PLAYER_TITLE_POSITION_BELOW_COVER,
+                PLAYER_TITLE_POSITION_ABOVE_COVER
+            )
+        }
     }
 
     suspend fun setPlayerKeepScreenOn(enabled: Boolean) {
@@ -1578,12 +1684,20 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_SORT_ARTIST_DETAIL_SONG] = index.coerceAtLeast(0) }
     }
 
+    suspend fun setArtistDetailAlbumSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_ARTIST_DETAIL_ALBUM] = index.coerceAtLeast(0) }
+    }
+
     suspend fun setFolderListSortIndex(index: Int) {
         context.dataStore.edit { it[KEY_SORT_FOLDER_LIST] = index.coerceAtLeast(0) }
     }
 
     suspend fun setFolderDetailSongSortIndex(index: Int) {
         context.dataStore.edit { it[KEY_SORT_FOLDER_DETAIL_SONG] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setFolderPlaylistListSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_FOLDER_PLAYLIST_LIST] = index.coerceAtLeast(0) }
     }
 
     suspend fun setPlaylistListSortIndex(index: Int) {
@@ -1823,11 +1937,14 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_LYRIC_GETTER_ENABLED)
             setBoolean(KEY_IGNORE_LYRIC_HEADER_TAGS)
             setBoolean(KEY_REPLAYGAIN_ENABLED)
+            setInt(KEY_REPLAYGAIN_MODE)
+            setBoolean(KEY_RESUME_PLAYBACK_POSITION)
             setBoolean(KEY_AUDIO_FOCUS_DISABLED)
             setBoolean(KEY_LYRIC_PAGE_TRANSLATION)
             setBoolean(KEY_LYRIC_PAGE_KEEP_SCREEN_ON)
             setBoolean(KEY_LYRIC_FONT_ITALIC)
             setBoolean(KEY_LYRIC_FONT_APPLY_TO_PAGE)
+            setBoolean(KEY_LYRIC_FONT_APPLY_TO_DESKTOP)
             setBoolean(KEY_LYRIC_PERSPECTIVE_EFFECT)
             setBoolean(KEY_MINI_PLAYER_LYRIC_TRANSLATION)
             setBoolean(KEY_MINI_PLAYER_COVER_ROTATION)
@@ -1852,6 +1969,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_HI_RES_LOGO_ENABLED)
             setBoolean(KEY_PLAYLIST_SPECIAL_ENTRIES_VISIBLE)
             setBoolean(KEY_SHOW_PLAY_NEXT_IN_LISTS)
+            setBoolean(KEY_AUTO_SHOW_SEARCH_KEYBOARD)
             setBoolean(KEY_ADD_TO_PLAYLIST_APPEND_TO_END)
             setBoolean(KEY_SHOW_ALBUM_ARTISTS)
             setBoolean(KEY_HOME_TILE_PIN_BUTTONS_VISIBLE)
@@ -1907,13 +2025,13 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_SORT_ARTIST_LIST)
             setInt(KEY_SORT_ALBUM_DETAIL_SONG)
             setInt(KEY_SORT_ARTIST_DETAIL_SONG)
+            setInt(KEY_SORT_ARTIST_DETAIL_ALBUM)
             setInt(KEY_SORT_FOLDER_LIST)
             setInt(KEY_SORT_FOLDER_DETAIL_SONG)
             setInt(KEY_SORT_PLAYLIST_LIST)
             setInt(KEY_SORT_PLAYLIST_DETAIL_SONG)
             setInt(KEY_CATEGORY_GRID_COLUMNS)
             setInt(KEY_MINI_PLAYER_LYRIC_SECONDARY)
-            setInt(KEY_PLAYER_PROGRESS_BAR_STYLE)
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_TOP_OFFSET)
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_POSITION)
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_WIDTH)
@@ -2007,6 +2125,7 @@ class SettingsManager(private val context: Context) {
             setString(KEY_LYRIC_OFFSET_OVERRIDES)
             setString(KEY_PLAYLIST_CUSTOM_ORDER)
             setString(KEY_EQ_BANDS)
+            setString(KEY_DYNAMIC_COVER_CUSTOM_FOLDERS)
 
             fun clearMissingCustomImage(
                 enabledKey: Preferences.Key<Boolean>,
@@ -2071,6 +2190,20 @@ class SettingsManager(private val context: Context) {
             }
         }
     }
+
+    private fun parseDynamicCoverCustomFolders(raw: String): List<String> =
+        normalizeDynamicCoverCustomFolders(raw)
+            .split('\n')
+            .map(String::trim)
+            .filter(String::isNotBlank)
+
+    private fun normalizeDynamicCoverCustomFolders(raw: String?): String =
+        raw.orEmpty()
+            .split(Regex("""[;\r\n]+"""))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
 
     suspend fun setDecoderMode(mode: Int) {
         context.dataStore.edit { it[KEY_DECODER_MODE] = mode.coerceIn(0, 2) }

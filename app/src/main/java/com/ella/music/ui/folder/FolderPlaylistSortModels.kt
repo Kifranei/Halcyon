@@ -11,17 +11,20 @@ internal enum class FolderPlaylistSortMode(val labelRes: Int) {
     Name(R.string.playlist_sort_name),
     FolderCount(R.string.folder_playlist_sort_folder_count),
     SongCount(R.string.playlist_sort_song_count),
-    Duration(R.string.playlist_sort_duration)
+    Duration(R.string.playlist_sort_duration),
+    CustomDesc(R.string.playlist_sort_custom_desc)
 }
 
 internal fun List<FolderPlaylist>.sortedForFolderPlaylists(
     mode: FolderPlaylistSortMode,
     songCountProvider: (FolderPlaylist) -> Int,
     durationProvider: (FolderPlaylist) -> Long,
-    pinnedId: String? = null
+    pinnedIds: List<String> = emptyList()
 ): List<FolderPlaylist> {
     val sorted = when (mode) {
-        FolderPlaylistSortMode.Custom -> sortedBy { it.name.musicSortKey() }
+        // "Custom" defaults to creation-time descending (newest first) per issue #237③. Until the
+        // user manually reorders, this is the natural default. CustomDesc is the reverse of that.
+        FolderPlaylistSortMode.Custom -> sortedWith(compareByDescending<FolderPlaylist> { it.createdAt }.thenBy { it.name.musicSortKey() })
         FolderPlaylistSortMode.DateUpdated -> sortedWith(compareByDescending<FolderPlaylist> { it.updatedAt }.thenBy { it.name.musicSortKey() })
         FolderPlaylistSortMode.DateCreatedDesc -> sortedWith(compareByDescending<FolderPlaylist> { it.createdAt }.thenBy { it.name.musicSortKey() })
         FolderPlaylistSortMode.DateCreated -> sortedWith(compareBy<FolderPlaylist> { it.createdAt }.thenBy { it.name.musicSortKey() })
@@ -29,8 +32,13 @@ internal fun List<FolderPlaylist>.sortedForFolderPlaylists(
         FolderPlaylistSortMode.FolderCount -> sortedWith(compareByDescending<FolderPlaylist> { it.folders.size }.thenBy { it.name.musicSortKey() })
         FolderPlaylistSortMode.SongCount -> sortedWith(compareByDescending<FolderPlaylist> { songCountProvider(it) }.thenBy { it.name.musicSortKey() })
         FolderPlaylistSortMode.Duration -> sortedWith(compareByDescending<FolderPlaylist> { durationProvider(it) }.thenBy { it.name.musicSortKey() })
+        FolderPlaylistSortMode.CustomDesc -> sortedWith(compareBy<FolderPlaylist> { it.createdAt }.thenBy { it.name.musicSortKey() })
     }
-    if (pinnedId.isNullOrBlank()) return sorted
-    val pinned = sorted.firstOrNull { it.id == pinnedId } ?: return sorted
-    return listOf(pinned) + sorted.filterNot { it.id == pinnedId }
+    if (pinnedIds.isEmpty()) return sorted
+    val pinnedRank = pinnedIds.withIndex().associate { it.value to it.index }
+    val pinnedSet = pinnedRank.keys
+    val pinned = sorted
+        .filter { it.id in pinnedSet }
+        .sortedBy { pinnedRank[it.id] ?: Int.MAX_VALUE }
+    return pinned + sorted.filterNot { it.id in pinnedSet }
 }

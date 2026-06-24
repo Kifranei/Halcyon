@@ -21,6 +21,7 @@ internal fun PlayerLandscapeOverlayHost(
     expanded: Boolean,
     coverMode: Boolean,
     dynamicCoverEnabled: Boolean,
+    dynamicCoverCustomFolders: List<String>,
     song: Song?,
     embeddedCover: Bitmap?,
     paletteBitmap: Bitmap?,
@@ -34,6 +35,7 @@ internal fun PlayerLandscapeOverlayHost(
     audioInfo: AudioInfo?,
     palette: PlayerPalette,
     lyrics: List<LyricLine>,
+    lyricsLoading: Boolean,
     currentLyricIndex: Int,
     showTranslation: Boolean,
     showPronunciation: Boolean,
@@ -43,6 +45,8 @@ internal fun PlayerLandscapeOverlayHost(
     fontScale: Float,
     secondaryFontScale: Float,
     lyricTextAlign: Int,
+    lyricPerspectiveEffect: Boolean,
+    lyricPerspectiveYAngle: Int,
     showTotalDuration: Boolean,
     queueExpanded: Boolean,
     playlist: List<Song>,
@@ -84,13 +88,18 @@ internal fun PlayerLandscapeOverlayHost(
     val landscapeDynamicCoverSource by produceState<DynamicCoverSource?>(
         initialValue = null,
         dynamicCoverEnabled,
+        dynamicCoverCustomFolders,
         song?.id,
         dynamicCoverFailedPath
     ) {
         val current = song
         value = if (current != null) {
             withContext(Dispatchers.IO) {
-                current.dynamicCoverSource(context, includeExternalFiles = dynamicCoverEnabled)
+                current.dynamicCoverSource(
+                    context,
+                    includeExternalFiles = dynamicCoverEnabled,
+                    customRootPaths = dynamicCoverCustomFolders
+                )
                     ?.takeUnless { it.failureKey == dynamicCoverFailedPath }
             }
         } else {
@@ -172,6 +181,8 @@ internal fun PlayerLandscapeOverlayHost(
             fontScale = fontScale,
             secondaryFontScale = secondaryFontScale,
             lyricTextAlign = lyricTextAlign,
+            lyricPerspectiveEffect = lyricPerspectiveEffect,
+            lyricPerspectiveYAngle = lyricPerspectiveYAngle,
             showTotalDuration = showTotalDuration,
             palette = palette,
             flowEffectMode = flowEffectMode,

@@ -44,6 +44,7 @@ internal fun CoverPageContent(
     songAnnotation: String,
     dynamicCoverFailedPath: String?,
     dynamicCoverEnabled: Boolean,
+    dynamicCoverCustomFolders: List<String>,
     immersiveAlbumCover: Boolean,
     playerBackgroundEnabled: Boolean,
     playerBackgroundUri: String,
@@ -61,6 +62,7 @@ internal fun CoverPageContent(
     palette: PlayerPalette,
     lyricPalette: PlayerPalette,
     lyrics: List<LyricLine>,
+    lyricsLoading: Boolean,
     currentLyricIndex: Int,
     miniLyricLine: LyricLine?,
     showLyricTranslation: Boolean,
@@ -70,10 +72,13 @@ internal fun CoverPageContent(
     lyricFontWeight: FontWeight,
     lyricFontScale: Float,
     lyricSecondaryFontScale: Float,
+    lyricPerspectiveEffect: Boolean,
+    lyricPerspectiveYAngle: Int,
     lyricTextAlign: Int,
     playerTapSeekEnabled: Boolean,
     playerShowTotalDuration: Boolean,
     coverSwipeEnabled: Boolean,
+    playerTitlePosition: Int,
     showPlayerKeepScreenOnAction: Boolean,
     playerKeepScreenOn: Boolean,
     menuExpanded: Boolean,
@@ -152,6 +157,7 @@ internal fun CoverPageContent(
         annotation = songAnnotation,
         dynamicCoverFailedPath = dynamicCoverFailedPath,
         dynamicCoverEnabled = dynamicCoverEnabled,
+        dynamicCoverCustomFolders = dynamicCoverCustomFolders,
         immersiveAlbumCover = immersiveAlbumCover,
         playerBackgroundEnabled = playerBackgroundEnabled,
         playerBackgroundUri = playerBackgroundUri,
@@ -170,6 +176,7 @@ internal fun CoverPageContent(
         flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
         dynamicFlowEnabled = false,
         lyrics = lyrics,
+        lyricsLoading = lyricsLoading,
         currentLyricIndex = currentLyricIndex,
         miniLyricLine = miniLyricLine,
         showTranslation = showLyricTranslation,
@@ -179,10 +186,13 @@ internal fun CoverPageContent(
         fontWeight = lyricFontWeight,
         fontScale = lyricFontScale,
         secondaryFontScale = lyricSecondaryFontScale,
+        lyricPerspectiveEffect = lyricPerspectiveEffect,
+        lyricPerspectiveYAngle = lyricPerspectiveYAngle,
         lyricTextAlign = lyricTextAlign,
         playerTapSeekEnabled = playerTapSeekEnabled,
         playerShowTotalDuration = playerShowTotalDuration,
         coverSwipeEnabled = coverSwipeEnabled,
+        playerTitlePosition = playerTitlePosition,
         showPlayerKeepScreenOnAction = showPlayerKeepScreenOnAction,
         playerKeepScreenOn = playerKeepScreenOn,
         menuExpanded = menuExpanded,
@@ -411,6 +421,7 @@ internal fun LyricsPageContent(
     paletteBitmap: Bitmap?,
     songAnnotation: String,
     lyrics: List<LyricLine>,
+    lyricsLoading: Boolean,
     currentLyricIndex: Int,
     currentPosition: Long,
     showLyricTranslation: Boolean,
@@ -419,12 +430,14 @@ internal fun LyricsPageContent(
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
     lyricSourceMode: Int,
+    lyricParserEngine: Int,
     lyricFontFamily: FontFamily?,
     effectiveLyricFontPath: String,
     lyricFontWeight: FontWeight,
     lyricFontScale: Float,
     lyricSecondaryFontScale: Float,
     lyricPerspectiveEffect: Boolean,
+    lyricPerspectiveYAngle: Int,
     lyricTextAlign: Int,
     lyricPalette: PlayerPalette,
     isPlaying: Boolean,
@@ -444,6 +457,7 @@ internal fun LyricsPageContent(
     navigateToArtistOrChoose: (String) -> Unit,
     onDismissLyrics: () -> Unit,
     enableSwipeDismiss: Boolean,
+    backEnabled: Boolean = true,
     immersiveAlbumCover: Boolean,
     drawBackground: Boolean = true,
     modifier: Modifier = Modifier
@@ -454,6 +468,7 @@ internal fun LyricsPageContent(
         paletteBitmap = paletteBitmap,
         annotation = songAnnotation,
         lyrics = lyrics,
+        lyricsLoading = lyricsLoading,
         currentLyricIndex = currentLyricIndex,
         currentPosition = currentPosition,
         showTranslation = showLyricTranslation,
@@ -462,6 +477,7 @@ internal fun LyricsPageContent(
         lyricFormatAvailability = lyricFormatAvailability,
         preferTtmlLyrics = preferTtmlLyrics,
         lyricSourceMode = lyricSourceMode,
+        lyricParserEngine = lyricParserEngine,
         fontFamily = lyricFontFamily,
         fontPath = effectiveLyricFontPath,
         fontWeight = lyricFontWeight,
@@ -469,6 +485,7 @@ internal fun LyricsPageContent(
         fontScale = lyricFontScale,
         secondaryFontScale = lyricSecondaryFontScale,
         perspectiveEffect = lyricPerspectiveEffect,
+        perspectiveYAngle = lyricPerspectiveYAngle,
         lyricTextAlign = lyricTextAlign,
         palette = lyricPalette,
         flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
@@ -496,6 +513,12 @@ internal fun LyricsPageContent(
         onToggleKeepScreenOn = {
             scope.launch { settingsManager.setLyricPageKeepScreenOn(!lyricPageKeepScreenOn) }
         },
+        onTogglePerspectiveEffect = {
+            scope.launch { settingsManager.setLyricPerspectiveEffect(!lyricPerspectiveEffect) }
+        },
+        onPerspectiveYAngle = { angle ->
+            scope.launch { settingsManager.setLyricPerspectiveYAngle(angle) }
+        },
         onToggleFavorite = { playerViewModel.toggleCurrentSongFavorite() },
         onFontScale = { scale ->
             scope.launch { settingsManager.setLyricFontScale((scale * 100f).toInt()) }
@@ -509,10 +532,14 @@ internal fun LyricsPageContent(
         onLyricFormatPreference = { preferTtml ->
             playerViewModel.setLyricFormatPreference(preferTtml)
         },
+        onLyricParserEngine = { engine ->
+            scope.launch { settingsManager.setLyricParserEngine(engine) }
+        },
         onArtist = {
             navigateToArtistOrChoose(song?.artist.orEmpty())
         },
         enableSwipeDismiss = enableSwipeDismiss,
+        backEnabled = backEnabled,
         useBlurBackground = immersiveAlbumCover,
         drawBackground = drawBackground,
         modifier = modifier

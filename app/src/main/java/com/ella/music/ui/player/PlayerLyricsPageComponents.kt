@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -37,9 +38,11 @@ internal fun LyricsPlayerHeader(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SmallCover(
+        AlbumArtView(
             song = song,
             embeddedCover = embeddedCover,
+            cornerRadius = 12.dp,
+            contentScale = ContentScale.Fit,
             modifier = Modifier
                 .size(56.dp)
                 .clickable(onClick = onDismissLyrics)
@@ -75,17 +78,23 @@ internal fun LyricsPlayerMenuSheet(
     showPronunciation: Boolean,
     showTranslation: Boolean,
     keepScreenOn: Boolean,
+    perspectiveEffect: Boolean,
+    perspectiveYAngle: Int,
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
     lyricSourceMode: Int,
+    lyricParserEngine: Int,
     fontScale: Float,
     secondaryFontScale: Float,
     onDismiss: () -> Unit,
     onTogglePronunciation: () -> Unit,
     onToggleTranslation: () -> Unit,
     onToggleKeepScreenOn: () -> Unit,
+    onTogglePerspectiveEffect: () -> Unit,
+    onPerspectiveYAngle: (Int) -> Unit,
     onLyricSourceMode: (Int) -> Unit,
     onLyricFormatPreference: (Boolean) -> Unit,
+    onLyricParserEngine: (Int) -> Unit,
     onFontScale: (Float) -> Unit,
     onSecondaryFontScale: (Float) -> Unit,
     modifier: Modifier = Modifier
@@ -104,13 +113,19 @@ internal fun LyricsPlayerMenuSheet(
             lyricFormatAvailability = lyricFormatAvailability,
             preferTtmlLyrics = preferTtmlLyrics,
             lyricSourceMode = lyricSourceMode,
+            lyricParserEngine = lyricParserEngine,
             fontScale = fontScale,
             secondaryFontScale = secondaryFontScale,
+            perspectiveEffect = perspectiveEffect,
+            perspectiveYAngle = perspectiveYAngle,
             onTogglePronunciation = onTogglePronunciation,
             onToggleTranslation = onToggleTranslation,
             onToggleKeepScreenOn = onToggleKeepScreenOn,
+            onTogglePerspectiveEffect = onTogglePerspectiveEffect,
+            onPerspectiveYAngle = onPerspectiveYAngle,
             onLyricSourceMode = onLyricSourceMode,
             onLyricFormatPreference = onLyricFormatPreference,
+            onLyricParserEngine = onLyricParserEngine,
             onFontScale = onFontScale,
             onSecondaryFontScale = onSecondaryFontScale,
             modifier = modifier

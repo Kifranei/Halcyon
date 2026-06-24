@@ -47,6 +47,8 @@ import com.ella.music.ui.components.CreatePlaylistAndAddSheet
 import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.FloatingSelectionControls
+import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
+import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.SongItem
@@ -82,7 +84,7 @@ fun PlaylistDetailScreen(
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val showPlayNextInLists by mainViewModel.settingsManager.showPlayNextInLists.collectAsState(initial = false)
     val isFiveStarPlaylist = playlistId == FIVE_STAR_PLAYLIST_ID
-    val storedPlaylist = playlists.firstOrNull { it.id == playlistId }
+    val storedPlaylist = playlists.firstOrNull { it.id == playlistId || it.name == playlistId }
     val fiveStarSongs by produceState(initialValue = emptyList(), isFiveStarPlaylist, librarySongs, ratingRevision) {
         value = if (isFiveStarPlaylist) mainViewModel.getFiveStarSongs() else emptyList()
     }
@@ -102,7 +104,6 @@ fun PlaylistDetailScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var actionSong by remember { mutableStateOf<com.ella.music.data.model.Song?>(null) }
-    var sortExpanded by remember { mutableStateOf(false) }
     val sortIndex by mainViewModel.settingsManager.playlistDetailSongSortIndex.collectAsState(initial = 2)
     val sortMode = PlaylistSongSortMode.entries.getOrElse(sortIndex) { PlaylistSongSortMode.AddedAt }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -208,14 +209,13 @@ fun PlaylistDetailScreen(
     }
     fun selectedDisplayedSongs(): List<Song> =
         displayedSongs.filter { it.playlistIdentityKey() in selectedSongKeys }
-    BackHandler(enabled = selectionMode || sortExpanded || searchExpanded) {
+    BackHandler(enabled = selectionMode || searchExpanded) {
         when {
             selectionMode -> finishSelectionMode()
             searchExpanded -> {
                 searchExpanded = false
                 searchQuery = ""
             }
-            sortExpanded -> sortExpanded = false
         }
     }
     val displayedSongIndexByKey = remember(displayedSongs) {
@@ -321,16 +321,6 @@ fun PlaylistDetailScreen(
                 selectionMode = selectionMode,
                 showRemoveSelected = !isFiveStarPlaylist,
                 showExport = playlist != null && !isFiveStarPlaylist,
-                sortItems = PlaylistSongSortMode.entries.map { mode ->
-                    SortDropdownItem(
-                        text = stringResource(mode.labelRes),
-                        selected = sortMode == mode,
-                        onClick = {
-                            scope.launch { mainViewModel.settingsManager.setPlaylistDetailSongSortIndex(mode.ordinal) }
-                            scope.launch { listState.animateScrollToItem(0) }
-                        }
-                    )
-                },
                 onNavigationClick = {
                     if (selectionMode) finishSelectionMode() else onBack()
                 },
@@ -360,7 +350,14 @@ fun PlaylistDetailScreen(
                     searchExpanded = !searchExpanded
                     if (!searchExpanded) searchQuery = ""
                 },
-                onExportClick = { showExportFormatSheet = true }
+                onExportClick = { showExportFormatSheet = true },
+                onSelectionModeClick = {
+                    selectionMode = true
+                    if (selectedSongKeys.isEmpty()) {
+                        rangeAnchorSongKey = null
+                        rangeTargetSongKey = null
+                    }
+                }
             )
             DoubleTapScrollOverlay(
                 onDoubleTap = { scope.launch { listState.animateScrollToItem(0) } },
@@ -371,16 +368,6 @@ fun PlaylistDetailScreen(
                 endPadding = 160.dp
             )
         }
-
-        PlaylistDetailSortSection(
-            visible = sortExpanded && !selectionMode,
-            sortMode = sortMode,
-            onModeSelected = { mode ->
-                sortExpanded = false
-                scope.launch { mainViewModel.settingsManager.setPlaylistDetailSongSortIndex(mode.ordinal) }
-                scope.launch { listState.animateScrollToItem(0) }
-            }
-        )
 
         PlaylistDetailSearchSection(
             visible = searchExpanded && !selectionMode,
@@ -410,8 +397,7 @@ fun PlaylistDetailScreen(
                         coverModel = playlistCoverModel,
                         songCount = sortedSongs.size,
                         playCount = playlistPlayCount,
-                        duration = sortedSongs.sumOf { it.duration },
-                        sortLabel = stringResource(sortMode.labelRes)
+                        duration = sortedSongs.sumOf { it.duration }
                     )
                 }
 
@@ -550,7 +536,7 @@ fun PlaylistDetailScreen(
                 locateRequest = locateCurrentSongRequest,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 22.dp, bottom = 118.dp)
+                    .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
             )
 
             FloatingSelectionControls(
@@ -561,7 +547,7 @@ fun PlaylistDetailScreen(
                 onSelectAll = ::selectAllDisplayedSongs,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 22.dp, bottom = 118.dp)
+                    .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
             )
 
             SongMoreActionHost(

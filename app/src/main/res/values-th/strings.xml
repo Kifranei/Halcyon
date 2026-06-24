@@ -497,6 +497,16 @@
     <string name="settings_audio_screen_title">เสียง</string>
     <string name="settings_replay_gain">ปรับระดับ ReplayGain</string>
     <string name="settings_replay_gain_summary">ปรับระดับเสียงการเล่นโดยอัตโนมัติจากแท็กเสียง</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">โหมดสุ่ม</string>
     <string name="settings_play_next_mode">โหมดเล่นถัดไป</string>
     <string name="settings_previous_button">ปุ่มก่อนหน้า</string>
@@ -783,8 +793,6 @@
     <string name="settings_lyric_font_system_default_summary">แสดงเนื้อเพลงด้วยฟอนต์เริ่มต้นของแอป</string>
     <string name="settings_lyric_font_system_default_applied">ใช้ฟอนต์เริ่มต้นของแอป</string>
     <string name="settings_lyric_font_apply_to_page">ใช้กับหน้าเนื้อเพลง</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">ใช้สไตล์ฟอนต์กำหนดเองกับหน้าเนื้อเพลง</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">หน้าเนื้อเพลงใช้สไตล์ฟอนต์เริ่มต้น</string>
     <string name="settings_lyric_font_italic">ตัวเอียง</string>
     <string name="settings_lyric_font_italic_summary_enabled">ใช้สไตล์ตัวเอียงบนหน้าเนื้อเพลง</string>
     <string name="settings_lyric_font_italic_summary_disabled">ใช้สไตล์ตัวตรงปกติบนหน้าเนื้อเพลง</string>
@@ -1141,6 +1149,7 @@
     <string name="song_more_netease_song_id">NetEase song ID: %1$s</string>
     <string name="song_more_view_netease_info">Tap to view linked NetEase info</string>
     <string name="song_more_detail_format">Format</string>
+    <string name="song_more_detail_bitrate">Bitrate</string>
     <string name="song_more_detail_duration">Duration</string>
     <string name="song_more_detail_size">Size</string>
     <string name="song_more_detail_modified_time">Modified time</string>
@@ -1551,7 +1560,4 @@
     <string name="song_more_metadata_no_ttml_lyrics">无 TTML 歌词</string>
     <string name="song_more_metadata_section_lyrics">歌词</string>
     <string name="song_more_metadata_ttml_lyrics">TTML 歌词</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string></resources>
+</resources>

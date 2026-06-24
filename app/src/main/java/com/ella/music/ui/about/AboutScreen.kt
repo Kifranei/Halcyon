@@ -1,7 +1,5 @@
 package com.ella.music.ui.about
 
-import android.widget.Toast
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,15 +14,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +32,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,11 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.BuildConfig
 import com.ella.music.R
-import com.ella.music.data.SettingsManager
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import com.ella.music.ui.effect.BgEffectBackground
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -72,6 +64,8 @@ import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun AboutScreen(
@@ -82,6 +76,7 @@ fun AboutScreen(
     val lazyListState = rememberLazyListState()
     var logoHeightPx by remember { mutableIntStateOf(0) }
     val isDark = colorScheme.background.luminance() < 0.5f
+    var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Loading) }
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -91,6 +86,21 @@ fun AboutScreen(
                 val offset = lazyListState.firstVisibleItemScrollOffset
                 if (index > 0) 1f else (offset.toFloat() / logoHeightPx).coerceIn(0f, 1f)
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        updateState = withContext(Dispatchers.IO) {
+            runCatching { fetchLatestRelease() }
+                .fold(
+                    onSuccess = { release ->
+                        UpdateUiState.Ready(
+                            release = release,
+                            hasUpdate = compareVersionNames(release.versionName, BuildConfig.VERSION_NAME) > 0
+                        )
+                    },
+                    onFailure = { UpdateUiState.Error(it.localizedMessage.orEmpty()) }
+                )
         }
     }
 
@@ -120,6 +130,7 @@ fun AboutScreen(
             scrollProgress = scrollProgress,
             lazyListState = lazyListState,
             onLogoHeightChanged = { logoHeightPx = it },
+            updateState = updateState,
             onNavigateToUpdate = onNavigateToUpdate,
         )
     }
@@ -132,15 +143,13 @@ private fun AboutContent(
     scrollProgress: Float,
     lazyListState: androidx.compose.foundation.lazy.LazyListState,
     onLogoHeightChanged: (Int) -> Unit,
+    updateState: UpdateUiState,
     onNavigateToUpdate: () -> Unit,
 ) {
     val backdrop = rememberLayerBackdrop()
     val isDark = colorScheme.background.luminance() < 0.5f
     val blurEnable by remember { mutableStateOf(isRenderEffectSupported()) }
     val shaderSupported = remember { isRuntimeShaderSupported() }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val settingsManager = remember { SettingsManager.getInstance(context) }
     val uriHandler = LocalUriHandler.current
 
     val density = LocalDensity.current
@@ -151,15 +160,6 @@ private fun AboutContent(
 
     val titleBlend = remember(isDark) { aboutTitleBlendColors(isDark) }
 
-    var halcyonTapCount by remember { mutableIntStateOf(0) }
-    var showEasterEggToast by remember { mutableStateOf(false) }
-
-    LaunchedEffect(showEasterEggToast) {
-        if (showEasterEggToast) {
-            Toast.makeText(context, context.getString(R.string.easter_egg_activated), Toast.LENGTH_SHORT).show()
-            showEasterEggToast = false
-        }
-    }
     val cardBlendColors = remember(isDark) { aboutCardBlendColors(isDark) }
 
     BgEffectBackground(
@@ -187,22 +187,6 @@ private fun AboutContent(
             Text(
                 modifier = Modifier
                     .padding(top = 0.dp, bottom = 5.dp)
-                    .clickable {
-                        halcyonTapCount++
-                        if (halcyonTapCount >= 7) {
-                            halcyonTapCount = 0
-                            showEasterEggToast = true
-                            scope.launch {
-                                settingsManager.setPlayerProgressBarStyle(
-                                    if (settingsManager.playerProgressBarStyle.first() == SettingsManager.PROGRESS_BAR_STYLE_GLOW) {
-                                        SettingsManager.PROGRESS_BAR_STYLE_COMET
-                                    } else {
-                                        SettingsManager.PROGRESS_BAR_STYLE_GLOW
-                                    }
-                                )
-                            }
-                        }
-                    }
                     .then(
                         if (blurEnable) Modifier.textureBlur(
                             backdrop = backdrop,
@@ -251,10 +235,32 @@ private fun AboutContent(
                 SmallTitle(text = stringResource(R.string.about_project))
                 FrostedCard(backdrop = backdrop, blurEnable = blurEnable, cardBlendColors = cardBlendColors, scrollProgress = scrollProgress) {
                     BasicComponent(
-                        title = stringResource(R.string.about_update),
-                        summary = stringResource(R.string.about_update_summary),
+                        title = when {
+                            updateState is UpdateUiState.Ready && updateState.hasUpdate ->
+                                stringResource(R.string.update_new_version_found)
+                            else -> stringResource(R.string.about_update)
+                        },
+                        summary = when (updateState) {
+                            UpdateUiState.Loading -> stringResource(R.string.update_fetching_latest)
+                            is UpdateUiState.Ready -> if (updateState.hasUpdate) {
+                                stringResource(R.string.update_found_version, updateState.release.tagName)
+                            } else {
+                                stringResource(R.string.about_update_summary)
+                            }
+                            is UpdateUiState.Error -> stringResource(R.string.about_update_summary)
+                        },
                         onClick = onNavigateToUpdate,
                     )
+                    if (updateState is UpdateUiState.Ready && updateState.hasUpdate) {
+                        Button(
+                            onClick = onNavigateToUpdate,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Text(text = stringResource(R.string.update_download))
+                        }
+                    }
                     BasicComponent(
                         title = stringResource(R.string.about_open_source),
                         summary = "Apache-2.0",

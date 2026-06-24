@@ -10,7 +10,6 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import android.util.LruCache
@@ -42,6 +41,7 @@ import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.parser.EllaLyricsParser
 import com.ella.music.data.scanner.MediaStoreAudioItem
 import com.ella.music.data.scanner.MusicScanner
+import com.ella.music.data.scanner.toShallowSong
 import com.ella.music.data.webdav.WebDavClient
 import com.ella.music.data.webdav.WebDavConfig
 import java.io.File
@@ -57,12 +57,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import okhttp3.OkHttpClient
@@ -70,8 +68,6 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 enum class CoverUsage {
     ListThumbnail,
@@ -89,30 +85,6 @@ data class MusicScanSummary(
     val failed: Int = 0,
     val fullRescan: Boolean = false
 )
-
-private val LOCAL_AUDIO_EXTENSIONS = setOf(
-    "mp3",
-    "flac",
-    "ogg",
-    "opus",
-    "aac",
-    "m4a",
-    "mp4",
-    "wav",
-    "wave",
-    "wma",
-    "aiff",
-    "ape",
-    "alac"
-)
-
-private val DEFAULT_LOCAL_SCAN_EXCLUDE_FOLDERS = listOf(
-    "/storage/emulated/0/Music/Recordings"
-)
-
-private const val RECENT_MEDIASTORE_REFRESH_WINDOW_MS = 10 * 60 * 1000L
-private const val MAX_RECENT_MEDIASTORE_REFRESH_FILES = 256
-private const val MEDIASTORE_REFRESH_TIMEOUT_MS = 8_000L
 
 class MusicRepository(private val context: Context) {
     companion object {
@@ -176,7 +148,7 @@ class MusicRepository(private val context: Context) {
     private val snapshotManager = MusicSnapshotManager(
         File(context.filesDir, "library_search_snapshot.json"),
         File(context.filesDir, "library_rating_snapshot.json")
-    ) { song -> song.searchableTagValues(getSongTagInfo(song)).joinToString(separator = "\n").lowercase() }
+    ) { song -> buildSongSearchSnapshotText(song, includeCachedTagInfo = true) }
 
     private val audioInfoCache = ConcurrentHashMap<String, AudioInfo>()
     private val tagInfoCache = ConcurrentHashMap<String, SongTagInfo>()
@@ -209,7 +181,6 @@ class MusicRepository(private val context: Context) {
                 excludeFolders = excludeFolders,
                 deepMetadata = true
             ) { count -> scanProgressState.update(count) }
-                .map { song -> song.withRepositoryTags() }
             LibraryScanResult(
                 songs = scannedSongs,
                 summary = buildFullScanSummary(previousSongs, scannedSongs, fullRescan = true)
@@ -281,21 +252,76 @@ class MusicRepository(private val context: Context) {
         return MusicScanSummary(total = _songs.value.size)
     }
 
+    /**
+     * Refreshes (re-scans) the songs within the given [folders] and **merges** the results into
+     * the current library, rather than replacing the entire library. This is used by the
+     * "文件夹歌单" (folder playlist) refresh action: only songs under the playlist's folders are
+     * re-scanned for metadata/cover updates, and any newly-discovered songs in those folders are
+     * added. Songs elsewhere in the library are left untouched.
+     *
+     * @return a summary of the refresh (added/updated counts).
+     */
+    suspend fun refreshFolders(
+        folders: List<String>,
+        minDurationMs: Long = 0,
+        deepMetadata: Boolean = true
+    ): MusicScanSummary = withContext(Dispatchers.IO) {
+        val normalizedFolders = folders.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (normalizedFolders.isEmpty()) return@withContext MusicScanSummary(total = _songs.value.size)
+
+        val existingSongs = _songs.value
+        val existingByPath = existingSongs.associateBy { it.path }
+        val existingPaths = existingByPath.keys
+
+        // Scan only the specified folders.
+        val scannedSongs = scanner.scanAllSongs(
+            minDurationMs = minDurationMs,
+            includeFolders = normalizedFolders,
+            excludeFolders = emptyList(),
+            deepMetadata = deepMetadata
+        ) { count -> scanProgressState.update(count) }
+
+        val scannedByPath = scannedSongs.associateBy { it.path }
+        var updatedCount = 0
+        var addedCount = 0
+
+        // Build the merged library: keep all existing songs, but replace/update those whose path
+        // falls within the scanned folders, and add any brand-new songs found.
+        val merged = existingSongs.mapTo(ArrayList(existingSongs.size)) { existing ->
+            val scanned = scannedByPath[existing.path]
+            if (scanned != null) {
+                if (scanned != existing) updatedCount++
+                scanned
+            } else {
+                existing
+            }
+        }
+        // Add songs that are in the scanned folders but not already in the library.
+        val newPathSongs = scannedSongs.filter { it.path !in existingPaths }
+        if (newPathSongs.isNotEmpty()) {
+            merged.addAll(newPathSongs)
+            addedCount = newPathSongs.size
+        }
+
+        val clearedRatingSnapshots = snapshotManager.clearMissingFileSnapshots(merged.map { it.path }.toSet())
+        _songs.value = merged
+        _albums.value = merged.toAlbums()
+        saveLibraryCache(merged, _albums.value)
+        AppLogStore.info(
+            context,
+            "MusicScanner",
+            "Folder refresh finished: folders=${normalizedFolders.size} scanned=${scannedSongs.size} added=$addedCount updated=$updatedCount total=${merged.size}",
+            AppLogType.LIBRARY
+        )
+        MusicScanSummary(total = merged.size, added = addedCount, updated = updatedCount)
+    }
+
     private suspend fun synchronizeLibrary(
         minDurationMs: Long,
         includeFolders: List<String>,
         excludeFolders: List<String>
     ): LibraryScanResult = withContext(Dispatchers.IO) {
         val cachedSongs = _songs.value.takeIf { it.isNotEmpty() } ?: readCachedSongs()
-        val refreshedMediaStoreFiles = refreshRecentlyChangedLocalAudioFiles(cachedSongs, includeFolders, excludeFolders)
-        if (refreshedMediaStoreFiles > 0) {
-            AppLogStore.info(
-                context,
-                "MusicScanner",
-                "Requested MediaStore refresh for $refreshedMediaStoreFiles recently changed audio files",
-                AppLogType.LIBRARY
-            )
-        }
         val cachedBySyncKey = cachedSongs.associateBy { it.librarySyncKey() }
         val cachedByPath = cachedSongs.associateBy { it.path }
         val currentItems = scanner.enumerateAudioFiles(
@@ -329,11 +355,10 @@ class MusicRepository(private val context: Context) {
 
             if (needsUpdate) {
                 val scanned = runCatching {
-                    scanner.scanAudioItem(
+                    buildIncrementalLibrarySong(
                         item = item,
-                        minDurationMs = minDurationMs,
-                        deepMetadata = true
-                    )?.withRepositoryTags()
+                        minDurationMs = minDurationMs
+                    )
                 }.onFailure { error ->
                     failedCount++
                     AppLogStore.warn(
@@ -363,7 +388,7 @@ class MusicRepository(private val context: Context) {
                 )
                 if (reused.duration >= minDurationMs) {
                     mergedSongs += reused
-                    if (cached.hasSameLibraryTags(reused)) reusedCount++ else updatedCount++
+                    reusedCount++
                 }
             }
             scanProgressState.update(index + 1)
@@ -425,90 +450,18 @@ class MusicRepository(private val context: Context) {
         val summary: MusicScanSummary
     )
 
-    private suspend fun refreshRecentlyChangedLocalAudioFiles(
-        cachedSongs: List<Song>,
-        includeFolders: List<String>,
-        excludeFolders: List<String>
-    ): Int = withContext(Dispatchers.IO) {
-        if (cachedSongs.isEmpty()) return@withContext 0
-
-        val knownPaths = cachedSongs
-            .asSequence()
-            .map { it.path.replace('\\', '/') }
-            .filter { it.isNotBlank() && !it.isHttpAudioSource() && !it.isContentAudioSource() }
-            .toSet()
-        if (knownPaths.isEmpty()) return@withContext 0
-
-        val newestKnownModified = cachedSongs.maxOfOrNull { it.dateModified } ?: 0L
-        val recentThreshold = (newestKnownModified - RECENT_MEDIASTORE_REFRESH_WINDOW_MS).coerceAtLeast(0L)
-        val excluded = (DEFAULT_LOCAL_SCAN_EXCLUDE_FOLDERS + excludeFolders)
-            .mapNotNull { it.normalizedLocalFolderPath() }
-        val roots = localMediaRefreshRoots(includeFolders)
-            .filter { it.exists() && it.isDirectory }
-            .distinctBy { it.absolutePath.lowercase() }
-
-        val candidates = roots
-            .asSequence()
-            .flatMap { root ->
-                runCatching {
-                    root.walkTopDown()
-                        .onEnter { dir -> dir.toString().isAllowedByLocalFolderFilters(emptyList(), excluded) }
-                        .filter { file ->
-                            file.isFile &&
-                                file.extension.lowercase() in LOCAL_AUDIO_EXTENSIONS &&
-                                file.toString().isAllowedByLocalFolderFilters(emptyList(), excluded)
-                        }
-                        .filter { file ->
-                            val path = file.absolutePath.replace('\\', '/')
-                            path !in knownPaths || file.lastModified() >= recentThreshold
-                        }
-                        .toList()
-                }.getOrDefault(emptyList()).asSequence()
-            }
-            .sortedByDescending { it.lastModified() }
-            .take(MAX_RECENT_MEDIASTORE_REFRESH_FILES)
-            .map { it.absolutePath }
-            .toList()
-
-        if (candidates.isEmpty()) return@withContext 0
-        scanFilesIntoMediaStore(candidates)
-        candidates.size
-    }
-
-    private fun localMediaRefreshRoots(includeFolders: List<String>): List<File> {
-        val customRoots = includeFolders
-            .filterNot { it == "__ella_no_custom_folder__" }
-            .map { File(it) }
-            .filter { it.exists() && it.isDirectory }
-        if (customRoots.isNotEmpty()) return customRoots
-
-        return listOf(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            File(Environment.getExternalStorageDirectory(), "Audiobooks"),
-            File(Environment.getExternalStorageDirectory(), "Podcasts")
-        )
-    }
-
-    private suspend fun scanFilesIntoMediaStore(paths: List<String>) {
-        if (paths.isEmpty()) return
-        withTimeoutOrNull(MEDIASTORE_REFRESH_TIMEOUT_MS) {
-            suspendCancellableCoroutine<Unit> { continuation ->
-                val remaining = AtomicInteger(paths.size)
-                val completed = AtomicBoolean(false)
-                fun completeOne() {
-                    if (remaining.decrementAndGet() <= 0 && completed.compareAndSet(false, true)) {
-                        continuation.resume(Unit)
-                    }
-                }
-                continuation.invokeOnCancellation {
-                    completed.set(true)
-                }
-                MediaScannerConnection.scanFile(context, paths.toTypedArray(), null) { _, _ ->
-                    if (!completed.get()) completeOne()
-                }
-            }
+    private suspend fun buildIncrementalLibrarySong(
+        item: MediaStoreAudioItem,
+        minDurationMs: Long
+    ): Song? {
+        item.toShallowSong(minDurationMs)?.let { shallow ->
+            return shallow.withRepositoryTags()
         }
+        return scanner.scanAudioItem(
+            item = item,
+            minDurationMs = minDurationMs,
+            deepMetadata = false
+        )?.withRepositoryTags()
     }
 
     suspend fun refreshSongAfterExternalEdit(song: Song): Song? = withContext(Dispatchers.IO) {
@@ -568,11 +521,13 @@ class MusicRepository(private val context: Context) {
 
     suspend fun reloadLyricsByFormat(song: Song, preferTtml: Boolean): List<LyricLine> = lyricsManager.reloadLyricsByFormat(song, preferTtml)
 
-    fun getReplayGain(song: Song): Float? {
-        val cacheKey = song.metadataCacheKey()
+    fun getReplayGain(song: Song, mode: Int = SettingsManager.REPLAY_GAIN_AUTO): Float? {
+        val safeMode = mode.coerceIn(SettingsManager.REPLAY_GAIN_OFF, SettingsManager.REPLAY_GAIN_AUTO)
+        if (safeMode == SettingsManager.REPLAY_GAIN_OFF) return null
+        val cacheKey = "${song.metadataCacheKey()}:rg=$safeMode"
         replayGainCache[cacheKey]?.let { return it }
         if (replayGainMissingCache.contains(cacheKey)) return null
-        val gain = scanner.extractReplayGain(song.effectiveLocalPathForMetadata())
+        val gain = scanner.extractReplayGain(song.effectiveLocalPathForMetadata(), safeMode)
         if (gain == null) {
             replayGainCache.remove(cacheKey)
             replayGainMissingCache.add(cacheKey)
@@ -668,6 +623,16 @@ class MusicRepository(private val context: Context) {
         return info
     }
 
+    fun getCachedSongTagInfo(song: Song): SongTagInfo? =
+        tagInfoCache[song.metadataCacheKey()]
+
+    private fun resolveSongRatingFromTags(song: Song): Int =
+        runCatching { getSongTagInfo(song).rating.coerceIn(0, 5) }
+            .getOrElse {
+                Log.w("MusicRepo", "Failed to resolve rating for ${song.path}", it)
+                0
+            }
+
     suspend fun songMatchesSearchSnapshot(song: Song, query: String): Boolean =
         snapshotManager.songMatchesSearchSnapshot(song, query)
 
@@ -677,18 +642,44 @@ class MusicRepository(private val context: Context) {
     suspend fun getSongSearchText(song: Song): String =
         snapshotManager.getSongSearchText(song)
 
-    suspend fun preloadLibrarySearchSnapshot(songs: List<Song>) =
-        snapshotManager.preloadSearchSnapshot(songs)
+    suspend fun preloadLibrarySearchSnapshot(
+        songs: List<Song>,
+        refreshExisting: Boolean = false
+    ) = snapshotManager.preloadSearchSnapshot(songs, refreshExisting)
+
+    suspend fun preloadSongTagInfos(songs: List<Song>) = withContext(Dispatchers.IO) {
+        songs.forEach(::getSongTagInfo)
+    }
 
     suspend fun clearLibrarySnapshotCache() = withContext(Dispatchers.IO) {
         snapshotManager.clearLibraryCache()
     }
 
-    fun getSongRating(song: Song): Int =
-        snapshotManager.getSongRating(song)
+    fun getSongRating(song: Song): Int {
+        snapshotManager.getFreshSongRating(song)?.let { return it }
+        val resolved = resolveSongRatingFromTags(song)
+        snapshotManager.updateRatingSnapshot(song, resolved, trustedLocalWrite = false)
+        return resolved
+    }
 
-    suspend fun preloadSongRatings(songs: List<Song>) =
-        snapshotManager.preloadSongRatings(songs)
+    suspend fun preloadSongRatings(songs: List<Song>) = withContext(Dispatchers.IO) {
+        snapshotManager.preloadSongRatings(songs, ::resolveSongRatingFromTags)
+        snapshotManager.saveAll()
+    }
+
+    private fun buildSongSearchSnapshotText(
+        song: Song,
+        includeCachedTagInfo: Boolean
+    ): String {
+        val tagInfo = if (includeCachedTagInfo) {
+            getCachedSongTagInfo(song) ?: SongTagInfo()
+        } else {
+            SongTagInfo()
+        }
+        return song.searchableTagValues(tagInfo)
+            .joinToString(separator = "\n")
+            .lowercase()
+    }
 
     suspend fun writeSongRating(song: Song, rating: Int): Result<Song?> = withContext(Dispatchers.IO) {
         val safeRating = rating.coerceIn(0, 5)
@@ -1278,18 +1269,6 @@ class MusicRepository(private val context: Context) {
         )
     }
 
-    private fun Song.hasSameLibraryTags(other: Song): Boolean =
-        title == other.title &&
-            artist == other.artist &&
-            album == other.album &&
-            albumArtist == other.albumArtist &&
-            genre == other.genre &&
-            year == other.year &&
-            composer == other.composer &&
-            lyricist == other.lyricist &&
-            trackNumber == other.trackNumber &&
-            discNumber == other.discNumber
-
     private fun Song.needsMetadataPlaceholderRefresh(): Boolean =
         LibraryNormalizer.isGeneratedUnknownArtistPlaceholder(artist) ||
             LibraryNormalizer.isGeneratedUnknownAlbumPlaceholder(album) ||
@@ -1607,25 +1586,6 @@ class MusicRepository(private val context: Context) {
             "replaygain_album_peak",
             "replaygain_reference_loudness"
         )
-    }
-
-    private fun String.normalizedLocalFolderPath(): String? {
-        val normalized = trim().replace('\\', '/').trimEnd('/').lowercase()
-        return normalized.takeIf { it.isNotBlank() }
-    }
-
-    private fun String.isAllowedByLocalFolderFilters(
-        includeFolders: List<String>,
-        excludeFolders: List<String>
-    ): Boolean {
-        val normalizedPath = replace('\\', '/').lowercase()
-        val included = includeFolders.isEmpty() || includeFolders.any { folder ->
-            normalizedPath == folder || normalizedPath.startsWith("$folder/")
-        }
-        if (!included) return false
-        return excludeFolders.none { folder ->
-            normalizedPath == folder || normalizedPath.startsWith("$folder/")
-        }
     }
 
     private data class LibrarySyncInfo(

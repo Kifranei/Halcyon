@@ -300,6 +300,8 @@
     <string name="settings_open_player_on_play_summary">本地、WebDAV 和在线歌曲点播放后自动打开播放界面</string>
     <string name="settings_show_play_next_in_lists">列表中显示下一首播放</string>
     <string name="settings_show_play_next_in_lists_summary">在歌曲列表的时长左侧显示快捷按钮；关闭后仍可从歌曲菜单操作</string>
+    <string name="settings_auto_show_search_keyboard">点击搜索按钮自动弹出输入法</string>
+    <string name="settings_auto_show_search_keyboard_summary">关闭后仅展开搜索栏，不再自动聚焦并弹出键盘</string>
 
     <string name="share_song">分享歌曲</string>
     <string name="share_no_available_app">没有可用的分享应用</string>
@@ -313,6 +315,10 @@
     <string name="lyric_share_unknown_artist">未知艺术家</string>
     <string name="lyric_share_footer_default">Halcyon</string>
     <string name="lyric_share_footer_custom">by @%1$s</string>
+    <string name="lyric_video_share_generating">正在生成视频…</string>
+    <string name="lyric_video_share_failed">生成视频失败</string>
+    <string name="lyric_video_share_chooser_title">分享歌词视频</string>
+    <string name="lyric_video_share_cancel">取消</string>
     <string name="aspect_pro_requires_local_audio">Aspect Pro 需要本地音频文件</string>
     <string name="aspect_pro_open_failed">未能打开 Aspect Pro，请确认已安装</string>
 
@@ -424,6 +430,8 @@
     <string name="listening_calendar_empty_day">今日无播放记录</string>
     <string name="listening_calendar_records_total">%1$d 条播放记录</string>
     <string name="listening_calendar_unique_songs">%1$d 首不同歌曲</string>
+    <string name="listening_calendar_remove_history_title">移除听歌记录</string>
+    <string name="listening_calendar_remove_history_message">确定移除这条听歌记录吗？移除后该记录将不再显示，便于排除错误歌曲记录导致的问题。</string>
     <string name="album_search_placeholder">搜索专辑或艺术家</string>
     <string name="album_empty">未找到专辑</string>
     <string name="album_list_summary">%1$d 张专辑 · %2$s</string>
@@ -482,10 +490,6 @@
     <string name="folder_playlist_more_refresh">刷新</string>
     <string name="folder_playlist_more_pin">置顶</string>
     <string name="playlist_name_exists">歌单名已存在</string>
-    <string name="settings_progress_bar_style">进度条样式</string>
-    <string name="settings_progress_bar_glow">辉光</string>
-    <string name="settings_progress_bar_comet">彗星</string>
-    <string name="easter_egg_activated">彩蛋已激活 ✨</string>
     <string name="folder_playlist_delete_title">删除文件夹歌单</string>
     <string name="folder_playlist_delete_message">确定要删除「%1$s」吗？不会删除音乐文件。</string>
     <string name="folder_show_folder">显示文件夹</string>
@@ -571,6 +575,16 @@
     <string name="equalizer_unavailable">当前设备暂不支持音效,或开始播放后再来调节。</string>
     <string name="settings_replay_gain">ReplayGain 音量均衡</string>
     <string name="settings_replay_gain_summary">根据音频标签自动调整播放音量</string>
+    <string name="settings_replay_gain_off">关闭</string>
+    <string name="settings_replay_gain_track">按单曲</string>
+    <string name="settings_replay_gain_album">按专辑</string>
+    <string name="settings_replay_gain_auto">自动</string>
+    <string name="settings_replay_gain_off_summary">不调整播放音量</string>
+    <string name="settings_replay_gain_track_summary">使用 replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">使用 replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">优先使用专辑增益，没有时回落到单曲增益</string>
+    <string name="settings_resume_playback_position">断点续播</string>
+    <string name="settings_resume_playback_position_summary">切回之前听过的歌曲时，从离开时的位置继续播放</string>
     <string name="settings_shuffle_mode">随机播放模式</string>
     <string name="settings_play_next_mode">下一首播放模式</string>
     <string name="settings_previous_button">上一曲按钮</string>
@@ -851,6 +865,8 @@
     <string name="settings_dynamic_cover_enabled">已开启动态封面</string>
     <string name="settings_dynamic_cover_permission_grant">请在系统设置中授予视频权限后再开启动态封面</string>
     <string name="settings_dynamic_cover_permission_denied">未授予视频权限，动态封面已关闭</string>
+    <string name="settings_dynamic_cover_custom_folders">自定义动态封面文件夹</string>
+    <string name="settings_dynamic_cover_custom_folders_summary">每行一个根目录；兼容 Song/、Album/ 或根目录平铺的 mp4 封面结构</string>
     <string name="settings_startup_poster">开屏海报</string>
     <string name="settings_startup_poster_summary">开启并选择图片后，每次打开 Halcyon 时显示约 3 秒</string>
     <string name="settings_startup_poster_image">选择开屏海报图片</string>
@@ -870,13 +886,15 @@
     <string name="settings_player_background_opacity_summary">调节播放页自定义背景图片的显示强度</string>
     <string name="settings_player_background_dim">播放页背景压暗</string>
     <string name="settings_player_background_dim_summary">在播放页自定义背景上叠加暗色遮罩</string>
-    <string name="settings_beautiful_lyrics_background">Beautiful Lyrics 动态背景</string>
-    <string name="settings_beautiful_lyrics_background_summary">在歌词页、平板横屏播放页和横屏专辑播放页使用封面取色动态背景</string>
-    <string name="settings_beautiful_lyrics_speed">Beautiful Lyrics 动画速度</string>
+    <string name="settings_beautiful_lyrics_background">播放与歌词页背景</string>
+    <string name="settings_beautiful_lyrics_background_summary">静态背景，节省资源；动态背景，取色更鲜艳</string>
+    <string name="settings_beautiful_lyrics_background_static">静态背景</string>
+    <string name="settings_beautiful_lyrics_background_dynamic">动态背景</string>
+    <string name="settings_beautiful_lyrics_speed">动态背景动画速度</string>
     <string name="settings_beautiful_lyrics_speed_summary">数值越大，背景圆形纹理移动越快</string>
-    <string name="settings_beautiful_lyrics_blur">Beautiful Lyrics 背景模糊</string>
+    <string name="settings_beautiful_lyrics_blur">动态背景模糊程度</string>
     <string name="settings_beautiful_lyrics_blur_summary">调节动态背景的柔化程度</string>
-    <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics 背景亮度</string>
+    <string name="settings_beautiful_lyrics_brightness">动态背景亮度</string>
     <string name="settings_beautiful_lyrics_brightness_summary">调节动态背景的整体亮度</string>
     <string name="settings_home_card_color">首页功能卡片颜色</string>
     <string name="settings_home_card_color_default">跟随主题默认色</string>
@@ -885,6 +903,9 @@
     <string name="settings_home_tile_colors_title">功能块颜色</string>
     <string name="settings_home_tile_colors_summary">自定义首页每一个音乐库和在线音乐功能块颜色</string>
     <string name="settings_home_tile_color_default">使用默认颜色</string>
+    <string name="settings_home_tile_gradient_enabled">功能块半透明渐变</string>
+    <string name="settings_home_tile_gradient_enabled_summary">开启后首页功能块使用半透明渐变色；关闭时保持纯色</string>
+    <string name="settings_home_tile_gradient_start_color">渐变起始颜色</string>
     <string name="settings_hi_res_logo">Hi-Res 封面标识</string>
     <string name="settings_hi_res_logo_summary">非沉浸播放页中，Hi-Res 音质歌曲的封面右下角显示小标识</string>
     <string name="settings_hi_res_logo_image">选择 Hi-Res 标识图片</string>
@@ -896,6 +917,9 @@
     <string name="settings_custom_image_save_failed">保存自定义图片失败</string>
     <string name="settings_player_immersive_cover">沉浸专辑封面</string>
     <string name="settings_player_immersive_cover_summary">开启后播放页封面延伸到顶部；关闭后使用收敛的圆角封面布局</string>
+    <string name="settings_player_title_position">非沉浸播放页标题位置</string>
+    <string name="settings_player_title_position_below_cover">封面下方</string>
+    <string name="settings_player_title_position_above_cover">封面上方</string>
     <string name="settings_player_tap_seek">点击进度条跳转播放进度</string>
     <string name="settings_player_tap_seek_summary">关闭后仅支持拖动进度条跳转；开启后可直接点击播放页进度条任意位置跳转</string>
     <string name="settings_player_cover_swipe">封面左右滑动切歌</string>
@@ -917,9 +941,6 @@
     <string name="settings_lyric_font_list">字体列表</string>
     <string name="settings_lyric_font_system_default_summary">使用应用默认字体渲染歌词</string>
     <string name="settings_lyric_font_system_default_applied">已使用应用默认字体</string>
-    <string name="settings_lyric_font_apply_to_page">应用到歌词页</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">已将自定义字体效果应用到歌词页</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">歌词页继续使用默认字体样式</string>
     <string name="settings_lyric_font_italic">斜体</string>
     <string name="settings_lyric_font_italic_summary_enabled">歌词页使用斜体样式</string>
     <string name="settings_lyric_font_italic_summary_disabled">歌词页使用正常字形</string>
@@ -948,8 +969,12 @@
     <string name="settings_openai_model">OpenAI 模型</string>
     <string name="settings_openai_model_summary">例如 %1$s；可按账号可用模型自行修改</string>
     <string name="settings_lyric_share_card">歌词卡片分享</string>
-    <string name="settings_lyric_share_use_lyric_font">使用歌词字体</string>
+    <string name="settings_lyric_share_use_lyric_font">字体应用到歌词卡片</string>
     <string name="settings_lyric_share_use_lyric_font_summary">开启后分享卡片和预览会跟随歌词页的自定义字体与粗细</string>
+    <string name="settings_lyric_font_apply_to_page">字体应用到播放页/歌词页</string>
+    <string name="settings_lyric_font_apply_to_page_summary">开启后播放页与歌词页的歌曲名称、艺术家名称、注释跟随自定义字体；关闭则使用全局字体</string>
+    <string name="settings_lyric_font_apply_to_desktop">字体应用到桌面歌词</string>
+    <string name="settings_lyric_font_apply_to_desktop_summary">开启后桌面歌词跟随自定义字体；关闭则使用系统默认字体</string>
     <string name="settings_lyric_share_custom_info">自定义信息</string>
     <string name="settings_lyric_share_custom_info_summary">留空显示 Halcyon；填写名称后显示为 by @名称</string>
     <string name="settings_tag_scraping">音乐标签刮削</string>
@@ -1118,6 +1143,9 @@
     <string name="player_show_translation">显示翻译</string>
     <string name="player_disable_keep_screen_on">关闭歌词页常亮</string>
     <string name="player_enable_keep_screen_on">开启歌词页常亮</string>
+    <string name="player_disable_perspective_effect">关闭立体歌词效果</string>
+    <string name="player_enable_perspective_effect">开启立体歌词效果</string>
+    <string name="player_perspective_y_angle">Y轴旋转角度</string>
     <string name="player_disable_playback_keep_screen_on">关闭播放页常亮</string>
     <string name="player_enable_playback_keep_screen_on">开启播放页常亮</string>
     <string name="player_lyric_font_size">歌词字号</string>
@@ -1193,6 +1221,7 @@
     <string name="playlist_remove_selected_title">从歌单移除</string>
     <string name="playlist_remove_selected_message">确定要从当前歌单移除已选的 %1$d 首歌曲吗？不会删除本地文件。</string>
     <string name="playlist_detail_summary">%1$d 首歌曲 · %2$s · %3$s</string>
+    <string name="playlist_detail_summary_basic">%1$d 首歌曲 · %2$s</string>
     <string name="playlist_sort_custom">自定义</string>
     <string name="playlist_sort_custom_desc">自定义倒序</string>
     <string name="playlist_sort_updated_at">最近更新</string>
@@ -1282,6 +1311,7 @@
     <string name="song_more_netease_song_id">网易云歌曲 ID：%1$s</string>
     <string name="song_more_view_netease_info">点击查看网易云关联信息</string>
     <string name="song_more_detail_format">格式</string>
+    <string name="song_more_detail_bitrate">比特率</string>
     <string name="song_more_detail_duration">时长</string>
     <string name="song_more_detail_size">大小</string>
     <string name="song_more_detail_modified_time">修改时间</string>
@@ -1555,4 +1585,5 @@
     <string name="settings_hide_system_bars">隐藏状态栏和导航栏</string>
     <string name="settings_hide_system_bars_summary">进入全屏沉浸，隐藏系统状态栏与导航栏，适合车机等场景</string>
     <string name="settings_player_bg_theme">播放页背景</string>
+
 </resources>

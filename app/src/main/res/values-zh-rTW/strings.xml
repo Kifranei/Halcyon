@@ -497,6 +497,16 @@
     <string name="settings_audio_screen_title">音訊</string>
     <string name="settings_replay_gain">ReplayGain 音量平衡</string>
     <string name="settings_replay_gain_summary">根據音訊標籤自動調整播放音量</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">隨機播放模式</string>
     <string name="settings_play_next_mode">下一首播放模式</string>
     <string name="settings_previous_button">上一首按鈕</string>
@@ -783,8 +793,6 @@
     <string name="settings_lyric_font_system_default_summary">使用應用預設字體渲染歌詞</string>
     <string name="settings_lyric_font_system_default_applied">已使用應用預設字體</string>
     <string name="settings_lyric_font_apply_to_page">應用到歌詞頁</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">已將自訂字體效果應用到歌詞頁</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">歌詞頁繼續使用預設字體樣式</string>
     <string name="settings_lyric_font_italic">斜體</string>
     <string name="settings_lyric_font_italic_summary_enabled">歌詞頁使用斜體樣式</string>
     <string name="settings_lyric_font_italic_summary_disabled">歌詞頁使用正常字形</string>
@@ -1141,6 +1149,7 @@
     <string name="song_more_netease_song_id">網易雲音樂歌曲 ID：%1$s</string>
     <string name="song_more_view_netease_info">點一下檢視網易雲音樂關聯資訊</string>
     <string name="song_more_detail_format">格式</string>
+    <string name="song_more_detail_bitrate">比特率</string>
     <string name="song_more_detail_duration">長度</string>
     <string name="song_more_detail_size">大小</string>
     <string name="song_more_detail_modified_time">修改時間</string>
@@ -1427,6 +1436,9 @@
     <string name="settings_home_card_color_default">Follow theme default</string>
     <string name="settings_home_card_opacity">Home card opacity</string>
     <string name="settings_home_card_opacity_summary">Adjust the background opacity of home library and online music cards.</string>
+    <string name="settings_home_tile_gradient_enabled">Tile translucent gradient</string>
+    <string name="settings_home_tile_gradient_enabled_summary">Use a translucent gradient on home tiles instead of a solid color.</string>
+    <string name="settings_home_tile_gradient_start_color">Gradient start color</string>
     <string name="song_more_metadata_section_cover">Song cover</string>
     <string name="song_more_metadata_cover_empty">No cover</string>
     <string name="song_more_metadata_cover_choose">Choose cover</string>
@@ -1551,7 +1563,4 @@
     <string name="song_more_metadata_no_ttml_lyrics">无 TTML 歌词</string>
     <string name="song_more_metadata_section_lyrics">歌词</string>
     <string name="song_more_metadata_ttml_lyrics">TTML 歌词</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string></resources>
+</resources>

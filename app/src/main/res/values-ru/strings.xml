@@ -495,6 +495,16 @@
     <string name="settings_audio_screen_title">Аудио</string>
     <string name="settings_replay_gain">ReplayGain выравнивание</string>
     <string name="settings_replay_gain_summary">Автоматическая регулировка громкости воспроизведения с помощью аудиотегов</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">Режим перемешивания</string>
     <string name="settings_play_next_mode">Воспроизвести следующий режим</string>
     <string name="settings_previous_button">Предыдущая кнопка</string>
@@ -781,8 +791,6 @@
     <string name="settings_lyric_font_system_default_summary">Отрисовывайте тексты песен с помощью шрифта приложения по умолчанию.</string>
     <string name="settings_lyric_font_system_default_applied">Использование шрифта приложения по умолчанию</string>
     <string name="settings_lyric_font_apply_to_page">Применить к странице с текстом песни</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">К странице с текстом текста применяется собственный стиль шрифта.</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">На странице с текстами песен сохраняется стиль шрифта по умолчанию.</string>
     <string name="settings_lyric_font_italic">Курсив</string>
     <string name="settings_lyric_font_italic_summary_enabled">Используйте курсив на странице с текстом песни.</string>
     <string name="settings_lyric_font_italic_summary_disabled">Используйте обычный вертикальный стиль на странице с текстом песни.</string>
@@ -1139,6 +1147,7 @@
     <string name="song_more_netease_song_id">Идентификатор песни NetEase: %1$s</string>
     <string name="song_more_view_netease_info">Нажмите, чтобы просмотреть связанную информацию о NetEase</string>
     <string name="song_more_detail_format">Формат</string>
+    <string name="song_more_detail_bitrate">Битрейт</string>
     <string name="song_more_detail_duration">Продолжительность</string>
     <string name="song_more_detail_size">Размер</string>
     <string name="song_more_detail_modified_time">Измененное время</string>
@@ -1538,7 +1547,4 @@
     <string name="song_more_metadata_no_ttml_lyrics">无 TTML 歌词</string>
     <string name="song_more_metadata_section_lyrics">歌词</string>
     <string name="song_more_metadata_ttml_lyrics">TTML 歌词</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string></resources>
+</resources>

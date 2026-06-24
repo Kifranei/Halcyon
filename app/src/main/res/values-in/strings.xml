@@ -497,6 +497,16 @@
     <string name="settings_audio_screen_title">Audio</string>
     <string name="settings_replay_gain">Penyeimbangan ReplayGain</string>
     <string name="settings_replay_gain_summary">Sesuaikan volume pemutaran secara otomatis dari tag audio</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">Mode acak</string>
     <string name="settings_play_next_mode">Mode putar berikutnya</string>
     <string name="settings_previous_button">Tombol sebelumnya</string>
@@ -783,8 +793,6 @@
     <string name="settings_lyric_font_system_default_summary">Render lirik dengan font default aplikasi</string>
     <string name="settings_lyric_font_system_default_applied">Menggunakan font default aplikasi</string>
     <string name="settings_lyric_font_apply_to_page">Terapkan ke halaman lirik</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">Gaya font kustom diterapkan ke halaman lirik</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">Halaman lirik mempertahankan gaya font default</string>
     <string name="settings_lyric_font_italic">Miring</string>
     <string name="settings_lyric_font_italic_summary_enabled">Gunakan gaya miring di halaman lirik</string>
     <string name="settings_lyric_font_italic_summary_disabled">Gunakan gaya tegak normal di halaman lirik</string>
@@ -1141,6 +1149,7 @@
     <string name="song_more_netease_song_id">ID lagu NetEase: %1$s</string>
     <string name="song_more_view_netease_info">Ketuk untuk melihat info NetEase yang terhubung</string>
     <string name="song_more_detail_format">Format</string>
+    <string name="song_more_detail_bitrate">Bitrate</string>
     <string name="song_more_detail_duration">Durasi</string>
     <string name="song_more_detail_size">Ukuran</string>
     <string name="song_more_detail_modified_time">Waktu modifikasi</string>
@@ -1551,7 +1560,4 @@
     <string name="song_more_metadata_no_ttml_lyrics">无 TTML 歌词</string>
     <string name="song_more_metadata_section_lyrics">歌词</string>
     <string name="song_more_metadata_ttml_lyrics">TTML 歌词</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string></resources>
+</resources>

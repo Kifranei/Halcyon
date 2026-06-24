@@ -497,6 +497,16 @@
     <string name="settings_audio_screen_title">オーディオ</string>
     <string name="settings_replay_gain">ReplayGain 音量均衡化</string>
     <string name="settings_replay_gain_summary">オーディオタグに基づいて再生音量を自動調整</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">シャッフルモード</string>
     <string name="settings_play_next_mode">次に再生モード</string>
     <string name="settings_previous_button">前の曲ボタン</string>
@@ -783,8 +793,6 @@
     <string name="settings_lyric_font_system_default_summary">アプリのデフォルトフォントで歌詞を描画</string>
     <string name="settings_lyric_font_system_default_applied">アプリのデフォルトフォントを使用中</string>
     <string name="settings_lyric_font_apply_to_page">歌詞ページに適用</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">カスタムフォントのスタイルを歌詞ページに適用しました</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">歌詞ページではデフォルトのフォントスタイルを使用します</string>
     <string name="settings_lyric_font_italic">イタリック</string>
     <string name="settings_lyric_font_italic_summary_enabled">歌詞ページでイタリックスタイルを使用</string>
     <string name="settings_lyric_font_italic_summary_disabled">歌詞ページで通常の字形を使用</string>
@@ -1141,6 +1149,7 @@
     <string name="song_more_netease_song_id">NetEase 曲 ID：%1$s</string>
     <string name="song_more_view_netease_info">タップでネットイースの関連情報を表示</string>
     <string name="song_more_detail_format">フォーマット</string>
+    <string name="song_more_detail_bitrate">ビットレート</string>
     <string name="song_more_detail_duration">再生時間</string>
     <string name="song_more_detail_size">ファイルサイズ</string>
     <string name="song_more_detail_modified_time">更新日</string>
@@ -1551,7 +1560,4 @@
     <string name="song_more_metadata_no_ttml_lyrics">无 TTML 歌词</string>
     <string name="song_more_metadata_section_lyrics">歌词</string>
     <string name="song_more_metadata_ttml_lyrics">TTML 歌词</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string></resources>
+</resources>

@@ -308,6 +308,10 @@
     <string name="lyric_share_unknown_artist">Unknown artist</string>
     <string name="lyric_share_footer_default">Halcyon</string>
     <string name="lyric_share_footer_custom">by @%1$s</string>
+    <string name="lyric_video_share_generating">Generating video…</string>
+    <string name="lyric_video_share_failed">Failed to generate video</string>
+    <string name="lyric_video_share_chooser_title">Share lyric video</string>
+    <string name="lyric_video_share_cancel">Cancel</string>
     <string name="aspect_pro_requires_local_audio">Aspect Pro requires a local audio file</string>
     <string name="aspect_pro_open_failed">Could not open Aspect Pro. Make sure it is installed</string>
 
@@ -477,10 +481,6 @@
     <string name="folder_playlist_more_refresh">Refresh</string>
     <string name="folder_playlist_more_pin">Pin</string>
     <string name="playlist_name_exists">Playlist name already exists</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string>
     <string name="folder_playlist_delete_title">Delete folder playlist</string>
     <string name="folder_playlist_delete_message">Delete \"%1$s\"? Music files will not be deleted.</string>
     <string name="folder_show_folder">Show folder</string>
@@ -545,6 +545,16 @@
     <string name="settings_audio_screen_title">Audio</string>
     <string name="settings_replay_gain">ReplayGain leveling</string>
     <string name="settings_replay_gain_summary">Adjust playback volume automatically from audio tags</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">Shuffle mode</string>
     <string name="settings_play_next_mode">Play next mode</string>
     <string name="settings_previous_button">Previous button</string>
@@ -820,6 +830,8 @@
     <string name="settings_dynamic_cover_enabled">Dynamic cover enabled</string>
     <string name="settings_dynamic_cover_permission_grant">Grant video permission in system settings before enabling dynamic cover</string>
     <string name="settings_dynamic_cover_permission_denied">Video permission not granted, dynamic cover was disabled</string>
+    <string name="settings_dynamic_cover_custom_folders">Custom dynamic cover folders</string>
+    <string name="settings_dynamic_cover_custom_folders_summary">One root folder per line. Supports Song/, Album/, or flat mp4 cover layouts.</string>
     <string name="settings_startup_poster">Startup poster</string>
     <string name="settings_startup_poster_summary">After enabling and choosing an image, show it for about 3 seconds whenever Halcyon opens</string>
     <string name="settings_startup_poster_image">Choose startup poster image</string>
@@ -840,6 +852,9 @@
     <string name="settings_custom_image_save_failed">Failed to save custom image</string>
     <string name="settings_player_immersive_cover">Immersive album cover</string>
     <string name="settings_player_immersive_cover_summary">Extend the album cover to the top of the player; disable it to use the compact rounded cover layout</string>
+    <string name="settings_player_title_position">Non-immersive player title position</string>
+    <string name="settings_player_title_position_below_cover">Below cover</string>
+    <string name="settings_player_title_position_above_cover">Above cover</string>
     <string name="settings_player_tap_seek">Tap progress bar to seek</string>
     <string name="settings_player_tap_seek_summary">When off, only dragging changes playback progress. When on, tapping anywhere on the playback-page progress bar seeks directly.</string>
     <string name="settings_player_cover_swipe">Swipe cover to change songs</string>
@@ -855,9 +870,10 @@
     <string name="settings_lyric_font_list">Font list</string>
     <string name="settings_lyric_font_system_default_summary">Render lyrics with the default app font</string>
     <string name="settings_lyric_font_system_default_applied">Using the default app font</string>
-    <string name="settings_lyric_font_apply_to_page">Apply to lyric page</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">Custom font styling is applied to the lyric page</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">The lyric page keeps the default font styling</string>
+    <string name="settings_lyric_font_apply_to_page">Apply to player/lyric page</string>
+    <string name="settings_lyric_font_apply_to_page_summary">Song title, artist and annotation on the player and lyric pages follow the custom font; off uses the global font</string>
+    <string name="settings_lyric_font_apply_to_desktop">Apply to desktop lyric</string>
+    <string name="settings_lyric_font_apply_to_desktop_summary">Desktop lyric follows the custom font; off uses the system default font</string>
     <string name="settings_lyric_font_italic">Italic</string>
     <string name="settings_lyric_font_italic_summary_enabled">Use italic styling on the lyric page</string>
     <string name="settings_lyric_font_italic_summary_disabled">Use the normal upright style on the lyric page</string>
@@ -886,7 +902,7 @@
     <string name="settings_openai_model">OpenAI model</string>
     <string name="settings_openai_model_summary">For example %1$s; change it to any model available to your account</string>
     <string name="settings_lyric_share_card">Lyric share card</string>
-    <string name="settings_lyric_share_use_lyric_font">Use lyric font</string>
+    <string name="settings_lyric_share_use_lyric_font">Apply font to lyric card</string>
     <string name="settings_lyric_share_use_lyric_font_summary">Preview and shared cards follow the lyric page custom font and weight</string>
     <string name="settings_lyric_share_custom_info">Custom info</string>
     <string name="settings_lyric_share_custom_info_summary">Leave blank to show Halcyon; fill a name to show by @name</string>
@@ -1056,6 +1072,9 @@
     <string name="player_show_translation">Show translation</string>
     <string name="player_disable_keep_screen_on">Disable lyrics screen always-on</string>
     <string name="player_enable_keep_screen_on">Enable lyrics screen always-on</string>
+    <string name="player_disable_perspective_effect">Disable 3D lyrics effect</string>
+    <string name="player_enable_perspective_effect">Enable 3D lyrics effect</string>
+    <string name="player_perspective_y_angle">Y-axis rotation angle</string>
     <string name="player_disable_playback_keep_screen_on">Disable player always-on</string>
     <string name="player_enable_playback_keep_screen_on">Enable player always-on</string>
     <string name="player_lyric_font_size">Lyric font size</string>
@@ -1131,6 +1150,7 @@
     <string name="playlist_remove_selected_title">Remove from playlist</string>
     <string name="playlist_remove_selected_message">Remove the selected %1$d songs from this playlist? Local files will not be deleted.</string>
     <string name="playlist_detail_summary">%1$d songs · %2$s · %3$s</string>
+    <string name="playlist_detail_summary_basic">%1$d songs · %2$s</string>
     <string name="playlist_sort_custom">Custom</string>
     <string name="playlist_sort_custom_desc">Custom reversed</string>
     <string name="playlist_sort_updated_at">Recently updated</string>
@@ -1220,6 +1240,7 @@
     <string name="song_more_netease_song_id">NetEase song ID: %1$s</string>
     <string name="song_more_view_netease_info">Tap to view linked NetEase info</string>
     <string name="song_more_detail_format">Format</string>
+    <string name="song_more_detail_bitrate">Bitrate</string>
     <string name="song_more_detail_duration">Duration</string>
     <string name="song_more_detail_size">Size</string>
     <string name="song_more_detail_modified_time">Modified time</string>
@@ -1516,8 +1537,10 @@
     <string name="settings_player_background_opacity_summary">Adjust the strength of the custom player background image.</string>
     <string name="settings_player_background_dim">Player background dim</string>
     <string name="settings_player_background_dim_summary">Add a dark wash above the custom player background.</string>
-    <string name="settings_beautiful_lyrics_background">Beautiful Lyrics dynamic background</string>
-    <string name="settings_beautiful_lyrics_background_summary">Use a cover-colored dynamic background on lyrics and landscape player pages.</string>
+    <string name="settings_beautiful_lyrics_background">Player and lyrics page background</string>
+    <string name="settings_beautiful_lyrics_background_summary">Static background saves resources; dynamic background uses more vivid cover colors.</string>
+    <string name="settings_beautiful_lyrics_background_static">Static background</string>
+    <string name="settings_beautiful_lyrics_background_dynamic">Dynamic background</string>
     <string name="settings_home_card_color">Home card color</string>
     <string name="settings_home_card_color_default">Follow theme default</string>
     <string name="settings_home_card_opacity">Home card opacity</string>
@@ -1547,10 +1570,11 @@
     <string name="remote_source_invalid_response">Unexpected server response</string>
     <string name="remote_source_request_failed">Remote source request failed</string>
     <string name="remote_source_url_invalid">Invalid server URL</string>
-    <string name="settings_beautiful_lyrics_speed">Beautiful Lyrics animation speed</string>
+    <string name="settings_beautiful_lyrics_speed">Dynamic background animation speed</string>
     <string name="settings_beautiful_lyrics_speed_summary">Higher values make the circular background texture move faster</string>
-    <string name="settings_beautiful_lyrics_blur">Beautiful Lyrics background blur</string>
+    <string name="settings_beautiful_lyrics_blur">Dynamic background blur amount</string>
     <string name="settings_beautiful_lyrics_blur_summary">Adjust the softness of the dynamic background</string>
-    <string name="settings_beautiful_lyrics_brightness">Beautiful Lyrics background brightness</string>
+    <string name="settings_beautiful_lyrics_brightness">Dynamic background brightness</string>
     <string name="settings_beautiful_lyrics_brightness_summary">Adjust the overall brightness of the dynamic background</string>
+
 </resources>

@@ -497,6 +497,16 @@
     <string name="settings_audio_screen_title">오디오</string>
     <string name="settings_replay_gain">ReplayGain 음량 보정</string>
     <string name="settings_replay_gain_summary">오디오 태그에서 자동으로 재생 볼륨 조정</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">셔플 모드</string>
     <string name="settings_play_next_mode">다음 재생 모드</string>
     <string name="settings_previous_button">이전 버튼</string>
@@ -783,8 +793,6 @@
     <string name="settings_lyric_font_system_default_summary">기본 앱 글꼴로 가사 렌더링</string>
     <string name="settings_lyric_font_system_default_applied">기본 앱 글꼴 사용</string>
     <string name="settings_lyric_font_apply_to_page">가사 페이지에 적용</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">가사 페이지에 사용자 지정 글꼴 스타일이 적용됩니다</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">가사 페이지는 기본 글꼴 스타일을 유지합니다</string>
     <string name="settings_lyric_font_italic">이탤릭체</string>
     <string name="settings_lyric_font_italic_summary_enabled">가사 페이지에 이탤릭체 스타일 사용</string>
     <string name="settings_lyric_font_italic_summary_disabled">가사 페이지에서는 일반적인 직립 스타일을 사용하세요</string>
@@ -1141,6 +1149,7 @@
     <string name="song_more_netease_song_id">NetEase 곡 ID: %1$s</string>
     <string name="song_more_view_netease_info">연결된 NetEase 정보를 보려면 탭하세요</string>
     <string name="song_more_detail_format">형식</string>
+    <string name="song_more_detail_bitrate">비트레이트</string>
     <string name="song_more_detail_duration">길이</string>
     <string name="song_more_detail_size">크기</string>
     <string name="song_more_detail_modified_time">수정된 시간</string>
@@ -1551,7 +1560,4 @@
     <string name="song_more_metadata_no_ttml_lyrics">无 TTML 歌词</string>
     <string name="song_more_metadata_section_lyrics">歌词</string>
     <string name="song_more_metadata_ttml_lyrics">TTML 歌词</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string></resources>
+</resources>

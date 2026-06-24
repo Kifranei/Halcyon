@@ -77,9 +77,9 @@ internal fun SettingsAppearanceSection(
     val beautifulLyricsBlur by settingsManager.playerBeautifulLyricsBlur.collectAsState(initial = 32)
     val beautifulLyricsBrightness by settingsManager.playerBeautifulLyricsBrightness.collectAsState(initial = 70)
     val homeCardColor by settingsManager.homeCardColor.collectAsState(initial = "")
-    val playerProgressBarStyle by settingsManager.playerProgressBarStyle.collectAsState(initial = SettingsManager.PROGRESS_BAR_STYLE_GLOW)
     val homeCardOpacity by settingsManager.homeCardOpacity.collectAsState(initial = 58)
     val dynamicCoverEnabled by settingsManager.dynamicCoverEnabled.collectAsState(initial = false)
+    val dynamicCoverCustomFolders by settingsManager.dynamicCoverCustomFoldersRaw.collectAsState(initial = "")
     val hiResLogoEnabled by settingsManager.hiResLogoEnabled.collectAsState(initial = false)
     val hiResLogoUri by settingsManager.hiResLogoUri.collectAsState(initial = "")
     val playerImmersiveCover by settingsManager.playerImmersiveCover.collectAsState(initial = true)
@@ -88,12 +88,31 @@ internal fun SettingsAppearanceSection(
     val playerShowTotalDuration by settingsManager.playerShowTotalDuration.collectAsState(initial = false)
     val playerShowSongAnnotation by settingsManager.playerShowSongAnnotation.collectAsState(initial = true)
     val playerCoverSwipeEnabled by settingsManager.playerCoverSwipeEnabled.collectAsState(initial = true)
+    val playerTitlePosition by settingsManager.playerTitlePosition.collectAsState(
+        initial = SettingsManager.PLAYER_TITLE_POSITION_BELOW_COVER
+    )
     val playlistSpecialEntriesVisible by settingsManager.playlistSpecialEntriesVisible.collectAsState(initial = false)
     val showPlayNextInLists by settingsManager.showPlayNextInLists.collectAsState(initial = false)
-    val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = true)
+    val autoShowSearchKeyboard by settingsManager.autoShowSearchKeyboard.collectAsState(initial = true)
     val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val categoryGridColumns by settingsManager.categoryGridColumns.collectAsState(initial = 2)
     val playerBgTheme by settingsManager.playerBackgroundTheme.collectAsState(initial = SettingsManager.PLAYER_BG_THEME_FOLLOW_SYSTEM)
+    val beautifulLyricsBackgroundLabels = listOf(
+        stringResource(R.string.settings_beautiful_lyrics_background_static),
+        stringResource(R.string.settings_beautiful_lyrics_background_dynamic)
+    )
+    val beautifulLyricsBackgroundEntries = remember(beautifulLyricsBackgroundLabels) {
+        beautifulLyricsBackgroundLabels.map { DropdownItem(title = it) }
+    }
+    val selectedBeautifulLyricsBackground = if (beautifulLyricsBackground) 1 else 0
+    val playerTitlePositionLabels = listOf(
+        stringResource(R.string.settings_player_title_position_below_cover),
+        stringResource(R.string.settings_player_title_position_above_cover)
+    )
+    val selectedPlayerTitlePosition = playerTitlePosition.coerceIn(playerTitlePositionLabels.indices)
+    val playerTitlePositionEntries = remember(playerTitlePositionLabels) {
+        playerTitlePositionLabels.map { DropdownItem(title = it) }
+    }
 
     val themeLabels = listOf(
         stringResource(R.string.theme_follow_system),
@@ -322,22 +341,6 @@ internal fun SettingsAppearanceSection(
                     }
                 )
             }
-            WindowSpinnerPreference(
-                title = stringResource(R.string.settings_progress_bar_style),
-                summary = if (playerProgressBarStyle == SettingsManager.PROGRESS_BAR_STYLE_GLOW) {
-                    stringResource(R.string.settings_progress_bar_glow)
-                } else {
-                    stringResource(R.string.settings_progress_bar_comet)
-                },
-                items = listOf(
-                    DropdownItem(title = stringResource(R.string.settings_progress_bar_glow)),
-                    DropdownItem(title = stringResource(R.string.settings_progress_bar_comet)),
-                ),
-                selectedIndex = playerProgressBarStyle,
-                onSelectedIndexChange = { index ->
-                    scope.launch { settingsManager.setPlayerProgressBarStyle(index) }
-                }
-            )
             SwitchPreference(
                 title = stringResource(R.string.settings_hide_system_bars),
                 summary = stringResource(R.string.settings_hide_system_bars_summary),
@@ -478,12 +481,13 @@ internal fun SettingsAppearanceSection(
                 enabled = playerBackgroundEnabled,
                 onValueChange = { scope.launch { settingsManager.setPlayerBackgroundDim(it) } }
             )
-            SwitchPreference(
+            WindowSpinnerPreference(
                 title = stringResource(R.string.settings_beautiful_lyrics_background),
                 summary = stringResource(R.string.settings_beautiful_lyrics_background_summary),
-                checked = beautifulLyricsBackground,
-                onCheckedChange = {
-                    scope.launch { settingsManager.setPlayerBeautifulLyricsBackground(it) }
+                items = beautifulLyricsBackgroundEntries,
+                selectedIndex = selectedBeautifulLyricsBackground,
+                onSelectedIndexChange = { index ->
+                    scope.launch { settingsManager.setPlayerBeautifulLyricsBackground(index == 1) }
                 }
             )
             SettingsIntSliderPreference(
@@ -526,14 +530,6 @@ internal fun SettingsAppearanceSection(
                 }
             )
             SwitchPreference(
-                title = stringResource(R.string.settings_show_album_artists),
-                summary = stringResource(R.string.settings_show_album_artists_summary),
-                checked = showAlbumArtists,
-                onCheckedChange = {
-                    scope.launch { settingsManager.setShowAlbumArtists(it) }
-                }
-            )
-            SwitchPreference(
                 title = stringResource(R.string.settings_open_player_on_play),
                 summary = stringResource(R.string.settings_open_player_on_play_summary),
                 checked = openPlayerOnPlay,
@@ -550,6 +546,14 @@ internal fun SettingsAppearanceSection(
                 }
             )
             SwitchPreference(
+                title = stringResource(R.string.settings_auto_show_search_keyboard),
+                summary = stringResource(R.string.settings_auto_show_search_keyboard_summary),
+                checked = autoShowSearchKeyboard,
+                onCheckedChange = {
+                    scope.launch { settingsManager.setAutoShowSearchKeyboard(it) }
+                }
+            )
+            SwitchPreference(
                 title = stringResource(R.string.settings_playlist_special_entries),
                 summary = stringResource(R.string.settings_playlist_special_entries_summary),
                 checked = playlistSpecialEntriesVisible,
@@ -563,6 +567,14 @@ internal fun SettingsAppearanceSection(
                 checked = dynamicCoverEnabled,
                 onCheckedChange = {
                     setDynamicCoverEnabled(context, scope, settingsManager, dynamicCoverPermissionLauncher, it)
+                }
+            )
+            SplitSettingTextField(
+                label = stringResource(R.string.settings_dynamic_cover_custom_folders),
+                value = dynamicCoverCustomFolders,
+                summary = stringResource(R.string.settings_dynamic_cover_custom_folders_summary),
+                onValueChange = { value ->
+                    scope.launch { settingsManager.setDynamicCoverCustomFolders(value) }
                 }
             )
             SwitchPreference(
@@ -600,6 +612,18 @@ internal fun SettingsAppearanceSection(
                 checked = playerImmersiveCover,
                 onCheckedChange = {
                     scope.launch { settingsManager.setPlayerImmersiveCover(it) }
+                }
+            )
+            WindowSpinnerPreference(
+                title = stringResource(R.string.settings_player_title_position),
+                summary = stringResource(
+                    R.string.settings_current_value,
+                    playerTitlePositionLabels[selectedPlayerTitlePosition]
+                ),
+                items = playerTitlePositionEntries,
+                selectedIndex = selectedPlayerTitlePosition,
+                onSelectedIndexChange = { index ->
+                    scope.launch { settingsManager.setPlayerTitlePosition(index) }
                 }
             )
             SwitchPreference(

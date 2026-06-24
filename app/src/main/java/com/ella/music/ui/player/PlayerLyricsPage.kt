@@ -1,6 +1,7 @@
 package com.ella.music.ui.player
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ internal fun LyricsPlayerPage(
     paletteBitmap: Bitmap?,
     annotation: String,
     lyrics: List<LyricLine>,
+    lyricsLoading: Boolean,
     currentLyricIndex: Int,
     currentPosition: Long,
     showTranslation: Boolean,
@@ -47,6 +49,7 @@ internal fun LyricsPlayerPage(
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
     lyricSourceMode: Int,
+    lyricParserEngine: Int,
     fontFamily: FontFamily?,
     fontPath: String,
     fontWeight: FontWeight,
@@ -54,6 +57,7 @@ internal fun LyricsPlayerPage(
     fontScale: Float,
     secondaryFontScale: Float,
     perspectiveEffect: Boolean,
+    perspectiveYAngle: Int,
     lyricTextAlign: Int,
     palette: PlayerPalette,
     flowEffectMode: Int,
@@ -75,13 +79,17 @@ internal fun LyricsPlayerPage(
     onTogglePronunciation: () -> Unit,
     onToggleTranslation: () -> Unit,
     onToggleKeepScreenOn: () -> Unit,
+    onTogglePerspectiveEffect: () -> Unit,
+    onPerspectiveYAngle: (Int) -> Unit,
     onToggleFavorite: () -> Unit,
     onFontScale: (Float) -> Unit,
     onSecondaryFontScale: (Float) -> Unit,
     onLyricSourceMode: (Int) -> Unit,
     onLyricFormatPreference: (Boolean) -> Unit,
+    onLyricParserEngine: (Int) -> Unit,
     onArtist: () -> Unit,
     enableSwipeDismiss: Boolean,
+    backEnabled: Boolean = true,
     useBlurBackground: Boolean,
     drawBackground: Boolean = true,
     modifier: Modifier = Modifier
@@ -120,6 +128,8 @@ internal fun LyricsPlayerPage(
     } else {
         Modifier
     }
+
+    BackHandler(enabled = backEnabled, onBack = onDismissLyrics)
 
     Box(modifier = modifier.then(swipeDismissModifier)) {
         val useCustomPlayerBackground = playerBackgroundEnabled && playerBackgroundUri.isNotBlank() && !useBlurBackground
@@ -164,31 +174,38 @@ internal fun LyricsPlayerPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .playerLyricPerspective(
+                        enabled = perspectiveEffect,
+                        angle = perspectiveYAngle,
+                        lyricTextAlign = lyricTextAlign
+                    )
             ) {
-                SmoothLyricView(
-                    songId = song?.id ?: 0L,
-                    songTitle = song?.title.orEmpty(),
-                    songArtist = song?.artist.orEmpty(),
-                    lyrics = lyrics,
-                    currentIndex = currentLyricIndex,
-                    currentPositionMs = currentPositionMs,
-                    isPlaying = isPlaying,
-                    showTranslation = showTranslation,
-                    showPronunciation = showPronunciation,
-                    fontScale = fontScale,
-                    fontPath = fontPath,
-                    fontWeight = fontWeight,
-                    italic = italic,
-                    lyricTextAlign = lyricTextAlign,
-                    secondaryFontScale = secondaryFontScale,
-                    contentColor = palette.onBackground,
-                    // Keep far lines sharp over a busy custom wallpaper so they stay readable.
-                    nonCurrentLineBlurEnabled = !useCustomPlayerBackground,
-                    onLineClick = onLineClick,
-                    onLineDoubleClick = onLineDoubleClick,
-                    onLineLongClick = onLineLongClick,
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (!lyricsLoading) {
+                    SmoothLyricView(
+                        songId = song?.id ?: 0L,
+                        songTitle = song?.title.orEmpty(),
+                        songArtist = song?.artist.orEmpty(),
+                        lyrics = lyrics,
+                        currentIndex = currentLyricIndex,
+                        currentPositionMs = currentPositionMs,
+                        isPlaying = isPlaying,
+                        showTranslation = showTranslation,
+                        showPronunciation = showPronunciation,
+                        fontScale = fontScale,
+                        fontPath = fontPath,
+                        fontWeight = fontWeight,
+                        italic = italic,
+                        lyricTextAlign = lyricTextAlign,
+                        secondaryFontScale = secondaryFontScale,
+                        contentColor = palette.onBackground,
+                        // Keep far lines sharp over a busy custom wallpaper so they stay readable.
+                        nonCurrentLineBlurEnabled = !useCustomPlayerBackground,
+                        onLineClick = onLineClick,
+                        onLineDoubleClick = onLineDoubleClick,
+                        onLineLongClick = onLineLongClick,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
@@ -211,9 +228,12 @@ internal fun LyricsPlayerPage(
             showPronunciation = showPronunciation,
             showTranslation = showTranslation,
             keepScreenOn = keepScreenOn,
+            perspectiveEffect = perspectiveEffect,
+            perspectiveYAngle = perspectiveYAngle,
             lyricFormatAvailability = lyricFormatAvailability,
             preferTtmlLyrics = preferTtmlLyrics,
             lyricSourceMode = lyricSourceMode,
+            lyricParserEngine = lyricParserEngine,
             fontScale = fontScale,
             secondaryFontScale = secondaryFontScale,
             onDismiss = { lyricMenuExpanded = false },
@@ -229,6 +249,10 @@ internal fun LyricsPlayerPage(
                 lyricMenuExpanded = false
                 onToggleKeepScreenOn()
             },
+            onTogglePerspectiveEffect = {
+                onTogglePerspectiveEffect()
+            },
+            onPerspectiveYAngle = onPerspectiveYAngle,
             onLyricSourceMode = { mode ->
                 lyricMenuExpanded = false
                 onLyricSourceMode(mode)
@@ -236,6 +260,10 @@ internal fun LyricsPlayerPage(
             onLyricFormatPreference = { preferTtml ->
                 lyricMenuExpanded = false
                 onLyricFormatPreference(preferTtml)
+            },
+            onLyricParserEngine = { engine ->
+                lyricMenuExpanded = false
+                onLyricParserEngine(engine)
             },
             onFontScale = onFontScale,
             onSecondaryFontScale = onSecondaryFontScale,

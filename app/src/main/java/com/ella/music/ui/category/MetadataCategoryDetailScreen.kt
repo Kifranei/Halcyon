@@ -52,7 +52,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +76,7 @@ import com.ella.music.data.model.Album
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.UserPlaylist
+import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.viewmodel.MainViewModel
@@ -92,6 +92,8 @@ import com.ella.music.ui.components.EllaMiuixTextField
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.FolderOutlineIcon
+import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
+import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyGridScrollIndicator
 import com.ella.music.ui.components.LazyListScrollIndicator
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
@@ -163,6 +165,8 @@ fun MetadataCategoryDetailScreen(
             if (type == "folder" && mode == MetadataDetailSongSortMode.AlbumTrack) MetadataDetailSongSortMode.Title else mode
         }
     val albumSortMode = MetadataDetailAlbumSortMode.entries.getOrElse(albumSortIndex) { MetadataDetailAlbumSortMode.YearAsc }
+    var searchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var selectedTab by rememberSaveable(type, name) { mutableStateOf(MetadataDetailTab.Songs) }
     var actionSong by remember { mutableStateOf<com.ella.music.data.model.Song?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
@@ -173,7 +177,20 @@ fun MetadataCategoryDetailScreen(
     var createPlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
     var pendingDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var pendingSystemDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    val sortedSongs = remember(songs, sortMode) { songs.sortedForMetadataDetail(sortMode) }
+    val detailQuery = searchQuery.trim()
+    val filteredSongs = remember(songs, detailQuery) {
+        if (detailQuery.isBlank()) {
+            songs
+        } else {
+            songs.filter { song ->
+                song.title.contains(detailQuery, ignoreCase = true) ||
+                    song.artist.contains(detailQuery, ignoreCase = true) ||
+                    song.album.contains(detailQuery, ignoreCase = true) ||
+                    song.fileName.contains(detailQuery, ignoreCase = true)
+            }
+        }
+    }
+    val sortedSongs = remember(filteredSongs, sortMode) { filteredSongs.sortedForMetadataDetail(sortMode) }
     fun clearSelection() {
         selectedIds = emptySet()
         rangeAnchorId = null
@@ -217,9 +234,21 @@ fun MetadataCategoryDetailScreen(
     val albumDurations = remember(songs, shouldBuildAlbumTabContent) {
         if (shouldBuildAlbumTabContent) LibraryAlbumAggregator.durationsByAlbumIdentity(songs) else emptyMap()
     }
-    val sortedAlbums = remember(detailAlbums, albumSortMode, albumDurations, shouldBuildAlbumTabContent) {
+    val filteredAlbums = remember(detailAlbums, detailQuery, shouldBuildAlbumTabContent) {
+        if (!shouldBuildAlbumTabContent || detailQuery.isBlank()) {
+            detailAlbums
+        } else {
+            detailAlbums.filter { album ->
+                album.name.contains(detailQuery, ignoreCase = true) ||
+                    album.artist.contains(detailQuery, ignoreCase = true) ||
+                    album.albumArtist.contains(detailQuery, ignoreCase = true) ||
+                    album.year.contains(detailQuery, ignoreCase = true)
+            }
+        }
+    }
+    val sortedAlbums = remember(filteredAlbums, albumSortMode, albumDurations, shouldBuildAlbumTabContent) {
         if (shouldBuildAlbumTabContent) {
-            detailAlbums.sortedForMetadataAlbumDetail(albumSortMode, albumDurations)
+            filteredAlbums.sortedForMetadataAlbumDetail(albumSortMode, albumDurations)
         } else {
             emptyList()
         }
@@ -239,21 +268,7 @@ fun MetadataCategoryDetailScreen(
     val pageTitle = remember(type, name, folderRootName, defaultCategoryTitle) {
         if (type == "folder") name.folderDisplayName(folderRootName) else name.ifBlank { defaultCategoryTitle }
     }
-    val detailScrollKey = remember(type, name, selectedTab, sortMode, albumSortMode) {
-        val activeSort = if (selectedTab == MetadataDetailTab.Albums) {
-            albumSortMode.name
-        } else {
-            sortMode.name
-        }
-        "$type\u0000$name\u0000${selectedTab.name}\u0000$activeSort"
-    }
-    val savedDetailScroll = remember(detailScrollKey) {
-        LibrarySortUiState.metadataCategoryDetailScrollPositions[detailScrollKey] ?: (0 to 0)
-    }
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = savedDetailScroll.first,
-        initialFirstVisibleItemScrollOffset = savedDetailScroll.second
-    )
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var fastScrollJob by remember { mutableStateOf<Job?>(null) }
     val deleteRequestLauncher = rememberLauncherForActivityResult(
@@ -292,10 +307,33 @@ fun MetadataCategoryDetailScreen(
             sortedSongs.forEachIndexed { index, song -> put(song.id, index) }
         }
     }
-    val selectedVisibleCount = remember(selectedIds, sortedSongs) {
-        sortedSongs.count { it.id in selectedIds }
+    val detailSongsByAlbumId = remember(songs) {
+        songs.groupBy { it.albumIdentityId() }
     }
-    val rangeSelectionAvailable = remember(sortedSongIndexById, selectedIds, rangeAnchorId, rangeTargetId) {
+    val currentSelectionIds = remember(selectedTab, sortedSongs, sortedAlbums) {
+        when (selectedTab) {
+            MetadataDetailTab.Songs -> sortedSongs.map { it.id }
+            MetadataDetailTab.Albums -> sortedAlbums.map { it.id }
+        }
+    }
+    val currentSelectionIndexById = remember(currentSelectionIds) {
+        buildMap {
+            currentSelectionIds.forEachIndexed { index, id -> put(id, index) }
+        }
+    }
+    fun selectedActionSongs(): List<Song> {
+        return when (selectedTab) {
+            MetadataDetailTab.Songs -> sortedSongs.filter { it.id in selectedIds }
+            MetadataDetailTab.Albums -> sortedAlbums
+                .filter { it.id in selectedIds }
+                .flatMap { detailSongsByAlbumId[it.id].orEmpty() }
+                .distinctBy { it.playlistIdentityKey() }
+        }
+    }
+    val selectedVisibleCount = remember(selectedIds, currentSelectionIds) {
+        currentSelectionIds.count { it in selectedIds }
+    }
+    val rangeSelectionAvailable = remember(currentSelectionIndexById, selectedIds, rangeAnchorId, rangeTargetId) {
         val anchor = rangeAnchorId
         val target = rangeTargetId
         anchor != null &&
@@ -303,31 +341,31 @@ fun MetadataCategoryDetailScreen(
             anchor != target &&
             anchor in selectedIds &&
             target in selectedIds &&
-            anchor in sortedSongIndexById &&
-            target in sortedSongIndexById
+            anchor in currentSelectionIndexById &&
+            target in currentSelectionIndexById
     }
     fun applyRangeSelection() {
         val anchor = rangeAnchorId ?: return
         val target = rangeTargetId ?: return
-        val anchorIndex = sortedSongIndexById[anchor] ?: return
-        val targetIndex = sortedSongIndexById[target] ?: return
+        val anchorIndex = currentSelectionIndexById[anchor] ?: return
+        val targetIndex = currentSelectionIndexById[target] ?: return
         if (anchorIndex == targetIndex) return
         val bounds = if (anchorIndex < targetIndex) anchorIndex..targetIndex else targetIndex..anchorIndex
-        selectedIds = selectedIds + bounds.map { sortedSongs[it].id }
+        selectedIds = selectedIds + bounds.map { currentSelectionIds[it] }
         rangeAnchorId = target
         rangeTargetId = null
     }
-    fun toggleSelectAllVisibleSongs() {
-        if (sortedSongs.isEmpty()) return
-        val ids = sortedSongs.mapTo(mutableSetOf()) { it.id }
+    fun toggleSelectAllVisibleItems() {
+        if (currentSelectionIds.isEmpty()) return
+        val ids = currentSelectionIds.toMutableSet()
         if (ids.all { it in selectedIds }) {
             selectedIds = selectedIds - ids
             rangeAnchorId = null
             rangeTargetId = null
         } else {
             selectedIds = selectedIds + ids
-            rangeAnchorId = sortedSongs.firstOrNull()?.id
-            rangeTargetId = sortedSongs.lastOrNull()?.id
+            rangeAnchorId = currentSelectionIds.firstOrNull()
+            rangeTargetId = currentSelectionIds.lastOrNull()
         }
         selectionMode = true
     }
@@ -346,22 +384,26 @@ fun MetadataCategoryDetailScreen(
             fastIndexLetters.forEachIndexed { index, letter -> putIfAbsent(letter, index + 1) }
         }
     }
-    BackHandler(enabled = selectionMode || sortExpanded) {
+    BackHandler(enabled = selectionMode || sortExpanded || searchExpanded) {
         when {
             selectionMode -> {
                 clearSelection()
+            }
+            searchExpanded -> {
+                searchExpanded = false
+                searchQuery = ""
             }
             sortExpanded -> sortExpanded = false
         }
     }
     LaunchedEffect(selectedTab) {
-        if (selectedTab != MetadataDetailTab.Songs && selectionMode) {
+        if (selectionMode) {
             clearSelection()
         }
     }
-    LaunchedEffect(selectionMode, sortedSongs) {
+    LaunchedEffect(selectionMode, currentSelectionIds) {
         if (!selectionMode) return@LaunchedEffect
-        val visibleIds = sortedSongs.mapTo(mutableSetOf()) { it.id }
+        val visibleIds = currentSelectionIds.toMutableSet()
         selectedIds = selectedIds.filterTo(mutableSetOf()) { it in visibleIds }
         if (rangeAnchorId !in visibleIds) rangeAnchorId = selectedIds.firstOrNull()
         if (rangeTargetId !in visibleIds) rangeTargetId = null
@@ -374,21 +416,6 @@ fun MetadataCategoryDetailScreen(
             )
         }
     }
-    LaunchedEffect(detailScrollKey) {
-        val position = LibrarySortUiState.metadataCategoryDetailScrollPositions[detailScrollKey] ?: (0 to 0)
-        if (listState.firstVisibleItemIndex != position.first ||
-            listState.firstVisibleItemScrollOffset != position.second
-        ) {
-            listState.scrollToItem(position.first, position.second)
-        }
-    }
-    LaunchedEffect(detailScrollKey, listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { position ->
-                LibrarySortUiState.metadataCategoryDetailScrollPositions[detailScrollKey] = position
-            }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -412,7 +439,7 @@ fun MetadataCategoryDetailScreen(
                 actions = {
                     if (selectionMode) {
                         IconButton(onClick = {
-                            val selectedSongs = sortedSongs.filter { it.id in selectedIds }
+                            val selectedSongs = selectedActionSongs()
                             if (selectedSongs.isEmpty()) {
                                 Toast.makeText(context, context.getString(R.string.library_select_songs_first), Toast.LENGTH_SHORT).show()
                             } else {
@@ -429,7 +456,7 @@ fun MetadataCategoryDetailScreen(
                             )
                         }
                         IconButton(onClick = {
-                            val selectedSongs = sortedSongs.filter { it.id in selectedIds }
+                            val selectedSongs = selectedActionSongs()
                             if (selectedSongs.isEmpty()) {
                                 Toast.makeText(context, context.getString(R.string.library_select_songs_first), Toast.LENGTH_SHORT).show()
                             } else {
@@ -444,7 +471,7 @@ fun MetadataCategoryDetailScreen(
                             )
                         }
                         IconButton(onClick = {
-                            val selectedSongs = sortedSongs.filter { it.id in selectedIds }
+                            val selectedSongs = selectedActionSongs()
                             if (selectedSongs.isEmpty()) {
                                 Toast.makeText(context, context.getString(R.string.library_select_songs_first), Toast.LENGTH_SHORT).show()
                             } else {
@@ -459,20 +486,29 @@ fun MetadataCategoryDetailScreen(
                             )
                         }
                     } else {
-                        if (selectedTab == MetadataDetailTab.Songs) {
-                            IconButton(onClick = {
-                                selectionMode = true
-                                selectedIds = emptySet()
-                                rangeAnchorId = null
-                                rangeTargetId = null
-                            }) {
-                                Icon(
-                                    imageVector = MiuixIcons.Regular.SelectAll,
-                                    contentDescription = stringResource(R.string.common_multi_select),
-                                    tint = MiuixTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
+                        IconButton(onClick = {
+                            selectionMode = true
+                            selectedIds = emptySet()
+                            rangeAnchorId = null
+                            rangeTargetId = null
+                        }) {
+                            Icon(
+                                imageVector = MiuixIcons.Regular.SelectAll,
+                                contentDescription = stringResource(R.string.common_multi_select),
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        IconButton(onClick = {
+                            searchExpanded = !searchExpanded
+                            if (!searchExpanded) searchQuery = ""
+                        }) {
+                            Icon(
+                                imageVector = MiuixIcons.Basic.Search,
+                                contentDescription = stringResource(R.string.common_search),
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                         val sortItems = if (selectedTab == MetadataDetailTab.Albums) {
                             MetadataDetailAlbumSortMode.entries.map { mode ->
@@ -506,7 +542,23 @@ fun MetadataCategoryDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
-                endPadding = 128.dp
+                endPadding = 208.dp
+            )
+        }
+
+        AnimatedVisibility(
+            visible = searchExpanded,
+            enter = expandVertically(),
+            exit = shrinkVertically()
+        ) {
+            EllaSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onSearch = { searchExpanded = false },
+                placeholder = stringResource(R.string.library_search_placeholder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
 
@@ -570,7 +622,7 @@ fun MetadataCategoryDetailScreen(
                 item {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         val summaryText = if (selectionMode) {
-                            stringResource(R.string.library_selected_fraction, selectedIds.size, sortedSongs.size)
+                            stringResource(R.string.library_selected_fraction, selectedIds.size, currentSelectionIds.size)
                         } else if (selectedTab == MetadataDetailTab.Albums) {
                             stringResource(R.string.category_album_summary, sortedAlbums.size, type.categoryTitle(), albumSortMode.label())
                         } else {
@@ -642,7 +694,20 @@ fun MetadataCategoryDetailScreen(
                             album = album,
                             duration = albumDurations[album.id] ?: 0L,
                             albumArtUri = albumArtUri,
-                            onClick = { onAlbumClick(album.id) }
+                            selectionMode = selectionMode,
+                            selected = album.id in selectedIds,
+                            onClick = {
+                                if (selectionMode) {
+                                    toggleSongSelection(album.id)
+                                } else {
+                                    onAlbumClick(album.id)
+                                }
+                            },
+                            onLongClick = {
+                                selectionMode = true
+                                selectedIds = selectedIds + album.id
+                                updateRangeAnchorsForManualSelection(album.id, selectedNow = true)
+                            }
                         )
                     }
                 } else {
@@ -665,9 +730,12 @@ fun MetadataCategoryDetailScreen(
                             selectionMode = selectionMode,
                             selected = selected,
                             onLongClick = {
-                                selectionMode = true
-                                selectedIds = selectedIds + song.id
-                                updateRangeAnchorsForManualSelection(song.id, selectedNow = true)
+                                if (selectionMode) {
+                                    toggleSongSelection(song.id)
+                                    updateRangeAnchorsForManualSelection(song.id, selectedNow = song.id !in selectedIds)
+                                } else {
+                                    actionSong = song
+                                }
                             },
                             onClick = {
                                 if (selectionMode) {
@@ -717,17 +785,17 @@ fun MetadataCategoryDetailScreen(
                 locateRequest = locateCurrentSongRequest,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 22.dp, bottom = 118.dp)
+                    .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
             )
             FloatingSelectionControls(
-                visible = selectionMode && selectedTab == MetadataDetailTab.Songs && sortedSongs.isNotEmpty(),
+                visible = selectionMode && currentSelectionIds.isNotEmpty(),
                 rangeEnabled = rangeSelectionAvailable,
-                allSelected = sortedSongs.isNotEmpty() && selectedVisibleCount == sortedSongs.size,
+                allSelected = currentSelectionIds.isNotEmpty() && selectedVisibleCount == currentSelectionIds.size,
                 onRangeSelect = ::applyRangeSelection,
-                onSelectAll = ::toggleSelectAllVisibleSongs,
+                onSelectAll = ::toggleSelectAllVisibleItems,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 22.dp, bottom = 118.dp)
+                    .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
             )
 
             SongMoreActionHost(

@@ -1,6 +1,7 @@
 package com.ella.music.ui.player
 
 import android.content.Context
+import android.graphics.Outline
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Environment
 import android.util.Log
 import android.view.View
+import android.view.ViewOutlineProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -40,7 +42,8 @@ internal fun DynamicCoverVideo(
     source: DynamicCoverSource,
     isPlaying: Boolean,
     onPlaybackError: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cornerRadiusDp: Float = 14f
 ) {
     if (source.kind == DynamicCoverKind.AnimatedImage) {
         SafeCoverImage(
@@ -96,6 +99,13 @@ internal fun DynamicCoverVideo(
                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                 findViewById<View>(androidx.media3.ui.R.id.exo_controller)?.visibility = View.GONE
                 player = exoPlayer
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        val radiusPx = view.resources.displayMetrics.density * cornerRadiusDp
+                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                    }
+                }
                 hideController()
             }
         },
@@ -106,19 +116,28 @@ internal fun DynamicCoverVideo(
             view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)?.visibility = View.GONE
             view.player = exoPlayer
             view.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            view.clipToOutline = true
             view.hideController()
             exoPlayer.playWhenReady = isPlaying
         }
     )
 }
 
-internal fun Song.dynamicCoverSource(context: Context, includeExternalFiles: Boolean = true): DynamicCoverSource? {
+internal fun Song.dynamicCoverSource(
+    context: Context,
+    includeExternalFiles: Boolean = true,
+    customRootPaths: List<String> = emptyList()
+): DynamicCoverSource? {
     if (includeExternalFiles) {
-        dynamicCoverVideoFile(context)?.let { file ->
+        dynamicCoverVideoFile(
+            context = context,
+            customRootPaths = customRootPaths,
+            includeExternalFiles = includeExternalFiles
+        )?.let { file ->
             return DynamicCoverSource(uri = Uri.fromFile(file), failureKey = file.absolutePath)
         }
     }
-    embeddedDynamicImageSource(context)?.let { return it }
+    legacyEmbeddedAnimatedImageSource(context)?.let { return it }
     return embeddedDynamicVideoSource(context)
 }
 
@@ -131,7 +150,7 @@ private fun Song.embeddedDynamicVideoSource(context: Context): DynamicCoverSourc
     )
 }
 
-private fun Song.embeddedDynamicImageSource(context: Context): DynamicCoverSource? {
+private fun Song.legacyEmbeddedAnimatedImageSource(context: Context): DynamicCoverSource? {
     val mediaUri = dynamicCoverMediaUri() ?: return null
     val picture = runCatching {
         MediaMetadataRetriever().useCompat { retriever ->
@@ -144,7 +163,7 @@ private fun Song.embeddedDynamicImageSource(context: Context): DynamicCoverSourc
         }
     }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
 
-    val format = picture.embeddedPictureFormat() ?: return null
+    val format = picture.legacyAnimatedPictureFormat() ?: return null
     val cacheFile = File(context.cacheDir, "dynamic_covers/${path.hashCode()}_${dateModified}_${fileSize}.${format.extension}")
     return runCatching {
         cacheFile.parentFile?.mkdirs()
@@ -159,17 +178,11 @@ private fun Song.embeddedDynamicImageSource(context: Context): DynamicCoverSourc
     }.getOrNull()
 }
 
-private data class EmbeddedPictureFormat(val extension: String)
+private data class LegacyAnimatedPictureFormat(val extension: String)
 
-private fun ByteArray.embeddedPictureFormat(): EmbeddedPictureFormat? {
-    if (size < 16) return null
-    val asciiHead = take(32).map { it.toInt().toChar() }.joinToString("")
+private fun ByteArray.legacyAnimatedPictureFormat(): LegacyAnimatedPictureFormat? {
     return when {
-        startsWithBytes(0x00, 0x00) && asciiHead.contains("ftyp") && asciiHead.contains("avif") -> EmbeddedPictureFormat("avif")
-        startsWithBytes(0xFF, 0xD8, 0xFF) -> EmbeddedPictureFormat("jpg")
-        startsWithAscii("GIF8") -> EmbeddedPictureFormat("gif")
-        startsWithAscii("RIFF") && asciiHead.contains("WEBP") -> EmbeddedPictureFormat("webp")
-        startsWithBytes(0x89, 0x50, 0x4E, 0x47) -> EmbeddedPictureFormat("png")
+        startsWithAscii("GIF8") -> LegacyAnimatedPictureFormat("gif")
         else -> null
     }
 }
@@ -225,7 +238,11 @@ private fun Song.hasPlayableEmbeddedVideoTrack(context: Context, uri: Uri): Bool
     }
 }
 
-private fun Song.dynamicCoverVideoFile(context: Context): File? {
+private fun Song.dynamicCoverVideoFile(
+    context: Context,
+    customRootPaths: List<String>,
+    includeExternalFiles: Boolean
+): File? {
     val songFile = path
         .takeUnless { it.startsWith("http://") || it.startsWith("https://") }
         ?.let { File(it) }
@@ -245,27 +262,39 @@ private fun Song.dynamicCoverVideoFile(context: Context): File? {
         .joinToString(" - ")
         .toSafeDynamicCoverName()
 
-    val songKey = listOf(artist, title)
+    val artistSongName = listOf(artist, title)
         .filter { it.isNotBlank() }
         .joinToString(" - ")
-        .toSafeDynamicCoverName()
+    val artistSongCompactName = listOf(artist, title)
+        .filter { it.isNotBlank() }
+        .joinToString("-")
+    val songKey = artistSongName.toSafeDynamicCoverName()
 
     val songNameCandidates = listOf(
         songFile?.nameWithoutExtension.orEmpty(),
         title,
-        songKey,
-        listOf(artist, title).filter { it.isNotBlank() }.joinToString("-"),
-        listOf(artist, title).filter { it.isNotBlank() }.joinToString(" -")
+        artistSongCompactName,
+        artistSongName
     )
         .filter { it.isNotBlank() }
+        .distinct()
+    val safeSongNameCandidates = songNameCandidates
         .map { it.toSafeDynamicCoverName() }
+        .filter { it.isNotBlank() }
+        .distinct()
+    val albumNameCandidates = listOf(
+        albumName,
+        albumKey,
+        listOf(artist, albumName).filter { it.isNotBlank() }.joinToString(" - "),
+        artistAlbumKey
+    )
         .filter { it.isNotBlank() }
         .distinct()
 
     val folderCandidates = songFolder
         ?.takeIf { it.exists() && it.isDirectory }
         ?.let { folder ->
-            songNameCandidates.map { File(folder, "$it.mp4") } + listOf(
+            (songNameCandidates + safeSongNameCandidates).distinct().map { File(folder, "$it.mp4") } + listOf(
                 File(folder, "cover.mp4"),
                 File(folder, "${folder.name}.mp4"),
                 File(folder, "$albumName.mp4"),
@@ -275,42 +304,94 @@ private fun Song.dynamicCoverVideoFile(context: Context): File? {
         }
         .orEmpty()
 
-    val publicMovieDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-    val publicDirs = listOf(
-        File(publicMovieDir, "Halcyon/DynamicCovers"),
-        File(publicMovieDir, "Ella/DynamicCovers")
+    val roots = dynamicCoverRootDirectories(
+        context = context,
+        customRootPaths = customRootPaths,
+        includeExternalFiles = includeExternalFiles
     )
-
-    val appDir = File(
-        context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
-        "DynamicCovers"
-    )
-
-    val roots = publicDirs + appDir
 
     val libraryCandidates = roots.flatMap { root ->
-        listOf(
-            File(root, "Song/$songKey.mp4"),
-            File(root, "Album/$albumKey.mp4"),
-            File(root, "Album/$artistAlbumKey.mp4"),
-            File(root, "cover.mp4")
-        )
+        buildList {
+            add(File(root, "cover.mp4"))
+            addAll((songNameCandidates + safeSongNameCandidates).distinct().map { name ->
+                File(root, "$name.mp4")
+            })
+            addAll(albumNameCandidates.map { name ->
+                File(root, "$name.mp4")
+            })
+            listOf("Song", "song").forEach { songDir ->
+                addAll((songNameCandidates + safeSongNameCandidates).distinct().map { name ->
+                    File(root, "$songDir/$name.mp4")
+                })
+            }
+            listOf("Album", "album").forEach { albumDir ->
+                addAll(albumNameCandidates.map { name ->
+                    File(root, "$albumDir/$name.mp4")
+                })
+            }
+        }
     }
 
     val candidates = folderCandidates + libraryCandidates
 
     candidates.firstOrNull { it.exists() && it.isFile && it.length() > 0L }?.let { return it }
 
-    val fuzzySongTokens = songNameCandidates.mapTo(mutableSetOf()) { it.toDynamicCoverMatchToken() }
-    return songFolder
-        ?.takeIf { it.exists() && it.isDirectory }
-        ?.listFiles { file ->
+    val fuzzySongTokens = (songNameCandidates + safeSongNameCandidates)
+        .mapTo(mutableSetOf()) { it.toDynamicCoverMatchToken() }
+    val fuzzyAlbumTokens = albumNameCandidates
+        .mapTo(mutableSetOf()) { it.toDynamicCoverMatchToken() }
+    val fuzzySearchDirs = buildList {
+        songFolder?.takeIf { it.exists() && it.isDirectory }?.let(::add)
+        roots.forEach { root ->
+            root.takeIf { it.exists() && it.isDirectory }?.let(::add)
+            File(root, "Song").takeIf { it.exists() && it.isDirectory }?.let(::add)
+            File(root, "song").takeIf { it.exists() && it.isDirectory }?.let(::add)
+            File(root, "Album").takeIf { it.exists() && it.isDirectory }?.let(::add)
+            File(root, "album").takeIf { it.exists() && it.isDirectory }?.let(::add)
+        }
+    }.distinctBy { it.absolutePath.lowercase() }
+
+    return fuzzySearchDirs.firstNotNullOfOrNull { dir ->
+        dir.listFiles { file ->
             file.isFile &&
                 file.extension.equals("mp4", ignoreCase = true) &&
                 file.length() > 0L &&
-                file.nameWithoutExtension.toDynamicCoverMatchToken() in fuzzySongTokens
-        }
-        ?.firstOrNull()
+                file.nameWithoutExtension.toDynamicCoverMatchToken().let { token ->
+                    token in fuzzySongTokens || token in fuzzyAlbumTokens
+                }
+        }?.firstOrNull()
+    }
+}
+
+internal fun dynamicCoverRootDirectories(
+    context: Context,
+    customRootPaths: List<String>,
+    includeExternalFiles: Boolean = true
+): List<File> {
+    val customRoots = customRootPaths
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .map(::File)
+
+    val publicMovieDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+    val defaultRoots = listOf(
+        File(publicMovieDir, "Halcyon/DynamicCovers"),
+        File(publicMovieDir, "Ella/DynamicCovers")
+    )
+    val appRoots = if (includeExternalFiles) {
+        listOf(
+            File(
+                context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
+                "DynamicCovers"
+            )
+        )
+    } else {
+        emptyList()
+    }
+
+    return (customRoots + defaultRoots + appRoots)
+        .map { it.absoluteFile }
+        .distinctBy { it.path.lowercase() }
 }
 
 private fun String.toSafeDynamicCoverName(): String {

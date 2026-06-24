@@ -64,10 +64,11 @@ class LyricView @JvmOverloads constructor(
         private const val LINE_GAP_DP = 12f
         private const val LINE_PAD_TOP_DP = 2f
         private const val LINE_PAD_BOTTOM_DP = 6f
-        private const val TRANS_GAP_DP = 6f
+        private const val TRANS_GAP_DP = 3.5f
         private const val FEATHER_WIDTH_DP = 30f
         private const val TEXT_CLIP_BLEED_DP = 4f
         private const val RIGHT_ALIGN_GLYPH_SAFE_INSET_DP = 3f
+        private const val TEXT_EDGE_SAFE_INSET_DP = 10f
         private const val SCROLL_ANIM_MS = 400L
         private const val AUTO_SCROLL_RESUME_MS = 5000L
         private const val INTERLUDE_MIN_GAP_MS = 7000L
@@ -131,7 +132,9 @@ class LyricView @JvmOverloads constructor(
     }
 
     private var lyrics: List<IRichLyricLine> = emptyList()
+    private var lyricWindows: List<LyricViewLineWindow> = emptyList()
     private var currentIndex = -1
+    private var activeHighlightIndices: Set<Int> = emptySet()
     private var currentPosMs = 0L
     private var lastPositionWallTime = 0L
     private var playbackActive = true
@@ -196,6 +199,7 @@ class LyricView @JvmOverloads constructor(
 
     private val popPathUp = PathInterpolator(0.25f, 0.1f, 0.25f, 1.0f)
     private val popPathDown = PathInterpolator(0.25f, 0.0f, 1.0f, 0.2f)
+    private val scrollPath = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
     private val lineScales = ConcurrentHashMap<Int, Float>()
     private val popAnimators = ConcurrentHashMap<Int, ValueAnimator>()
     private var previousIndex = -1
@@ -225,6 +229,14 @@ class LyricView @JvmOverloads constructor(
         val centered: Boolean,
         val begin: Long,
         val end: Long,
+    )
+    private data class KaraokeWordDrawInfo(
+        val word: LyricWord,
+        val text: String,
+        val x: Float,
+        val y: Float,
+        val w: Float,
+        val visualLine: Int,
     )
     private var entries = listOf<LineEntry>()
     private val distantLineBlur = BlurMaskFilter(4f * density, BlurMaskFilter.Blur.NORMAL)
@@ -376,17 +388,26 @@ class LyricView @JvmOverloads constructor(
         }
 
     fun setPosition(positionMs: Long) {
+        val previousPositionMs = currentPosMs
         currentPosMs = positionMs
         lastPositionWallTime = SystemClock.elapsedRealtime()
+        val previousHighlights = activeHighlightIndices
+        activeHighlightIndices = resolveActiveHighlightIndices(positionMs)
         updateSecondaryVisibilityIfNeeded()
-        val newIndex = findCurrentLine(positionMs + lineOffsetMs)
+        val newIndex = resolveLyricViewIndex(
+            positionMs = positionMs,
+            previousPositionMs = previousPositionMs,
+            currentIndex = currentIndex,
+            currentPreviewOffsetMs = lineOffsetMs,
+            lines = lyricWindows
+        )
         if (newIndex != currentIndex) {
             val shouldResumeForNextLine = autoScrollResumeEnabled &&
                 isUserScrolling &&
                 !isDragging &&
                 autoScrollResumeLineIndex >= 0 &&
                 newIndex != autoScrollResumeLineIndex
-            onLineChanged(currentIndex, newIndex)
+            onLineChanged(currentIndex, newIndex, previousHighlights, activeHighlightIndices)
             currentIndex = newIndex
             if (shouldResumeForNextLine) {
                 isUserScrolling = false
@@ -588,7 +609,9 @@ class LyricView @JvmOverloads constructor(
         songName = new?.name
         songArtist = new?.artist
         lyrics = newLines ?: emptyList()
+        lyricWindows = lyrics.map { LyricViewLineWindow(begin = it.begin, end = it.end) }
         currentIndex = -1
+        activeHighlightIndices = emptySet()
         currentPosMs = 0L
         lineOffsetMs = LINE_OFFSET_MIN_MS
         secondaryVisibilitySignature = 0
@@ -643,7 +666,9 @@ class LyricView @JvmOverloads constructor(
             val secondaryTranslationText = secondaryBlock?.second?.takeIf { displayTranslation && it.isNotBlank() }
             val secondaryStart = line.secondaryWords?.minOfOrNull { it.begin }
             val secondaryEnd = line.secondaryWords?.maxOfOrNull { it.end }
-            val secondaryVisible = secondaryText != null && isSecondaryVisible(secondaryStart, secondaryEnd, line.end, currentPosMs)
+            val lineIndex = result.size
+            val secondaryVisible = secondaryText != null &&
+                (isLineHighlighted(lineIndex) || isSecondaryVisible(secondaryStart, secondaryEnd, line.end, currentPosMs))
             val secondaryH = if (secondaryVisible) {
                 max(measureTransHeight(secondaryText), measureWordsHeight(line.secondaryWords, transPaint)) + transGapPx
             } else {
@@ -730,20 +755,21 @@ class LyricView @JvmOverloads constructor(
 
     private fun computeSecondaryVisibilitySignature(positionMs: Long): Int {
         var result = 17
+        val highlightedIndices = resolveActiveHighlightIndices(positionMs)
         lyrics.forEachIndexed { index, line ->
             val hasSecondary = line.secondary?.splitSecondaryBlock()?.first?.isNotBlank() == true
             if (!hasSecondary) return@forEachIndexed
             val start = line.secondaryWords?.minOfOrNull { it.begin }
             val end = line.secondaryWords?.maxOfOrNull { it.end }
             result = 31 * result + index
-            result = 31 * result + if (isSecondaryVisible(start, end, line.end, positionMs)) 1 else 0
+            result = 31 * result + if (index in highlightedIndices || isSecondaryVisible(start, end, line.end, positionMs)) 1 else 0
         }
         return result
     }
 
     private fun measureMainHeight(text: String): Float {
         if (singleLineMarqueeEnabled) return mainPaint.fontSpacing
-        val w = width - paddingLeft - paddingRight
+        val w = safeTextLayoutWidth(alignedRight = false)
         if (w <= 0) return mainPaint.fontSpacing
         val layout = buildLayout(text, mainPaint, w, forMain = true)
         return layout.height.toFloat()
@@ -759,7 +785,7 @@ class LyricView @JvmOverloads constructor(
 
     private fun measureTransHeight(text: String): Float {
         if (singleLineMarqueeEnabled) return transPaint.fontSpacing
-        val w = width - paddingLeft - paddingRight
+        val w = safeTextLayoutWidth(alignedRight = false)
         if (w <= 0) return transPaint.fontSpacing
         val layout = buildLayout(text, transPaint, w)
         return layout.height.toFloat()
@@ -768,21 +794,28 @@ class LyricView @JvmOverloads constructor(
     private fun measureWordsHeight(words: List<LyricWord>?, paint: TextPaint): Float {
         if (singleLineMarqueeEnabled) return 0f
         if (words.isNullOrEmpty()) return 0f
-        val availW = (width - paddingLeft - paddingRight).toFloat()
+        val availW = safeTextLayoutWidth(alignedRight = false).toFloat()
         if (availW <= 0f) return paint.fontSpacing
-        var cursorX = 0f
-        var lines = 1
-        words.forEach { word ->
-            val text = word.text ?: return@forEach
-            if (text.isBlank()) return@forEach
-            val wordW = paint.measureText(text)
-            if (cursorX + wordW > availW && cursorX > 0f) {
-                cursorX = 0f
-                lines++
-            }
-            cursorX += wordW
-        }
-        return lines * paint.fontSpacing + linePadTopPx
+        val wordInfos = layoutKaraokeWords(
+            words = words,
+            paint = paint,
+            startX = 0f,
+            baseline = 0f,
+            availableWidth = availW,
+            centered = false,
+        )
+        if (wordInfos.isEmpty()) return 0f
+        val lines = wordInfos.maxOf { it.visualLine } + 1
+        val fm = paint.fontMetrics
+        val directDrawHeight = -fm.ascent + (lines - 1) * paint.fontSpacing + fm.descent +
+            (fm.bottom - fm.descent).coerceAtLeast(0f)
+        return max(lines * paint.fontSpacing, directDrawHeight) + linePadTopPx
+    }
+
+    private fun safeTextLayoutWidth(alignedRight: Boolean): Int {
+        val edgeInset = TEXT_EDGE_SAFE_INSET_DP * density
+        val alignInset = if (alignedRight) RIGHT_ALIGN_GLYPH_SAFE_INSET_DP * density else 0f
+        return (width - paddingLeft - paddingRight - edgeInset - alignInset).toInt().coerceAtLeast(1)
     }
 
     private fun buildLayout(
@@ -809,34 +842,24 @@ class LyricView @JvmOverloads constructor(
     }
 
     private fun findCurrentLine(posMs: Long): Int {
-        if (lyrics.isEmpty()) return -1
-        for (i in lyrics.indices.reversed()) {
-            val line = lyrics[i]
-            if (posMs >= line.begin && posMs <= line.end) return i
-
-        }
-        for (i in lyrics.indices.reversed()) {
-            if (lyrics[i].begin <= posMs) return i
-        }
-        return -1
+        return previewLyricViewIndexAt(posMs, lyricWindows)
     }
 
     private fun updateLineOffset(currentIdx: Int) {
-        if (currentIdx < 0 || currentIdx + 1 >= lyrics.size) {
-            lineOffsetMs = LINE_OFFSET_MIN_MS
-            return
-        }
-        val gap = lyrics[currentIdx + 1].begin - lyrics[currentIdx].end
-        val clampedGap = gap.coerceIn(LINE_OFFSET_GAP_MIN_MS, LINE_OFFSET_GAP_MAX_MS)
-        val fraction = (clampedGap - LINE_OFFSET_GAP_MIN_MS).toFloat() / (LINE_OFFSET_GAP_MAX_MS - LINE_OFFSET_GAP_MIN_MS)
-        lineOffsetMs = (LINE_OFFSET_MIN_MS + (LINE_OFFSET_MAX_MS - LINE_OFFSET_MIN_MS) * fraction).toLong()
+        lineOffsetMs = computeLyricViewPreviewOffsetMs(currentIdx, lyricWindows)
     }
 
-    private fun onLineChanged(oldIndex: Int, newIndex: Int) {
-        if (oldIndex >= 0 && enableAnim) {
+    private fun onLineChanged(
+        oldIndex: Int,
+        newIndex: Int,
+        previousHighlights: Set<Int>,
+        newHighlights: Set<Int>
+    ) {
+        if (oldIndex >= 0 && enableAnim && oldIndex !in newHighlights) {
             startExitAnim(oldIndex)
         }
-        if (newIndex >= 0 && enableAnim) {
+        val enteringIndices = newHighlights - previousHighlights
+        if (newIndex >= 0 && enableAnim && newIndex in enteringIndices) {
             startPopAnim(newIndex)
         }
         previousIndex = oldIndex
@@ -912,9 +935,10 @@ class LyricView @JvmOverloads constructor(
         if (abs(delta) < 1f) return
         scrollAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = SCROLL_ANIM_MS
-            interpolator = PathInterpolator(0.25f, 0.1f, 0.25f, 1.0f)
+            interpolator = scrollPath
             addUpdateListener {
-                scrollY = start + delta * (it.animatedValue as Float)
+                val progress = it.animatedValue as Float
+                scrollY = start + delta * progress
                 clampScroll()
                 invalidate()
             }
@@ -1042,7 +1066,7 @@ class LyricView @JvmOverloads constructor(
             drawLines(rnCanvas, excludeCurrent = true)
             node.endRecording()
             canvas.drawRenderNode(node)
-            drawSingleCurrentLine(canvas)
+            drawHighlightedLines(canvas)
         } else {
             drawLines(canvas, excludeCurrent = false)
         }
@@ -1066,15 +1090,19 @@ class LyricView @JvmOverloads constructor(
         val viewW = width.toFloat()
         val expandOffset = getInterludeExpandOffset()
         for (i in entries.indices) {
-            if (excludeCurrent && i == currentIndex) continue
+            if (excludeCurrent && isLineHighlighted(i)) continue
             val entry = entries[i]
             val targetAlpha = calculateTargetAlpha(i)
             val alpha = if (lineAlphaAnimationsEnabled) lineAlphas.getOrPut(i) { targetAlpha } else targetAlpha
-            val scale = lineScales[i] ?: if (i == currentIndex) SCALE_HIGHLIGHT else SCALE_NORMAL
+            val scale = lineScales[i] ?: if (isLineHighlighted(i)) SCALE_HIGHLIGHT else SCALE_NORMAL
             val yExtra = if (expandOffset > 0f && i > interludePrevIdx) expandOffset else 0f
             val lineCenterY = entry.yTop + entry.totalH / 2f - scrollY + yExtra
             if (lineCenterY + entry.totalH < -50f || lineCenterY - entry.totalH > viewH + 50f) continue
-            val farBlur = nonCurrentLineBlurEnabled && !isUserScrolling && currentIndex >= 0 && abs(i - currentIndex) >= nonCurrentLineBlurDistance
+            val farBlur = nonCurrentLineBlurEnabled &&
+                !isUserScrolling &&
+                !isLineHighlighted(i) &&
+                currentIndex >= 0 &&
+                abs(i - currentIndex) >= nonCurrentLineBlurDistance
             canvas.save()
             val pivotX = entry.pivotX()
             val pivotY = lineCenterY + entry.totalH / 2f
@@ -1086,34 +1114,43 @@ class LyricView @JvmOverloads constructor(
         }
     }
 
-    private fun drawSingleCurrentLine(canvas: Canvas) {
-        if (currentIndex < 0 || currentIndex >= entries.size) return
-        val entry = entries[currentIndex]
-        val alpha = if (lineAlphaAnimationsEnabled) {
-            lineAlphas.getOrPut(currentIndex) { calculateTargetAlpha(currentIndex) }
-        } else {
-            calculateTargetAlpha(currentIndex)
+    private fun drawHighlightedLines(canvas: Canvas) {
+        val highlighted = buildSet<Int> {
+            addAll(activeHighlightIndices)
+            if (currentIndex >= 0) add(currentIndex)
         }
-        val scale = lineScales[currentIndex] ?: SCALE_HIGHLIGHT
+            .filter { it in entries.indices }
+            .sorted()
+        if (highlighted.isEmpty()) return
         val expandOffset = getInterludeExpandOffset()
-        val yExtra = if (expandOffset > 0f && currentIndex > interludePrevIdx) expandOffset else 0f
-        val lineCenterY = entry.yTop + entry.totalH / 2f - scrollY + yExtra
         val viewH = height.toFloat()
         val viewW = width.toFloat()
-        if (lineCenterY + entry.totalH < -50f || lineCenterY - entry.totalH > viewH + 50f) return
-        canvas.save()
-        val pivotX = entry.pivotX()
-        val pivotY = lineCenterY + entry.totalH / 2f
-        canvas.scale(scale, scale, pivotX, pivotY)
-        canvas.saveLayerAlpha(0f, lineCenterY - entry.totalH, viewW, lineCenterY + entry.totalH, (alpha * 255).toInt())
-        drawSingleLine(canvas, entry, currentIndex, lineCenterY, farBlur = false)
-        canvas.restore()
-        canvas.restore()
+        highlighted.forEach { index ->
+            val entry = entries[index]
+            val alpha = if (lineAlphaAnimationsEnabled) {
+                lineAlphas.getOrPut(index) { calculateTargetAlpha(index) }
+            } else {
+                calculateTargetAlpha(index)
+            }
+            val scale = lineScales[index] ?: SCALE_HIGHLIGHT
+            val yExtra = if (expandOffset > 0f && index > interludePrevIdx) expandOffset else 0f
+            val lineCenterY = entry.yTop + entry.totalH / 2f - scrollY + yExtra
+            if (lineCenterY + entry.totalH < -50f || lineCenterY - entry.totalH > viewH + 50f) return@forEach
+            canvas.save()
+            val pivotX = entry.pivotX()
+            val pivotY = lineCenterY + entry.totalH / 2f
+            canvas.scale(scale, scale, pivotX, pivotY)
+            canvas.saveLayerAlpha(0f, lineCenterY - entry.totalH, viewW, lineCenterY + entry.totalH, (alpha * 255).toInt())
+            drawSingleLine(canvas, entry, index, lineCenterY, farBlur = false)
+            canvas.restore()
+            canvas.restore()
+        }
     }
 
     private fun calculateTargetAlpha(index: Int): Float {
         if (isUserScrolling) return LINE_MAX_ALPHA
         if (currentIndex < 0) return LINE_MAX_ALPHA
+        if (index in activeHighlightIndices) return LINE_MAX_ALPHA
         val distance = abs(index - currentIndex)
         if (distance == 0) return LINE_MAX_ALPHA
         return (LINE_MIN_ALPHA + (LINE_MAX_ALPHA - LINE_MIN_ALPHA) * (1f - distance.toFloat() / FADE_LINES))
@@ -1122,12 +1159,13 @@ class LyricView @JvmOverloads constructor(
 
     private fun drawSingleLine(canvas: Canvas, entry: LineEntry, index: Int, lineCenterY: Float, farBlur: Boolean) {
         val isCurrent = index == currentIndex
+        val isHighlighted = isLineHighlighted(index)
         val contentTop = lineCenterY - entry.totalH / 2f + linePadTopPx
         val textStartX = paddingLeft.toFloat()
         if (entry.preText != null) {
             val preBaseline = contentTop + transGapPx + (-transPaint.fontMetrics.ascent)
-            val pPaint = if (isCurrent) hlTransPaint else dimTransPaint
-            if (!singleLineMarqueeEnabled && !entry.pronunciationWords.isNullOrEmpty() && isCurrent) {
+            val pPaint = if (isHighlighted) hlTransPaint else dimTransPaint
+            if (!singleLineMarqueeEnabled && !entry.pronunciationWords.isNullOrEmpty() && isHighlighted) {
                 drawKaraokeWords(
                     canvas = canvas,
                     entry = entry,
@@ -1151,11 +1189,11 @@ class LyricView @JvmOverloads constructor(
         // 但卡拉OK直接用 baseline 绘制，不含 topPad，所以需要分开处理
         val topPad = mainPaint.fontMetrics.let { it.top - it.ascent }.coerceAtLeast(0f)
         val mainBaseline = mainTopY + topPad + (-mainPaint.fontMetrics.ascent)
-        if (!singleLineMarqueeEnabled && !entry.words.isNullOrEmpty() && isCurrent) {
+        if (!singleLineMarqueeEnabled && !entry.words.isNullOrEmpty() && isHighlighted) {
             drawKaraokeWords(canvas, entry, index, textStartX, mainBaseline, entry.alignedRight, entry.centered)
         } else {
             val paint = when {
-                isCurrent -> hlPaint
+                isHighlighted -> hlPaint
                 index == previousIndex -> dimPaint
                 else -> dimPaint
             }
@@ -1164,20 +1202,20 @@ class LyricView @JvmOverloads constructor(
         var secondaryBaseY = mainBottomY
         if (entry.transText != null) {
             val transBaseline = secondaryBaseY + transGapPx + (-transPaint.fontMetrics.ascent)
-            val tPaint = if (isCurrent) hlTransPaint else dimTransPaint
+            val tPaint = if (isHighlighted) hlTransPaint else dimTransPaint
             drawTextAligned(canvas, entry.transText, tPaint, textStartX, transBaseline, entry.alignedRight, entry.centered, farBlur)
             secondaryBaseY += entry.transH
         } else if (entry.romaText != null) {
             val romaBaseline = secondaryBaseY + transGapPx + (-transPaint.fontMetrics.ascent)
-            val tPaint = if (isCurrent) hlTransPaint else dimTransPaint
+            val tPaint = if (isHighlighted) hlTransPaint else dimTransPaint
             drawTextAligned(canvas, entry.romaText, tPaint, textStartX, romaBaseline, entry.alignedRight, entry.centered, farBlur)
             secondaryBaseY += entry.transH
         }
-        val shouldDrawSecondary = entry.secondaryText != null && entry.isSecondaryVisible(currentPosMs)
+        val shouldDrawSecondary = entry.secondaryText != null && (isHighlighted || entry.isSecondaryVisible(currentPosMs))
         if (entry.secondaryText != null && shouldDrawSecondary) {
             val secondaryBaseline = secondaryBaseY + transGapPx + (-transPaint.fontMetrics.ascent)
-            val tPaint = if (isCurrent) hlTransPaint else dimTransPaint
-            if (!singleLineMarqueeEnabled && !entry.secondaryWords.isNullOrEmpty() && isCurrent) {
+            val tPaint = if (isHighlighted) hlTransPaint else dimTransPaint
+            if (!singleLineMarqueeEnabled && !entry.secondaryWords.isNullOrEmpty() && isHighlighted) {
                 drawKaraokeWords(canvas, entry, index, textStartX, secondaryBaseline, entry.alignedRight, entry.centered, useSecondary = true)
             } else {
                 drawTextAligned(canvas, entry.secondaryText, tPaint, textStartX, secondaryBaseline, entry.alignedRight, entry.centered, farBlur)
@@ -1186,9 +1224,22 @@ class LyricView @JvmOverloads constructor(
         }
         if (entry.secondaryTranslationText != null && shouldDrawSecondary) {
             val secondaryTranslationBaseline = secondaryBaseY + transGapPx + (-transPaint.fontMetrics.ascent)
-            val tPaint = if (isCurrent) hlTransPaint else dimTransPaint
+            val tPaint = if (isHighlighted) hlTransPaint else dimTransPaint
             drawTextAligned(canvas, entry.secondaryTranslationText, tPaint, textStartX, secondaryTranslationBaseline, entry.alignedRight, entry.centered, farBlur)
             secondaryBaseY += entry.secondaryTranslationH
+        }
+    }
+
+    private fun isLineHighlighted(index: Int): Boolean = index == currentIndex || index in activeHighlightIndices
+
+    private fun resolveActiveHighlightIndices(positionMs: Long): Set<Int> {
+        if (lyricWindows.isEmpty()) return emptySet()
+        return buildSet {
+            lyricWindows.forEachIndexed { index, window ->
+                if (positionMs >= window.begin && positionMs < window.end) {
+                    add(index)
+                }
+            }
         }
     }
 
@@ -1229,11 +1280,9 @@ class LyricView @JvmOverloads constructor(
             paint.maskFilter = oldMask
             return
         }
-        val safeLayoutWidth = if (alignedRight) {
-            (w - RIGHT_ALIGN_GLYPH_SAFE_INSET_DP * density).toInt().coerceAtLeast(1)
-        } else {
-            w
-        }
+        val edgeInset = TEXT_EDGE_SAFE_INSET_DP * density
+        val alignInset = if (alignedRight) RIGHT_ALIGN_GLYPH_SAFE_INSET_DP * density else 0f
+        val safeLayoutWidth = (w - edgeInset - alignInset).toInt().coerceAtLeast(1)
         val layout = buildLayout(text, paint, safeLayoutWidth, alignedRight, centered, forMain)
         canvas.save()
         // StaticLayout line 0 baseline is at getLineTop(0) + getLineBaseline(0) - getLineTop(0)
@@ -1360,10 +1409,12 @@ class LyricView @JvmOverloads constructor(
         val dg = dotSpacingPx
         val dotGroupWidth = ds * 3f + dg * 2f
         val availableWidth = (width - paddingLeft - paddingRight).toFloat().coerceAtLeast(dotGroupWidth)
+        val edgeInset = TEXT_EDGE_SAFE_INSET_DP * density
+        val alignInset = RIGHT_ALIGN_GLYPH_SAFE_INSET_DP * density
         val startX = when {
-            prevEntry.alignedRight -> width - paddingRight.toFloat() - dotGroupWidth - ds
+            prevEntry.alignedRight -> width - paddingRight.toFloat() - edgeInset - alignInset - dotGroupWidth
             prevEntry.centered -> paddingLeft.toFloat() + (availableWidth - dotGroupWidth) / 2f
-            else -> paddingLeft.toFloat() + ds * 0.45f
+            else -> paddingLeft.toFloat() + edgeInset
         }
         val expandOffset = getInterludeExpandOffset()
         if (expandOffset < ds) return
@@ -1443,53 +1494,41 @@ class LyricView @JvmOverloads constructor(
         textOverride: String? = null
     ) {
         val words = wordsOverride ?: (if (useSecondary) entry.secondaryWords else entry.words) ?: return
-        val elapsed = SystemClock.elapsedRealtime() - lastPositionWallTime
-        val pos = if (playbackActive && lastPositionWallTime > 0 && elapsed in 0..2000) currentPosMs + elapsed else currentPosMs
-        val karaokePos = pos + KARAOKE_WORD_OFFSET_MS
+        val karaokePos = currentKaraokePosition()
         if (alignedRight) {
             drawAlignedKaraokeWords(canvas, entry, words, startX, baseline, karaokePos, useSecondary, textOverride)
             return
         }
-        val availW = (width - paddingLeft - paddingRight).toFloat()
+        val availW = (width - paddingLeft - paddingRight - TEXT_EDGE_SAFE_INSET_DP * density).coerceAtLeast(1f)
         val activePaint = if (useSecondary) hlTransPaint else hlPaint
         val inactivePaint = if (useSecondary) dimTransPaint else dimPaint
-        val lineSpacing = activePaint.fontSpacing
-
-        data class WordDrawInfo(val word: LyricWord, val text: String, val x: Float, val y: Float, val w: Float, val visualLine: Int)
-        val wordInfos = mutableListOf<WordDrawInfo>()
-        var cursorX = startX
-        var cursorY = baseline
-        var visualLine = 0
-
-        for (word in words) {
-            val wordText = word.text ?: continue
-            val wordW = activePaint.measureText(wordText)
-            if (cursorX + wordW > startX + availW && cursorX > startX) {
-                cursorX = startX
-                cursorY += lineSpacing
-                visualLine++
-            }
-            wordInfos.add(WordDrawInfo(word, wordText, cursorX, cursorY, wordW, visualLine))
-            cursorX += wordW
+        val displayText = buildKaraokeDisplayText(entry, words, useSecondary, textOverride)
+        if (displayText.isNotBlank() && words.any { activePaint.measureText(it.text.orEmpty()) > availW }) {
+            drawTextAligned(
+                canvas = canvas,
+                text = displayText,
+                paint = activePaint,
+                startX = startX,
+                baseline = baseline,
+                alignedRight = alignedRight,
+                centered = centered,
+                forMain = !useSecondary
+            )
+            return
         }
+
+        val wordInfos = layoutKaraokeWords(
+            words = words,
+            paint = activePaint,
+            startX = startX,
+            baseline = baseline,
+            availableWidth = availW,
+            centered = centered,
+        )
 
         if (wordInfos.isEmpty()) return
 
-        val lineOffsets = if (alignedRight || centered) {
-            wordInfos.groupBy { it.visualLine }.mapValues { (_, infos) ->
-                val lineStart = infos.minOf { it.x }
-                val lineEnd = infos.maxOf { it.x + it.w }
-                val lineW = lineEnd - lineStart
-                when {
-                    alignedRight -> startX + availW - lineW - lineStart
-                    centered -> startX + (availW - lineW) / 2f - lineStart
-                    else -> 0f
-                }
-            }
-        } else {
-            emptyMap()
-        }
-        fun WordDrawInfo.drawX(): Float = x + (lineOffsets[visualLine] ?: 0f)
+        fun KaraokeWordDrawInfo.drawX(): Float = x
 
         canvas.save()
 
@@ -1499,17 +1538,18 @@ class LyricView @JvmOverloads constructor(
 
         val sweepFraction = calculateSweepFraction(entry, karaokePos, words, activePaint)
         if (sweepFraction > 0f) {
-            val totalW = wordInfos.sumOf { it.w.toDouble() }.toFloat()
+            val lineGroups = wordInfos.groupBy { it.visualLine }.toSortedMap()
+            val lineWidths = lineGroups.mapValues { (_, infos) -> infos.sumOf { it.w.toDouble() }.toFloat() }
+            val totalW = lineWidths.values.sumOf { it.toDouble() }.toFloat()
             if (totalW <= 0f) { canvas.restore(); return }
             val sungWidth = sweepFraction.coerceIn(0f, 1f) * totalW
             val featherPx = featherWidthPx
 
             val fmTop = activePaint.fontMetrics.top
             val fmBottom = activePaint.fontMetrics.bottom
-            val maxVisualLine = wordInfos.last().visualLine
+            var lineCumBefore = 0f
 
-            for (vl in 0..maxVisualLine) {
-                val lineWords = wordInfos.filter { it.visualLine == vl }
+            for ((_, lineWords) in lineGroups) {
                 if (lineWords.isEmpty()) continue
 
                 val lineStartX = lineWords.first().drawX()
@@ -1519,10 +1559,6 @@ class LyricView @JvmOverloads constructor(
                 val mTop = lineY + fmTop - 4f
                 val mBottom = lineY + fmBottom + 4f
 
-                var lineCumBefore = 0f
-                for (prevVl in 0 until vl) {
-                    lineCumBefore += wordInfos.filter { it.visualLine == prevVl }.sumOf { it.w.toDouble() }.toFloat()
-                }
                 val lineCumAfter = lineCumBefore + lineW
 
                 if (sungWidth <= lineCumBefore) break
@@ -1580,15 +1616,61 @@ class LyricView @JvmOverloads constructor(
                 maskPaint.xfermode = null
                 maskPaint.shader = null
                 canvas.restoreToCount(saveCount)
+                lineCumBefore = lineCumAfter
             }
         }
 
-        wordInfos.firstOrNull { info -> karaokePos in info.word.begin..info.word.end }
-            ?.let { activeInfo ->
-                drawSustainGlowIfNeeded(canvas, activeInfo.text, activeInfo.drawX(), activeInfo.y, activeInfo.w, activePaint, activeInfo.word, karaokePos)
-            }
+        if (words.allowsSustainGlow(entry, displayText)) {
+            wordInfos.firstOrNull { info -> karaokePos in info.word.begin..info.word.end }
+                ?.let { activeInfo ->
+                    drawSustainGlowIfNeeded(canvas, activeInfo.text, activeInfo.drawX(), activeInfo.y, activeInfo.w, activePaint, activeInfo.word, karaokePos)
+                }
+        }
 
         canvas.restore()
+    }
+
+    private fun layoutKaraokeWords(
+        words: List<LyricWord>,
+        paint: TextPaint,
+        startX: Float,
+        baseline: Float,
+        availableWidth: Float,
+        centered: Boolean,
+    ): List<KaraokeWordDrawInfo> {
+        val rawInfos = mutableListOf<KaraokeWordDrawInfo>()
+        val safeWidth = availableWidth.coerceAtLeast(1f)
+        val lineSpacing = paint.fontSpacing
+        var cursorX = startX
+        var cursorY = baseline
+        var visualLine = 0
+
+        for (word in words) {
+            val rawWordText = word.text ?: continue
+            var wordText = if (cursorX == startX) rawWordText.trimStart() else rawWordText
+            if (wordText.isBlank()) continue
+            var wordW = paint.measureText(wordText)
+            if (cursorX + wordW > startX + safeWidth && cursorX > startX) {
+                cursorX = startX
+                cursorY += lineSpacing
+                visualLine++
+                wordText = rawWordText.trimStart()
+                if (wordText.isBlank()) continue
+                wordW = paint.measureText(wordText)
+            }
+            rawInfos.add(KaraokeWordDrawInfo(word, wordText, cursorX, cursorY, wordW, visualLine))
+            cursorX += wordW
+        }
+
+        if (!centered || rawInfos.isEmpty()) return rawInfos
+        val lineOffsets = rawInfos.groupBy { it.visualLine }.mapValues { (_, infos) ->
+            val lineStart = infos.minOf { it.x }
+            val lineEnd = infos.maxOf { it.x + it.w }
+            startX + (safeWidth - (lineEnd - lineStart)) / 2f - lineStart
+        }
+        return rawInfos.map { info ->
+            info.copy(x = info.x + (lineOffsets[info.visualLine] ?: 0f))
+        }
     }
 
     private data class KaraokeCharProgress(
@@ -1613,7 +1695,7 @@ class LyricView @JvmOverloads constructor(
         val inactivePaint = if (useSecondary) dimTransPaint else dimPaint
         val text = buildKaraokeDisplayText(entry, words, useSecondary, textOverride)
         if (text.isBlank()) return
-        val availW = width - paddingLeft - paddingRight
+        val availW = (width - paddingLeft - paddingRight - TEXT_EDGE_SAFE_INSET_DP * density).toInt().coerceAtLeast(1)
         if (availW <= 0) return
 
         val activeLayout = buildLayout(text, activePaint, availW, alignedRight = true)
@@ -1702,20 +1784,39 @@ class LyricView @JvmOverloads constructor(
                     layoutHorizontalForOffset(activeLayout, glowLine, glowEnd)
                 ) - glowX
                 val glowBaseline = activeLayout.getLineBaseline(glowLine).toFloat()
-                drawSustainGlowIfNeeded(
-                    canvas = canvas,
-                    text = activeWordText,
-                    x = glowX,
-                    baseline = glowBaseline,
-                    width = glowWidth,
-                    sourcePaint = activePaint,
-                    word = activeWord,
-                    position = karaokePos
-                )
+                if (words.allowsSustainGlow(entry, text)) {
+                    drawSustainGlowIfNeeded(
+                        canvas = canvas,
+                        text = activeWordText,
+                        x = glowX,
+                        baseline = glowBaseline,
+                        width = glowWidth,
+                        sourcePaint = activePaint,
+                        word = activeWord,
+                        position = karaokePos
+                    )
+                }
             }
         }
 
         canvas.restore()
+    }
+
+    private fun List<LyricWord>.allowsSustainGlow(entry: LineEntry, displayText: String): Boolean {
+        val visibleWords = filter { !it.text.isNullOrBlank() }
+        if (visibleWords.isEmpty()) return false
+        if (visibleWords.size > 1) return true
+        val only = visibleWords.single()
+        val normalizedWord = only.text.orEmpty().trim().replace(Regex("""\s+"""), " ")
+        val normalizedLine = displayText.trim().replace(Regex("""\s+"""), " ")
+        val coversWholeLine = only.begin <= entry.begin + 20L && only.end >= entry.end - 20L
+        return !(normalizedWord == normalizedLine && coversWholeLine)
+    }
+
+    private fun currentKaraokePosition(): Long {
+        val elapsed = SystemClock.elapsedRealtime() - lastPositionWallTime
+        val pos = if (playbackActive && lastPositionWallTime > 0 && elapsed in 0..2000) currentPosMs + elapsed else currentPosMs
+        return pos + KARAOKE_WORD_OFFSET_MS
     }
 
     private fun drawAlignedCompletedText(

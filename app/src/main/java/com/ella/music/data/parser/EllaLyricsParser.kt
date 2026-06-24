@@ -170,7 +170,13 @@ internal object EllaLyricsParser {
         val rawContent = embeddedBackground?.groupValues?.get(1)?.trim() ?: taggedContent
         if (rawContent.isBlank()) return emptyList()
 
-        val (agent, content) = rawContent.extractLrcAgent()
+        val (agent, content) = rawContent.extractLrcAgent().let { (agent, content) ->
+            if (agent != null) {
+                agent to content
+            } else {
+                content.extractEnhancedLrcAgent()
+            }
+        }
 
         return leadingTimes.mapNotNull { timeMatch ->
             val start = parseLrcTime(timeMatch.groupValues)
@@ -198,7 +204,7 @@ internal object EllaLyricsParser {
     }
 
     private fun String.extractLrcAgent(): Pair<String?, String> {
-        Regex("""^(v[12])\s*:\s*(.*)$""", RegexOption.IGNORE_CASE)
+        Regex("""^(v[12])\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
             .matchEntire(this)
             ?.let { match ->
                 return match.groupValues[1].lowercase() to match.groupValues[2].trim()
@@ -209,6 +215,14 @@ internal object EllaLyricsParser {
                 return match.groupValues[1].lowercase() to match.groupValues[2].trim()
             }
         return null to this
+    }
+
+    private fun String.extractEnhancedLrcAgent(): Pair<String?, String> {
+        val match = Regex(
+            """^(\s*(?:<\d{1,3}:\d{2}(?:\.\d{1,3})?>|\[\d{1,3}:\d{2}(?:\.\d{1,3})?])\s*)(v[12])\s*[:：]\s*""",
+            RegexOption.IGNORE_CASE
+        ).find(this) ?: return null to this
+        return match.groupValues[2].lowercase() to match.groupValues[1] + substring(match.range.last + 1)
     }
 
     private fun parseEnhancedWords(content: String, lineStartMs: Long): List<LyricWord> {
@@ -694,14 +708,63 @@ internal object EllaLyricsParser {
         val cleanedWords = words
             .map { it.copy(text = it.text.removeBackgroundParentheses()) }
             .filter { it.text.isNotBlank() }
+        // If the collected text has no spaces but we have multiple words, the spans were
+        // likely adjacent without inter-span whitespace. Rebuild the display text by
+        // joining the individual word texts with spaces so it renders correctly.
+        val displayText = if (cleanedWords.size > 1 && text.isNotBlank() && !text.hasCjk() && !text.contains(' ')) {
+            cleanedWords.joinToString(" ") { it.text.cleanLyricText() }.cleanLyricText()
+        } else {
+            text
+        }
+        val bgStart = attr("begin").parseTtmlTime() ?: cleanedWords.minOfOrNull { it.startMs }
+        val bgEnd = attr("end").parseTtmlTime() ?: cleanedWords.maxOfOrNull { it.endMs } ?: fallbackEnd
+        // When x-bg has no inner timed spans but has overall begin/end timing,
+        // create estimated per-word timing so x-bg animates per-word like v1/v2.
+        val effectiveWords = if (cleanedWords.isEmpty() && displayText.isNotBlank() && bgStart != null && bgEnd != null) {
+            displayText.estimateTtmlBackgroundWords(bgStart, bgEnd)
+        } else {
+            cleanedWords
+        }
         return TtmlBackground(
-            text = text,
-            words = cleanedWords,
+            text = displayText,
+            words = effectiveWords,
             translation = translation,
-            startMs = attr("begin").parseTtmlTime() ?: cleanedWords.minOfOrNull { it.startMs },
-            endMs = attr("end").parseTtmlTime() ?: cleanedWords.maxOfOrNull { it.endMs } ?: fallbackEnd
+            startMs = bgStart,
+            endMs = bgEnd
         )
     }
+
+    private fun String.estimateTtmlBackgroundWords(startMs: Long, endMs: Long): List<LyricWord> {
+        val cleaned = cleanLyricText()
+        if (cleaned.isBlank()) return emptyList()
+        val duration = (endMs - startMs).coerceAtLeast(cleaned.length * 120L)
+        // For CJK text, split per character; for Latin text, split per word
+        val segments = if (cleaned.hasCjk()) {
+            cleaned.chunked(1)
+        } else {
+            Regex("""\S+\s*""").findAll(cleaned).map { it.value }.toList()
+        }
+        if (segments.isEmpty()) return emptyList()
+        val totalWeight = segments.sumOf { estimateWordWeight(it) }.coerceAtLeast(1.0)
+        var cursorMs = startMs
+        return segments.mapNotNull { segment ->
+            val weight = estimateWordWeight(segment)
+            val segDuration = (duration * weight / totalWeight).toLong().coerceAtLeast(120L)
+            val segStart = cursorMs
+            val segEnd = cursorMs + segDuration
+            cursorMs = segEnd
+            val displayText = segment.trim()
+            if (displayText.isNotBlank()) {
+                LyricWord(text = segment, startMs = segStart, endMs = segEnd)
+            } else null
+        }.filter { it.text.isNotBlank() }
+    }
+
+    private fun estimateWordWeight(text: String): Double =
+        text.cleanLyricText().let { cleaned ->
+            if (cleaned.hasCjk()) cleaned.length.toDouble()
+            else cleaned.split(Regex("""\s+""")).filter { it.isNotBlank() }.size.toDouble().coerceAtLeast(1.0)
+        }
 
     private fun String.leadingLrcTimeMatches(): List<MatchResult> {
         val result = mutableListOf<MatchResult>()
@@ -719,13 +782,22 @@ internal object EllaLyricsParser {
             .sortedBy { it.timeMs }
             .groupBy { it.timeMs }
             .values
-            .map { group ->
-                if (group.size == 1) return@map group.first()
+            .flatMap { group ->
+                if (group.size == 1) return@flatMap listOf(group.first())
+                if (group.shouldKeepIndependentDuetLines()) {
+                    return@flatMap group.sortedBy { it.agentSortOrder() }
+                }
                 val hasRomanizedCompanion = group.size >= 3 && group.any { it.text.isPronunciationLine() }
                 val primary = if (hasRomanizedCompanion) {
                     group.firstOrNull { it.text.cleanLyricText().hasCjk() && it.text.isUsefulMainText() }
                 } else {
-                    null
+                    val cjkCandidates = group.filter { it.text.cleanLyricText().hasCjk() && it.text.isUsefulMainText() }
+                    if (cjkCandidates.size >= 2) {
+                        cjkCandidates.firstOrNull {
+                            val t = it.text.cleanLyricText()
+                            t.hasJapaneseKana() && !t.isLyricCreditLine()
+                        } ?: cjkCandidates.firstOrNull { it.text.cleanLyricText().hasJapaneseKana() }
+                    } else null
                 } ?: group.firstOrNull { it.text.isUsefulMainText() } ?: group.first()
                 val primaryText = primary.text.cleanLyricText()
                 val pronunciation = group
@@ -744,15 +816,87 @@ internal object EllaLyricsParser {
                     .distinct()
                     .joinToString("\n")
                     .takeIf { it.isNotBlank() }
-                primary.copy(
-                    translation = primary.translation.mergeLyricCompanionText(translation),
-                    pronunciation = primary.pronunciation ?: pronunciation?.text?.cleanLyricText(),
-                    pronunciationWords = primary.pronunciationWords.ifEmpty { pronunciation?.words.orEmpty() },
-                    endMs = primary.endMs ?: group.mapNotNull { it.endMs }.maxOrNull()
+                listOf(
+                    primary.copy(
+                        translation = primary.translation.mergeLyricCompanionText(translation),
+                        pronunciation = primary.pronunciation ?: pronunciation?.text?.cleanLyricText(),
+                        pronunciationWords = primary.pronunciationWords.ifEmpty { pronunciation?.words.orEmpty() },
+                        endMs = primary.endMs ?: group.mapNotNull { it.endMs }.maxOrNull()
+                    )
                 )
             }
-        return attachBackgroundLines(merged)
+        val timeMerged = attachBackgroundLines(merged)
+        return mergeNearbyCompanionLines(timeMerged)
     }
+
+    private fun mergeNearbyCompanionLines(lines: List<LyricLine>): List<LyricLine> {
+        if (lines.size < 2) return lines
+        val result = mutableListOf<LyricLine>()
+        var i = 0
+        while (i < lines.size) {
+            val current = lines[i]
+            if (i + 1 < lines.size) {
+                val next = lines[i + 1]
+                val timeGap = next.timeMs - current.timeMs
+                if (timeGap in 0..500 && next.endMs != null && next.endMs!! >= current.timeMs) {
+                    val currentText = current.text.cleanLyricText()
+                    val nextText = next.text.cleanLyricText()
+                    val nextIsCjk = nextText.hasCjk()
+                    val currentIsCjk = currentText.hasCjk()
+                    val currentIsCredit = currentText.isLyricCreditLine()
+                    val nextIsCredit = nextText.isLyricCreditLine()
+                    // Credit lines only merge with other credit lines (e.g. "Lyrics by:" + "Composed by:")
+                    // Non-credit English lines should pair with CJK translations, not other English lines
+                    if (currentIsCredit && nextIsCredit) {
+                        val mergedTranslation = listOfNotNull(current.translation, nextText)
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .joinToString("\n")
+                            .takeIf { it.isNotBlank() }
+                        result.add(current.copy(
+                            translation = current.translation.mergeLyricCompanionText(mergedTranslation),
+                            endMs = current.endMs ?: next.endMs
+                        ))
+                        i += 2
+                        continue
+                    }
+                    // Pair non-CJK (English) with CJK (translation): e.g. "I'm at a payphone" + "我在电话亭里"
+                    // But only if neither is a credit line
+                    if (!currentIsCredit && !nextIsCredit && !currentIsCjk && nextIsCjk
+                        && !currentText.contains(nextText) && !nextText.contains(currentText)) {
+                        val mergedTranslation = listOfNotNull(current.translation, nextText)
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                            .joinToString("\n")
+                            .takeIf { it.isNotBlank() }
+                        result.add(current.copy(
+                            translation = current.translation.mergeLyricCompanionText(mergedTranslation),
+                            endMs = current.endMs ?: next.endMs
+                        ))
+                        i += 2
+                        continue
+                    }
+                }
+            }
+            result.add(current)
+            i++
+        }
+        return result
+    }
+
+    private fun List<LyricLine>.shouldKeepIndependentDuetLines(): Boolean =
+        mapNotNull { line ->
+            line.agent
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && line.text.isUsefulMainText() }
+        }.distinct().size >= 2
+
+    private fun LyricLine.agentSortOrder(): Int =
+        when (agent?.trim()?.lowercase()) {
+            "v1" -> 0
+            "v2" -> 1
+            else -> 2
+        }
 
     private fun attachBackgroundLines(lines: List<LyricLine>): List<LyricLine> {
         val result = mutableListOf<LyricLine>()
@@ -890,12 +1034,17 @@ internal object EllaLyricsParser {
     private fun String.isTimestampLike(): Boolean = timestampOnlyPattern.matches(trim().replace(',', '.'))
 
     private fun String.preformatTtml(): String =
-        replace(" </span><span", "</span> <span")
+        // Move trailing whitespace (spaces) from inside spans to between spans,
+        // and normalize inter-span whitespace (including XML indentation with newlines)
+        // to a single space. cleanLyricText() removes unwanted CJK-CJK spaces later.
+        replace(Regex("""[ \t]+</span>\s*<span"""), "</span> <span")
+            .replace(Regex("""</span>\s+<span"""), "</span> <span")
             .replace(",</span><span", ",</span> <span")
 
     private fun String.cleanLyricText(): String =
         decodeHtmlCompat()
             .replace(Regex("""[ \t\r\n]+"""), " ")
+            .replace(Regex("""(?<=[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]) (?=[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af])"""), "")
             .trim()
 
     fun isPlaceholderOnlyLine(line: String): Boolean =
@@ -959,10 +1108,22 @@ internal object EllaLyricsParser {
     }
 
     private fun String.removeBackgroundParentheses(): String =
-        replace(Regex("""[()（）]"""), "").cleanLyricText()
+        cleanLyricText()
+            .replace(Regex("""^[（(]+\s*"""), "")
+            .replace(Regex("""\s*[）)]+$"""), "")
+            .replace(Regex("""(?<=\s)[（(]+"""), "")
+            .replace(Regex("""[）)]+(?=\s|$)"""), "")
+            .cleanLyricText()
 
     private fun String.withoutFormattingWhitespace(): String =
-        if (isBlank() && any { it == '\n' || it == '\r' || it == '\t' }) "" else this
+        if (isBlank()) {
+            // Preserve at least one space from whitespace-only text nodes that contain
+            // regular space characters — these may represent inter-word gaps between spans.
+            // Pure newlines/tabs (no spaces) are formatting indentation only.
+            if (any { it == ' ' || it == '\u00A0' }) " " else ""
+        } else {
+            this
+        }
 
     private fun String.decodeHtmlCompat(): String =
         runCatching { Html.fromHtml(this, Html.FROM_HTML_MODE_LEGACY).toString() }
@@ -978,6 +1139,12 @@ internal object EllaLyricsParser {
         if (isEmpty() || lineText.isBlank()) return this
         val normalized = lineText.cleanLyricText()
         if (normalized.hasCjk()) return withSpacing(normalized)
+        // If the line text has no spaces but we have multiple words, the text was likely
+        // concatenated from TTML spans without inter-span whitespace (e.g. x-bg spans that
+        // are directly adjacent). Don't try token matching — it would collapse all words
+        // into a single blob. Return the individual words directly; they already have
+        // proper per-word text and timing.
+        if (!normalized.contains(' ') && size > 1) return this
         val tokens = Regex("""\S+\s*""").findAll(normalized).map { it.value }.toList()
         if (tokens.isEmpty()) return withSpacing(normalized)
         val result = mutableListOf<LyricWord>()
@@ -1041,6 +1208,20 @@ internal object EllaLyricsParser {
                 Character.UnicodeBlock.of(char) == Character.UnicodeBlock.MUSICAL_SYMBOLS
         }
     }
+
+    private fun String.hasJapaneseKana(): Boolean =
+        any {
+            val block = Character.UnicodeBlock.of(it)
+            block == Character.UnicodeBlock.HIRAGANA || block == Character.UnicodeBlock.KATAKANA
+        }
+
+    private val creditPrefixPattern = Regex(
+        "^(作词|作曲|编曲|原唱|翻唱|制作|演唱|录音|混音|监制|企划|出品|填词|歌手|歌|曲|词|Lyrics|Music|Arrangement|Compose[rd]?|Vocal|Mix|Produce[rd]?)[：:]",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun String.isLyricCreditLine(): Boolean =
+        creditPrefixPattern.containsMatchIn(trim())
 
     private fun String.hasCjk(): Boolean =
         any { it.isCjkChar() }

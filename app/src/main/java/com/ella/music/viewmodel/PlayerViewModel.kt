@@ -44,6 +44,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val LYRIC_POSITION_BACKWARD_DRIFT_TOLERANCE_MS = 600L
+
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -85,6 +87,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _rawLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyrics: StateFlow<List<LyricLine>> = _lyrics.asStateFlow()
+    private val _lyricsLoading = MutableStateFlow(false)
+    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading.asStateFlow()
     private val _currentLyricOffsetMs = MutableStateFlow(0L)
     val currentLyricOffsetMs: StateFlow<Long> = _currentLyricOffsetMs.asStateFlow()
 
@@ -165,6 +169,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         initShuffleMode()
         initPlayNextMode()
         initPreviousButtonAction()
+        initResumePlaybackPosition()
         initDecoderMode()
         initAudioFocusMode()
         initReplayGain()
@@ -472,13 +477,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun initReplayGain() {
         viewModelScope.launch {
             combine(
-                settingsManager.replayGainEnabled.distinctUntilChanged(),
+                settingsManager.replayGainMode.distinctUntilChanged(),
                 currentSong
-            ) { enabled, song -> enabled to song }
-                .collectLatest { (enabled, song) ->
-                    val volume = if (enabled && song != null) {
+            ) { mode, song -> mode to song }
+                .collectLatest { (mode, song) ->
+                    val volume = if (mode != SettingsManager.REPLAY_GAIN_OFF && song != null) {
                         withContext(Dispatchers.IO) {
-                            repository.getReplayGain(song)
+                            repository.getReplayGain(song, mode)
                         }.toReplayGainVolume()
                     } else {
                         1f
@@ -596,6 +601,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun initResumePlaybackPosition() {
+        viewModelScope.launch {
+            settingsManager.resumePlaybackPosition.distinctUntilChanged().collect { enabled ->
+                playerManager.setResumePlaybackPositionEnabled(enabled)
+            }
+        }
+    }
+
     private fun scheduleBluetoothLyricRetry() {
         bluetoothLyricRetryJob?.cancel()
         val scheduledSongKey = currentSong.value?.lyricIdentityKey()
@@ -645,6 +658,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         return@collectLatest
                     }
                     suppressLeadingZeroLyric = true
+                    _lyricsLoading.value = true
                     _rawLyrics.value = emptyList()
                     _lyrics.value = emptyList()
                     _currentLyricIndex.value = -1
@@ -672,6 +686,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     loadedLyricSongKey = songKey
                     setLoadedLyrics(song, songLyrics, notifyExternal = false)
+                    _lyricsLoading.value = false
                     val displayedLyrics = _lyrics.value
 
                     if (lyriconBridge.isEnabled()) {
@@ -685,6 +700,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     loadedLyricSongKey = null
                     suppressLeadingZeroLyric = false
+                    _lyricsLoading.value = false
                     _rawLyrics.value = emptyList()
                     _lyrics.value = emptyList()
                     _currentLyricOffsetMs.value = 0L
@@ -744,13 +760,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val position = playerManager.currentPosition.value
         val songKey = currentSong.value?.lyricIdentityKey()
         val previousPosition = if (lastLyricPositionSongKey == songKey) lastLyricPositionMs else position
+        val effectivePosition = if (
+            isPlaying.value &&
+            previousPosition > position &&
+            previousPosition - position <= LYRIC_POSITION_BACKWARD_DRIFT_TOLERANCE_MS
+        ) {
+            previousPosition
+        } else {
+            position
+        }
         val loopedToStart = playerManager.repeatMode.value == Player.REPEAT_MODE_ONE &&
             previousPosition > 1_500L &&
-            position <= 750L &&
-            previousPosition - position > 1_500L
+            effectivePosition <= 750L &&
+            previousPosition - effectivePosition > 1_500L
 
         val indexResult = currentLyricIndexAt(
-            positionMs = position,
+            positionMs = effectivePosition,
             lyrics = currentLyrics,
             suppressLeadingZero = suppressLeadingZeroLyric
         )
@@ -772,7 +797,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         lastLyricPositionSongKey = songKey
-        lastLyricPositionMs = position
+        lastLyricPositionMs = effectivePosition
     }
 
     private suspend fun updatePlaybackStats() {
@@ -1130,6 +1155,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             settingsManager.setPreviousButtonAction(previousButtonAction)
         }
+    }
+
+    fun setResumePlaybackPositionEnabled(enabled: Boolean) {
+        playerManager.setResumePlaybackPositionEnabled(enabled)
     }
 
     fun setDecoderMode(mode: Int) {

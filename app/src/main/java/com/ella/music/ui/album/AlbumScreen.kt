@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,7 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,8 @@ import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.FloatingSelectionControls
+import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
+import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyGridScrollIndicator
 import com.ella.music.ui.components.SideIndexListEndPadding
 import com.ella.music.ui.components.SortDropdownItem
@@ -343,6 +346,14 @@ fun AlbumScreen(
                             modifier = Modifier.size(24.dp)
                         )
                     }
+                    IconButton(onClick = { searchExpanded = !searchExpanded }) {
+                        Icon(
+                            imageVector = MiuixIcons.Basic.Search,
+                            contentDescription = stringResource(R.string.common_search),
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                     SortDropdownMenu(
                         items = AlbumSortMode.entries.map { mode ->
                             SortDropdownItem(
@@ -355,14 +366,6 @@ fun AlbumScreen(
                             )
                         }
                     )
-                    IconButton(onClick = { searchExpanded = !searchExpanded }) {
-                        Icon(
-                            imageVector = MiuixIcons.Basic.Search,
-                            contentDescription = stringResource(R.string.common_search),
-                            tint = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
                     }
                 }
             )
@@ -371,7 +374,7 @@ fun AlbumScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
-                endPadding = 112.dp
+                endPadding = 208.dp
             )
         }
 
@@ -431,26 +434,14 @@ fun AlbumScreen(
                 )
             }
         } else {
-            val albumScrollKey = remember(sortMode) { sortMode.name }
-            val savedAlbumScroll = remember(albumScrollKey) {
-                LibrarySortUiState.albumListScrollPositions[albumScrollKey]
-                    ?: (LibrarySortUiState.albumListFirstVisibleItemIndex to LibrarySortUiState.albumListFirstVisibleItemScrollOffset)
-            }
-            val gridState = rememberLazyGridState(
-                initialFirstVisibleItemIndex = savedAlbumScroll.first,
-                initialFirstVisibleItemScrollOffset = savedAlbumScroll.second
-            )
+            // Use rememberSaveable so the scroll position survives dock-tab switches (the
+            // bottom-dock navigation saves/restores state). A plain rememberLazyGridState would
+            // reset to the top every time the user leaves and returns to the album grid, which
+            // reads as "the page refreshed".
+            val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
             LaunchedEffect(scrollToTopRequest) {
                 if (scrollToTopRequest > 0) gridState.animateScrollToItem(0)
-            }
-            LaunchedEffect(albumScrollKey, gridState) {
-                snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-                    .collect { (index, offset) ->
-                        LibrarySortUiState.albumListFirstVisibleItemIndex = index
-                        LibrarySortUiState.albumListFirstVisibleItemScrollOffset = offset
-                        LibrarySortUiState.albumListScrollPositions[albumScrollKey] = index to offset
-                    }
             }
             val fastIndexLetters = remember(sortedAlbums, sortMode) {
                 sortedAlbums.map { it.indexLetter(sortMode) }
@@ -550,7 +541,7 @@ fun AlbumScreen(
                     onSelectAll = ::toggleSelectAllVisibleAlbums,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 22.dp, bottom = 118.dp)
+                        .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
                 )
             }
         }

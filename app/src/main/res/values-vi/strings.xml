@@ -497,6 +497,16 @@
     <string name="settings_audio_screen_title">Âm thanh</string>
     <string name="settings_replay_gain">Tăng cấp ReplayGain</string>
     <string name="settings_replay_gain_summary">Tự động điều chỉnh âm lượng phát lại từ thẻ âm thanh</string>
+    <string name="settings_replay_gain_off">Off</string>
+    <string name="settings_replay_gain_track">Track</string>
+    <string name="settings_replay_gain_album">Album</string>
+    <string name="settings_replay_gain_auto">Auto</string>
+    <string name="settings_replay_gain_off_summary">Do not adjust playback volume</string>
+    <string name="settings_replay_gain_track_summary">Use replaygain_track_gain</string>
+    <string name="settings_replay_gain_album_summary">Use replaygain_album_gain</string>
+    <string name="settings_replay_gain_auto_summary">Prefer album gain, then fall back to track gain</string>
+    <string name="settings_resume_playback_position">Resume track position</string>
+    <string name="settings_resume_playback_position_summary">When returning to a previously played song, continue from where you left</string>
     <string name="settings_shuffle_mode">Chế độ ngẫu nhiên</string>
     <string name="settings_play_next_mode">Chơi chế độ tiếp theo</string>
     <string name="settings_previous_button">Nút trước</string>
@@ -783,8 +793,6 @@
     <string name="settings_lyric_font_system_default_summary">Hiển thị lời bài hát với phông chữ ứng dụng mặc định</string>
     <string name="settings_lyric_font_system_default_applied">Sử dụng phông chữ ứng dụng mặc định</string>
     <string name="settings_lyric_font_apply_to_page">Áp dụng cho trang lời bài hát</string>
-    <string name="settings_lyric_font_apply_to_page_summary_enabled">Kiểu phông chữ tùy chỉnh được áp dụng cho trang lời bài hát</string>
-    <string name="settings_lyric_font_apply_to_page_summary_disabled">Trang lời bài hát giữ nguyên kiểu chữ mặc định</string>
     <string name="settings_lyric_font_italic">Nghiêng</string>
     <string name="settings_lyric_font_italic_summary_enabled">Sử dụng kiểu in nghiêng trên trang lời bài hát</string>
     <string name="settings_lyric_font_italic_summary_disabled">Sử dụng kiểu đứng bình thường trên trang lời bài hát</string>
@@ -1141,6 +1149,7 @@
     <string name="song_more_netease_song_id">ID bài hát NetEase: %1$s</string>
     <string name="song_more_view_netease_info">Nhấn để xem thông tin NetEase được liên kết</string>
     <string name="song_more_detail_format">Định dạng</string>
+    <string name="song_more_detail_bitrate">Bitrate</string>
     <string name="song_more_detail_duration">Khoảng thời gian</string>
     <string name="song_more_detail_size">Kích cỡ</string>
     <string name="song_more_detail_modified_time">thời gian sửa đổi</string>
@@ -1551,7 +1560,4 @@
     <string name="song_more_metadata_no_ttml_lyrics">无 TTML 歌词</string>
     <string name="song_more_metadata_section_lyrics">歌词</string>
     <string name="song_more_metadata_ttml_lyrics">TTML 歌词</string>
-    <string name="settings_progress_bar_style">Progress bar style</string>
-    <string name="settings_progress_bar_glow">Glow</string>
-    <string name="settings_progress_bar_comet">Comet</string>
-    <string name="easter_egg_activated">Easter egg activated ✨</string></resources>
+</resources>

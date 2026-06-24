@@ -667,9 +667,26 @@ fun EllaApp(
         val end = currentLyricLine.endMs
             ?: nextLyricLine?.timeMs
             ?: (start + 5_000L)
-
-        ((currentPosition - start).toFloat() / (end - start).coerceAtLeast(1L).toFloat())
-            .coerceIn(0f, 1f)
+        val words = currentLyricLine.words
+        if (words.isNotEmpty()) {
+            val wordCount = words.size
+            val activeIndex = words.indexOfLast { currentPosition >= it.startMs }
+            if (activeIndex >= 0) {
+                val word = words[activeIndex]
+                val wordProgress = if (word.endMs > word.startMs) {
+                    ((currentPosition - word.startMs).toFloat() /
+                        (word.endMs - word.startMs).toFloat()).coerceIn(0f, 1f)
+                } else 1f
+                ((activeIndex + wordProgress) / wordCount.toFloat()).coerceIn(0f, 1f)
+            } else if (currentPosition < start) {
+                0f
+            } else {
+                0f
+            }
+        } else {
+            ((currentPosition - start).toFloat() / (end - start).coerceAtLeast(1L).toFloat())
+                .coerceIn(0f, 1f)
+        }
     } else {
         0f
     }
@@ -739,12 +756,12 @@ fun EllaApp(
             icon = MiuixIcons.Regular.Album
         ),
         SettingsManager.BOTTOM_DOCK_ITEM_SCAN_SETTINGS to BottomDockTab(
-            route = Screen.ScanSettings.route,
+            route = Screen.ScanSettings.createRoute(fromDock = true),
             label = stringResource(R.string.folder_scan_settings),
             icon = MiuixIcons.Regular.Settings
         ),
         SettingsManager.BOTTOM_DOCK_ITEM_SETTINGS to BottomDockTab(
-            route = Screen.Settings.route,
+            route = Screen.Settings.createRoute(fromDock = true),
             label = stringResource(R.string.settings),
             icon = MiuixIcons.Regular.Settings
         ),
@@ -898,26 +915,14 @@ fun EllaApp(
                     onNavigate = { route ->
                         bottomDockMode = BottomDockMode.Expanded
                         if (!currentRoute.matchesRoute(route)) {
-                            val preserveAlbumState = route.matchesRoute(Screen.Album.createRoute())
-                            navController.navigate(route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = preserveAlbumState
-                                }
-                                launchSingleTop = true
-                                restoreState = preserveAlbumState
-                            }
+                            navController.navigateBottomDockRoute(route, currentRoute)
                         }
                     },
                     onNavigateSearch = {
                         bottomDockMode = BottomDockMode.Expanded
                         val route = Screen.LibrarySearch.createRoute()
                         if (!currentRoute.matchesRoute(route)) {
-                            navController.navigate(route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = false
-                                }
-                                launchSingleTop = true
-                            }
+                            navController.navigateBottomDockRoute(route, currentRoute)
                         }
                     },
                     onNavigatePlayer = {

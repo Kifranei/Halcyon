@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -31,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -56,6 +59,7 @@ internal fun CoverPlayerPage(
     annotation: String,
     dynamicCoverFailedPath: String?,
     dynamicCoverEnabled: Boolean,
+    dynamicCoverCustomFolders: List<String>,
     immersiveAlbumCover: Boolean,
     playerBackgroundEnabled: Boolean,
     playerBackgroundUri: String,
@@ -74,6 +78,7 @@ internal fun CoverPlayerPage(
     flowEffectMode: Int,
     dynamicFlowEnabled: Boolean,
     lyrics: List<LyricLine>,
+    lyricsLoading: Boolean,
     currentLyricIndex: Int,
     miniLyricLine: LyricLine?,
     showTranslation: Boolean,
@@ -83,10 +88,13 @@ internal fun CoverPlayerPage(
     fontWeight: FontWeight,
     fontScale: Float,
     secondaryFontScale: Float,
+    lyricPerspectiveEffect: Boolean,
+    lyricPerspectiveYAngle: Int,
     lyricTextAlign: Int,
     playerTapSeekEnabled: Boolean,
     playerShowTotalDuration: Boolean,
     coverSwipeEnabled: Boolean,
+    playerTitlePosition: Int,
     showPlayerKeepScreenOnAction: Boolean,
     playerKeepScreenOn: Boolean,
     menuExpanded: Boolean,
@@ -168,13 +176,18 @@ internal fun CoverPlayerPage(
     val dynamicCoverSource by produceState<DynamicCoverSource?>(
         initialValue = null,
         dynamicCoverEnabled,
+        dynamicCoverCustomFolders,
         song?.id,
         dynamicCoverFailedPath
     ) {
         val current = song
         value = if (current != null) {
             withContext(Dispatchers.IO) {
-                current.dynamicCoverSource(context, includeExternalFiles = dynamicCoverEnabled)
+                current.dynamicCoverSource(
+                    context,
+                    includeExternalFiles = dynamicCoverEnabled,
+                    customRootPaths = dynamicCoverCustomFolders
+                )
                     ?.takeUnless { it.failureKey == dynamicCoverFailedPath }
             }
         } else {
@@ -201,6 +214,8 @@ internal fun CoverPlayerPage(
         val compactWindow = !useWidePlayer && (maxHeight < 720.dp || maxWidth < 340.dp)
         val effectiveMiniLyricLine = miniLyricLine.takeUnless { isSmallWindow }
         val showHiResLogo = hiResLogoEnabled && audioInfo?.isHiResLogoTrack() == true
+        val titleAboveCover = !immersiveAlbumCover &&
+            playerTitlePosition == com.ella.music.data.SettingsManager.PLAYER_TITLE_POSITION_ABOVE_COVER
         val pagePalette = palette
         val showCustomPlayerBackground =
             playerBackgroundEnabled && playerBackgroundUri.isNotBlank() && (useWidePlayer || !immersiveAlbumCover)
@@ -234,6 +249,8 @@ internal fun CoverPlayerPage(
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode,
                 audioInfo = audioInfo,
+                hiResLogoEnabled = hiResLogoEnabled,
+                hiResLogoUri = hiResLogoUri,
                 palette = pagePalette,
                 flowEffectMode = flowEffectMode,
                 dynamicFlowEnabled = dynamicFlowEnabled,
@@ -242,6 +259,7 @@ internal fun CoverPlayerPage(
                 customBackgroundDim = playerBackgroundDim,
                 beautifulLyricsBackground = beautifulLyricsBackground,
                 lyrics = lyrics,
+                lyricsLoading = lyricsLoading,
                 currentLyricIndex = currentLyricIndex,
                 showTranslation = showTranslation,
                 showPronunciation = showPronunciation,
@@ -250,6 +268,8 @@ internal fun CoverPlayerPage(
                 fontWeight = fontWeight,
                 fontScale = fontScale,
                 secondaryFontScale = secondaryFontScale,
+                lyricPerspectiveEffect = lyricPerspectiveEffect,
+                lyricPerspectiveYAngle = lyricPerspectiveYAngle,
                 lyricTextAlign = lyricTextAlign,
                 showTotalDuration = playerShowTotalDuration,
                 playerTapSeekEnabled = playerTapSeekEnabled,
@@ -290,10 +310,16 @@ internal fun CoverPlayerPage(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (immersiveAlbumCover) {
+                    val immersiveCoverShape = RoundedCornerShape(14.dp)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
+                            .graphicsLayer {
+                                shape = immersiveCoverShape
+                                clip = true
+                            }
+                            .clip(immersiveCoverShape)
                             .then(coverSwipeModifier),
                         contentAlignment = Alignment.Center
                     ) {
@@ -302,10 +328,16 @@ internal fun CoverPlayerPage(
                                 source = resolvedDynamicCover,
                                 isPlaying = isPlaying,
                                 onPlaybackError = { onDynamicCoverFailed(resolvedDynamicCover.failureKey) },
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadiusDp = 14f
                             )
                         } else {
-                            FullBleedCover(song = song, embeddedCover = embeddedCover, modifier = Modifier.fillMaxSize())
+                            FullBleedCover(
+                                song = song,
+                                embeddedCover = embeddedCover,
+                                cornerRadius = 14.dp,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                         Box(
                             modifier = Modifier
@@ -342,7 +374,6 @@ internal fun CoverPlayerPage(
                             .fillMaxWidth()
                             .weight(1f)
                             .background(playerContentSurfaceBrush(pagePalette, flowEffectMode))
-                            .windowInsetsPadding(WindowInsets.navigationBars)
                             .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -405,7 +436,7 @@ internal fun CoverPlayerPage(
                                         }
                                     )
                             )
-                        } else if (lyrics.isEmpty()) {
+                        } else if (lyrics.isEmpty() && !lyricsLoading) {
                             Spacer(modifier = Modifier.height(6.dp))
                             MiniNoLyricsPreview(
                                 contentColor = pagePalette.onBackground,
@@ -448,7 +479,7 @@ internal fun CoverPlayerPage(
                             onMoveQueueSong = onMoveQueueSong,
                             onAddQueueToPlaylist = onAddQueueToPlaylist,
                             onClearQueue = onClearQueue,
-                            modifier = Modifier.height(76.dp)
+                            modifier = Modifier.requiredHeight(76.dp)
                         )
                         if (!compactWindow) {
                             AudioVisualizer(
@@ -463,22 +494,42 @@ internal fun CoverPlayerPage(
                                     .height(30.dp)
                             )
                         }
+                        Spacer(
+                            modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars)
+                        )
                     }
                 } else {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.statusBars)
-                            .windowInsetsPadding(WindowInsets.navigationBars)
                             .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Spacer(modifier = Modifier.height(22.dp))
+                        if (titleAboveCover) {
+                            PlayerCoverTitleRow(
+                                song = song,
+                                annotation = annotation,
+                                palette = pagePalette,
+                                fontFamily = fontFamily,
+                                isFavorite = isFavorite,
+                                onArtist = onArtist,
+                                onToggleFavorite = onToggleFavorite,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                        }
+                        val coverShape = RoundedCornerShape(14.dp)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .graphicsLayer {
+                                    shape = coverShape
+                                    clip = true
+                                }
+                                .clip(coverShape)
                                 .then(coverSwipeModifier),
                             contentAlignment = Alignment.Center
                         ) {
@@ -487,8 +538,17 @@ internal fun CoverPlayerPage(
                                     source = resolvedDynamicCover,
                                     isPlaying = isPlaying,
                                     onPlaybackError = { onDynamicCoverFailed(resolvedDynamicCover.failureKey) },
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier.fillMaxSize(),
+                                    cornerRadiusDp = 14f
                                 )
+                                if (showHiResLogo) {
+                                    HiResLogoBadge(
+                                        logoUri = hiResLogoUri,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(10.dp)
+                                    )
+                                }
                             } else {
                                 AlbumArtView(
                                     song = song,
@@ -500,28 +560,17 @@ internal fun CoverPlayerPage(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PlayerSongMetaText(
+                        if (!titleAboveCover) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            PlayerCoverTitleRow(
                                 song = song,
                                 annotation = annotation,
-                                titleFontSize = 23.sp,
-                                artistFontSize = 14.sp,
-                                artistAlpha = 0.62f,
-                                showArtistWithAnnotation = true,
-                                contentColor = pagePalette.onBackground,
+                                palette = pagePalette,
                                 fontFamily = fontFamily,
-                                onArtistClick = onArtist,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(18.dp))
-                            PlayerHeaderAction(
-                                kind = PlayerHeaderActionKind.Favorite,
-                                selected = isFavorite,
-                                onClick = onToggleFavorite
+                                isFavorite = isFavorite,
+                                onArtist = onArtist,
+                                onToggleFavorite = onToggleFavorite,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
 
@@ -555,7 +604,7 @@ internal fun CoverPlayerPage(
                                         }
                                     )
                             )
-                        } else if (lyrics.isEmpty()) {
+                        } else if (lyrics.isEmpty() && !lyricsLoading) {
                             Spacer(modifier = Modifier.height(8.dp))
                             MiniNoLyricsPreview(
                                 contentColor = pagePalette.onBackground,
@@ -609,9 +658,12 @@ internal fun CoverPlayerPage(
                             onMoveQueueSong = onMoveQueueSong,
                             onAddQueueToPlaylist = onAddQueueToPlaylist,
                             onClearQueue = onClearQueue,
-                            modifier = Modifier.height(92.dp)
+                            modifier = Modifier.requiredHeight(92.dp)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(
+                            modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars)
+                        )
                     }
                 }
             }
@@ -664,6 +716,42 @@ internal fun CoverPlayerPage(
             onVisualizerOpacityChange = onVisualizerOpacityChange,
             onPlayerKeepScreenOnChange = onPlayerKeepScreenOnChange,
             initialPage = actionMenuInitialPage
+        )
+    }
+}
+
+@Composable
+private fun PlayerCoverTitleRow(
+    song: Song?,
+    annotation: String,
+    palette: PlayerPalette,
+    fontFamily: FontFamily?,
+    isFavorite: Boolean,
+    onArtist: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        PlayerSongMetaText(
+            song = song,
+            annotation = annotation,
+            titleFontSize = 23.sp,
+            artistFontSize = 14.sp,
+            artistAlpha = 0.62f,
+            showArtistWithAnnotation = true,
+            contentColor = palette.onBackground,
+            fontFamily = fontFamily,
+            onArtistClick = onArtist,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(18.dp))
+        PlayerHeaderAction(
+            kind = PlayerHeaderActionKind.Favorite,
+            selected = isFavorite,
+            onClick = onToggleFavorite
         )
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -32,7 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,8 @@ import com.ella.music.ui.navigation.Screen
 import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.FloatingSelectionControls
+import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
+import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
 import com.ella.music.ui.components.SideIndexListEndPadding
 import com.ella.music.ui.components.SortDropdownItem
@@ -439,6 +442,14 @@ fun ArtistListScreen(
                                 modifier = Modifier.size(24.dp)
                             )
                         }
+                        IconButton(onClick = { searchExpanded = !searchExpanded }) {
+                            Icon(
+                                imageVector = MiuixIcons.Basic.Search,
+                                contentDescription = stringResource(R.string.common_search),
+                                tint = MiuixTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                         SortDropdownMenu(
                             items = ArtistSortMode.entries.map { mode ->
                                 SortDropdownItem(
@@ -451,14 +462,6 @@ fun ArtistListScreen(
                                 )
                             }
                         )
-                        IconButton(onClick = { searchExpanded = !searchExpanded }) {
-                            Icon(
-                                imageVector = MiuixIcons.Basic.Search,
-                                contentDescription = stringResource(R.string.common_search),
-                                tint = MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
                     }
                 }
             )
@@ -512,26 +515,10 @@ fun ArtistListScreen(
                 Text(text = stringResource(R.string.artist_list_empty), color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }
         } else {
-            val artistScrollKey = remember(sortMode) { sortMode.name }
-            val savedArtistScroll = remember(artistScrollKey) {
-                LibrarySortUiState.artistListScrollPositions[artistScrollKey]
-                    ?: (LibrarySortUiState.artistListFirstVisibleItemIndex to LibrarySortUiState.artistListFirstVisibleItemScrollOffset)
-            }
-            val listState = rememberLazyListState(
-                initialFirstVisibleItemIndex = savedArtistScroll.first,
-                initialFirstVisibleItemScrollOffset = savedArtistScroll.second
-            )
+            val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
             LaunchedEffect(scrollToTopRequest) {
                 if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
-            }
-            LaunchedEffect(artistScrollKey, listState) {
-                snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                    .collect { (index, offset) ->
-                        LibrarySortUiState.artistListFirstVisibleItemIndex = index
-                        LibrarySortUiState.artistListFirstVisibleItemScrollOffset = offset
-                        LibrarySortUiState.artistListScrollPositions[artistScrollKey] = index to offset
-                    }
             }
             val fastIndexLetters = remember(filteredArtists) {
                 filteredArtists.map { it.indexLetter() }
@@ -622,7 +609,7 @@ fun ArtistListScreen(
                     onSelectAll = ::toggleSelectAllVisibleArtists,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 22.dp, bottom = 118.dp)
+                        .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
                 )
             }
         }

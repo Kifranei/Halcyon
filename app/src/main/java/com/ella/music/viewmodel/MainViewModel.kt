@@ -74,6 +74,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val playbackStats: StateFlow<List<SongPlaybackStats>> = playbackStatsStore.stats
     val playbackHistory: StateFlow<List<PlaybackHistoryEntry>> = playbackStatsStore.history
     val dailyListenMs: StateFlow<Map<String, Long>> = playbackStatsStore.dailyListenMs
+
+    suspend fun removePlaybackHistoryEntry(entry: PlaybackHistoryEntry) {
+        playbackStatsStore.removeHistoryEntry(entry)
+    }
     val playlists: StateFlow<List<UserPlaylist>> = playlistStore.playlists
     private val _libraryCacheLoaded = MutableStateFlow(false)
     val libraryCacheLoaded: StateFlow<Boolean> = _libraryCacheLoaded.asStateFlow()
@@ -83,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
     private var scanJob: Job? = null
+    private var searchSnapshotPrewarmJob: Job? = null
     private var autoScanRequested = false
 
     init {
@@ -104,6 +109,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scanMusic(fullRescan = true, deepRescan = true)
     }
 
+    fun scanMusicForFolders(folders: List<String>, fullRescan: Boolean = false, deepRescan: Boolean = fullRescan) {
+        if (scanJob?.isActive == true || isScanning.value) return
+        val includeFolders = folders.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (includeFolders.isEmpty()) return
+        scanJob = viewModelScope.launch {
+            scanWithIncludeFolders(
+                includeFolders = includeFolders,
+                preferExplicitFolders = true,
+                fullRescan = fullRescan,
+                deepRescan = deepRescan
+            )
+        }
+    }
+
+    /**
+     * Refreshes (re-scans) the songs within the given [folders] and **merges** the results into
+     * the current library. Unlike [scanMusicForFolders], this does NOT replace the entire library —
+     * it only re-scans the specified folders for metadata/cover updates and adds any newly-found
+     * songs in those folders, leaving all other library entries untouched.
+     *
+     * Use this for the "文件夹歌单" (folder playlist) refresh action.
+     */
+    fun refreshFolderPlaylistFolders(folders: List<String>) {
+        if (scanJob?.isActive == true || isScanning.value) return
+        val normalizedFolders = folders.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (normalizedFolders.isEmpty()) return
+        scanJob = viewModelScope.launch {
+            repository.startScanning()
+            val summary = try {
+                val minDuration = settingsManager.minDurationSec.first() * 1000L
+                repository.refreshFolders(
+                    folders = normalizedFolders,
+                    minDurationMs = minDuration,
+                    deepMetadata = true
+                )
+            } finally {
+                repository.finishScanning()
+            }
+            repository.emitScanSummary(summary)
+            preloadLibrarySearchSnapshot()
+            withContext(Dispatchers.IO) {
+                prewarmLibraryAnalysisCache(getApplication(), songs.value, this@MainViewModel)
+            }
+        }
+    }
+
     fun scanMusicIfAutoEnabled() {
         if (autoScanRequested) return
         autoScanRequested = true
@@ -115,20 +166,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun scanFromCurrentSettings(fullRescan: Boolean = false, deepRescan: Boolean = fullRescan) {
+        val includeFolders = settingsManager.scanIncludeFolders.first().toFolderFilterList()
+        scanWithIncludeFolders(
+            includeFolders = includeFolders,
+            fullRescan = fullRescan,
+            deepRescan = deepRescan
+        )
+    }
+
+    private suspend fun scanWithIncludeFolders(
+        includeFolders: List<String>,
+        preferExplicitFolders: Boolean = false,
+        fullRescan: Boolean = false,
+        deepRescan: Boolean = fullRescan
+    ) {
         repository.startScanning()
         val completedSummary = try {
             val minDuration = settingsManager.minDurationSec.first() * 1000L
-            val includeFolders = settingsManager.scanIncludeFolders.first().toFolderFilterList()
             val excludeFolders = settingsManager.scanExcludeFolders.first().toFolderFilterList()
             val useAndroidMediaLibrary = settingsManager.useAndroidMediaLibrary.first()
             var summary = repository.scanMusic(
                 minDuration,
-                if (useAndroidMediaLibrary) emptyList() else includeFolders.ifEmpty { listOf("__ella_no_custom_folder__") },
+                if (preferExplicitFolders) {
+                    includeFolders
+                } else if (useAndroidMediaLibrary) {
+                    emptyList()
+                } else {
+                    includeFolders.ifEmpty { listOf("__ella_no_custom_folder__") }
+                },
                 excludeFolders,
                 fullRescan = fullRescan,
                 deepRescan = deepRescan
             )
-            if (summary.total == 0 && useAndroidMediaLibrary && includeFolders.isNotEmpty()) {
+            if (!preferExplicitFolders && summary.total == 0 && useAndroidMediaLibrary && includeFolders.isNotEmpty()) {
                 summary = repository.scanMusic(
                     minDuration,
                     includeFolders,
@@ -171,13 +241,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun preloadLibrarySearchSnapshot() {
         val currentSongs = songs.value
         if (currentSongs.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            // Defer the per-file tag warm-up so the cold-start library open and its
-            // cover decoding aren't starved by this disk I/O. Search still works before
-            // this completes: the snapshot is built lazily per song on demand.
-            delay(2000)
-            repository.preloadSongRatings(currentSongs)
+        searchSnapshotPrewarmJob?.cancel()
+        searchSnapshotPrewarmJob = viewModelScope.launch(Dispatchers.IO) {
+            // Prewarm a cheap base snapshot immediately so the first search can hit cached
+            // normalized song fields. Deeper tag fields are enriched in a second pass.
             repository.preloadLibrarySearchSnapshot(currentSongs)
+            delay(1200)
+            repository.preloadSongRatings(currentSongs)
+            repository.preloadSongTagInfos(currentSongs)
+            repository.preloadLibrarySearchSnapshot(currentSongs, refreshExisting = true)
         }
     }
 

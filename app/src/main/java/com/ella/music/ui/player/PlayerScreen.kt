@@ -58,6 +58,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,14 +108,21 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.normalizedAudioFormat
+import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.tagIdentityKey
+import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.player.PlaybackAudioSession
+import com.ella.music.ui.components.LyricVideoProgress
+import com.ella.music.ui.components.LyricVideoShareProgressOverlay
 import com.ella.music.ui.components.TagEditorOptionKind
+import com.ella.music.ui.components.generateLyricVideo
 import com.ella.music.ui.components.shareLyricCard
+import com.ella.music.ui.components.shareLyricVideoFile
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +168,8 @@ fun PlayerScreen(
     val playerTapSeekEnabled = playerSettings.playerTapSeekEnabled
     val playerShowTotalDuration = playerSettings.playerShowTotalDuration
     val coverSwipeEnabled = playerSettings.coverSwipeEnabled
+    val lyricParserEngine = playerSettings.lyricParserEngine
+    val playerTitlePosition = playerSettings.playerTitlePosition
     val playerKeepScreenOn = playerSettings.playerKeepScreenOn
     val lyricSourceMode = playerSettings.lyricSourceMode
     val lyricFontState = rememberPlayerLyricFontState(context, settingsManager)
@@ -187,6 +197,7 @@ fun PlayerScreen(
     val audioVisualizerEnabled = playerSettings.audioVisualizerEnabled
     val audioVisualizerOpacity = playerSettings.audioVisualizerOpacity / 100f
     val dynamicCoverEnabled = playerSettings.dynamicCoverEnabled
+    val dynamicCoverCustomFolders = playerSettings.dynamicCoverCustomFolders
     val immersiveAlbumCover = playerSettings.immersiveAlbumCover
     val playerBackgroundEnabled = playerSettings.playerBackgroundEnabled
     val playerBackgroundUri = playerSettings.playerBackgroundUri
@@ -203,6 +214,7 @@ fun PlayerScreen(
     val playlists by mainViewModel.playlists.collectAsState()
     val playlist by playerViewModel.playlist.collectAsState()
     val lyrics by playerViewModel.lyrics.collectAsState()
+    val lyricsLoading by playerViewModel.lyricsLoading.collectAsState()
     val lyricFormatAvailability by playerViewModel.lyricFormatAvailability.collectAsState()
     val preferTtmlLyrics by playerViewModel.preferTtmlLyrics.collectAsState()
     val currentLyricOffsetMs by playerViewModel.currentLyricOffsetMs.collectAsState()
@@ -212,6 +224,7 @@ fun PlayerScreen(
     val showLyricPronunciation by playerViewModel.showLyricPronunciation.collectAsState()
     val lyricPageKeepScreenOn = playerSettings.lyricPageKeepScreenOn
     val lyricPerspectiveEffect = playerSettings.lyricPerspectiveEffect
+    val lyricPerspectiveYAngle = playerSettings.lyricPerspectiveYAngle
     val playerLyricTextAlign = playerSettings.playerLyricTextAlign
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val sleepTimerEndRealtimeMs by playerViewModel.sleepTimerEndRealtimeMs.collectAsState()
@@ -288,6 +301,9 @@ fun PlayerScreen(
     val songAnnotation = songPresentation.annotation
     val displayAnnotation = if (playerSettings.showSongAnnotation) songAnnotation else ""
     val neteaseInfo = songPresentation.neteaseInfo
+    val lyricVideoShareEnabled = remember(song?.path, song?.mimeType, audioInfo?.format, audioInfo?.sampleRate, audioInfo?.bitDepth) {
+        !isLyricVideoShareUnsupported(song, audioInfo)
+    }
     var lyricShareInitialLine by remember { mutableStateOf<LyricLine?>(null) }
     fun openLyricSharePicker(line: LyricLine) {
         lyricShareInitialLine = line
@@ -310,6 +326,37 @@ fun PlayerScreen(
         )
         lyricShareInitialLine = null
     }
+    var videoShareProgress by remember { mutableStateOf<LyricVideoProgress?>(null) }
+    var videoShareGenerating by remember { mutableStateOf(false) }
+    var videoShareJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun shareSelectedLyricsVideo(lines: List<LyricLine>, includeTranslation: Boolean) {
+        lyricShareInitialLine = null
+        videoShareGenerating = true
+        videoShareProgress = LyricVideoProgress(0, 1)
+        videoShareJob = scope.launch {
+            val uri = generateLyricVideo(
+                context = context,
+                song = song,
+                lines = lines,
+                cover = embeddedCover ?: paletteBitmap,
+                includeTranslation = includeTranslation,
+                typeface = lyricShareTypeface,
+                onProgress = { progress -> videoShareProgress = progress }
+            )
+            videoShareGenerating = false
+            videoShareProgress = null
+            videoShareJob = null
+            if (uri != null) {
+                withContext(Dispatchers.Main) {
+                    shareLyricVideoFile(context, uri)
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, context.getString(R.string.lyric_video_share_failed), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     fun navigateToArtistOrChoose(artistText: String) {
         val artists = splitArtistNames(artistText)
             .distinctBy { it.tagIdentityKey() }
@@ -330,6 +377,15 @@ fun PlayerScreen(
         initialPage = PLAYER_PAGE_COVER,
         pageCount = { PLAYER_PAGE_COUNT }
     )
+    LaunchedEffect(openToken) {
+        if (playerPagerState.currentPage != PLAYER_PAGE_COVER) {
+            playerPagerState.scrollToPage(PLAYER_PAGE_COVER)
+        }
+    }
+    // Sync the lyric parser engine setting to the LrcParser singleton at runtime.
+    LaunchedEffect(lyricParserEngine) {
+        LrcParser.parserEngine = lyricParserEngine
+    }
     PlayerPagerSyncEffects(
         immersiveAlbumCover = immersiveAlbumCover,
         showLyrics = showLyrics,
@@ -357,7 +413,18 @@ fun PlayerScreen(
                 customInfo = lyricShareCustomInfo,
                 shareTypeface = lyricShareTypeface,
                 onDismiss = { lyricShareInitialLine = null },
-                onShare = ::shareSelectedLyrics
+                onShare = ::shareSelectedLyrics,
+                onVideoShare = if (lyricVideoShareEnabled) ::shareSelectedLyricsVideo else null
+            )
+            LyricVideoShareProgressOverlay(
+                visible = videoShareGenerating,
+                progress = videoShareProgress,
+                onCancel = {
+                    videoShareJob?.cancel()
+                    videoShareJob = null
+                    videoShareGenerating = false
+                    videoShareProgress = null
+                }
             )
         }
     ) { dismissingPlayer ->
@@ -429,6 +496,7 @@ fun PlayerScreen(
                         songAnnotation = displayAnnotation,
                         dynamicCoverFailedPath = uiState.dynamicCoverFailedPath,
                         dynamicCoverEnabled = dynamicCoverEnabled,
+                        dynamicCoverCustomFolders = dynamicCoverCustomFolders,
                         immersiveAlbumCover = immersiveAlbumCover,
                         playerBackgroundEnabled = playerBackgroundEnabled,
                         playerBackgroundUri = playerBackgroundUri,
@@ -446,6 +514,7 @@ fun PlayerScreen(
                         palette = palette,
                         lyricPalette = lyricPalette,
                         lyrics = lyrics,
+                        lyricsLoading = lyricsLoading,
                         currentLyricIndex = currentLyricIndex,
                         miniLyricLine = miniLyricLine,
                         showLyricTranslation = showLyricTranslation,
@@ -455,10 +524,13 @@ fun PlayerScreen(
                         lyricFontWeight = lyricFontWeight,
                         lyricFontScale = lyricFontScale,
                         lyricSecondaryFontScale = lyricSecondaryFontScale,
+                        lyricPerspectiveEffect = lyricPerspectiveEffect,
+                        lyricPerspectiveYAngle = lyricPerspectiveYAngle,
                         lyricTextAlign = playerLyricTextAlign,
                         playerTapSeekEnabled = playerTapSeekEnabled,
                         playerShowTotalDuration = playerShowTotalDuration,
                         coverSwipeEnabled = coverSwipeEnabled,
+                        playerTitlePosition = playerTitlePosition,
                         showPlayerKeepScreenOnAction = isLargeScreenDevice,
                         playerKeepScreenOn = playerKeepScreenOn,
                         menuExpanded = uiState.menuExpanded,
@@ -510,13 +582,14 @@ fun PlayerScreen(
                         modifier = pageModifier
                     )
                 },
-                lyricsPage = { onDismissLyrics, enableSwipeDismiss, pageModifier ->
+                lyricsPage = { onDismissLyrics, enableSwipeDismiss, backEnabled, pageModifier ->
                     LyricsPageContent(
                         song = song,
                         embeddedCover = embeddedCover,
                         paletteBitmap = paletteBitmap,
                         songAnnotation = displayAnnotation,
                         lyrics = lyrics,
+                        lyricsLoading = lyricsLoading,
                         currentLyricIndex = currentLyricIndex,
                         currentPosition = currentPosition,
                         showLyricTranslation = showLyricTranslation,
@@ -525,12 +598,14 @@ fun PlayerScreen(
                         lyricFormatAvailability = lyricFormatAvailability,
                         preferTtmlLyrics = preferTtmlLyrics,
                         lyricSourceMode = lyricSourceMode,
+                        lyricParserEngine = lyricParserEngine,
                         lyricFontFamily = lyricFontFamily,
                         effectiveLyricFontPath = effectiveLyricFontPath,
                         lyricFontWeight = lyricFontWeight,
                         lyricFontScale = lyricFontScale,
                         lyricSecondaryFontScale = lyricSecondaryFontScale,
                         lyricPerspectiveEffect = lyricPerspectiveEffect,
+                        lyricPerspectiveYAngle = lyricPerspectiveYAngle,
                         lyricTextAlign = playerLyricTextAlign,
                         lyricPalette = lyricPalette,
                         isPlaying = isPlaying,
@@ -550,6 +625,7 @@ fun PlayerScreen(
                         navigateToArtistOrChoose = ::navigateToArtistOrChoose,
                         onDismissLyrics = onDismissLyrics,
                         enableSwipeDismiss = enableSwipeDismiss,
+                        backEnabled = backEnabled,
                         immersiveAlbumCover = immersiveAlbumCover,
                         drawBackground = immersiveAlbumCover,
                         modifier = pageModifier
@@ -588,6 +664,7 @@ fun PlayerScreen(
                 expanded = landscapeState.expanded,
                 coverMode = landscapeState.coverMode,
                 dynamicCoverEnabled = dynamicCoverEnabled,
+                dynamicCoverCustomFolders = dynamicCoverCustomFolders,
                 song = song,
                 embeddedCover = embeddedCover,
                 paletteBitmap = paletteBitmap,
@@ -601,6 +678,7 @@ fun PlayerScreen(
                 audioInfo = audioInfo,
                 palette = if (landscapeState.coverMode) palette else lyricPalette,
                 lyrics = lyrics,
+                lyricsLoading = lyricsLoading,
                 currentLyricIndex = currentLyricIndex,
                 showTranslation = showLyricTranslation,
                 showPronunciation = showLyricPronunciation,
@@ -610,13 +688,18 @@ fun PlayerScreen(
                 fontScale = lyricFontScale,
                 secondaryFontScale = lyricSecondaryFontScale,
                 lyricTextAlign = playerLyricTextAlign,
+                lyricPerspectiveEffect = lyricPerspectiveEffect,
+                lyricPerspectiveYAngle = lyricPerspectiveYAngle,
                 showTotalDuration = playerShowTotalDuration,
                 queueExpanded = uiState.queueExpanded,
                 playlist = playlist,
                 audioSessionId = audioSessionId,
                 visualizerEnabled = effectiveAudioVisualizerEnabled,
                 visualizerOpacity = audioVisualizerOpacity,
-                coverSwipeEnabled = coverSwipeEnabled,
+                // Landscape player always allows swiping covers to switch songs,
+                // regardless of the "swipe cover to switch song" setting (which only
+                // applies to the portrait player cover page).
+                coverSwipeEnabled = true,
                 beautifulLyricsBackground = beautifulLyricsBackground,
                 flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
                 isFavorite = isCurrentSongFavorite,
@@ -709,4 +792,27 @@ fun PlayerScreen(
             )
         }
     }
+}
+
+private fun isLyricVideoShareUnsupported(
+    song: Song?,
+    audioInfo: AudioInfo?
+): Boolean {
+    // Apple Lossless (ALAC) — container/format not supported by the muxer pipeline
+    if (normalizedAudioFormat(audioInfo?.format.orEmpty()) == "ALAC") return true
+
+    val mimeType = song?.mimeType.orEmpty().lowercase()
+    if ("alac" in mimeType) return true
+
+    val path = song?.path.orEmpty().lowercase()
+    if (path.endsWith(".alac")) return true
+
+    // Master / Hi-Res 24-bit 192kHz+ audio — transcode pipeline produces pitch-shifted output
+    // due to PCM buffer size miscalculation at very high sample rates.
+    // Disable video sharing for these until the encoder is fixed.
+    val sampleRate = audioInfo?.sampleRate ?: 0
+    val bitDepth = audioInfo?.bitDepth ?: 0
+    if (sampleRate >= 192_000 && bitDepth >= 24) return true
+
+    return false
 }
