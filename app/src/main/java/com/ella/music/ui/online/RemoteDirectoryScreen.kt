@@ -56,6 +56,8 @@ import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+private const val REMOTE_DIRECTORY_BATCH_SIZE = 240
+
 @Composable
 fun RemoteDirectoryScreen(
     provider: RemoteMusicProvider,
@@ -81,6 +83,8 @@ fun RemoteDirectoryScreen(
     val config = if (provider == RemoteMusicProvider.Navidrome) navidromeConfig else embyConfig
     var items by remember(provider) { mutableStateOf<List<RemoteOnlineSong>>(emptyList()) }
     var loading by remember(provider) { mutableStateOf(false) }
+    var loadingMore by remember(provider) { mutableStateOf(false) }
+    var reachedEnd by remember(provider) { mutableStateOf(false) }
     var message by remember(provider) { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
 
@@ -90,21 +94,28 @@ fun RemoteDirectoryScreen(
         RemoteMusicProvider.Lx -> item.song
     }
 
-    fun load() {
+    fun load(limit: Int, reset: Boolean) {
         if (!config.isConfigured) {
+            if (reset) {
+                items = emptyList()
+                reachedEnd = false
+            }
             message = context.getString(R.string.remote_source_configure_first)
             return
         }
+        if ((loading || loadingMore) || (!reset && reachedEnd)) return
         scope.launch {
-            loading = true
+            if (reset) loading = true else loadingMore = true
             runCatching {
                 when (provider) {
-                    RemoteMusicProvider.Navidrome -> navidromeService.listSongs(config)
-                    RemoteMusicProvider.Emby -> embyService.listSongs(config)
+                    RemoteMusicProvider.Navidrome -> navidromeService.listSongs(config, limit = limit)
+                    RemoteMusicProvider.Emby -> embyService.listSongs(config, limit = limit)
                     RemoteMusicProvider.Lx -> emptyList()
                 }
             }.onSuccess { result ->
+                val previousSize = items.size
                 items = result
+                reachedEnd = result.size < limit || (!reset && result.size <= previousSize)
                 message = if (result.isEmpty()) context.getString(R.string.webdav_empty_directory)
                 else context.getString(R.string.lx_online_songs_found, result.size)
             }.onFailure { error ->
@@ -112,11 +123,18 @@ fun RemoteDirectoryScreen(
                 Toast.makeText(context, message.orEmpty(), Toast.LENGTH_SHORT).show()
             }
             loading = false
+            loadingMore = false
         }
     }
 
     LaunchedEffect(provider, config) {
-        if (config.isConfigured) load()
+        reachedEnd = false
+        if (config.isConfigured) {
+            load(limit = REMOTE_DIRECTORY_BATCH_SIZE, reset = true)
+        } else {
+            items = emptyList()
+            message = context.getString(R.string.remote_source_configure_first)
+        }
     }
 
     Column(
@@ -134,7 +152,11 @@ fun RemoteDirectoryScreen(
                 }
             },
             actions = {
-                IconButton(onClick = { load() }) {
+                IconButton(onClick = {
+                    reachedEnd = false
+                    loadingMore = false
+                    load(limit = REMOTE_DIRECTORY_BATCH_SIZE, reset = true)
+                }) {
                     Icon(MiuixIcons.Regular.Refresh, contentDescription = stringResource(R.string.library_refresh), modifier = Modifier.size(24.dp))
                 }
                 IconButton(onClick = { showSettings = true }) {
@@ -178,6 +200,26 @@ fun RemoteDirectoryScreen(
                         onPlayNext = { playerViewModel.playNext(resolveSong(item)) }
                     )
                 }
+                if (items.isNotEmpty() && !reachedEnd) {
+                    item(key = "remote_loading_more") {
+                        LaunchedEffect(items.size, loading, loadingMore, reachedEnd, config) {
+                            if (config.isConfigured && !loading && !loadingMore && !reachedEnd) {
+                                load(limit = items.size + REMOTE_DIRECTORY_BATCH_SIZE, reset = false)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.lx_online_processing),
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -189,7 +231,9 @@ fun RemoteDirectoryScreen(
             onDismiss = { showSettings = false },
             onSaved = {
                 showSettings = false
-                load()
+                reachedEnd = false
+                loadingMore = false
+                load(limit = REMOTE_DIRECTORY_BATCH_SIZE, reset = true)
             }
         )
     }

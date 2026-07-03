@@ -72,7 +72,7 @@ internal fun SettingsAppearanceSection(
     val playerBackgroundUri by settingsManager.playerBackgroundUri.collectAsState(initial = "")
     val playerBackgroundOpacity by settingsManager.playerBackgroundOpacity.collectAsState(initial = 100)
     val playerBackgroundDim by settingsManager.playerBackgroundDim.collectAsState(initial = 26)
-    val beautifulLyricsBackground by settingsManager.playerBeautifulLyricsBackground.collectAsState(initial = true)
+    val beautifulLyricsBackground by settingsManager.playerBeautifulLyricsBackground.collectAsState(initial = false)
     val beautifulLyricsSpeed by settingsManager.playerBeautifulLyricsSpeed.collectAsState(initial = 25)
     val beautifulLyricsBlur by settingsManager.playerBeautifulLyricsBlur.collectAsState(initial = 32)
     val beautifulLyricsBrightness by settingsManager.playerBeautifulLyricsBrightness.collectAsState(initial = 70)
@@ -170,14 +170,13 @@ internal fun SettingsAppearanceSection(
         "" to stringResource(R.string.settings_bottom_dock_item_none),
         SettingsManager.BOTTOM_DOCK_ITEM_HOME to stringResource(R.string.tab_home),
         SettingsManager.BOTTOM_DOCK_ITEM_LIBRARY to stringResource(R.string.tab_library),
-        SettingsManager.BOTTOM_DOCK_ITEM_SEARCH to stringResource(R.string.common_search),
         SettingsManager.BOTTOM_DOCK_ITEM_PLAYLISTS to stringResource(R.string.category_playlist),
         SettingsManager.BOTTOM_DOCK_ITEM_FOLDER to stringResource(R.string.category_folder),
         SettingsManager.BOTTOM_DOCK_ITEM_FOLDER_TREE to stringResource(R.string.category_folder_tree),
         SettingsManager.BOTTOM_DOCK_ITEM_ARTIST to stringResource(R.string.category_artist),
         SettingsManager.BOTTOM_DOCK_ITEM_ALBUM to stringResource(R.string.category_album),
         SettingsManager.BOTTOM_DOCK_ITEM_SCAN_SETTINGS to stringResource(R.string.folder_scan_settings),
-        SettingsManager.BOTTOM_DOCK_ITEM_SETTINGS to stringResource(R.string.settings),
+        SettingsManager.BOTTOM_DOCK_ITEM_SETTINGS to stringResource(R.string.settings_other),
         SettingsManager.BOTTOM_DOCK_ITEM_YEAR to stringResource(R.string.category_year),
         SettingsManager.BOTTOM_DOCK_ITEM_GENRE to stringResource(R.string.category_genre),
         SettingsManager.BOTTOM_DOCK_ITEM_COMPOSER to stringResource(R.string.category_composer),
