@@ -15,8 +15,9 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.PlaybackHistoryEntry
 import com.ella.music.data.PlaybackStatsStore
 import com.ella.music.data.SongPlaybackStats
-import com.ella.music.data.matchesArtistName
 import com.ella.music.data.ArtistCoverRepository
+import com.ella.music.data.ArtistCoverAsset
+import com.ella.music.data.matchesArtistName
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.Artist
 import com.ella.music.data.model.AudioInfo
@@ -103,8 +104,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun scanMusic(fullRescan: Boolean = false, deepRescan: Boolean = fullRescan) {
         if (scanJob?.isActive == true || isScanning.value) return
         scanJob = viewModelScope.launch {
+            val source = settingsManager.librarySource.first()
+            if (source != SettingsManager.LIBRARY_SOURCE_LOCAL) {
+                // Remote library: the refresh button re-fetches the whole remote library.
+                loadRemoteLibrarySource(source, forceRefresh = true)
+                return@launch
+            }
             scanFromCurrentSettings(fullRescan = fullRescan, deepRescan = deepRescan)
         }
+    }
+
+    fun setLibrarySource(source: String) {
+        viewModelScope.launch {
+            settingsManager.setLibrarySource(source)
+            if (scanJob?.isActive == true || isScanning.value) return@launch
+            scanJob = viewModelScope.launch {
+                if (source == SettingsManager.LIBRARY_SOURCE_LOCAL) {
+                    repository.loadCachedLibrary()
+                    scanFromCurrentSettings(fullRescan = false, deepRescan = false)
+                } else {
+                    loadRemoteLibrarySource(source, forceRefresh = false)
+                }
+            }
+        }
+    }
+
+    private suspend fun loadRemoteLibrarySource(source: String, forceRefresh: Boolean) {
+        repository.startScanning()
+        val summary = try {
+            repository.loadRemoteLibrary(source, forceRefresh = forceRefresh)
+        } finally {
+            repository.finishScanning()
+        }
+        repository.emitScanSummary(summary)
+        _libraryCacheLoaded.value = true
+        preloadLibrarySearchSnapshot()
     }
 
     fun fullRescanMusic() {
@@ -162,6 +196,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoScanRequested = true
         if (scanJob?.isActive == true || isScanning.value) return
         scanJob = viewModelScope.launch {
+            val source = settingsManager.librarySource.first()
+            if (source != SettingsManager.LIBRARY_SOURCE_LOCAL) {
+                loadRemoteLibrarySource(source, forceRefresh = false)
+                return@launch
+            }
             if (!settingsManager.autoScan.first()) return@launch
             scanFromCurrentSettings(fullRescan = false, deepRescan = false)
         }
@@ -234,7 +273,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadCachedLibrary() {
         viewModelScope.launch {
-            repository.loadCachedLibrary()
+            val source = settingsManager.librarySource.first()
+            if (source != SettingsManager.LIBRARY_SOURCE_LOCAL) {
+                // Load the cached remote library instantly on startup (network refresh happens via
+                // scanMusicIfAutoEnabled / the refresh button).
+                repository.loadRemoteLibrary(source, forceRefresh = false)
+            } else {
+                repository.loadCachedLibrary()
+            }
             _libraryCacheLoaded.value = true
             preloadLibrarySearchSnapshot()
         }
@@ -267,8 +313,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun getSongsForArtist(artistName: String): List<Song> {
-        return songs.value.filter { it.artist.matchesArtistName(artistName) }
+    fun getSongsForArtist(artistName: String, includeAlbumArtist: Boolean = false): List<Song> {
+        return filterSongsForArtist(
+            songs = songs.value,
+            artistName = artistName,
+            includeAlbumArtist = includeAlbumArtist
+        )
     }
 
     fun getAlbumsForArtist(artistName: String): List<Album> {
@@ -345,6 +395,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun getArtistCoverUri(artistName: String, folderLocation: String): Uri? {
         return artistCoverRepository.getArtistCoverUri(artistName, folderLocation)
+    }
+
+    fun getArtistCoverAsset(artistName: String, folderLocation: String): ArtistCoverAsset? {
+        return artistCoverRepository.getArtistCoverAsset(artistName, folderLocation)
     }
 
     suspend fun getFiveStarSongs(): List<Song> = withContext(Dispatchers.IO) {

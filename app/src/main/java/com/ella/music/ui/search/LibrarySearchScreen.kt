@@ -105,6 +105,7 @@ fun LibrarySearchScreen(
     val requestDeleteSongs = rememberSongDeleteRequester(mainViewModel)
     val lyricSourceMode by settingsManager.lyricSourceMode.collectAsState(initial = SettingsManager.LYRIC_SOURCE_AUTO)
     val showPlayNextInLists by settingsManager.showPlayNextInLists.collectAsState(initial = false)
+    val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = true)
     val scanExcludeFolders by settingsManager.scanExcludeFolders.collectAsState(initial = "")
     val blockedFolders = remember(scanExcludeFolders) { scanExcludeFolders.toFolderSettingList() }
     var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.orEmpty()) }
@@ -223,20 +224,38 @@ fun LibrarySearchScreen(
         if (duplicatesOnlyActive || trimmedQuery.isBlank()) emptyList()
         else albums.filter { it.matchesLibrarySearch(trimmedQuery) }
     }
-    val artistResults = remember(songs, trimmedQuery, duplicatesOnlyActive) {
+    val artistResults = remember(songs, trimmedQuery, duplicatesOnlyActive, showAlbumArtists) {
         if (duplicatesOnlyActive || trimmedQuery.isBlank()) {
             emptyList()
         } else {
             songs.asSequence()
-                .flatMap { song -> com.ella.music.data.splitArtistNames(song.artist).map { it to song } }
-                .filter { (artist, _) -> artist.isNotBlank() && artist.contains(trimmedQuery, ignoreCase = true) }
-                .groupBy({ it.first }, { it.second })
-                .entries
-                .sortedBy { it.key.lowercase() }
-                .map { (artist, artistSongs) ->
+                .flatMap { song ->
+                    // When "show album artists" is on, merge each song's album artist(s) into the
+                    // artist tab (deduped per song so a track whose artist == album artist isn't
+                    // double-counted). Mirrors ArtistListScreen so search matches the library view.
+                    val names = if (showAlbumArtists) {
+                        (com.ella.music.data.splitArtistNames(song.artist) +
+                            com.ella.music.data.splitArtistNames(song.albumArtist))
+                            .distinctBy { it.tagIdentityKey() }
+                    } else {
+                        com.ella.music.data.splitArtistNames(song.artist)
+                    }
+                    names.asSequence()
+                        .filter { it.isNotBlank() && it.contains(trimmedQuery, ignoreCase = true) }
+                        .map { it to song }
+                }
+                // Group by identity key, not the raw string, so the same person written slightly
+                // differently as a track artist vs an album artist (spacing / full-width / case)
+                // collapses into ONE artist entry — the same de-dup the "show album artists" merge
+                // uses on the artist list — instead of showing them as two separate results.
+                .groupBy { it.first.tagIdentityKey() }
+                .values
+                .map { pairs ->
+                    val name = pairs.first().first
+                    val artistSongs = pairs.map { it.second }.distinctBy { it.id }
                     ArtistSearchResult(
                         artist = Artist(
-                            name = artist,
+                            name = name,
                             songCount = artistSongs.size,
                             albumCount = artistSongs.map { it.album }.distinct().size
                         ),
@@ -244,6 +263,7 @@ fun LibrarySearchScreen(
                         participatedAlbumCount = artistSongs.map { it.albumIdentityId() }.distinct().size
                     )
                 }
+                .sortedBy { it.artist.name.lowercase() }
         }
     }
     val playlistResults = remember(playlists, trimmedQuery, duplicatesOnlyActive) {
@@ -405,7 +425,10 @@ fun LibrarySearchScreen(
 
     fun songsForActionTarget(target: SearchActionTarget): List<Song> = when (target) {
         is SearchActionTarget.AlbumTarget -> mainViewModel.getSongsForAlbum(target.album.id)
-        is SearchActionTarget.ArtistTarget -> mainViewModel.getSongsForArtist(target.artist.name)
+        is SearchActionTarget.ArtistTarget -> mainViewModel.getSongsForArtist(
+            artistName = target.artist.name,
+            includeAlbumArtist = showAlbumArtists
+        )
         is SearchActionTarget.PlaylistTarget -> mainViewModel.playlistSongs(target.playlist)
         is SearchActionTarget.CategoryTarget -> mainViewModel.getSongsForMetadataCategory(target.type, target.item.name)
     }
