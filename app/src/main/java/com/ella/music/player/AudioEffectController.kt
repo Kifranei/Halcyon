@@ -18,6 +18,14 @@ data class AudioEffectSettings(
     val eqEnabled: Boolean = false,
     val eqPreset: Int = PRESET_CUSTOM,
     val eqBandLevelsMb: List<Int> = emptyList(),
+    val eqQ: Int = EQ_Q_DEFAULT,
+    val bassGainDb: Int = 0,
+    val trebleGainDb: Int = 0,
+    val compressorEnabled: Boolean = false,
+    val compressorThresholdDb: Int = -18,
+    val compressorRatio: Int = 2,
+    val compressorMakeupDb: Int = 0,
+    val stereoWidth: Int = 100,
     val bassBoostEnabled: Boolean = false,
     val bassBoostStrength: Int = 0,
     val virtualizerEnabled: Boolean = false,
@@ -27,6 +35,20 @@ data class AudioEffectSettings(
     companion object {
         const val PRESET_CUSTOM = -1
         const val STRENGTH_MAX = 1000
+        // Custom software DSP ranges (stored as scaled ints for DataStore / sliders).
+        const val EQ_Q_DEFAULT = 141   // Q * 100 (1.41)
+        const val EQ_Q_MIN = 30        // 0.3
+        const val EQ_Q_MAX = 1000      // 10.0
+        const val TONE_GAIN_MIN_DB = -12
+        const val TONE_GAIN_MAX_DB = 12
+        const val COMP_THRESHOLD_MIN_DB = -60
+        const val COMP_THRESHOLD_MAX_DB = 0
+        const val COMP_RATIO_MIN = 1
+        const val COMP_RATIO_MAX = 20
+        const val COMP_MAKEUP_MIN_DB = 0
+        const val COMP_MAKEUP_MAX_DB = 24
+        const val STEREO_WIDTH_MIN = 0
+        const val STEREO_WIDTH_MAX = 200
         const val REVERB_PRESET_OFF = 0
         const val REVERB_PRESET_STUDIO = 10
         const val REVERB_PRESET_SMALL_ROOM = 1
@@ -71,10 +93,10 @@ data class EqualizerCapabilities(
             minLevelMb = -1500,
             maxLevelMb = 1500,
             presetNames = emptyList(),
-            presetBandLevelsMb = emptyList(),
+            presetBandLevelsMb = FIXED_EQ_PRESET_BAND_LEVELS_MB,
             bassBoostSupported = false,
             virtualizerSupported = false,
-            reverbSupported = false,
+            reverbSupported = true,
             bassBoostStrengthAdjustable = false,
             virtualizerStrengthAdjustable = false
         )
@@ -110,6 +132,29 @@ object AudioEffectState {
 
 const val FIXED_EQ_BAND_COUNT = 10
 val FIXED_EQ_CENTER_FREQS_HZ = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+
+/**
+ * Built-in graphic-EQ presets, ordered to match the preset-name string list in the settings UI.
+ * Each row is the per-band gain in dB for the 10 [FIXED_EQ_CENTER_FREQS_HZ] bands; the UI supplies
+ * the localized display names.
+ */
+private val FIXED_EQ_PRESET_BAND_LEVELS_DB: List<List<Int>> = listOf(
+    listOf(5, 4, 3, 1, -1, -1, 1, 3, 4, 5),      // Rock
+    listOf(-1, 0, 2, 4, 4, 3, 1, 0, -1, -1),     // Pop
+    listOf(4, 3, 1, 2, -1, -1, 0, 1, 3, 4),      // Jazz
+    listOf(5, 4, 3, 2, -1, -1, 0, 2, 3, 4),      // Classical
+    listOf(6, 5, 3, 0, 0, -1, -2, -1, 2, 4),     // Dance
+    listOf(5, 4, 1, 0, -2, 2, 1, 1, 4, 5),       // Electronic
+    listOf(6, 5, 3, 2, -1, -1, 1, 0, 2, 3),      // Hip-Hop
+    listOf(-2, -1, 0, 2, 4, 4, 3, 2, 0, -1),     // Vocal
+    listOf(4, 4, 2, 1, 2, 2, 3, 3, 2, 1),        // Acoustic
+    listOf(7, 6, 5, 3, 1, 0, 0, 0, 0, 0),        // Bass Boost
+    listOf(0, 0, 0, 0, 0, 1, 3, 5, 6, 7)         // Treble Boost
+)
+
+/** Preset band levels expressed in millibels (1 dB = 100 mB) as consumed by the settings UI. */
+val FIXED_EQ_PRESET_BAND_LEVELS_MB: List<List<Int>> =
+    FIXED_EQ_PRESET_BAND_LEVELS_DB.map { levels -> levels.map { it * 100 } }
 
 /**
  * Owns the legacy system audio effects ([BassBoost], [Virtualizer]) for playback.
@@ -172,7 +217,7 @@ class AudioEffectController {
         return EqualizerCapabilities.Fixed.copy(
             bassBoostSupported = bassBoost != null,
             virtualizerSupported = virtualizer != null,
-            reverbSupported = false,
+            reverbSupported = true,
             bassBoostStrengthAdjustable = runCatching { bassBoost?.strengthSupported == true }.getOrDefault(false),
             virtualizerStrengthAdjustable = runCatching { virtualizer?.strengthSupported == true }.getOrDefault(false)
         )

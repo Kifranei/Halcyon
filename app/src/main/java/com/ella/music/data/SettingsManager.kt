@@ -112,6 +112,7 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_LINE_BLACKLIST = stringPreferencesKey("lyric_line_blacklist")
         val KEY_LYRIC_OFFSET_OVERRIDES = stringPreferencesKey("lyric_offset_overrides")
         val KEY_PLAYER_LYRIC_TEXT_ALIGN = intPreferencesKey("player_lyric_text_align")
+        val KEY_LYRIC_PRONUNCIATION_BELOW = booleanPreferencesKey("lyric_pronunciation_below")
         val KEY_LYRIC_PAGE_TRANSLATION = booleanPreferencesKey("lyric_page_translation")
         val KEY_LYRIC_PAGE_KEEP_SCREEN_ON = booleanPreferencesKey("lyric_page_keep_screen_on")
         val KEY_MINI_PLAYER_LYRIC_TRANSLATION = booleanPreferencesKey("mini_player_lyric_translation")
@@ -141,6 +142,14 @@ class SettingsManager(private val context: Context) {
         val KEY_VIRTUALIZER_ENABLED = booleanPreferencesKey("audio_virtualizer_enabled")
         val KEY_VIRTUALIZER_STRENGTH = intPreferencesKey("audio_virtualizer_strength")
         val KEY_REVERB_PRESET = intPreferencesKey("audio_reverb_preset")
+        val KEY_EQ_Q = intPreferencesKey("audio_eq_q")
+        val KEY_TONE_BASS_DB = intPreferencesKey("audio_tone_bass_db")
+        val KEY_TONE_TREBLE_DB = intPreferencesKey("audio_tone_treble_db")
+        val KEY_COMP_ENABLED = booleanPreferencesKey("audio_comp_enabled")
+        val KEY_COMP_THRESHOLD_DB = intPreferencesKey("audio_comp_threshold_db")
+        val KEY_COMP_RATIO = intPreferencesKey("audio_comp_ratio")
+        val KEY_COMP_MAKEUP_DB = intPreferencesKey("audio_comp_makeup_db")
+        val KEY_STEREO_WIDTH = intPreferencesKey("audio_stereo_width")
         val KEY_USB_DAC_MODE = booleanPreferencesKey("usb_dac_mode")
         val KEY_DYNAMIC_COVER_ENABLED = booleanPreferencesKey("dynamic_cover_enabled")
         val KEY_DYNAMIC_COVER_CUSTOM_FOLDERS = stringPreferencesKey("dynamic_cover_custom_folders")
@@ -229,6 +238,7 @@ class SettingsManager(private val context: Context) {
         val KEY_SCAN_EXCLUDE_FOLDERS = stringPreferencesKey("scan_exclude_folders")
         val KEY_USB_FOLDER_URIS = stringPreferencesKey("usb_folder_uris")
         val KEY_USE_ANDROID_MEDIA_LIBRARY = booleanPreferencesKey("use_android_media_library")
+        val KEY_FULL_TAG_SEARCH_ENABLED = booleanPreferencesKey("full_tag_search_enabled")
         val KEY_INITIAL_SCAN_PROMPT_HANDLED = booleanPreferencesKey("initial_scan_prompt_handled")
         val KEY_LOCAL_PLAYLIST_SCAN_PROMPT_HANDLED = booleanPreferencesKey("local_playlist_scan_prompt_handled")
         val KEY_ARTIST_SEPARATORS = stringPreferencesKey("artist_separators")
@@ -246,6 +256,8 @@ class SettingsManager(private val context: Context) {
         val KEY_SORT_FOLDER_LIST = intPreferencesKey("sort_folder_list")
         val KEY_SORT_FOLDER_DETAIL_SONG = intPreferencesKey("sort_folder_detail_song")
         val KEY_SORT_FOLDER_PLAYLIST_LIST = intPreferencesKey("sort_folder_playlist_list")
+        val KEY_SORT_FOLDER_PLAYLIST_DETAIL_SONG = intPreferencesKey("sort_folder_playlist_detail_song")
+        val KEY_SORT_FOLDER_PLAYLIST_DETAIL_FOLDER = intPreferencesKey("sort_folder_playlist_detail_folder")
         val KEY_SORT_PLAYLIST_LIST = intPreferencesKey("sort_playlist_list")
         val KEY_SORT_PLAYLIST_DETAIL_SONG = intPreferencesKey("sort_playlist_detail_song")
         val KEY_CATEGORY_GRID_COLUMNS = intPreferencesKey("category_grid_columns")
@@ -603,6 +615,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { parseLyricOffsetOverrides(it[KEY_LYRIC_OFFSET_OVERRIDES]) }
     val playerLyricTextAlign: Flow<Int> =
         context.dataStore.data.map { (it[KEY_PLAYER_LYRIC_TEXT_ALIGN] ?: PLAYER_LYRIC_ALIGN_LEFT).coerceIn(0, 2) }
+    // Whether romaji / phonetic guides render BELOW the main lyric line (main → romaji → translation)
+    // instead of above it. Default false = above.
+    val lyricPronunciationBelow: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_LYRIC_PRONUNCIATION_BELOW] ?: false }
     val lyricPageTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PAGE_TRANSLATION] ?: true }
     val lyricPageKeepScreenOn: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_LYRIC_PAGE_KEEP_SCREEN_ON] ?: false }
@@ -672,6 +688,50 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_VIRTUALIZER_STRENGTH] ?: 0 }
     val reverbPreset: Flow<Int> =
         context.dataStore.data.map { normalizeReverbPreset(it[KEY_REVERB_PRESET] ?: AudioEffectSettings.REVERB_PRESET_OFF) }
+    val eqQ: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_EQ_Q] ?: AudioEffectSettings.EQ_Q_DEFAULT).coerceIn(AudioEffectSettings.EQ_Q_MIN, AudioEffectSettings.EQ_Q_MAX) }
+    val toneBassDb: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_TONE_BASS_DB] ?: 0).coerceIn(AudioEffectSettings.TONE_GAIN_MIN_DB, AudioEffectSettings.TONE_GAIN_MAX_DB) }
+    val toneTrebleDb: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_TONE_TREBLE_DB] ?: 0).coerceIn(AudioEffectSettings.TONE_GAIN_MIN_DB, AudioEffectSettings.TONE_GAIN_MAX_DB) }
+    val compressorEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_COMP_ENABLED] ?: false }
+    val compressorThresholdDb: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_COMP_THRESHOLD_DB] ?: -18).coerceIn(AudioEffectSettings.COMP_THRESHOLD_MIN_DB, AudioEffectSettings.COMP_THRESHOLD_MAX_DB) }
+    val compressorRatio: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_COMP_RATIO] ?: 2).coerceIn(AudioEffectSettings.COMP_RATIO_MIN, AudioEffectSettings.COMP_RATIO_MAX) }
+    val compressorMakeupDb: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_COMP_MAKEUP_DB] ?: 0).coerceIn(AudioEffectSettings.COMP_MAKEUP_MIN_DB, AudioEffectSettings.COMP_MAKEUP_MAX_DB) }
+    val stereoWidth: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_STEREO_WIDTH] ?: 100).coerceIn(AudioEffectSettings.STEREO_WIDTH_MIN, AudioEffectSettings.STEREO_WIDTH_MAX) }
+    private data class CustomDspSettings(
+        val eqQ: Int,
+        val bassDb: Int,
+        val trebleDb: Int,
+        val compEnabled: Boolean,
+        val compThresholdDb: Int,
+        val compRatio: Int,
+        val compMakeupDb: Int,
+        val stereoWidth: Int
+    )
+    private val toneAndDynamics: Flow<CustomDspSettings> = combine(
+        combine(eqQ, toneBassDb, toneTrebleDb) { q, bass, treble -> Triple(q, bass, treble) },
+        combine(compressorEnabled, compressorThresholdDb, compressorRatio, compressorMakeupDb) { en, th, ra, mk ->
+            listOf(if (en) 1 else 0, th, ra, mk)
+        },
+        stereoWidth
+    ) { tone, comp, width ->
+        CustomDspSettings(
+            eqQ = tone.first,
+            bassDb = tone.second,
+            trebleDb = tone.third,
+            compEnabled = comp[0] == 1,
+            compThresholdDb = comp[1],
+            compRatio = comp[2],
+            compMakeupDb = comp[3],
+            stereoWidth = width
+        )
+    }
     val usbDacMode: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_USB_DAC_MODE] ?: false }
 
@@ -682,12 +742,21 @@ class SettingsManager(private val context: Context) {
         },
         combine(bassBoostEnabled, bassBoostStrength) { enabled, strength -> enabled to strength },
         combine(virtualizerEnabled, virtualizerStrength) { enabled, strength -> enabled to strength },
-        reverbPreset
-    ) { eq, bass, virt, reverb ->
+        reverbPreset,
+        toneAndDynamics
+    ) { eq, bass, virt, reverb, dsp ->
         AudioEffectSettings(
             eqEnabled = eq.first,
             eqPreset = eq.second,
             eqBandLevelsMb = eq.third,
+            eqQ = dsp.eqQ,
+            bassGainDb = dsp.bassDb,
+            trebleGainDb = dsp.trebleDb,
+            compressorEnabled = dsp.compEnabled,
+            compressorThresholdDb = dsp.compThresholdDb,
+            compressorRatio = dsp.compRatio,
+            compressorMakeupDb = dsp.compMakeupDb,
+            stereoWidth = dsp.stereoWidth,
             bassBoostEnabled = bass.first,
             bassBoostStrength = bass.second,
             virtualizerEnabled = virt.first,
@@ -868,6 +937,8 @@ class SettingsManager(private val context: Context) {
     val usbFolderUris: Flow<String> = context.dataStore.data.map { it[KEY_USB_FOLDER_URIS] ?: "" }
     val useAndroidMediaLibrary: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_USE_ANDROID_MEDIA_LIBRARY] ?: true }
+    val fullTagSearchEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_FULL_TAG_SEARCH_ENABLED] ?: true }
     val initialScanPromptHandled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_INITIAL_SCAN_PROMPT_HANDLED] ?: false }
     val localPlaylistScanPromptHandled: Flow<Boolean> =
@@ -889,6 +960,8 @@ class SettingsManager(private val context: Context) {
     val folderListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_LIST] ?: 0 }
     val folderDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_DETAIL_SONG] ?: 0 }
     val folderPlaylistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_PLAYLIST_LIST] ?: 2 }
+    val folderPlaylistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_PLAYLIST_DETAIL_SONG] ?: 0 }
+    val folderPlaylistDetailFolderSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_PLAYLIST_DETAIL_FOLDER] ?: 0 }
     val playlistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_LIST] ?: 2 }
     val playlistCustomOrder: Flow<List<String>> = context.dataStore.data.map {
         it[KEY_PLAYLIST_CUSTOM_ORDER]
@@ -1030,6 +1103,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setPlayerLyricTextAlign(align: Int) {
         context.dataStore.edit { it[KEY_PLAYER_LYRIC_TEXT_ALIGN] = align.coerceIn(0, 2) }
+    }
+
+    suspend fun setLyricPronunciationBelow(below: Boolean) {
+        context.dataStore.edit { it[KEY_LYRIC_PRONUNCIATION_BELOW] = below }
     }
 
     suspend fun setLyricLineBlacklist(lines: List<String>) {
@@ -1257,6 +1334,38 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setReverbPreset(preset: Int) {
         context.dataStore.edit { it[KEY_REVERB_PRESET] = normalizeReverbPreset(preset) }
+    }
+
+    suspend fun setEqQ(q: Int) {
+        context.dataStore.edit { it[KEY_EQ_Q] = q.coerceIn(AudioEffectSettings.EQ_Q_MIN, AudioEffectSettings.EQ_Q_MAX) }
+    }
+
+    suspend fun setToneBassDb(db: Int) {
+        context.dataStore.edit { it[KEY_TONE_BASS_DB] = db.coerceIn(AudioEffectSettings.TONE_GAIN_MIN_DB, AudioEffectSettings.TONE_GAIN_MAX_DB) }
+    }
+
+    suspend fun setToneTrebleDb(db: Int) {
+        context.dataStore.edit { it[KEY_TONE_TREBLE_DB] = db.coerceIn(AudioEffectSettings.TONE_GAIN_MIN_DB, AudioEffectSettings.TONE_GAIN_MAX_DB) }
+    }
+
+    suspend fun setCompressorEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_COMP_ENABLED] = enabled }
+    }
+
+    suspend fun setCompressorThresholdDb(db: Int) {
+        context.dataStore.edit { it[KEY_COMP_THRESHOLD_DB] = db.coerceIn(AudioEffectSettings.COMP_THRESHOLD_MIN_DB, AudioEffectSettings.COMP_THRESHOLD_MAX_DB) }
+    }
+
+    suspend fun setCompressorRatio(ratio: Int) {
+        context.dataStore.edit { it[KEY_COMP_RATIO] = ratio.coerceIn(AudioEffectSettings.COMP_RATIO_MIN, AudioEffectSettings.COMP_RATIO_MAX) }
+    }
+
+    suspend fun setCompressorMakeupDb(db: Int) {
+        context.dataStore.edit { it[KEY_COMP_MAKEUP_DB] = db.coerceIn(AudioEffectSettings.COMP_MAKEUP_MIN_DB, AudioEffectSettings.COMP_MAKEUP_MAX_DB) }
+    }
+
+    suspend fun setStereoWidth(width: Int) {
+        context.dataStore.edit { it[KEY_STEREO_WIDTH] = width.coerceIn(AudioEffectSettings.STEREO_WIDTH_MIN, AudioEffectSettings.STEREO_WIDTH_MAX) }
     }
 
     suspend fun setUsbDacMode(enabled: Boolean) {
@@ -1831,6 +1940,14 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_SORT_FOLDER_PLAYLIST_LIST] = index.coerceAtLeast(0) }
     }
 
+    suspend fun setFolderPlaylistDetailSongSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_FOLDER_PLAYLIST_DETAIL_SONG] = index.coerceAtLeast(0) }
+    }
+
+    suspend fun setFolderPlaylistDetailFolderSortIndex(index: Int) {
+        context.dataStore.edit { it[KEY_SORT_FOLDER_PLAYLIST_DETAIL_FOLDER] = index.coerceAtLeast(0) }
+    }
+
     suspend fun setPlaylistListSortIndex(index: Int) {
         context.dataStore.edit { it[KEY_SORT_PLAYLIST_LIST] = index.coerceAtLeast(0) }
     }
@@ -1987,6 +2104,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setUseAndroidMediaLibrary(enabled: Boolean) {
         context.dataStore.edit { it[KEY_USE_ANDROID_MEDIA_LIBRARY] = enabled }
+    }
+
+    suspend fun setFullTagSearchEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_FULL_TAG_SEARCH_ENABLED] = enabled }
     }
 
     suspend fun setInitialScanPromptHandled(handled: Boolean) {
