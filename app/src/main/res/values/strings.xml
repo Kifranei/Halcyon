@@ -196,7 +196,7 @@
     <string name="settings_appearance_home_summary">主题、语言、液态玻璃、自定义图片和首页布局</string>
     <string name="settings_library_scan">音乐库与扫描</string>
     <string name="settings_library_scan_summary">扫描来源、文件夹、分隔符、标签刮削和桌面快捷方式</string>
-    <string name="settings_library_source_summary">歌曲、歌手、专辑、流派、年份等库内容来自本地，还是 Navidrome / Emby 服务器（可缓存到本地，用刷新按钮更新缓存）</string>
+    <string name="settings_library_source_summary">歌曲、歌手、专辑、流派、年份等库内容来自本地，还是 Navidrome / Emby / WebDAV（可缓存到本地，用刷新按钮更新缓存）</string>
     <string name="settings_library_source_local">本地</string>
     <string name="settings_integrations">AI 与集成</string>
     <string name="settings_integrations_summary">Ella 助手、OpenAI 兼容接口和 MCP 服务器</string>
@@ -1529,6 +1529,15 @@
     <string name="remote_source_navidrome_summary">Subsonic 音乐库</string>
     <string name="remote_source_emby">Emby</string>
     <string name="remote_source_emby_summary">Emby 媒体库音乐</string>
+    <string name="remote_server_manage_title">%1$s 源配置</string>
+    <string name="remote_server_manage_summary">管理多个服务器地址并切换正在使用的</string>
+    <string name="remote_server_add">添加服务器</string>
+    <string name="remote_server_edit">编辑服务器</string>
+    <string name="remote_server_active">正在使用</string>
+    <string name="remote_server_set_active">设为正在使用</string>
+    <string name="remote_server_name_label">名称（可选）</string>
+    <string name="remote_server_empty">还没有添加服务器</string>
+    <string name="remote_server_delete_message">确定删除服务器「%1$s」吗？</string>
     <string name="remote_source_password_or_token">密码或 Subsonic token</string>
     <string name="remote_source_ready">已配置，可作为在线源使用</string>
     <string name="remote_source_not_configured">未配置</string>
@@ -1576,6 +1585,7 @@
     <string name="about_summary_quickjs">LX Music API JavaScript 运行时（Apache-2.0）</string>
     <string name="about_summary_lxmusic">在线音乐源与 API 适配参考（Apache-2.0）</string>
     <string name="about_summary_accompanist_lyrics_core">歌词解析与 TTML/LRC 结构参考（Apache-2.0）</string>
+    <string name="about_summary_raws_music">10 段均衡器、BiQuad 参数均衡与 DSP 核心参考（Apache-2.0）</string>
 
     <!-- i18n: LX online service errors -->
     <string name="lx_service_import_failed_http">导入失败: HTTP %1$d</string>
