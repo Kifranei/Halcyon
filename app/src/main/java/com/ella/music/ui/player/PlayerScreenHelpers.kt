@@ -5,18 +5,22 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Typeface
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
-import android.util.Log
 import android.view.View
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.TextUnit
@@ -145,7 +149,6 @@ internal fun rememberThrottledPlayerPosition(
     val latestLivePositionProvider by rememberUpdatedState(livePositionProvider)
     return produceState(initialValue = positionFlow.value, positionFlow, anchorKey) {
         var lastUiTickMs = 0L
-        var lastLoggedTickMs = 0L
         fun applyPosition(positionMs: Long) {
             val now = SystemClock.elapsedRealtime()
             if (shouldIgnoreMinorPlaybackRegression(value, positionMs, latestPlaying)) return
@@ -153,14 +156,8 @@ internal fun rememberThrottledPlayerPosition(
             val shouldUpdate = reset || !latestPlaying || now - lastUiTickMs >= intervalMs
             if (!shouldUpdate) return
 
-            val previousTickMs = lastUiTickMs
             value = positionMs
             lastUiTickMs = now
-            if (latestPlaying && now - lastLoggedTickMs >= 5_000L) {
-                val interval = if (previousTickMs > 0L) now - previousTickMs else 0L
-                Log.d("PlayerScreenPerf", "PlayerScreen position ui tick interval=${interval}ms")
-                lastLoggedTickMs = now
-            }
         }
         launch {
             positionFlow.collect { positionMs ->
@@ -263,26 +260,41 @@ internal fun setPlayerSystemBars(activity: Activity?, view: View) {
 @Composable
 internal fun rememberBluetoothOutputName(): String? {
     val context = LocalContext.current
-    return produceState(initialValue = context.currentOutputDisplayName(), context) {
-        while (true) {
-            value = context.currentOutputDisplayName()
-            delay(2_000L)
+    var outputName by remember(context) { mutableStateOf(context.currentOutputDisplayName()) }
+    DisposableEffect(context) {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (audioManager == null) {
+            outputName = null
+            return@DisposableEffect onDispose {}
         }
-    }.value
+        outputName = context.currentOutputDisplayName(audioManager)
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                outputName = context.currentOutputDisplayName(audioManager)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                outputName = context.currentOutputDisplayName(audioManager)
+            }
+        }
+        audioManager.registerAudioDeviceCallback(callback, null)
+        onDispose {
+            audioManager.unregisterAudioDeviceCallback(callback)
+        }
+    }
+    return outputName
 }
 
 private fun Context.currentOutputDisplayName(): String? {
     val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    return currentOutputDisplayName(audioManager)
+}
+
+private fun Context.currentOutputDisplayName(audioManager: AudioManager?): String? {
     val devices = runCatching {
         audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
     }.getOrDefault(emptyArray())
-    val bluetooth = devices.firstOrNull { device ->
-        device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-            device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-            device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
-            device.type == AudioDeviceInfo.TYPE_BLE_BROADCAST
-    }
+    val bluetooth = devices.firstOrNull(::isBluetoothOutputDevice)
     val headphones = devices.firstOrNull { device ->
         device.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
             device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
@@ -299,6 +311,20 @@ private fun Context.currentOutputDisplayName(): String? {
         speaker != null -> getString(R.string.player_output_speaker)
         else -> null
     }
+}
+
+private fun isBluetoothOutputDevice(device: AudioDeviceInfo): Boolean {
+    val type = device.type
+    if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+        return true
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+    ) {
+        return true
+    }
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        type == AudioDeviceInfo.TYPE_BLE_BROADCAST
 }
 
 private fun AudioDeviceInfo.outputDisplayName(context: Context, fallbackRes: Int): String =

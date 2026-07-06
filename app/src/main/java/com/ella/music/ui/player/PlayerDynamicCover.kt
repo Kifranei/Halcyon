@@ -10,6 +10,7 @@ import android.os.Environment
 import android.util.Log
 import android.view.View
 import android.view.ViewOutlineProvider
+import androidx.documentfile.provider.DocumentFile
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -23,6 +24,7 @@ import androidx.media3.common.Player as Media3Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.ui.components.SafeCoverImage
 import java.io.File
 
@@ -34,8 +36,20 @@ internal enum class DynamicCoverKind {
 internal data class DynamicCoverSource(
     val uri: Uri,
     val failureKey: String,
-    val kind: DynamicCoverKind = DynamicCoverKind.Video
+    val kind: DynamicCoverKind = DynamicCoverKind.Video,
+    val aspectRatio: Float? = null
 )
+
+internal fun Song.dynamicCoverResolutionKey(): String =
+    listOf(
+        playlistIdentityKey(),
+        path,
+        title,
+        artist,
+        album,
+        dateModified,
+        fileSize
+    ).joinToString("|")
 
 @Composable
 internal fun DynamicCoverVideo(
@@ -51,7 +65,11 @@ internal fun DynamicCoverVideo(
             model = source.uri,
             contentDescription = null,
             modifier = modifier,
-            contentScale = ContentScale.Fit,
+            contentScale = if (resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+                ContentScale.Crop
+            } else {
+                ContentScale.Fit
+            },
             sizePx = 1200,
             showDefaultPlaceholder = false
         )
@@ -135,8 +153,17 @@ internal fun Song.dynamicCoverSource(
             customRootPaths = customRootPaths,
             includeExternalFiles = includeExternalFiles
         )?.let { file ->
-            return DynamicCoverSource(uri = Uri.fromFile(file), failureKey = file.absolutePath)
+            val uri = Uri.fromFile(file)
+            return DynamicCoverSource(
+                uri = uri,
+                failureKey = "file:${file.absolutePath}:${file.lastModified()}:${file.length()}",
+                aspectRatio = context.readDynamicCoverAspectRatio(uri)
+            )
         }
+        dynamicCoverDocumentSource(
+            context = context,
+            customRootPaths = customRootPaths
+        )?.let { return it }
     }
     legacyEmbeddedAnimatedImageSource(context)?.let { return it }
     return embeddedDynamicVideoSource(context)
@@ -147,7 +174,8 @@ private fun Song.embeddedDynamicVideoSource(context: Context): DynamicCoverSourc
     if (!hasPlayableEmbeddedVideoTrack(context, mediaUri)) return null
     return DynamicCoverSource(
         uri = mediaUri,
-        failureKey = "embedded-video:$path:${dateModified}:${fileSize}"
+        failureKey = "embedded-video:$path:${dateModified}:${fileSize}",
+        aspectRatio = context.readDynamicCoverAspectRatio(mediaUri)
     )
 }
 
@@ -372,6 +400,7 @@ internal fun dynamicCoverRootDirectories(
     val customRoots = customRootPaths
         .map { it.trim() }
         .filter { it.isNotBlank() }
+        .filterNot { it.startsWith("content://", ignoreCase = true) }
         .map(::File)
 
     val publicMovieDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
@@ -394,6 +423,119 @@ internal fun dynamicCoverRootDirectories(
         .map { it.absoluteFile }
         .distinctBy { it.path.lowercase() }
 }
+
+private fun Song.dynamicCoverDocumentSource(
+    context: Context,
+    customRootPaths: List<String>
+): DynamicCoverSource? {
+    val albumName = album.ifBlank { "Unknown" }
+    val artistAlbumKey = listOf(artist, albumName)
+        .filter { it.isNotBlank() }
+        .joinToString(" - ")
+        .toSafeDynamicCoverName()
+    val artistSongName = listOf(artist, title)
+        .filter { it.isNotBlank() }
+        .joinToString(" - ")
+    val artistSongCompactName = listOf(artist, title)
+        .filter { it.isNotBlank() }
+        .joinToString("-")
+    val songNameCandidates = listOf(
+        File(path).nameWithoutExtension,
+        title,
+        artistSongCompactName,
+        artistSongName
+    )
+        .filter { it.isNotBlank() }
+        .distinct()
+    val safeSongNameCandidates = songNameCandidates
+        .map { it.toSafeDynamicCoverName() }
+        .filter { it.isNotBlank() }
+        .distinct()
+    val albumNameCandidates = listOf(
+        albumName,
+        albumName.toSafeDynamicCoverName(),
+        listOf(artist, albumName).filter { it.isNotBlank() }.joinToString(" - "),
+        artistAlbumKey
+    )
+        .filter { it.isNotBlank() }
+        .distinct()
+    val songCandidates = (songNameCandidates + safeSongNameCandidates).distinct()
+    val fuzzySongTokens = songCandidates.mapTo(mutableSetOf()) { it.toDynamicCoverMatchToken() }
+    val fuzzyAlbumTokens = albumNameCandidates.mapTo(mutableSetOf()) { it.toDynamicCoverMatchToken() }
+
+    return customRootPaths
+        .asSequence()
+        .map(String::trim)
+        .filter { it.startsWith("content://", ignoreCase = true) }
+        .mapNotNull { rawUri ->
+            val root = runCatching {
+                DocumentFile.fromTreeUri(context, Uri.parse(rawUri))
+            }.getOrNull() ?: return@mapNotNull null
+
+            val searchRoots = listOfNotNull(
+                root,
+                root.findChildDirectoryIgnoreCase("Song"),
+                root.findChildDirectoryIgnoreCase("Album")
+            )
+
+            searchRoots.firstNotNullOfOrNull { directory ->
+                val exactNames = buildList {
+                    add("cover.mp4")
+                    addAll(songCandidates.map { "$it.mp4" })
+                    addAll(albumNameCandidates.map { "$it.mp4" })
+                }
+                exactNames.firstNotNullOfOrNull { name ->
+                    directory.findChildFileIgnoreCase(name)?.toDynamicCoverSource(context, rawUri)
+                } ?: directory.listFiles().firstOrNull { file ->
+                    file.isFile &&
+                        file.length() > 0L &&
+                        file.name.orEmpty().substringAfterLast('.', "").equals("mp4", ignoreCase = true) &&
+                        file.name.orEmpty().substringBeforeLast('.').toDynamicCoverMatchToken().let { token ->
+                            token in fuzzySongTokens || token in fuzzyAlbumTokens
+                        }
+                }?.toDynamicCoverSource(context, rawUri)
+            }
+        }
+        .firstOrNull()
+}
+
+private fun DocumentFile.findChildDirectoryIgnoreCase(name: String): DocumentFile? =
+    listFiles().firstOrNull { it.isDirectory && it.name.equals(name, ignoreCase = true) }
+
+private fun DocumentFile.findChildFileIgnoreCase(name: String): DocumentFile? =
+    listFiles().firstOrNull { it.isFile && it.length() > 0L && it.name.equals(name, ignoreCase = true) }
+
+private fun DocumentFile.toDynamicCoverSource(context: Context, rootUri: String): DynamicCoverSource =
+    DynamicCoverSource(
+        uri = uri,
+        failureKey = "tree:$rootUri:${uri}:${length()}",
+        aspectRatio = context.readDynamicCoverAspectRatio(uri)
+    )
+
+private fun Context.readDynamicCoverAspectRatio(uri: Uri): Float? =
+    runCatching {
+        MediaMetadataRetriever().useCompat { retriever ->
+            if (uri.scheme.equals("content", ignoreCase = true)) {
+                retriever.setDataSource(this, uri)
+            } else {
+                retriever.setDataSource(uri.path.orEmpty())
+            }
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull()
+                ?: return@useCompat null
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull()
+                ?: return@useCompat null
+            if (width <= 0 || height <= 0) return@useCompat null
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull()
+                ?: 0
+            val rotated = rotation == 90 || rotation == 270
+            val displayWidth = if (rotated) height else width
+            val displayHeight = if (rotated) width else height
+            displayWidth.toFloat() / displayHeight.toFloat()
+        }
+    }.getOrNull()
 
 private fun String.toSafeDynamicCoverName(): String {
     return trim()

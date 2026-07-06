@@ -87,6 +87,7 @@ import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.EllaSearchBar
+import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.EllaMiuixSheetActions
 import com.ella.music.ui.components.EllaMiuixTextField
@@ -149,6 +150,7 @@ fun MetadataCategoryDetailScreen(
 ) {
     val context = LocalContext.current
     val librarySongs by mainViewModel.songs.collectAsState()
+    val libraryCacheLoaded by mainViewModel.libraryCacheLoaded.collectAsState()
     val libraryAlbums by mainViewModel.albums.collectAsState()
     val playlists by mainViewModel.playlists.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
@@ -634,6 +636,9 @@ fun MetadataCategoryDetailScreen(
 
         Box(modifier = Modifier.fillMaxSize()) {
             val showSongSideIndex = selectedTab == MetadataDetailTab.Songs && sortedSongs.size > 30
+            if (librarySongs.isEmpty() && !libraryCacheLoaded) {
+                EllaCenteredLoadingIndicator()
+            } else {
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(
@@ -772,6 +777,7 @@ fun MetadataCategoryDetailScreen(
                 }
                 item { Spacer(modifier = Modifier.height(24.dp)) }
             }
+            }
 
             if (showSongSideIndex) {
                 if (sortMode == MetadataDetailSongSortMode.Title || sortMode == MetadataDetailSongSortMode.FileName) {
@@ -818,69 +824,23 @@ fun MetadataCategoryDetailScreen(
                     .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
             )
 
-            SongMoreActionHost(
-                actionSong = actionSong,
+            MetadataCategoryDetailScreenSurfaces(
+                context = context,
                 mainViewModel = mainViewModel,
                 playerViewModel = playerViewModel,
-                onDismissAction = { actionSong = null },
+                actionSong = actionSong,
+                onActionSongChange = { actionSong = it },
                 onNavigateToAlbum = onAlbumClick,
-                onNavigateToArtist = onArtistClick
-            )
-
-            playlistPickerSongs?.let { songsToAdd ->
-                EllaMiuixBottomSheet(
-                    show = true,
-                    enableNestedScroll = false,
-                    title = stringResource(R.string.song_more_add_to_playlist),
-                    onDismissRequest = { playlistPickerSongs = null }
-                ) {
-                    AddToPlaylistSheet(
-                        playlists = playlists
-                            .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
-                        songCount = songsToAdd.size,
-                        onDismiss = { playlistPickerSongs = null },
-                        onCreatePlaylist = {
-                            createPlaylistSongs = songsToAdd
-                            playlistPickerSongs = null
-                        },
-                        onPlaylistsConfirm = { selectedPlaylists, appendToEnd ->
-                            selectedPlaylists.forEach { playlist ->
-                                mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd, appendToEnd)
-                            }
-                            Toast.makeText(context, context.getString(R.string.player_added_to_playlists, selectedPlaylists.size), Toast.LENGTH_SHORT).show()
-                            playlistPickerSongs = null
-                            clearSelection()
-                        }
-                    )
-                }
-            }
-
-            createPlaylistSongs?.let { songsToAdd ->
-                CategoryCreatePlaylistAndAddSelectedSheet(
-                    songCount = songsToAdd.size,
-                    onDismiss = { createPlaylistSongs = null },
-                    onCreate = { playlistName ->
-                        mainViewModel.createPlaylistOrShowDuplicateToast(context, playlistName) { playlist ->
-                            mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd)
-                            Toast.makeText(context, context.getString(R.string.player_added_to_playlist_named, playlist.name), Toast.LENGTH_SHORT).show()
-                            createPlaylistSongs = null
-                            clearSelection()
-                        }
-                    }
-                )
-            }
-
-            ConfirmDangerDialog(
-                show = pendingDeleteSongs.isNotEmpty(),
-                title = stringResource(R.string.song_more_delete_song_title),
-                message = stringResource(R.string.library_delete_selected_message, pendingDeleteSongs.size),
-                confirmText = stringResource(R.string.song_more_delete_permanently),
-                onDismiss = { pendingDeleteSongs = emptyList() },
-                onConfirm = {
-                    val songsToDelete = pendingDeleteSongs
-                    pendingDeleteSongs = emptyList()
-                    deleteSelectedSongs(songsToDelete)
-                }
+                onNavigateToArtist = onArtistClick,
+                playlists = playlists,
+                playlistPickerSongs = playlistPickerSongs,
+                onPlaylistPickerSongsChange = { playlistPickerSongs = it },
+                createPlaylistSongs = createPlaylistSongs,
+                onCreatePlaylistSongsChange = { createPlaylistSongs = it },
+                pendingDeleteSongs = pendingDeleteSongs,
+                onPendingDeleteSongsChange = { pendingDeleteSongs = it },
+                onDeleteSelectedSongs = ::deleteSelectedSongs,
+                onClearSelection = ::clearSelection
             )
         }
     }

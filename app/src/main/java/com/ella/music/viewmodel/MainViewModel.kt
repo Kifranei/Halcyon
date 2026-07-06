@@ -43,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -92,6 +93,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var scanJob: Job? = null
     private var searchSnapshotPrewarmJob: Job? = null
     private var autoScanRequested = false
+    private val metadataCategoryItemsCache = ConcurrentHashMap<String, MetadataCategoryItemsCacheEntry>()
 
     init {
         viewModelScope.launchNameSplitConfigObservers(settingsManager)
@@ -203,7 +205,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scanJob = viewModelScope.launch {
             val source = settingsManager.librarySource.first()
             if (source != SettingsManager.LIBRARY_SOURCE_LOCAL) {
-                loadRemoteLibrarySource(source, forceRefresh = false)
+                // Remote libraries are already restored during startup via loadCachedLibrary().
+                // Do not route them through the scan flow again, otherwise every cold start /
+                // activity recreation shows a fake "scan finished" toast for cached data.
                 return@launch
             }
             if (!settingsManager.autoScan.first()) return@launch
@@ -356,7 +360,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun getMetadataCategoryItems(type: String): List<MetadataCategoryItem> {
-        return buildMetadataCategoryItems(songs.value, type)
+        return getMetadataCategoryItems(songs.value, type)
+    }
+
+    fun getMetadataCategoryItems(
+        songs: List<Song>,
+        type: String
+    ): List<MetadataCategoryItem> {
+        val cacheKey = "$type:${System.identityHashCode(songs)}"
+        metadataCategoryItemsCache[cacheKey]?.let { return it.items }
+        val items = buildMetadataCategoryItems(songs, type)
+        metadataCategoryItemsCache.entries.removeIf { (key, _) -> key.startsWith("$type:") && key != cacheKey }
+        metadataCategoryItemsCache[cacheKey] = MetadataCategoryItemsCacheEntry(items)
+        return items
     }
 
     fun getMetadataCategoryCount(type: String): Int {
@@ -411,6 +427,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun getArtistCoverAsset(artistName: String, folderLocation: String): ArtistCoverAsset? {
         return artistCoverRepository.getArtistCoverAsset(artistName, folderLocation)
+    }
+
+    fun getArtistCoverAssets(artistName: String, folderLocation: String): List<ArtistCoverAsset> {
+        return artistCoverRepository.getArtistCoverAssets(artistName, folderLocation)
     }
 
     suspend fun getFiveStarSongs(): List<Song> = withContext(Dispatchers.IO) {
@@ -594,3 +614,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
 }
+
+private data class MetadataCategoryItemsCacheEntry(
+    val items: List<MetadataCategoryItem>
+)
