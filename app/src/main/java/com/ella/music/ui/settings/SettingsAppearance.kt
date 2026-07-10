@@ -56,6 +56,7 @@ internal fun SettingsAppearanceSection(
 
     val themeMode by settingsManager.themeMode.collectAsState(initial = 0)
     val appLanguage by settingsManager.appLanguage.collectAsState(initial = SettingsManager.APP_LANGUAGE_SYSTEM)
+    val appIconStyle by settingsManager.appIconStyle.collectAsState(initial = SettingsManager.APP_ICON_STYLE_DEFAULT)
     val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectAsState(initial = BottomBarGlassEffect.LiquidGlass)
     val bottomDockItems by settingsManager.bottomDockItems.collectAsState(
         initial = SettingsManager.DEFAULT_BOTTOM_DOCK_ITEMS.split(',')
@@ -73,6 +74,7 @@ internal fun SettingsAppearanceSection(
     val playerBackgroundOpacity by settingsManager.playerBackgroundOpacity.collectAsState(initial = 100)
     val playerBackgroundDim by settingsManager.playerBackgroundDim.collectAsState(initial = 26)
     val beautifulLyricsBackground by settingsManager.playerBeautifulLyricsBackground.collectAsState(initial = false)
+    val playerDynamicFlowEnabled by settingsManager.playerDynamicFlowEnabled.collectAsState(initial = false)
     val beautifulLyricsSpeed by settingsManager.playerBeautifulLyricsSpeed.collectAsState(initial = 25)
     val beautifulLyricsBlur by settingsManager.playerBeautifulLyricsBlur.collectAsState(initial = 32)
     val beautifulLyricsBrightness by settingsManager.playerBeautifulLyricsBrightness.collectAsState(initial = 70)
@@ -93,6 +95,7 @@ internal fun SettingsAppearanceSection(
     )
     val playlistSpecialEntriesVisible by settingsManager.playlistSpecialEntriesVisible.collectAsState(initial = false)
     val showPlayNextInLists by settingsManager.showPlayNextInLists.collectAsState(initial = false)
+    val excludeSearchResultsFromPlaylist by settingsManager.excludeSearchResultsFromPlaylist.collectAsState(initial = false)
     val autoShowSearchKeyboard by settingsManager.autoShowSearchKeyboard.collectAsState(initial = true)
     val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val categoryGridColumns by settingsManager.categoryGridColumns.collectAsState(initial = 2)
@@ -156,6 +159,16 @@ internal fun SettingsAppearanceSection(
         SettingsManager.APP_LANGUAGE_FR -> stringResource(R.string.settings_language_summary_french)
         SettingsManager.APP_LANGUAGE_RU -> stringResource(R.string.settings_language_summary_russian)
         else -> stringResource(R.string.settings_language_summary_system)
+    }
+    val appIconOptions = listOf(
+        SettingsManager.APP_ICON_STYLE_DEFAULT to stringResource(R.string.settings_app_icon_default),
+        SettingsManager.APP_ICON_STYLE_ANIME to stringResource(R.string.settings_app_icon_anime)
+    )
+    val selectedAppIconIndex = appIconOptions.indexOfFirst { it.first == appIconStyle }
+        .takeIf { it >= 0 }
+        ?: 0
+    val appIconEntries = remember(appIconOptions) {
+        appIconOptions.map { (_, label) -> DropdownItem(title = label) }
     }
 
     val bottomDockOptions = listOf(
@@ -301,6 +314,20 @@ internal fun SettingsAppearanceSection(
                 onSelectedIndexChange = { index ->
                     languageOptions.getOrNull(index)?.first?.let { language ->
                         scope.launch { settingsManager.setAppLanguage(language) }
+                    }
+                }
+            )
+            WindowSpinnerPreference(
+                title = stringResource(R.string.settings_app_icon),
+                summary = stringResource(
+                    R.string.settings_app_icon_summary,
+                    appIconOptions[selectedAppIconIndex].second
+                ),
+                items = appIconEntries,
+                selectedIndex = selectedAppIconIndex,
+                onSelectedIndexChange = { index ->
+                    appIconOptions.getOrNull(index)?.first?.let { style ->
+                        scope.launch { settingsManager.setAppIconStyle(style) }
                     }
                 }
             )
@@ -476,6 +503,15 @@ internal fun SettingsAppearanceSection(
                 enabled = playerBackgroundEnabled,
                 onValueChange = { scope.launch { settingsManager.setPlayerBackgroundDim(it) } }
             )
+            SwitchPreference(
+                title = stringResource(R.string.settings_player_dynamic_flow),
+                summary = stringResource(R.string.settings_player_dynamic_flow_summary),
+                checked = playerDynamicFlowEnabled,
+                enabled = !beautifulLyricsBackground,
+                onCheckedChange = {
+                    scope.launch { settingsManager.setPlayerDynamicFlowEnabled(it) }
+                }
+            )
             WindowSpinnerPreference(
                 title = stringResource(R.string.settings_beautiful_lyrics_background),
                 summary = stringResource(R.string.settings_beautiful_lyrics_background_summary),
@@ -538,6 +574,14 @@ internal fun SettingsAppearanceSection(
                 checked = showPlayNextInLists,
                 onCheckedChange = {
                     scope.launch { settingsManager.setShowPlayNextInLists(it) }
+                }
+            )
+            SwitchPreference(
+                title = stringResource(R.string.settings_exclude_search_results_from_playlist),
+                summary = stringResource(R.string.settings_exclude_search_results_from_playlist_summary),
+                checked = excludeSearchResultsFromPlaylist,
+                onCheckedChange = {
+                    scope.launch { settingsManager.setExcludeSearchResultsFromPlaylist(it) }
                 }
             )
             SwitchPreference(

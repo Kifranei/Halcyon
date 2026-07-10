@@ -109,6 +109,7 @@ import androidx.core.view.WindowCompat
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.normalizedAudioFormat
+import com.ella.music.data.normalizedBitDepth
 import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.tagIdentityKey
@@ -237,6 +238,7 @@ fun PlayerScreen(
     val playerBackgroundOpacity = playerSettings.playerBackgroundOpacity / 100f
     val playerBackgroundDim = playerSettings.playerBackgroundDim / 100f
     val beautifulLyricsBackground = playerSettings.beautifulLyricsBackground
+    val playerDynamicFlowEnabled = playerSettings.playerDynamicFlowEnabled
     val hiResLogoEnabled = playerSettings.hiResLogoEnabled
     val hiResLogoUri = playerSettings.hiResLogoUri
     val lyricShareCustomInfo = playerSettings.lyricShareCustomInfo
@@ -245,6 +247,7 @@ fun PlayerScreen(
     val sleepTimerCustomMinutes = playerSettings.sleepTimerCustomMinutes
     val sleepTimerStopAfterCurrent = playerSettings.sleepTimerStopAfterCurrent
     val playlists by mainViewModel.playlists.collectAsState()
+    val librarySongs by mainViewModel.songs.collectAsState()
     val playlist by playerViewModel.playlist.collectAsState()
     val lyrics by playerViewModel.lyrics.collectAsState()
     val lyricsLoading by playerViewModel.lyricsLoading.collectAsState()
@@ -502,6 +505,7 @@ fun PlayerScreen(
                     playerBackgroundOpacity = playerBackgroundOpacity,
                     playerBackgroundDim = playerBackgroundDim,
                     beautifulLyricsBackground = beautifulLyricsBackground,
+                    dynamicFlowEnabled = playerDynamicFlowEnabled,
                     useBlurBackground = false,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -540,6 +544,7 @@ fun PlayerScreen(
                         playerBackgroundOpacity = playerBackgroundOpacity,
                         playerBackgroundDim = playerBackgroundDim,
                         beautifulLyricsBackground = beautifulLyricsBackground,
+                        playerDynamicFlowEnabled = playerDynamicFlowEnabled,
                         hiResLogoEnabled = hiResLogoEnabled,
                         hiResLogoUri = hiResLogoUri,
                         isPlaying = isPlaying,
@@ -663,6 +668,7 @@ fun PlayerScreen(
                         playerBackgroundOpacity = playerBackgroundOpacity,
                         playerBackgroundDim = playerBackgroundDim,
                         beautifulLyricsBackground = beautifulLyricsBackground,
+                        playerDynamicFlowEnabled = playerDynamicFlowEnabled,
                         isCurrentSongFavorite = isCurrentSongFavorite,
                         audioSessionId = audioSessionId,
                         effectiveAudioVisualizerEnabled = effectiveAudioVisualizerEnabled,
@@ -688,10 +694,13 @@ fun PlayerScreen(
                         paletteBitmap = paletteBitmap,
                         tagInfo = tagInfo,
                         neteaseInfo = neteaseInfo,
+                        librarySongs = librarySongs,
+                        albumArtForAlbum = mainViewModel::getAlbumArtUri,
                         lyricPalette = lyricPalette,
                         currentPosition = currentPosition,
                         isPlaying = isPlaying,
                         beautifulLyricsBackground = beautifulLyricsBackground,
+                        playerDynamicFlowEnabled = playerDynamicFlowEnabled,
                         playerBackgroundUri = playerBackgroundUri,
                         playerBackgroundOpacity = playerBackgroundOpacity,
                         playerBackgroundDim = playerBackgroundDim,
@@ -850,14 +859,7 @@ private fun isLyricVideoShareUnsupported(
     song: Song?,
     audioInfo: AudioInfo?
 ): Boolean {
-    // Apple Lossless (ALAC) — container/format not supported by the muxer pipeline
-    if (normalizedAudioFormat(audioInfo?.format.orEmpty()) == "ALAC") return true
-
-    val mimeType = song?.mimeType.orEmpty().lowercase()
-    if ("alac" in mimeType) return true
-
-    val path = song?.path.orEmpty().lowercase()
-    if (path.endsWith(".alac")) return true
+    if (isLikelyLosslessM4aLyricVideoSource(song, audioInfo)) return true
 
     // Master / Hi-Res 24-bit 192kHz+ audio — transcode pipeline produces pitch-shifted output
     // due to PCM buffer size miscalculation at very high sample rates.
@@ -867,4 +869,32 @@ private fun isLyricVideoShareUnsupported(
     if (sampleRate >= 192_000 && bitDepth >= 24) return true
 
     return false
+}
+
+private fun isLikelyLosslessM4aLyricVideoSource(
+    song: Song?,
+    audioInfo: AudioInfo?
+): Boolean {
+    if (normalizedAudioFormat(audioInfo?.format.orEmpty()) == "ALAC") return true
+
+    val mimeType = song?.mimeType.orEmpty().lowercase()
+    if ("alac" in mimeType) return true
+
+    val path = song?.path.orEmpty().lowercase()
+    if (path.endsWith(".alac")) return true
+
+    val isM4aContainer = path.endsWith(".m4a") ||
+        path.endsWith(".mp4") ||
+        "audio/mp4" in mimeType ||
+        "audio/x-m4a" in mimeType ||
+        "mp4a" in mimeType
+    if (!isM4aContainer) return false
+
+    val sampleRate = audioInfo?.sampleRate ?: 0
+    val bitRate = audioInfo?.bitRate ?: 0
+    val bitDepth = audioInfo?.let(::normalizedBitDepth) ?: 0
+    return sampleRate >= 44_100 && (
+        bitDepth >= 24 ||
+            (bitDepth >= 16 && bitRate >= 450_000)
+        )
 }

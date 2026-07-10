@@ -169,6 +169,10 @@
     <string name="settings_language_summary_german">Принудительный немецкий для пользовательского интерфейса приложения</string>
     <string name="settings_language_summary_russian">Принудительный русский язык для пользовательского интерфейса приложения</string>
     <string name="settings_language_summary_french">Принудительно использовать французский язык для пользовательского интерфейса приложения</string>
+    <string name="settings_app_icon">Значок приложения</string>
+    <string name="settings_app_icon_summary">Переключает значок на рабочем столе. Текущий: %1$s. Некоторым лаунчерам нужно немного времени для обновления</string>
+    <string name="settings_app_icon_default">По умолчанию</string>
+    <string name="settings_app_icon_anime">Аниме</string>
 
     <string name="settings_preferences">Настройки приложения</string>
     <string name="settings_preferences_summary">Настройки внешнего вида, дома и персонализации</string>
@@ -268,6 +272,8 @@
     <string name="settings_open_player_on_play_summary">Автоматически открывать плеер после запуска локальных, WebDAV или онлайн-песен.</string>
     <string name="settings_show_play_next_in_lists">Показывать «Воспроизвести дальше» в списках песен</string>
     <string name="settings_show_play_next_in_lists_summary">Показывать быстрые действия рядом с продолжительностью в списках песен; его выключение сохраняет действие в меню песни</string>
+    <string name="settings_exclude_search_results_from_playlist">Не использовать результаты поиска как плейлист</string>
+    <string name="settings_exclude_search_results_from_playlist_summary">Когда включено, нажатие на песню в поиске воспроизводит только её и не добавляет весь результат поиска в текущий плейлист</string>
     <string name="share_song">Поделиться песней</string>
     <string name="share_no_available_app">Нет доступных приложений для обмена</string>
     <string name="lyric_share_picker_title">Выберите текст</string>
@@ -1022,9 +1028,9 @@
     <string name="player_detail_composer">Композитор</string>
     <string name="player_detail_lyricist">автор текста</string>
     <string name="player_netease_section">NetEase</string>
-    <string name="player_netease_song_page">Страница песни NetEase</string>
-    <string name="player_netease_artist_page">Страница исполнителя NetEase</string>
-    <string name="player_netease_album_page">Страница альбома NetEase</string>
+    <string name="player_netease_song_page">Страница песни</string>
+    <string name="player_netease_artist_page">Страница исполнителя</string>
+    <string name="player_netease_album_page">Страница альбома</string>
     <string name="player_no_info">Нет доступной информации</string>
     <string name="player_added_to_playlists">Добавлено в плейлисты %1$d.</string>
     <string name="player_added_to_playlist_named">Добавлено в %1$s</string>

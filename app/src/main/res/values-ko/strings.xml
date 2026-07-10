@@ -170,6 +170,10 @@
     <string name="settings_language_summary_german">앱 UI에 독일어 강제 적용</string>
     <string name="settings_language_summary_russian">앱 UI에 러시아어 강제 적용</string>
     <string name="settings_language_summary_french">앱 UI에 프랑스어 강제 적용</string>
+    <string name="settings_app_icon">앱 아이콘</string>
+    <string name="settings_app_icon_summary">홈 화면 실행 아이콘을 전환합니다. 현재: %1$s. 일부 런처는 새로고침에 시간이 걸릴 수 있습니다</string>
+    <string name="settings_app_icon_default">기본</string>
+    <string name="settings_app_icon_anime">애니메</string>
     <string name="settings_preferences">앱 환경설정</string>
     <string name="settings_preferences_summary">외관, 홈, 개인 설정</string>
     <string name="settings_customize">개인화</string>
@@ -268,6 +272,8 @@
     <string name="settings_open_player_on_play_summary">로컬, WebDAV 또는 온라인 곡을 시작한 후 자동으로 플레이어 열기</string>
     <string name="settings_show_play_next_in_lists">곡 목록에 다음 재생 표시</string>
     <string name="settings_show_play_next_in_lists_summary">곡 목록의 길이 옆에 빠른 동작을 표시합니다. 끄면 이 동작은 곡 메뉴에만 남습니다.</string>
+    <string name="settings_exclude_search_results_from_playlist">검색 결과를 재생목록으로 사용하지 않기</string>
+    <string name="settings_exclude_search_results_from_playlist_summary">켜면 검색 결과에서 곡을 눌러도 현재 곡만 재생하고, 이번 검색 결과 전체를 현재 재생목록에 넣지 않습니다</string>
 
     <string name="share_song">곡 공유</string>
     <string name="share_no_available_app">사용 가능한 공유 앱이 없습니다</string>
@@ -1024,9 +1030,9 @@
     <string name="player_detail_composer">작곡가</string>
     <string name="player_detail_lyricist">작사가</string>
     <string name="player_netease_section">NetEase</string>
-    <string name="player_netease_song_page">NetEase 곡 페이지</string>
-    <string name="player_netease_artist_page">NetEase 아티스트 페이지</string>
-    <string name="player_netease_album_page">NetEase 앨범 페이지</string>
+    <string name="player_netease_song_page">곡 페이지</string>
+    <string name="player_netease_artist_page">아티스트 페이지</string>
+    <string name="player_netease_album_page">앨범 페이지</string>
     <string name="player_no_info">사용 가능한 정보가 없습니다</string>
     <string name="player_added_to_playlists">%1$d 재생목록에 추가됨</string>
     <string name="player_added_to_playlist_named">%1$s에 추가됨</string>

@@ -186,6 +186,10 @@
     <string name="settings_language_summary_german">强制使用德语界面</string>
     <string name="settings_language_summary_russian">强制使用俄语界面</string>
     <string name="settings_language_summary_french">强制使用法语界面</string>
+    <string name="settings_app_icon">应用图标</string>
+    <string name="settings_app_icon_summary">切换桌面启动图标，当前：%1$s。部分启动器可能需要稍候刷新</string>
+    <string name="settings_app_icon_default">原版</string>
+    <string name="settings_app_icon_anime">二次元版</string>
     <string name="settings_preferences">应用偏好</string>
     <string name="settings_preferences_summary">外观、主页和个性化设置</string>
     <string name="settings_customize">个性化</string>
@@ -303,6 +307,8 @@
     <string name="settings_open_player_on_play_summary">本地、WebDAV 和在线歌曲点播放后自动打开播放界面</string>
     <string name="settings_show_play_next_in_lists">列表中显示下一首播放</string>
     <string name="settings_show_play_next_in_lists_summary">在歌曲列表的时长左侧显示快捷按钮；关闭后仍可从歌曲菜单操作</string>
+    <string name="settings_exclude_search_results_from_playlist">不将搜索结果作为播放列表</string>
+    <string name="settings_exclude_search_results_from_playlist_summary">开启后，从搜索结果点歌时只播放当前歌曲，不再把本次结果集写入当前播放列表</string>
     <string name="settings_auto_show_search_keyboard">点击搜索按钮自动弹出输入法</string>
     <string name="settings_auto_show_search_keyboard_summary">关闭后仅展开搜索栏，不再自动聚焦并弹出键盘</string>
 
@@ -969,6 +975,8 @@
     <string name="settings_player_background_opacity_summary">调节播放页自定义背景图片的显示强度</string>
     <string name="settings_player_background_dim">播放页背景压暗</string>
     <string name="settings_player_background_dim_summary">在播放页自定义背景上叠加暗色遮罩</string>
+    <string name="settings_player_dynamic_flow">Apple Music 背景动态效果</string>
+    <string name="settings_player_dynamic_flow_summary">关闭后保留 Apple Music 背景样式，但不再持续流动；仅对 Apple Music 背景生效</string>
     <string name="settings_beautiful_lyrics_background">播放与歌词页背景</string>
     <string name="settings_beautiful_lyrics_background_summary">Apple Music 动态背景，低功耗；Beautiful Lyrics 动态背景，取色更鲜艳</string>
     <string name="settings_beautiful_lyrics_background_static">Apple Music 动态背景</string>
@@ -1270,10 +1278,15 @@
     <string name="player_no_album_info">无专辑信息</string>
     <string name="player_detail_composer">作曲家</string>
     <string name="player_detail_lyricist">作词家</string>
+    <string name="player_detail_year">年份</string>
+    <string name="player_detail_genre">流派</string>
     <string name="player_netease_section">网易云</string>
-    <string name="player_netease_song_page">网易云歌曲页</string>
-    <string name="player_netease_artist_page">网易云歌手页</string>
-    <string name="player_netease_album_page">网易云专辑页</string>
+    <string name="player_netease_song_page">歌曲页</string>
+    <string name="player_netease_artist_page">歌手页</string>
+    <string name="player_netease_album_page">专辑页</string>
+    <string name="player_detail_person_summary">%1$d 首歌曲 · %2$s · %3$d 张专辑</string>
+    <string name="player_detail_album_summary">%1$d 首歌曲 · %2$s · %3$s</string>
+    <string name="player_detail_song_count">%1$d 首歌曲</string>
     <string name="player_no_info">无可用信息</string>
     <string name="player_added_to_playlists">已添加到 %1$d 个歌单</string>
     <string name="player_added_to_playlist_named">已添加到 %1$s</string>
@@ -1359,6 +1372,7 @@
     <string name="playlist_edit_info">编辑信息 ></string>
     <string name="playlist_play_all">播放全部</string>
     <string name="playlist_song_count_duration">%1$d 首歌曲 · %2$s</string>
+    <string name="playlist_drag_selection_count">项目：%1$d</string>
     <string name="song_more_actions_title">歌曲操作</string>
     <string name="song_more_add_to_playlist_failed">添加到歌单失败</string>
     <string name="song_more_add_to_queue_failed">添加到播放队列失败</string>
@@ -1553,6 +1567,8 @@
     <string name="remote_source_section">远程音乐库</string>
     <string name="remote_source_navidrome">Navidrome</string>
     <string name="remote_source_navidrome_summary">Subsonic 音乐库</string>
+    <string name="remote_source_opensubsonic">OpenSubsonic</string>
+    <string name="remote_playlist_favorites">%1$s 收藏</string>
     <string name="remote_source_emby">Emby</string>
     <string name="remote_source_emby_summary">Emby 媒体库音乐</string>
     <string name="remote_server_manage_title">%1$s 源配置</string>

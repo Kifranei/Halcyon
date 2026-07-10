@@ -186,6 +186,10 @@
     <string name="settings_language_summary_german">Force German for the app UI</string>
     <string name="settings_language_summary_russian">Force Russian for the app UI</string>
     <string name="settings_language_summary_french">Force French for the app UI</string>
+    <string name="settings_app_icon">App icon</string>
+    <string name="settings_app_icon_summary">Switch the launcher icon. Current: %1$s. Some launchers may refresh after a short delay</string>
+    <string name="settings_app_icon_default">Default</string>
+    <string name="settings_app_icon_anime">Anime</string>
     <string name="settings_preferences">App preferences</string>
     <string name="settings_preferences_summary">Appearance, home, and personalization settings</string>
     <string name="settings_customize">Personalization</string>
@@ -289,6 +293,8 @@
     <string name="settings_open_player_on_play_summary">Automatically open the player after starting local, WebDAV, or online songs</string>
     <string name="settings_show_play_next_in_lists">Show Play Next in song lists</string>
     <string name="settings_show_play_next_in_lists_summary">Show the quick action beside duration in song lists; turning it off keeps the action in the song menu</string>
+    <string name="settings_exclude_search_results_from_playlist">Do not use search results as a playlist</string>
+    <string name="settings_exclude_search_results_from_playlist_summary">When enabled, tapping a song in search plays only that song instead of loading the whole result set into the current playlist</string>
 
     <string name="share_song">Share song</string>
     <string name="share_no_available_app">No sharing apps available</string>
@@ -1148,10 +1154,15 @@
     <string name="player_no_album_info">No album info</string>
     <string name="player_detail_composer">Composer</string>
     <string name="player_detail_lyricist">Lyricist</string>
+    <string name="player_detail_year">Year</string>
+    <string name="player_detail_genre">Genre</string>
     <string name="player_netease_section">NetEase</string>
-    <string name="player_netease_song_page">NetEase song page</string>
-    <string name="player_netease_artist_page">NetEase artist page</string>
-    <string name="player_netease_album_page">NetEase album page</string>
+    <string name="player_netease_song_page">Song page</string>
+    <string name="player_netease_artist_page">Artist page</string>
+    <string name="player_netease_album_page">Album page</string>
+    <string name="player_detail_person_summary">%1$d songs · %2$s · %3$d albums</string>
+    <string name="player_detail_album_summary">%1$d songs · %2$s · %3$s</string>
+    <string name="player_detail_song_count">%1$d songs</string>
     <string name="player_no_info">No available info</string>
     <string name="player_added_to_playlists">Added to %1$d playlists</string>
     <string name="player_added_to_playlist_named">Added to %1$s</string>
@@ -1237,6 +1248,7 @@
     <string name="playlist_edit_info">Edit info ></string>
     <string name="playlist_play_all">Play all</string>
     <string name="playlist_song_count_duration">%1$d songs · %2$s</string>
+    <string name="playlist_drag_selection_count">Items: %1$d</string>
     <string name="song_more_actions_title">Song actions</string>
     <string name="song_more_add_to_playlist_failed">Failed to add to playlist</string>
     <string name="song_more_add_to_queue_failed">Failed to add to queue</string>
@@ -1608,6 +1620,8 @@
     <string name="remote_source_section">Remote music libraries</string>
     <string name="remote_source_navidrome">Navidrome</string>
     <string name="remote_source_navidrome_summary">Subsonic music library</string>
+    <string name="remote_source_opensubsonic">OpenSubsonic</string>
+    <string name="remote_playlist_favorites">%1$s Favorites</string>
     <string name="remote_source_emby">Emby</string>
     <string name="remote_source_emby_summary">Emby media library</string>
     <string name="remote_source_password_or_token">Password or Subsonic token</string>

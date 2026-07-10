@@ -87,7 +87,9 @@ fun PlaylistScreen(
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val persistedPlaylistSortIndex by mainViewModel.settingsManager.playlistListSortIndex.collectAsState(initial = LibrarySortUiState.playlistListSortIndex)
-    val playlistCustomOrderIds by mainViewModel.settingsManager.playlistCustomOrder.collectAsState(initial = emptyList())
+    val playlistCustomOrderIds by mainViewModel.settingsManager.playlistCustomOrder.collectAsState(
+        initial = LibrarySortUiState.playlistCustomOrderIds
+    )
     val specialPlaylistEntriesVisible by mainViewModel.settingsManager.playlistSpecialEntriesVisible.collectAsState(initial = false)
     val playlistSortIndex = LibrarySortUiState.pendingPlaylistListSortIndex ?: persistedPlaylistSortIndex
     val playlistSortMode = PlaylistSortMode.entries.getOrElse(playlistSortIndex) { PlaylistSortMode.UpdatedAt }
@@ -99,12 +101,16 @@ fun PlaylistScreen(
             LibrarySortUiState.pendingPlaylistListSortIndex = null
         }
     }
+    LaunchedEffect(playlistCustomOrderIds) {
+        LibrarySortUiState.playlistCustomOrderIds = playlistCustomOrderIds
+    }
     var pendingImportUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showImportModeSheet by remember { mutableStateOf(false) }
     var playlistPendingDelete by remember { mutableStateOf<UserPlaylist?>(null) }
     var playlistsPendingDelete by remember { mutableStateOf<List<UserPlaylist>>(emptyList()) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedPlaylistIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var draggedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showExportAllFormatSheet by remember { mutableStateOf(false) }
     var pendingExportAllFormat by remember { mutableStateOf<PlaylistExportFormat?>(null) }
     var playlistMenuTarget by remember { mutableStateOf<UserPlaylist?>(null) }
@@ -137,11 +143,36 @@ fun PlaylistScreen(
             else -> storedCustomPlaylists.sortedForPlaylistList(playlistSortMode)
         }
     }
-    val reorderEnabled = selectionMode && playlistSortMode == PlaylistSortMode.Custom && searchQuery.isBlank()
+    val reorderEnabled = selectionMode &&
+        playlistSortMode == PlaylistSortMode.Custom &&
+        searchQuery.isBlank() &&
+        customPlaylists.none { it.isRemote }
     val customPlaylistsSource = if (reorderEnabled) manualCustomPlaylists else customPlaylists
     val displayedCustomPlaylists = remember(customPlaylistsSource, searchQuery) {
         val query = searchQuery.trim()
         if (query.isBlank()) customPlaylistsSource else customPlaylistsSource.filter { it.matchesPlaylistSearch(query) }
+    }
+    val draggedSelectionIds = remember(draggedPlaylistId, selectedPlaylistIds, displayedCustomPlaylists) {
+        val draggedId = draggedPlaylistId
+        if (draggedId == null || draggedId !in selectedPlaylistIds) {
+            emptySet()
+        } else {
+            displayedCustomPlaylists
+                .filter { it.id in selectedPlaylistIds && !it.isRemote }
+                .mapTo(mutableSetOf()) { it.id }
+        }
+    }
+    // During a multi-selection drag, keep only the actively dragged playlist in the lazy list.
+    // This gives the selection one physical drag target while the full list remains the source of
+    // truth for the block-move policy below.
+    val reorderablePlaylists = remember(displayedCustomPlaylists, draggedPlaylistId, draggedSelectionIds) {
+        if (draggedSelectionIds.size <= 1) {
+            displayedCustomPlaylists
+        } else {
+            displayedCustomPlaylists.filter { playlist ->
+                playlist.id == draggedPlaylistId || playlist.id !in draggedSelectionIds
+            }
+        }
     }
     val playlistCoverModels = remember(playlists, librarySongs) {
         playlists.associate { playlist ->
@@ -290,6 +321,7 @@ fun PlaylistScreen(
     fun finishSelectionMode() {
         selectionMode = false
         selectedPlaylistIds = emptySet()
+        draggedPlaylistId = null
         rangeAnchorPlaylistId = null
         rangeTargetPlaylistId = null
     }
@@ -309,6 +341,7 @@ fun PlaylistScreen(
         }
     }
     fun togglePlaylistSelection(playlist: UserPlaylist) {
+        if (playlist.isRemote) return
         val selecting = playlist.id !in selectedPlaylistIds
         val next = if (selecting) selectedPlaylistIds + playlist.id else selectedPlaylistIds - playlist.id
         selectedPlaylistIds = next
@@ -316,7 +349,7 @@ fun PlaylistScreen(
         if (next.isEmpty()) selectionMode = false
     }
     fun selectedPlaylists(): List<UserPlaylist> =
-        displayedCustomPlaylists.filter { it.id in selectedPlaylistIds }
+        displayedCustomPlaylists.filter { !it.isRemote && it.id in selectedPlaylistIds }
     fun selectedPlaylistSongs(): List<com.ella.music.data.model.Song> =
         selectedPlaylists()
             .flatMap { mainViewModel.playlistSongs(it) }
@@ -352,21 +385,25 @@ fun PlaylistScreen(
         val targetIndex = playlistIndexById[target] ?: return
         if (anchorIndex == targetIndex) return
         val bounds = if (anchorIndex < targetIndex) anchorIndex..targetIndex else targetIndex..anchorIndex
-        selectedPlaylistIds = selectedPlaylistIds + bounds.map { displayedCustomPlaylists[it].id }
+        selectedPlaylistIds = selectedPlaylistIds + bounds
+            .map { displayedCustomPlaylists[it] }
+            .filterNot { it.isRemote }
+            .map { it.id }
         rangeAnchorPlaylistId = target
         rangeTargetPlaylistId = null
     }
     fun toggleSelectAllDisplayedPlaylists() {
-        if (displayedCustomPlaylists.isEmpty()) return
-        val ids = displayedCustomPlaylists.mapTo(mutableSetOf()) { it.id }
+        val editablePlaylists = displayedCustomPlaylists.filterNot { it.isRemote }
+        if (editablePlaylists.isEmpty()) return
+        val ids = editablePlaylists.mapTo(mutableSetOf()) { it.id }
         if (ids.all { it in selectedPlaylistIds }) {
             selectedPlaylistIds = selectedPlaylistIds - ids
             rangeAnchorPlaylistId = null
             rangeTargetPlaylistId = null
         } else {
             selectedPlaylistIds = selectedPlaylistIds + ids
-            rangeAnchorPlaylistId = displayedCustomPlaylists.firstOrNull()?.id
-            rangeTargetPlaylistId = displayedCustomPlaylists.lastOrNull()?.id
+            rangeAnchorPlaylistId = editablePlaylists.firstOrNull()?.id
+            rangeTargetPlaylistId = editablePlaylists.lastOrNull()?.id
         }
         selectionMode = true
     }
@@ -377,10 +414,19 @@ fun PlaylistScreen(
             if (!reorderEnabled) return@rememberReorderableLazyListState
             val fromIndex = from.index - playlistListHeaderCount
             val toIndex = to.index - playlistListHeaderCount
-            if (fromIndex !in manualCustomPlaylists.indices || toIndex !in manualCustomPlaylists.indices) return@rememberReorderableLazyListState
-            manualCustomPlaylists = manualCustomPlaylists.toMutableList().apply {
-                add(toIndex, removeAt(fromIndex))
+            val fromPlaylist = reorderablePlaylists.getOrNull(fromIndex) ?: return@rememberReorderableLazyListState
+            val toPlaylist = reorderablePlaylists.getOrNull(toIndex) ?: return@rememberReorderableLazyListState
+            val sourceIndex = manualCustomPlaylists.indexOfFirst { it.id == fromPlaylist.id }
+            val targetIndex = manualCustomPlaylists.indexOfFirst { it.id == toPlaylist.id }
+            if (sourceIndex !in manualCustomPlaylists.indices || targetIndex !in manualCustomPlaylists.indices) {
+                return@rememberReorderableLazyListState
             }
+            manualCustomPlaylists = manualCustomPlaylists.moveSelectedItemsAsBlock(
+                from = sourceIndex,
+                to = targetIndex,
+                selectedKeys = selectedPlaylistIds,
+                keyOf = UserPlaylist::id
+            )
         }
     )
 
@@ -505,8 +551,8 @@ fun PlaylistScreen(
         )
 
         Box(modifier = Modifier.fillMaxSize()) {
-        val playlistFastIndexLetters = remember(displayedCustomPlaylists) {
-            displayedCustomPlaylists.map { it.name.musicSortKey().toFastIndexSection() }
+        val playlistFastIndexLetters = remember(reorderablePlaylists) {
+            reorderablePlaylists.map { it.name.musicSortKey().toFastIndexSection() }
         }
         val playlistFastIndexTargets = remember(playlistFastIndexLetters, playlistListHeaderCount) {
             buildMap {
@@ -515,7 +561,7 @@ fun PlaylistScreen(
                 }
             }
         }
-        val showPlaylistSideIndex = displayedCustomPlaylists.size > 30
+        val showPlaylistSideIndex = reorderablePlaylists.size > 30
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -568,22 +614,24 @@ fun PlaylistScreen(
                 )
             }
 
-            if (displayedCustomPlaylists.isEmpty() && librarySongs.isEmpty() && !libraryCacheLoaded) {
+            if (reorderablePlaylists.isEmpty() && librarySongs.isEmpty() && !libraryCacheLoaded) {
                 item {
                     EllaCenteredLoadingIndicator(modifier = Modifier.fillParentMaxSize())
                 }
-            } else if (displayedCustomPlaylists.isEmpty()) {
+            } else if (reorderablePlaylists.isEmpty()) {
                 item {
                     PlaylistEmptyMessage(searchQuery = searchQuery)
                 }
             } else {
-                itemsIndexed(displayedCustomPlaylists, key = { _, playlist -> playlist.id }) { _, playlist ->
+                itemsIndexed(reorderablePlaylists, key = { _, playlist -> playlist.id }) { _, playlist ->
                     ReorderableItem(
                         state = reorderableLazyListState,
                         key = playlist.id
                     ) { isDragging ->
                         val dragHandleModifier = Modifier.draggableHandle(
+                            onDragStarted = { draggedPlaylistId = playlist.id },
                             onDragStopped = {
+                                draggedPlaylistId = null
                                 val orderedIds = manualCustomPlaylists.map { it.id }
                                 scope.launch { mainViewModel.settingsManager.setPlaylistCustomOrder(orderedIds) }
                                 mainViewModel.reorderPlaylists(orderedIds)
@@ -594,6 +642,9 @@ fun PlaylistScreen(
                             coverModel = playlistCoverModels[playlist.id],
                             selectionMode = selectionMode,
                             selected = playlist.id in selectedPlaylistIds,
+                            draggedSelectionCount = draggedSelectionIds
+                                .size
+                                .takeIf { isDragging && playlist.id == draggedPlaylistId && it > 1 },
                             onClick = {
                                 if (selectionMode) {
                                     togglePlaylistSelection(playlist)
@@ -601,16 +652,20 @@ fun PlaylistScreen(
                                     onPlaylistClick(playlist.id)
                                 }
                             },
-                            onLongClick = {
-                                if (selectionMode) {
-                                    togglePlaylistSelection(playlist)
-                                } else {
-                                    selectionMode = true
-                                    selectedPlaylistIds = selectedPlaylistIds + playlist.id
-                                    updateRangeAnchorsForManualSelection(playlist.id, selectedNow = true)
+                            onLongClick = if (playlist.isRemote) {
+                                null
+                            } else {
+                                {
+                                    if (selectionMode) {
+                                        togglePlaylistSelection(playlist)
+                                    } else {
+                                        selectionMode = true
+                                        selectedPlaylistIds = selectedPlaylistIds + playlist.id
+                                        updateRangeAnchorsForManualSelection(playlist.id, selectedNow = true)
+                                    }
                                 }
                             },
-                            onMore = if (selectionMode) null else { { playlistMenuTarget = playlist } },
+                            onMore = if (selectionMode || playlist.isRemote) null else { { playlistMenuTarget = playlist } },
                             trailingContent = if (reorderEnabled) {
                                 {
                                     PlaylistDragHandle(
@@ -649,8 +704,8 @@ fun PlaylistScreen(
             FloatingSelectionControls(
                 visible = selectionMode && displayedCustomPlaylists.isNotEmpty(),
                 rangeEnabled = playlistRangeSelectionAvailable,
-                allSelected = displayedCustomPlaylists.isNotEmpty() &&
-                    selectedVisiblePlaylistCount == displayedCustomPlaylists.size,
+                allSelected = displayedCustomPlaylists.any { !it.isRemote } &&
+                    selectedVisiblePlaylistCount == displayedCustomPlaylists.count { !it.isRemote },
                 onRangeSelect = ::applyPlaylistRangeSelection,
                 onSelectAll = ::toggleSelectAllDisplayedPlaylists,
                 modifier = Modifier

@@ -70,6 +70,7 @@ class SettingsManager(private val context: Context) {
         val KEY_MONET_COLOR_MODE = intPreferencesKey("monet_color_mode")
         val KEY_PLAYER_BACKGROUND_THEME = intPreferencesKey("player_background_theme")
         val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
+        val KEY_APP_ICON_STYLE = stringPreferencesKey("app_icon_style")
         val KEY_LIBRARY_SOURCE = stringPreferencesKey("library_source")
         val KEY_BOTTOM_BAR_GLASS_EFFECT = stringPreferencesKey("bottom_bar_glass_effect")
         val KEY_BOTTOM_DOCK_ITEMS = stringPreferencesKey("bottom_dock_items")
@@ -185,6 +186,7 @@ class SettingsManager(private val context: Context) {
         val KEY_PLAYLIST_SPECIAL_ENTRIES_VISIBLE = booleanPreferencesKey("playlist_special_entries_visible")
         val KEY_PLAYLIST_CUSTOM_ORDER = stringPreferencesKey("playlist_custom_order")
         val KEY_SHOW_PLAY_NEXT_IN_LISTS = booleanPreferencesKey("show_play_next_in_lists")
+        val KEY_EXCLUDE_SEARCH_RESULTS_FROM_PLAYLIST = booleanPreferencesKey("exclude_search_results_from_playlist")
         val KEY_AUTO_SHOW_SEARCH_KEYBOARD = booleanPreferencesKey("auto_show_search_keyboard")
         val KEY_PLAY_NEXT_MODE = intPreferencesKey("play_next_mode")
         val KEY_ADD_TO_PLAYLIST_APPEND_TO_END = booleanPreferencesKey("add_to_playlist_append_to_end")
@@ -220,6 +222,8 @@ class SettingsManager(private val context: Context) {
         val KEY_EMBY_SERVER_NAME = stringPreferencesKey("emby_server_name")
         val KEY_NAVIDROME_SERVERS = stringPreferencesKey("navidrome_servers")
         val KEY_NAVIDROME_ACTIVE_ID = stringPreferencesKey("navidrome_active_id")
+        val KEY_OPENSUBSONIC_SERVERS = stringPreferencesKey("opensubsonic_servers")
+        val KEY_OPENSUBSONIC_ACTIVE_ID = stringPreferencesKey("opensubsonic_active_id")
         val KEY_EMBY_SERVERS = stringPreferencesKey("emby_servers")
         val KEY_EMBY_ACTIVE_ID = stringPreferencesKey("emby_active_id")
         const val LEGACY_NAVIDROME_SERVER_ID = "navidrome-legacy"
@@ -387,11 +391,13 @@ class SettingsManager(private val context: Context) {
         // local storage, or streamed from a configured Navidrome / Emby / WebDAV server.
         const val LIBRARY_SOURCE_LOCAL = "local"
         const val LIBRARY_SOURCE_NAVIDROME = "navidrome"
+        const val LIBRARY_SOURCE_OPENSUBSONIC = "opensubsonic"
         const val LIBRARY_SOURCE_EMBY = "emby"
         const val LIBRARY_SOURCE_WEBDAV = "webdav"
 
         fun normalizeLibrarySource(source: String): String = when (source) {
             LIBRARY_SOURCE_NAVIDROME -> LIBRARY_SOURCE_NAVIDROME
+            LIBRARY_SOURCE_OPENSUBSONIC -> LIBRARY_SOURCE_OPENSUBSONIC
             LIBRARY_SOURCE_EMBY -> LIBRARY_SOURCE_EMBY
             LIBRARY_SOURCE_WEBDAV -> LIBRARY_SOURCE_WEBDAV
             else -> LIBRARY_SOURCE_LOCAL
@@ -405,6 +411,8 @@ class SettingsManager(private val context: Context) {
         const val APP_LANGUAGE_DE = "de"
         const val APP_LANGUAGE_FR = "fr"
         const val APP_LANGUAGE_RU = "ru"
+        const val APP_ICON_STYLE_DEFAULT = "default"
+        const val APP_ICON_STYLE_ANIME = "anime"
         const val BOTTOM_DOCK_ITEM_HOME = "home"
         const val BOTTOM_DOCK_ITEM_LIBRARY = "library"
         // Search stays as a fixed action pill outside the configurable dock tabs.
@@ -608,6 +616,8 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_PLAYER_BACKGROUND_THEME] ?: PLAYER_BG_THEME_FOLLOW_SYSTEM }
     val appLanguage: Flow<String> =
         context.dataStore.data.map { it[KEY_APP_LANGUAGE] ?: APP_LANGUAGE_SYSTEM }
+    val appIconStyle: Flow<String> =
+        context.dataStore.data.map { AppIconManager.normalize(it[KEY_APP_ICON_STYLE]) }
     val bottomBarGlassEffect: Flow<BottomBarGlassEffect> = context.dataStore.data.map { preferences ->
         runCatching {
             BottomBarGlassEffect.valueOf(
@@ -890,6 +900,8 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_PLAYLIST_SPECIAL_ENTRIES_VISIBLE] ?: false }
     val showPlayNextInLists: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_SHOW_PLAY_NEXT_IN_LISTS] ?: false }
+    val excludeSearchResultsFromPlaylist: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_EXCLUDE_SEARCH_RESULTS_FROM_PLAYLIST] ?: false }
     val autoShowSearchKeyboard: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_AUTO_SHOW_SEARCH_KEYBOARD] ?: true }
     val playNextMode: Flow<Int> =
@@ -977,13 +989,20 @@ class SettingsManager(private val context: Context) {
         )
     }
 
+    private fun readOpenSubsonicServers(prefs: Preferences): List<SavedRemoteServer> =
+        prefs[KEY_OPENSUBSONIC_SERVERS].orEmpty().toSavedRemoteServers(RemoteMusicProvider.OpenSubsonic)
+
     private fun activeServer(servers: List<SavedRemoteServer>, activeId: String?): SavedRemoteServer? =
         servers.firstOrNull { it.id == activeId } ?: servers.firstOrNull()
 
     val navidromeServers: Flow<List<SavedRemoteServer>> = context.dataStore.data.map { readNavidromeServers(it) }
+    val openSubsonicServers: Flow<List<SavedRemoteServer>> = context.dataStore.data.map { readOpenSubsonicServers(it) }
     val embyServers: Flow<List<SavedRemoteServer>> = context.dataStore.data.map { readEmbyServers(it) }
     val navidromeActiveServerId: Flow<String> = context.dataStore.data.map { prefs ->
         activeServer(readNavidromeServers(prefs), prefs[KEY_NAVIDROME_ACTIVE_ID])?.id.orEmpty()
+    }
+    val openSubsonicActiveServerId: Flow<String> = context.dataStore.data.map { prefs ->
+        activeServer(readOpenSubsonicServers(prefs), prefs[KEY_OPENSUBSONIC_ACTIVE_ID])?.id.orEmpty()
     }
     val embyActiveServerId: Flow<String> = context.dataStore.data.map { prefs ->
         activeServer(readEmbyServers(prefs), prefs[KEY_EMBY_ACTIVE_ID])?.id.orEmpty()
@@ -991,6 +1010,10 @@ class SettingsManager(private val context: Context) {
     val navidromeConfig: Flow<RemoteMusicSourceConfig> = context.dataStore.data.map { prefs ->
         activeServer(readNavidromeServers(prefs), prefs[KEY_NAVIDROME_ACTIVE_ID])?.config
             ?: RemoteMusicSourceConfig(provider = RemoteMusicProvider.Navidrome, baseUrl = "")
+    }
+    val openSubsonicConfig: Flow<RemoteMusicSourceConfig> = context.dataStore.data.map { prefs ->
+        activeServer(readOpenSubsonicServers(prefs), prefs[KEY_OPENSUBSONIC_ACTIVE_ID])?.config
+            ?: RemoteMusicSourceConfig(provider = RemoteMusicProvider.OpenSubsonic, baseUrl = "")
     }
     val embyConfig: Flow<RemoteMusicSourceConfig> = context.dataStore.data.map { prefs ->
         activeServer(readEmbyServers(prefs), prefs[KEY_EMBY_ACTIVE_ID])?.config
@@ -1182,6 +1205,10 @@ class SettingsManager(private val context: Context) {
             else -> APP_LANGUAGE_SYSTEM
         }
         context.dataStore.edit { it[KEY_APP_LANGUAGE] = normalized }
+    }
+
+    suspend fun setAppIconStyle(style: String) {
+        context.dataStore.edit { it[KEY_APP_ICON_STYLE] = AppIconManager.normalize(style) }
     }
 
     suspend fun setBottomBarGlassEffect(effect: BottomBarGlassEffect) {
@@ -1660,6 +1687,10 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[KEY_SHOW_PLAY_NEXT_IN_LISTS] = enabled }
     }
 
+    suspend fun setExcludeSearchResultsFromPlaylist(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_EXCLUDE_SEARCH_RESULTS_FROM_PLAYLIST] = enabled }
+    }
+
     suspend fun setAutoShowSearchKeyboard(enabled: Boolean) {
         context.dataStore.edit { it[KEY_AUTO_SHOW_SEARCH_KEYBOARD] = enabled }
     }
@@ -1867,6 +1898,34 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setActiveNavidromeServer(id: String) {
         context.dataStore.edit { it[KEY_NAVIDROME_ACTIVE_ID] = id }
+    }
+
+    suspend fun upsertOpenSubsonicServer(server: SavedRemoteServer) {
+        context.dataStore.edit { prefs ->
+            val current = readOpenSubsonicServers(prefs)
+            val next = if (current.any { it.id == server.id }) {
+                current.map { if (it.id == server.id) server else it }
+            } else {
+                current + server
+            }
+            prefs[KEY_OPENSUBSONIC_SERVERS] = next.toRemoteServersJson()
+            if (prefs[KEY_OPENSUBSONIC_ACTIVE_ID].isNullOrBlank()) prefs[KEY_OPENSUBSONIC_ACTIVE_ID] = server.id
+        }
+    }
+
+    suspend fun deleteOpenSubsonicServer(id: String) {
+        context.dataStore.edit { prefs ->
+            val next = readOpenSubsonicServers(prefs).filterNot { it.id == id }
+            prefs[KEY_OPENSUBSONIC_SERVERS] = next.toRemoteServersJson()
+            if (prefs[KEY_OPENSUBSONIC_ACTIVE_ID] == id) {
+                val fallback = next.firstOrNull()?.id
+                if (fallback == null) prefs.remove(KEY_OPENSUBSONIC_ACTIVE_ID) else prefs[KEY_OPENSUBSONIC_ACTIVE_ID] = fallback
+            }
+        }
+    }
+
+    suspend fun setActiveOpenSubsonicServer(id: String) {
+        context.dataStore.edit { it[KEY_OPENSUBSONIC_ACTIVE_ID] = id }
     }
 
     suspend fun upsertEmbyServer(server: SavedRemoteServer) {
@@ -2360,6 +2419,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_HI_RES_LOGO_ENABLED)
             setBoolean(KEY_PLAYLIST_SPECIAL_ENTRIES_VISIBLE)
             setBoolean(KEY_SHOW_PLAY_NEXT_IN_LISTS)
+            setBoolean(KEY_EXCLUDE_SEARCH_RESULTS_FROM_PLAYLIST)
             setBoolean(KEY_AUTO_SHOW_SEARCH_KEYBOARD)
             setBoolean(KEY_ADD_TO_PLAYLIST_APPEND_TO_END)
             setBoolean(KEY_SHOW_ALBUM_ARTISTS)
@@ -2518,6 +2578,7 @@ class SettingsManager(private val context: Context) {
             setString(KEY_HOME_LIBRARY_TILE_ORDER)
             setString(KEY_HOME_HIDDEN_LIBRARY_TILES)
             setString(KEY_APP_LANGUAGE)
+            setString(KEY_APP_ICON_STYLE)
             setString(KEY_BOTTOM_BAR_GLASS_EFFECT)
             setString(KEY_BOTTOM_DOCK_ITEMS)
             setString(KEY_LYRIC_OFFSET_OVERRIDES)

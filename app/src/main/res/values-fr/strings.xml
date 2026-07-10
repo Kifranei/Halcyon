@@ -170,6 +170,10 @@
     <string name="settings_language_summary_german">Forcer l’allemand pour l’interface de l’application</string>
     <string name="settings_language_summary_russian">Forcer le russe pour l’interface de l’application</string>
     <string name="settings_language_summary_french">Forcer le français pour l’interface de l’application</string>
+    <string name="settings_app_icon">Icône de l’application</string>
+    <string name="settings_app_icon_summary">Change l’icône du lanceur. Actuel : %1$s. Certains lanceurs peuvent mettre un moment à se rafraîchir</string>
+    <string name="settings_app_icon_default">Par défaut</string>
+    <string name="settings_app_icon_anime">Anime</string>
     <string name="settings_preferences">Préférences de l’application</string>
     <string name="settings_preferences_summary">Apparence, accueil et personnalisation</string>
     <string name="settings_customize">Personnalisation</string>
@@ -268,6 +272,8 @@
     <string name="settings_open_player_on_play_summary">Ouvrir automatiquement le lecteur après le démarrage de titres locaux, WebDAV ou en ligne</string>
     <string name="settings_show_play_next_in_lists">Afficher Lire ensuite dans les listes de titres</string>
     <string name="settings_show_play_next_in_lists_summary">Afficher l’action rapide à côté de la durée dans les listes de titres ; si désactivé, l’action reste dans le menu du titre</string>
+    <string name="settings_exclude_search_results_from_playlist">Ne pas utiliser les résultats de recherche comme playlist</string>
+    <string name="settings_exclude_search_results_from_playlist_summary">Une fois activé, appuyer sur un titre depuis la recherche ne lit que ce titre et n’ajoute plus tous les résultats à la playlist en cours</string>
 
     <string name="share_song">Partager le titre</string>
     <string name="share_no_available_app">Aucune application de partage disponible</string>
@@ -1024,9 +1030,9 @@
     <string name="player_detail_composer">Compositeur</string>
     <string name="player_detail_lyricist">Parolier</string>
     <string name="player_netease_section">NetEase</string>
-    <string name="player_netease_song_page">Page du titre NetEase</string>
-    <string name="player_netease_artist_page">Page de l’artiste NetEase</string>
-    <string name="player_netease_album_page">Page de l’album NetEase</string>
+    <string name="player_netease_song_page">Page du titre</string>
+    <string name="player_netease_artist_page">Page de l’artiste</string>
+    <string name="player_netease_album_page">Page de l’album</string>
     <string name="player_no_info">Aucune info disponible</string>
     <string name="player_added_to_playlists">Ajouté à %1$d playlists</string>
     <string name="player_added_to_playlist_named">Ajouté à %1$s</string>

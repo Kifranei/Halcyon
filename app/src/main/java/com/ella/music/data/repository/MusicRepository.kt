@@ -162,6 +162,7 @@ class MusicRepository(private val context: Context) {
     private val replayGainCache = ConcurrentHashMap<String, Float>()
     private val replayGainMissingCache = ConcurrentHashMap.newKeySet<String>()
     private val libraryCacheFile = File(context.filesDir, "music_library_cache.json")
+    private val localScanBaselineFile = File(context.filesDir, "music_local_scan_baseline.json")
 
     suspend fun scanMusic(
         minDurationMs: Long = 0,
@@ -172,7 +173,7 @@ class MusicRepository(private val context: Context) {
         deepMetadataEnabled: Boolean = true
     ): MusicScanSummary {
         val mode = if (includeFolders.isEmpty()) "media_library" else "custom_folders"
-        val previousSongs = _songs.value.takeIf { it.isNotEmpty() } ?: readCachedSongs()
+        val previousSongs = readLocalScanBaselineSongs()
         AppLogStore.info(
             context,
             "MusicScanner",
@@ -199,14 +200,17 @@ class MusicRepository(private val context: Context) {
                 minDurationMs = minDurationMs,
                 includeFolders = includeFolders,
                 excludeFolders = excludeFolders,
+                previousSummarySongs = previousSongs,
                 deepMetadataEnabled = deepMetadataEnabled
             )
         }
         val scannedSongs = scanResult.songs
         val clearedRatingSnapshots = snapshotManager.clearMissingFileSnapshots(scannedSongs.map { it.path }.toSet())
+        val albums = scannedSongs.toAlbums()
         _songs.value = scannedSongs
-        _albums.value = scannedSongs.toAlbums()
-        saveLibraryCache(scannedSongs, _albums.value)
+        _albums.value = albums
+        saveLibraryCache(scannedSongs, albums)
+        saveLocalScanBaseline(scannedSongs, albums)
         AppLogStore.info(
             context,
             "MusicScanner",
@@ -279,6 +283,7 @@ class MusicRepository(private val context: Context) {
         val normalizedFolders = folders.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (normalizedFolders.isEmpty()) return@withContext MusicScanSummary(total = _songs.value.size)
 
+        val previousSummarySongs = readLocalScanBaselineSongs()
         val existingSongs = _songs.value
         val existingByPath = existingSongs.associateBy { it.path }
         val existingPaths = existingByPath.keys
@@ -292,15 +297,12 @@ class MusicRepository(private val context: Context) {
         ) { count -> scanProgressState.update(count) }
 
         val scannedByPath = scannedSongs.associateBy { it.path }
-        var updatedCount = 0
-        var addedCount = 0
 
         // Build the merged library: keep all existing songs, but replace/update those whose path
         // falls within the scanned folders, and add any brand-new songs found.
         val merged = existingSongs.mapTo(ArrayList(existingSongs.size)) { existing ->
             val scanned = scannedByPath[existing.path]
             if (scanned != null) {
-                if (scanned != existing) updatedCount++
                 scanned
             } else {
                 existing
@@ -310,26 +312,36 @@ class MusicRepository(private val context: Context) {
         val newPathSongs = scannedSongs.filter { it.path !in existingPaths }
         if (newPathSongs.isNotEmpty()) {
             merged.addAll(newPathSongs)
-            addedCount = newPathSongs.size
         }
 
         val clearedRatingSnapshots = snapshotManager.clearMissingFileSnapshots(merged.map { it.path }.toSet())
+        val normalizedFolderFilters = normalizedFolders.mapNotNull { it.normalizedLocalFolderPath() }
+        val previousFolderSongs = previousSummarySongs.filter { song ->
+            song.path.isAllowedByLocalFolderFilters(normalizedFolderFilters, excludeFolders = emptyList())
+        }
+        val currentFolderSongs = merged.filter { song ->
+            song.path.isAllowedByLocalFolderFilters(normalizedFolderFilters, excludeFolders = emptyList())
+        }
+        val summary = buildLibraryDeltaSummary(previousFolderSongs, currentFolderSongs).copy(total = merged.size)
+        val albums = merged.toAlbums()
         _songs.value = merged
-        _albums.value = merged.toAlbums()
-        saveLibraryCache(merged, _albums.value)
+        _albums.value = albums
+        saveLibraryCache(merged, albums)
+        saveLocalScanBaseline(merged, albums)
         AppLogStore.info(
             context,
             "MusicScanner",
-            "Folder refresh finished: folders=${normalizedFolders.size} scanned=${scannedSongs.size} added=$addedCount updated=$updatedCount total=${merged.size}",
+            "Folder refresh finished: folders=${normalizedFolders.size} scanned=${scannedSongs.size} added=${summary.added} updated=${summary.updated} total=${merged.size}",
             AppLogType.LIBRARY
         )
-        MusicScanSummary(total = merged.size, added = addedCount, updated = updatedCount)
+        summary
     }
 
     private suspend fun synchronizeLibrary(
         minDurationMs: Long,
         includeFolders: List<String>,
         excludeFolders: List<String>,
+        previousSummarySongs: List<Song>,
         deepMetadataEnabled: Boolean = true
     ): LibraryScanResult = withContext(Dispatchers.IO) {
         val cachedSongs = _songs.value.takeIf { it.isNotEmpty() } ?: readCachedSongs()
@@ -342,8 +354,6 @@ class MusicRepository(private val context: Context) {
         val currentKeys = currentItems.map { it.librarySyncKey() }.toSet()
         val currentPaths = currentItems.map { it.path }.toSet()
         val mergedSongs = ArrayList<Song>(currentItems.size)
-        var addedCount = 0
-        var updatedCount = 0
         var reusedCount = 0
         var failedCount = 0
 
@@ -385,7 +395,6 @@ class MusicRepository(private val context: Context) {
                     cached?.let(::clearMetadataCache)
                     clearMetadataCache(scanned)
                     mergedSongs += scanned
-                    if (cached == null) addedCount++ else updatedCount++
                 } else if (cached != null) {
                     mergedSongs += cached
                 }
@@ -410,27 +419,22 @@ class MusicRepository(private val context: Context) {
             song.librarySyncKey() !in currentKeys && song.path !in currentPaths
         }
         deletedSongs.forEach(::clearMetadataCache)
-        val deletedCount = deletedSongs.size
+        val summary = buildLibraryDeltaSummary(previousSummarySongs, mergedSongs)
+            .copy(total = mergedSongs.size, failed = failedCount)
 
         AppLogStore.info(
             context,
             "MusicScanner",
-            "Incremental scan finished total=${currentItems.size} added=$addedCount updated=$updatedCount reused=$reusedCount deleted=$deletedCount failed=$failedCount",
+            "Incremental scan finished total=${currentItems.size} added=${summary.added} updated=${summary.updated} reused=$reusedCount deleted=${summary.deleted} failed=$failedCount",
             AppLogType.LIBRARY
         )
         Log.d(
             "MusicScanner",
-            "Incremental scan finished total=${currentItems.size} added=$addedCount updated=$updatedCount reused=$reusedCount deleted=$deletedCount failed=$failedCount"
+            "Incremental scan finished total=${currentItems.size} added=${summary.added} updated=${summary.updated} reused=$reusedCount deleted=${summary.deleted} failed=$failedCount"
         )
         LibraryScanResult(
             songs = mergedSongs,
-            summary = MusicScanSummary(
-                total = mergedSongs.size,
-                added = addedCount,
-                updated = updatedCount,
-                deleted = deletedCount,
-                failed = failedCount
-            )
+            summary = summary
         )
     }
 
@@ -438,17 +442,27 @@ class MusicRepository(private val context: Context) {
         previousSongs: List<Song>,
         scannedSongs: List<Song>,
         fullRescan: Boolean
+    ): MusicScanSummary = buildLibraryDeltaSummary(
+        previousSongs = previousSongs,
+        currentSongs = scannedSongs,
+        fullRescan = fullRescan
+    )
+
+    private fun buildLibraryDeltaSummary(
+        previousSongs: List<Song>,
+        currentSongs: List<Song>,
+        fullRescan: Boolean = false
     ): MusicScanSummary {
-        val previousByKey = previousSongs.associateBy { it.librarySyncKey() }
-        val scannedByKey = scannedSongs.associateBy { it.librarySyncKey() }
-        val added = scannedByKey.keys.count { it !in previousByKey }
-        val deleted = previousByKey.keys.count { it !in scannedByKey }
-        val updated = scannedByKey.count { (key, song) ->
+        val previousByKey = previousSongs.associateBy { it.scanSummaryKey() }
+        val currentByKey = currentSongs.associateBy { it.scanSummaryKey() }
+        val added = currentByKey.keys.count { it !in previousByKey }
+        val deleted = previousByKey.keys.count { it !in currentByKey }
+        val updated = currentByKey.count { (key, song) ->
             val previous = previousByKey[key]
-            previous != null && previous.toLibrarySyncInfo() != song.toLibrarySyncInfo()
+            previous != null && previous.toScanSummaryInfo() != song.toScanSummaryInfo()
         }
         return MusicScanSummary(
-            total = scannedSongs.size,
+            total = currentSongs.size,
             added = added,
             updated = updated,
             deleted = deleted,
@@ -511,8 +525,12 @@ class MusicRepository(private val context: Context) {
 
         runCatching {
             val songs = readLibraryCacheSongs(libraryCacheFile)
+            val albums = songs.toAlbums()
             _songs.value = songs
-            _albums.value = songs.toAlbums()
+            _albums.value = albums
+            if (!localScanBaselineFile.exists()) {
+                saveLocalScanBaseline(songs, albums)
+            }
         }.onFailure {
             Log.w("MusicRepo", "Failed to load music library cache", it)
         }
@@ -532,6 +550,8 @@ class MusicRepository(private val context: Context) {
      */
     suspend fun loadRemoteLibrary(source: String, forceRefresh: Boolean): MusicScanSummary = withContext(Dispatchers.IO) {
         val cacheFile = remoteLibraryCacheFile(source)
+        val previousSongs = _songs.value.takeIf { it.isNotEmpty() }
+            ?: runCatching { readLibraryCacheSongs(cacheFile) }.getOrDefault(emptyList())
 
         fun applyCache(): Boolean {
             if (!cacheFile.exists()) return false
@@ -550,6 +570,11 @@ class MusicRepository(private val context: Context) {
             when (source) {
                 SettingsManager.LIBRARY_SOURCE_NAVIDROME -> {
                     val config = settingsManager.navidromeConfig.first()
+                    if (!config.isConfigured) return@runCatching null
+                    NavidromeService(context).listSongs(config).map { it.song }
+                }
+                SettingsManager.LIBRARY_SOURCE_OPENSUBSONIC -> {
+                    val config = settingsManager.openSubsonicConfig.first()
                     if (!config.isConfigured) return@runCatching null
                     NavidromeService(context).listSongs(config).map { it.song }
                 }
@@ -577,7 +602,7 @@ class MusicRepository(private val context: Context) {
         _songs.value = remoteSongs
         _albums.value = remoteSongs.toAlbums()
         saveLibraryCacheTo(cacheFile, remoteSongs, _albums.value)
-        MusicScanSummary(total = remoteSongs.size, added = remoteSongs.size)
+        buildLibraryDeltaSummary(previousSongs, remoteSongs)
     }
 
     private fun listWebDavLibrarySongs(config: WebDavConfig, forceRefresh: Boolean): List<Song> {
@@ -643,7 +668,7 @@ class MusicRepository(private val context: Context) {
                 .put("albums", albumsToLibraryCacheJsonArray(albums))
             file.writeText(root.toString())
         }.onFailure {
-            Log.w("MusicRepo", "Failed to save remote library cache", it)
+            Log.w("MusicRepo", "Failed to save library cache snapshot", it)
         }
     }
 
@@ -655,6 +680,21 @@ class MusicRepository(private val context: Context) {
             Log.w("MusicRepo", "Failed to read music library cache for sync", it)
             emptyList()
         }
+    }
+
+    private fun readLocalScanBaselineSongs(): List<Song> {
+        val baselineFile = if (localScanBaselineFile.exists()) localScanBaselineFile else libraryCacheFile
+        if (!baselineFile.exists()) return emptyList()
+        return runCatching {
+            readLibraryCacheSongs(baselineFile)
+        }.getOrElse {
+            Log.w("MusicRepo", "Failed to read local scan baseline", it)
+            emptyList()
+        }
+    }
+
+    private fun saveLocalScanBaseline(songs: List<Song>, albums: List<Album>) {
+        saveLibraryCacheTo(localScanBaselineFile, songs, albums)
     }
 
     suspend fun getLyrics(
@@ -691,15 +731,27 @@ class MusicRepository(private val context: Context) {
         val replayGainDb = getReplayGain(song)
         val metadataPath = song.effectiveLocalPathForMetadata()
         val wavMetadata = WavMetadataReader.read(metadataPath)
+        val estimatedBitRate = song.estimatedBitRate()
         audioTagRepository.readQualityInfoBlocking(metadataPath)?.let { quality ->
+            val bitRate = quality.bitRate.takeIf { it > 0 }
+                ?: wavMetadata?.bitRate?.takeIf { it > 0 }
+                ?: estimatedBitRate
+            val sampleRate = quality.sampleRate.takeIf { it > 0 } ?: wavMetadata?.sampleRate ?: 0
+            val bitDepth = quality.bitDepth.takeIf { it > 0 } ?: wavMetadata?.bitDepth ?: 0
+            val channels = quality.channels.takeIf { it > 0 } ?: wavMetadata?.channels ?: 0
             val info = AudioInfo(
-                format = song.audioFormatLabel(quality.mimeType),
-                bitRate = quality.bitRate.takeIf { it > 0 }
-                    ?: wavMetadata?.bitRate?.takeIf { it > 0 }
-                    ?: song.estimatedBitRate(),
-                sampleRate = quality.sampleRate.takeIf { it > 0 } ?: wavMetadata?.sampleRate ?: 0,
-                bitDepth = quality.bitDepth.takeIf { it > 0 } ?: wavMetadata?.bitDepth ?: 0,
-                channels = quality.channels.takeIf { it > 0 } ?: wavMetadata?.channels ?: 0,
+                format = song.audioFormatLabel(
+                    mime = quality.mimeType,
+                    bitRate = bitRate,
+                    sampleRate = sampleRate,
+                    bitDepth = bitDepth,
+                    channels = channels,
+                    estimatedBitRate = estimatedBitRate
+                ),
+                bitRate = bitRate,
+                sampleRate = sampleRate,
+                bitDepth = bitDepth,
+                channels = channels,
                 replayGainDb = replayGainDb
             )
             audioInfoCache[cacheKey] = info
@@ -707,8 +759,15 @@ class MusicRepository(private val context: Context) {
         }
         wavMetadata?.takeIf { it.hasQuality }?.let { quality ->
             val info = AudioInfo(
-                format = song.audioFormatLabel("audio/wav"),
-                bitRate = quality.bitRate.takeIf { it > 0 } ?: song.estimatedBitRate(),
+                format = song.audioFormatLabel(
+                    mime = "audio/wav",
+                    bitRate = quality.bitRate.takeIf { it > 0 } ?: estimatedBitRate,
+                    sampleRate = quality.sampleRate,
+                    bitDepth = quality.bitDepth,
+                    channels = quality.channels,
+                    estimatedBitRate = estimatedBitRate
+                ),
+                bitRate = quality.bitRate.takeIf { it > 0 } ?: estimatedBitRate,
                 sampleRate = quality.sampleRate,
                 bitDepth = quality.bitDepth,
                 channels = quality.channels,
@@ -732,18 +791,27 @@ class MusicRepository(private val context: Context) {
                 }
 
                 val format = audioFormat
-                val formatLabel = song.audioFormatLabel(format?.getString(MediaFormat.KEY_MIME))
                 val extractedBitRate = format?.getIntOrZero(MediaFormat.KEY_BIT_RATE) ?: 0
-                val bitRate = extractedBitRate.takeIf { it > 0 } ?: song.estimatedBitRate()
+                val bitRate = extractedBitRate.takeIf { it > 0 } ?: estimatedBitRate
+                val sampleRate = (format?.getIntOrZero(MediaFormat.KEY_SAMPLE_RATE) ?: 0)
+                    .takeIf { it > 0 } ?: wavMetadata?.sampleRate ?: 0
+                val bitDepth = (format?.getIntOrZero("bits-per-sample") ?: 0)
+                    .takeIf { it > 0 } ?: wavMetadata?.bitDepth ?: 0
+                val channels = (format?.getIntOrZero(MediaFormat.KEY_CHANNEL_COUNT) ?: 0)
+                    .takeIf { it > 0 } ?: wavMetadata?.channels ?: 0
                 AudioInfo(
-                    format = formatLabel,
+                    format = song.audioFormatLabel(
+                        mime = format?.getString(MediaFormat.KEY_MIME),
+                        bitRate = bitRate,
+                        sampleRate = sampleRate,
+                        bitDepth = bitDepth,
+                        channels = channels,
+                        estimatedBitRate = estimatedBitRate
+                    ),
                     bitRate = bitRate,
-                    sampleRate = (format?.getIntOrZero(MediaFormat.KEY_SAMPLE_RATE) ?: 0)
-                        .takeIf { it > 0 } ?: wavMetadata?.sampleRate ?: 0,
-                    bitDepth = (format?.getIntOrZero("bits-per-sample") ?: 0)
-                        .takeIf { it > 0 } ?: wavMetadata?.bitDepth ?: 0,
-                    channels = (format?.getIntOrZero(MediaFormat.KEY_CHANNEL_COUNT) ?: 0)
-                        .takeIf { it > 0 } ?: wavMetadata?.channels ?: 0,
+                    sampleRate = sampleRate,
+                    bitDepth = bitDepth,
+                    channels = channels,
                     replayGainDb = replayGainDb
                 )
             } finally {
@@ -751,7 +819,13 @@ class MusicRepository(private val context: Context) {
             }
         }.getOrElse {
             Log.w("MusicRepo", "Failed to read audio info for ${song.path}", it)
-            AudioInfo(format = song.audioFormatLabel(null), replayGainDb = replayGainDb)
+            AudioInfo(
+                format = song.audioFormatLabel(
+                    mime = null,
+                    estimatedBitRate = estimatedBitRate
+                ),
+                replayGainDb = replayGainDb
+            )
         }
         audioInfoCache[cacheKey] = info
         return info
@@ -1341,37 +1415,6 @@ class MusicRepository(private val context: Context) {
         return if (containsKey(key)) runCatching { getInteger(key) }.getOrDefault(0) else 0
     }
 
-    private fun Song.audioFormatLabel(mime: String?): String {
-        val source = listOf(mime, mimeType, album, fileName, path)
-            .mapNotNull { it?.takeIf(String::isNotBlank) }
-            .joinToString(" ")
-            .lowercase()
-        val extensionSource = fileName.takeIf { it.substringAfterLast('.', "").isNotBlank() }
-            ?: path.substringBefore('?').substringBefore('#')
-        val extension = extensionSource.substringAfterLast('.', "").lowercase()
-        return when {
-            "flac" in source || extension == "flac" -> "FLAC"
-            "mpeg" in source || "mp3" in source || extension == "mp3" -> "MP3"
-            "wav" in source || extension == "wav" -> "WAV"
-            "eac3" in source || "e-ac-3" in source || "ec-3" in source || extension == "ec3" || extension == "eac3" -> "EC3"
-            "ac4" in source || "ac-4" in source || extension == "ac4" -> when (com.ella.music.data.dolbyAtmosVariant(source)) {
-                "A-JOC" -> "AC4 A-JOC"
-                "Immersive Stereo" -> "AC4 Immersive Stereo"
-                else -> "AC4"
-            }
-            "ac3" in source || "ac-3" in source || extension == "ac3" -> "AC3"
-            "aac" in source || extension == "aac" -> "AAC"
-            "alac" in source || "audio/alac" in source -> "ALAC"
-            extension == "m4a" && estimatedBitRate() >= 700_000 -> "ALAC"
-            extension == "m4a" -> "AAC"
-            "mp4" in source || "m4a" in source || extension == "m4a" || extension == "mp4" -> "M4A"
-            "ogg" in source || extension == "ogg" -> "OGG"
-            "opus" in source || extension == "opus" -> "OPUS"
-            extension.isNotBlank() -> extension.uppercase()
-            else -> "Audio"
-        }
-    }
-
     private suspend fun saveLibraryCache(songs: List<Song>, albums: List<Album>) = withContext(Dispatchers.IO) {
         // Persist to the source-appropriate cache: keep the local cache intact while a remote
         // library is active so mutations (e.g. remove-from-library) don't clobber the local cache
@@ -1659,6 +1702,8 @@ class MusicRepository(private val context: Context) {
             path
         }
 
+    private fun Song.scanSummaryKey(): String = path.ifBlank { librarySyncKey() }
+
     private fun Song.toLibrarySyncInfo(): LibrarySyncInfo =
         LibrarySyncInfo(
             key = librarySyncKey(),
@@ -1673,6 +1718,20 @@ class MusicRepository(private val context: Context) {
             path = path,
             fileSize = fileSize,
             dateModified = dateModified
+        )
+
+    private fun Song.toScanSummaryInfo(): ScanSummaryInfo =
+        ScanSummaryInfo(
+            key = scanSummaryKey(),
+            fileSize = fileSize,
+            dateModified = dateModified,
+            title = title,
+            artist = artist,
+            album = album,
+            duration = duration,
+            year = year,
+            trackNumber = trackNumber,
+            discNumber = discNumber
         )
 
     private fun String.extractYearInt(): Int? =
@@ -1774,5 +1833,18 @@ class MusicRepository(private val context: Context) {
         val path: String,
         val fileSize: Long,
         val dateModified: Long
+    )
+
+    private data class ScanSummaryInfo(
+        val key: String,
+        val fileSize: Long,
+        val dateModified: Long,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val duration: Long,
+        val year: String,
+        val trackNumber: Int,
+        val discNumber: Int
     )
 }

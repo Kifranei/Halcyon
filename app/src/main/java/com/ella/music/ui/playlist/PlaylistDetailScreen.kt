@@ -50,8 +50,10 @@ import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
+import com.ella.music.ui.components.LibrarySecondaryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
+import com.ella.music.ui.components.ShuffleAllFloatingButton
 import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.SortDropdownItem
@@ -100,6 +102,7 @@ fun PlaylistDetailScreen(
     } else {
         storedPlaylist
     }
+    val isRemotePlaylist = playlist?.isRemote == true
     val songs = remember(playlist, librarySongs, fiveStarSongs, isFiveStarPlaylist) {
         if (isFiveStarPlaylist) fiveStarSongs else playlist?.let(mainViewModel::playlistSongs).orEmpty()
     }
@@ -127,7 +130,8 @@ fun PlaylistDetailScreen(
         selectionMode = false
         selectedSongKeys = emptySet()
     }
-    val reorderEnabled = playlist?.isFiveStarRating != true &&
+    val reorderEnabled = !isRemotePlaylist &&
+        playlist?.isFiveStarRating != true &&
         sortMode == PlaylistSongSortMode.Custom &&
         searchQuery.isBlank()
     val reorderHandlesVisible = selectionMode && reorderEnabled
@@ -162,9 +166,12 @@ fun PlaylistDetailScreen(
             val fromSongIndex = from.index - songListHeaderCount
             val toSongIndex = to.index - songListHeaderCount
             if (fromSongIndex !in manualOrder.indices || toSongIndex !in manualOrder.indices) return@rememberReorderableLazyListState
-            manualOrder = manualOrder.toMutableList().apply {
-                add(toSongIndex, removeAt(fromSongIndex))
-            }
+            manualOrder = manualOrder.moveSelectedItemsAsBlock(
+                from = fromSongIndex,
+                to = toSongIndex,
+                selectedKeys = selectedSongKeys,
+                keyOf = { it.playlistIdentityKey() }
+            )
         }
     )
     fun finishSelectionMode() {
@@ -321,7 +328,7 @@ fun PlaylistDetailScreen(
                     else -> stringResource(R.string.playlist_title)
                 },
                 selectionMode = selectionMode,
-                showRemoveSelected = !isFiveStarPlaylist,
+                showRemoveSelected = !isFiveStarPlaylist && !isRemotePlaylist,
                 showExport = playlist != null && !isFiveStarPlaylist,
                 onNavigationClick = {
                     if (selectionMode) finishSelectionMode() else onBack()
@@ -490,7 +497,7 @@ fun PlaylistDetailScreen(
                                 updateRangeAnchorsForManualSelection(songKey, selectedNow = true)
                             },
                             onPlayNext = { playerViewModel.playNext(song) },
-                            onRemove = if (playlist.isFiveStarRating) null else {
+                            onRemove = if (playlist.isFiveStarRating || isRemotePlaylist) null else {
                                 {
                                     removeFromPlaylistSong = song
                                 }
@@ -536,6 +543,16 @@ fun PlaylistDetailScreen(
                 )
             }
 
+            ShuffleAllFloatingButton(
+                visible = !selectionMode && displayedSongs.isNotEmpty(),
+                onClick = {
+                    playerViewModel.setPlaylist(displayedSongs.shuffled(), 0)
+                    if (openPlayerOnPlay) onNavigateToPlayer()
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = LibraryFloatingControlsEndPadding, bottom = LibrarySecondaryFloatingControlsBottomPadding)
+            )
             LocateCurrentSongFloatingButton(
                 listState = listState,
                 currentItemIndex = if (selectionMode) -1 else currentSongItemIndex,
@@ -563,7 +580,7 @@ fun PlaylistDetailScreen(
                 onDismissAction = { actionSong = null },
                 onNavigateToAlbum = onNavigateToAlbum,
                 onNavigateToArtist = onNavigateToArtist,
-                onSongRemovedFromPlaylist = if (playlist.isFiveStarRating) null else {
+                onSongRemovedFromPlaylist = if (playlist.isFiveStarRating || isRemotePlaylist) null else {
                     { song -> removeFromPlaylistSong = song }
                 }
             )
