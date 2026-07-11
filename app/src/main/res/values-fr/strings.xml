@@ -173,7 +173,9 @@
     <string name="settings_app_icon">Icône de l’application</string>
     <string name="settings_app_icon_summary">Change l’icône du lanceur. Actuel : %1$s. Certains lanceurs peuvent mettre un moment à se rafraîchir</string>
     <string name="settings_app_icon_default">Par défaut</string>
-    <string name="settings_app_icon_anime">Anime</string>
+    <string name="settings_app_icon_anime">Fille</string>
+    <string name="settings_app_icon_black_hair">Fille aux cheveux noirs</string>
+    <string name="settings_app_icon_loli">Petite fille</string>
     <string name="settings_preferences">Préférences de l’application</string>
     <string name="settings_preferences_summary">Apparence, accueil et personnalisation</string>
     <string name="settings_customize">Personnalisation</string>
@@ -403,6 +405,21 @@
     <string name="album_sort_artist">Nom de l’artiste</string>
     <string name="album_sort_track">Ordre des pistes</string>
     <string name="album_copyright">Copyright</string>
+    <string name="album_publisher">Éditeur</string>
+    <string name="settings_backup_webdav_auto_title">Sauvegarde automatique</string>
+    <string name="settings_backup_webdav_auto_summary">Téléverse une sauvegarde complète à l’intervalle choisi pendant l’exécution</string>
+    <string name="settings_backup_webdav_interval_title">Intervalle de sauvegarde</string>
+    <string name="settings_backup_webdav_interval_summary">Le délai redémarre après une sauvegarde réussie</string>
+    <string name="settings_backup_webdav_interval_value">%1$d heures</string>
+    <string name="remote_server_secondary_url_label">Adresse du serveur de secours</string>
+    <string name="remote_server_stream_bitrate_label">Débit maximal de lecture (kbps, 0 = original)</string>
+    <string name="remote_server_download_bitrate_label">Débit maximal de téléchargement (kbps, 0 = original)</string>
+    <string name="remote_server_cover_size_label">Taille de pochette demandée (64–2048 px)</string>
+    <string name="remote_playlist_write_title">Autoriser les modifications distantes</string>
+    <string name="remote_playlist_write_summary">Lecture seule par défaut ; autorise création, renommage et modification des titres</string>
+    <string name="remote_playlist_write_locked">L’écriture des playlists distantes est verrouillée</string>
+    <string name="player_remote_stream_quality">Qualité du streaming : %1$s</string>
+    <string name="player_remote_stream_original">Qualité originale</string>
     <string name="album_release_date">Date de sortie</string>
     <string name="album_participating_artists">Artistes participants</string>
     <string name="album_stat_songs">Titres</string>
@@ -793,6 +810,11 @@
     <string name="settings_playlist_special_entries">Afficher Favoris et Cinq étoiles sur la page des playlists</string>
     <string name="settings_playlist_special_entries_summary">Si désactivé, la page des playlists affiche uniquement les playlists personnalisées ; les favoris et notes restent disponibles comme filtres de bibliothèque</string>
     <string name="settings_lyric_font">Police des paroles</string>
+    <string name="settings_lyric_font_western">Police occidentale</string>
+    <string name="settings_lyric_font_cjk">Police CJK</string>
+    <string name="settings_lyric_font_western_default">Police occidentale par défaut (Inter)</string>
+    <string name="settings_lyric_font_cjk_default">Police CJK par défaut</string>
+    <string name="settings_lyric_font_target_summary">Actuelle : %1$s ; touchez puis choisissez séparément ci-dessous</string>
     <string name="settings_lyric_font_import">Importer une police</string>
     <string name="settings_lyric_font_list">Liste des polices</string>
     <string name="settings_lyric_font_system_default_summary">Afficher les paroles avec la police par défaut de l’application</string>
@@ -1033,6 +1055,12 @@
     <string name="player_netease_song_page">Page du titre</string>
     <string name="player_netease_artist_page">Page de l’artiste</string>
     <string name="player_netease_album_page">Page de l’album</string>
+    <string name="player_detail_year">Annee</string>
+    <string name="player_detail_genre">Genre</string>
+    <string name="player_detail_person_summary">%1$d titres · %2$s · %3$d albums</string>
+    <string name="player_detail_album_summary">%1$d titres · %2$s · %3$s</string>
+    <string name="player_detail_song_count">%1$d titres</string>
+    <string name="player_detail_song_count_duration">%1$d titres · %2$s</string>
     <string name="player_no_info">Aucune info disponible</string>
     <string name="player_added_to_playlists">Ajouté à %1$d playlists</string>
     <string name="player_added_to_playlist_named">Ajouté à %1$s</string>

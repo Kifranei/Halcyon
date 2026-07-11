@@ -419,6 +419,12 @@ fun PlayerScreen(
             playerPagerState.scrollToPage(PLAYER_PAGE_COVER)
         }
     }
+    LaunchedEffect(song?.dynamicCoverResolutionKey()) {
+        uiState.musicVideoVisible = false
+        // Clear all remembered video positions so the next/previous song's MV or
+        // dynamic cover starts from the beginning instead of resuming a stale position.
+        DynamicCoverPlaybackMemory.clearAll()
+    }
     // Sync the lyric parser engine setting to the LrcParser singleton at runtime.
     LaunchedEffect(lyricParserEngine) {
         LrcParser.parserEngine = lyricParserEngine
@@ -538,6 +544,8 @@ fun PlayerScreen(
                         dynamicCoverFailedPath = uiState.dynamicCoverFailedPath,
                         dynamicCoverEnabled = dynamicCoverEnabled,
                         dynamicCoverCustomFolders = dynamicCoverCustomFolders,
+                        musicVideoVisible = uiState.musicVideoVisible,
+                        onMusicVideoVisibleChange = { uiState.musicVideoVisible = it },
                         immersiveAlbumCover = immersiveAlbumCover,
                         playerBackgroundEnabled = playerBackgroundEnabled,
                         playerBackgroundUri = playerBackgroundUri,
@@ -773,7 +781,7 @@ fun PlayerScreen(
                 onLyricLineClick = { line -> playerViewModel.seekTo(line.timeMs) },
                 onLyricLineLongClick = ::openLyricSharePicker,
                 onSeekProgress = { progress ->
-                    if (duration > 0L) playerViewModel.seekTo((duration * progress).toLong())
+                    playerViewModel.seekToProgress(progress, duration)
                 },
                 onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
                 onPrevious = { playerViewModel.skipToPrevious() },

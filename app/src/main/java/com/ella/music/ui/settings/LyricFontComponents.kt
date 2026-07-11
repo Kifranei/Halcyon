@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -20,6 +24,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
+import com.ella.music.ui.components.ScriptFontPaths
+import com.ella.music.ui.components.loadScriptAwareTypeface
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -31,6 +38,34 @@ import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.icon.basic.Check
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+internal fun LyricFontTargetCard(
+    title: String,
+    currentName: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier.padding(vertical = 4.dp),
+        onClick = onClick
+    ) {
+        BasicComponent(
+            title = title,
+            summary = stringResource(R.string.settings_lyric_font_target_summary, currentName),
+            endActions = {
+                if (selected) {
+                    Icon(
+                        imageVector = MiuixIcons.Basic.Check,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        )
+    }
+}
 
 @Composable
 internal fun SystemDefaultFontCard(
@@ -60,11 +95,35 @@ internal fun SystemDefaultFontCard(
 
 @Composable
 internal fun LyricFontWeightCard(
-    selectedFontPath: String,
+    westernFontPath: String,
+    cjkFontPath: String,
     lyricFontWeight: Int,
     onWeightChange: (Int) -> Unit
 ) {
-    val safeWeight = lyricFontWeight.coerceIn(100, 900)
+    // Local state for immediate slider feedback; persisted value is debounced so
+    // DataStore writes and desktop-lyric Service restarts don't fire on every drag frame.
+    var localWeight by remember { mutableIntStateOf(lyricFontWeight) }
+    LaunchedEffect(lyricFontWeight) {
+        localWeight = lyricFontWeight
+    }
+    LaunchedEffect(localWeight) {
+        if (localWeight != lyricFontWeight) {
+            delay(300)
+            onWeightChange(localWeight)
+        }
+    }
+    val safeWeight = localWeight.coerceIn(100, 900)
+    // Preview should render with the full Western + CJK script-aware typeface, so the English
+    // part of the sample can reflect the variable weight axis (e.g. Inter at weight 100) while
+    // CJK characters still use the selected CJK font. Using only the active target path made the
+    // whole preview fall back to a single font and masked weight changes on variable fonts.
+    val previewTypeface = remember(westernFontPath, cjkFontPath, safeWeight) {
+        val paths = ScriptFontPaths(westernFontPath, cjkFontPath)
+        runCatching {
+            loadScriptAwareTypeface(paths, safeWeight, italic = false, boldFallback = false)
+        }.getOrNull()
+    }
+    val previewFamily = previewTypeface?.let { FontFamily(it) }
     Card(
         modifier = Modifier.padding(vertical = 4.dp)
     ) {
@@ -89,7 +148,7 @@ internal fun LyricFontWeightCard(
                     text = stringResource(R.string.settings_lyric_font_preview_sample),
                     fontSize = 18.sp,
                     fontWeight = FontWeight(safeWeight),
-                    fontFamily = previewFontFamily(selectedFontPath, safeWeight, false),
+                    fontFamily = previewFamily,
                     color = MiuixTheme.colorScheme.onSurface
                 )
             }
@@ -98,7 +157,7 @@ internal fun LyricFontWeightCard(
                 value = (safeWeight - 100) / 800f,
                 onValueChange = { fraction ->
                     val weight = (100 + fraction.coerceIn(0f, 1f) * 800f).toInt()
-                    onWeightChange(weight)
+                    localWeight = weight
                 },
                 modifier = Modifier.fillMaxWidth()
             )

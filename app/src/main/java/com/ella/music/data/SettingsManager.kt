@@ -11,8 +11,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.MutableSharedFlow
 import com.ella.music.player.FIXED_EQ_BAND_COUNT
 import com.ella.music.player.AudioEffectSettings
 import com.ella.music.player.PlaybackOutputSettings
@@ -50,6 +54,28 @@ enum class BottomBarGlassEffect {
 }
 
 class SettingsManager(private val context: Context) {
+
+    private data class SortIndexUpdate(
+        val key: Preferences.Key<Int>,
+        val value: Int
+    )
+
+    // DataStore correctly persists sort changes, but its disk-backed flow updates after the click
+    // coroutine yields. Emit an in-memory value first so every list re-sorts in the same frame.
+    private val immediateSortIndexUpdates = MutableSharedFlow<SortIndexUpdate>(extraBufferCapacity = 32)
+
+    private fun sortIndexFlow(key: Preferences.Key<Int>, defaultValue: Int): Flow<Int> = merge(
+        context.dataStore.data.map { it[key] ?: defaultValue },
+        immediateSortIndexUpdates
+            .filter { it.key == key }
+            .map { it.value }
+    ).distinctUntilChanged()
+
+    private suspend fun setSortIndex(key: Preferences.Key<Int>, index: Int) {
+        val safeIndex = index.coerceAtLeast(0)
+        immediateSortIndexUpdates.tryEmit(SortIndexUpdate(key, safeIndex))
+        context.dataStore.edit { it[key] = safeIndex }
+    }
 
     companion object {
         @Volatile
@@ -206,6 +232,11 @@ class SettingsManager(private val context: Context) {
         val KEY_WEBDAV_LAST_URL = stringPreferencesKey("webdav_last_url")
         val KEY_WEBDAV_BACKUP_URL = stringPreferencesKey("webdav_backup_url")
         val KEY_WEBDAV_BACKUP_PATH = stringPreferencesKey("webdav_backup_path")
+        val KEY_WEBDAV_BACKUP_USERNAME = stringPreferencesKey("webdav_backup_username")
+        val KEY_WEBDAV_BACKUP_PASSWORD = stringPreferencesKey("webdav_backup_password")
+        val KEY_WEBDAV_AUTO_BACKUP_ENABLED = booleanPreferencesKey("webdav_auto_backup_enabled")
+        val KEY_WEBDAV_AUTO_BACKUP_INTERVAL_HOURS = intPreferencesKey("webdav_auto_backup_interval_hours")
+        val KEY_WEBDAV_AUTO_BACKUP_LAST_AT = stringPreferencesKey("webdav_auto_backup_last_at")
         val KEY_LX_SOURCE_URL = stringPreferencesKey("lx_source_url")
         val KEY_LX_SOURCE_NAME = stringPreferencesKey("lx_source_name")
         val KEY_LX_SOURCE_SCRIPT = stringPreferencesKey("lx_source_script")
@@ -237,6 +268,10 @@ class SettingsManager(private val context: Context) {
         val KEY_BLUETOOTH_AUTO_PLAY = booleanPreferencesKey("bluetooth_auto_play")
         val KEY_LYRIC_FONT_NAME = stringPreferencesKey("lyric_font_name")
         val KEY_LYRIC_FONT_PATH = stringPreferencesKey("lyric_font_path")
+        val KEY_LYRIC_WESTERN_FONT_NAME = stringPreferencesKey("lyric_western_font_name")
+        val KEY_LYRIC_WESTERN_FONT_PATH = stringPreferencesKey("lyric_western_font_path")
+        val KEY_LYRIC_CJK_FONT_NAME = stringPreferencesKey("lyric_cjk_font_name")
+        val KEY_LYRIC_CJK_FONT_PATH = stringPreferencesKey("lyric_cjk_font_path")
         val KEY_LYRIC_FONT_WEIGHT = intPreferencesKey("lyric_font_weight")
         val KEY_LYRIC_FONT_SCALE = intPreferencesKey("lyric_font_scale")
         val KEY_LYRIC_SECONDARY_FONT_SCALE = intPreferencesKey("lyric_secondary_font_scale")
@@ -413,6 +448,8 @@ class SettingsManager(private val context: Context) {
         const val APP_LANGUAGE_RU = "ru"
         const val APP_ICON_STYLE_DEFAULT = "default"
         const val APP_ICON_STYLE_ANIME = "anime"
+        const val APP_ICON_STYLE_BLACK_HAIR = "black_hair"
+        const val APP_ICON_STYLE_LOLI = "loli"
         const val BOTTOM_DOCK_ITEM_HOME = "home"
         const val BOTTOM_DOCK_ITEM_LIBRARY = "library"
         // Search stays as a fixed action pill outside the configurable dock tabs.
@@ -736,7 +773,7 @@ class SettingsManager(private val context: Context) {
         context.dataStore.data.map { it[KEY_PLAYER_KEEP_SCREEN_ON] ?: false }
     val playerHdrGlow: Flow<Boolean> = context.dataStore.data.map { it[KEY_PLAYER_HDR_GLOW] ?: false }
     val playerImmersiveCover: Flow<Boolean> =
-        context.dataStore.data.map { it[KEY_PLAYER_IMMERSIVE_COVER] ?: true }
+        context.dataStore.data.map { it[KEY_PLAYER_IMMERSIVE_COVER] ?: false }
 
     val hideSystemBars: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_HIDE_SYSTEM_BARS] ?: false }
@@ -933,6 +970,15 @@ class SettingsManager(private val context: Context) {
     val webDavLastUrl: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_LAST_URL] ?: "" }
     val webDavBackupUrl: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_BACKUP_URL] ?: "" }
     val webDavBackupPath: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_BACKUP_PATH] ?: "" }
+    val webDavBackupUsername: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_BACKUP_USERNAME] ?: "" }
+    val webDavBackupPassword: Flow<String> = context.dataStore.data.map { it[KEY_WEBDAV_BACKUP_PASSWORD] ?: "" }
+    val webDavAutoBackupEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_WEBDAV_AUTO_BACKUP_ENABLED] ?: false }
+    val webDavAutoBackupIntervalHours: Flow<Int> = context.dataStore.data.map {
+        (it[KEY_WEBDAV_AUTO_BACKUP_INTERVAL_HOURS] ?: 24).coerceIn(1, 168)
+    }
+    val webDavAutoBackupLastAt: Flow<Long> = context.dataStore.data.map {
+        it[KEY_WEBDAV_AUTO_BACKUP_LAST_AT]?.toLongOrNull() ?: 0L
+    }
     val lxSources: Flow<List<LxSourceConfig>> = context.dataStore.data.map { prefs -> prefs.lxSources() }
     val selectedLxSourceId: Flow<String> = context.dataStore.data.map { it[KEY_LX_SELECTED_SOURCE_ID] ?: "" }
     val selectedLxSource: Flow<LxSourceConfig?> = context.dataStore.data.map { prefs ->
@@ -1036,6 +1082,10 @@ class SettingsManager(private val context: Context) {
     }
     val lyricFontName: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_FONT_NAME] ?: "" }
     val lyricFontPath: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_FONT_PATH] ?: "" }
+    val lyricWesternFontName: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_WESTERN_FONT_NAME] ?: "" }
+    val lyricWesternFontPath: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_WESTERN_FONT_PATH] ?: "" }
+    val lyricCjkFontName: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_CJK_FONT_NAME] ?: "" }
+    val lyricCjkFontPath: Flow<String> = context.dataStore.data.map { it[KEY_LYRIC_CJK_FONT_PATH] ?: "" }
     val lyricFontWeight: Flow<Int> = context.dataStore.data.map { it[KEY_LYRIC_FONT_WEIGHT] ?: 800 }
     val lyricFontScale: Flow<Int> = context.dataStore.data.map {
         (it[KEY_LYRIC_FONT_SCALE] ?: 100).coerceIn(LYRIC_FONT_SCALE_MIN, LYRIC_FONT_SCALE_ULTRA_WIDE_MAX)
@@ -1087,18 +1137,18 @@ class SettingsManager(private val context: Context) {
     val genreProtectedNames: Flow<String> = context.dataStore.data.map { it[KEY_GENRE_PROTECTED_NAMES] ?: "" }
     val tagIgnoreCase: Flow<Boolean> = context.dataStore.data.map { it[KEY_TAG_IGNORE_CASE] ?: false }
     val decoderMode: Flow<Int> = context.dataStore.data.map { it[KEY_DECODER_MODE] ?: 2 }
-    val librarySongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_LIBRARY_SONG] ?: 0 }
-    val albumListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ALBUM_LIST] ?: 0 }
-    val artistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_LIST] ?: 0 }
-    val albumDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ALBUM_DETAIL_SONG] ?: 0 }
-    val artistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_DETAIL_SONG] ?: 0 }
-    val artistDetailAlbumSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_ARTIST_DETAIL_ALBUM] ?: 0 }
-    val folderListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_LIST] ?: 0 }
-    val folderDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_DETAIL_SONG] ?: 0 }
-    val folderPlaylistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_PLAYLIST_LIST] ?: 2 }
-    val folderPlaylistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_PLAYLIST_DETAIL_SONG] ?: 0 }
-    val folderPlaylistDetailFolderSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_FOLDER_PLAYLIST_DETAIL_FOLDER] ?: 0 }
-    val playlistListSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_LIST] ?: 2 }
+    val librarySongSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_LIBRARY_SONG, 0)
+    val albumListSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_ALBUM_LIST, 0)
+    val artistListSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_ARTIST_LIST, 0)
+    val albumDetailSongSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_ALBUM_DETAIL_SONG, 0)
+    val artistDetailSongSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_ARTIST_DETAIL_SONG, 0)
+    val artistDetailAlbumSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_ARTIST_DETAIL_ALBUM, 0)
+    val folderListSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_FOLDER_LIST, 0)
+    val folderDetailSongSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_FOLDER_DETAIL_SONG, 0)
+    val folderPlaylistListSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_FOLDER_PLAYLIST_LIST, 2)
+    val folderPlaylistDetailSongSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_FOLDER_PLAYLIST_DETAIL_SONG, 0)
+    val folderPlaylistDetailFolderSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_FOLDER_PLAYLIST_DETAIL_FOLDER, 0)
+    val playlistListSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_PLAYLIST_LIST, 2)
     val playlistCustomOrder: Flow<List<String>> = context.dataStore.data.map {
         it[KEY_PLAYLIST_CUSTOM_ORDER]
             .orEmpty()
@@ -1106,7 +1156,7 @@ class SettingsManager(private val context: Context) {
             .map(String::trim)
             .filter(String::isNotBlank)
     }
-    val playlistDetailSongSortIndex: Flow<Int> = context.dataStore.data.map { it[KEY_SORT_PLAYLIST_DETAIL_SONG] ?: 2 }
+    val playlistDetailSongSortIndex: Flow<Int> = sortIndexFlow(KEY_SORT_PLAYLIST_DETAIL_SONG, 2)
     val addToPlaylistAppendToEnd: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_ADD_TO_PLAYLIST_APPEND_TO_END] ?: false }
     val categoryGridColumns: Flow<Int> = context.dataStore.data.map {
@@ -1138,13 +1188,13 @@ class SettingsManager(private val context: Context) {
     val folderPlaylists: Flow<List<FolderPlaylist>> =
         context.dataStore.data.map { it[KEY_FOLDER_PLAYLISTS].orEmpty().toFolderPlaylists() }
     fun metadataCategorySortIndex(type: String): Flow<Int> =
-        context.dataStore.data.map { it[metadataCategorySortKey(type)] ?: 0 }
+        sortIndexFlow(metadataCategorySortKey(type), 0)
 
     fun metadataCategoryDetailSongSortIndex(type: String): Flow<Int> =
-        context.dataStore.data.map { it[metadataCategoryDetailSongSortKey(type)] ?: 0 }
+        sortIndexFlow(metadataCategoryDetailSongSortKey(type), 0)
 
     fun metadataCategoryDetailAlbumSortIndex(type: String): Flow<Int> =
-        context.dataStore.data.map { it[metadataCategoryDetailAlbumSortKey(type)] ?: 0 }
+        sortIndexFlow(metadataCategoryDetailAlbumSortKey(type), 0)
 
     val bluetoothLyricEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_BLUETOOTH_LYRIC_ENABLED] ?: false }
@@ -1913,6 +1963,25 @@ class SettingsManager(private val context: Context) {
         }
     }
 
+    suspend fun setWebDavBackupCredentials(username: String, password: String) {
+        context.dataStore.edit {
+            if (username.isBlank()) it.remove(KEY_WEBDAV_BACKUP_USERNAME) else it[KEY_WEBDAV_BACKUP_USERNAME] = username
+            if (password.isBlank()) it.remove(KEY_WEBDAV_BACKUP_PASSWORD) else it[KEY_WEBDAV_BACKUP_PASSWORD] = password
+        }
+    }
+
+    suspend fun setWebDavAutoBackupEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_WEBDAV_AUTO_BACKUP_ENABLED] = enabled }
+    }
+
+    suspend fun setWebDavAutoBackupIntervalHours(hours: Int) {
+        context.dataStore.edit { it[KEY_WEBDAV_AUTO_BACKUP_INTERVAL_HOURS] = hours.coerceIn(1, 168) }
+    }
+
+    suspend fun setWebDavAutoBackupLastAt(timestamp: Long) {
+        context.dataStore.edit { it[KEY_WEBDAV_AUTO_BACKUP_LAST_AT] = timestamp.coerceAtLeast(0L).toString() }
+    }
+
     suspend fun deleteOpenSubsonicServer(id: String) {
         context.dataStore.edit { prefs ->
             val next = readOpenSubsonicServers(prefs).filterNot { it.id == id }
@@ -2009,6 +2078,34 @@ class SettingsManager(private val context: Context) {
         }
     }
 
+    suspend fun setLyricWesternFont(name: String, path: String) {
+        context.dataStore.edit {
+            it[KEY_LYRIC_WESTERN_FONT_NAME] = name.ifBlank { "Inter" }
+            it[KEY_LYRIC_WESTERN_FONT_PATH] = path
+        }
+    }
+
+    suspend fun clearLyricWesternFont() {
+        context.dataStore.edit {
+            it.remove(KEY_LYRIC_WESTERN_FONT_NAME)
+            it.remove(KEY_LYRIC_WESTERN_FONT_PATH)
+        }
+    }
+
+    suspend fun setLyricCjkFont(name: String, path: String) {
+        context.dataStore.edit {
+            it[KEY_LYRIC_CJK_FONT_NAME] = name.ifBlank { context.getString(R.string.settings_default_custom_font_name) }
+            it[KEY_LYRIC_CJK_FONT_PATH] = path
+        }
+    }
+
+    suspend fun clearLyricCjkFont() {
+        context.dataStore.edit {
+            it.remove(KEY_LYRIC_CJK_FONT_NAME)
+            it.remove(KEY_LYRIC_CJK_FONT_PATH)
+        }
+    }
+
     suspend fun setLyricFontWeight(weight: Int) {
         context.dataStore.edit { it[KEY_LYRIC_FONT_WEIGHT] = weight.coerceIn(100, 900) }
     }
@@ -2102,51 +2199,51 @@ class SettingsManager(private val context: Context) {
     }
 
     suspend fun setLibrarySongSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_LIBRARY_SONG] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_LIBRARY_SONG, index)
     }
 
     suspend fun setAlbumListSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_ALBUM_LIST] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_ALBUM_LIST, index)
     }
 
     suspend fun setArtistListSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_ARTIST_LIST] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_ARTIST_LIST, index)
     }
 
     suspend fun setAlbumDetailSongSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_ALBUM_DETAIL_SONG] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_ALBUM_DETAIL_SONG, index)
     }
 
     suspend fun setArtistDetailSongSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_ARTIST_DETAIL_SONG] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_ARTIST_DETAIL_SONG, index)
     }
 
     suspend fun setArtistDetailAlbumSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_ARTIST_DETAIL_ALBUM] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_ARTIST_DETAIL_ALBUM, index)
     }
 
     suspend fun setFolderListSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_FOLDER_LIST] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_FOLDER_LIST, index)
     }
 
     suspend fun setFolderDetailSongSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_FOLDER_DETAIL_SONG] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_FOLDER_DETAIL_SONG, index)
     }
 
     suspend fun setFolderPlaylistListSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_FOLDER_PLAYLIST_LIST] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_FOLDER_PLAYLIST_LIST, index)
     }
 
     suspend fun setFolderPlaylistDetailSongSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_FOLDER_PLAYLIST_DETAIL_SONG] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_FOLDER_PLAYLIST_DETAIL_SONG, index)
     }
 
     suspend fun setFolderPlaylistDetailFolderSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_FOLDER_PLAYLIST_DETAIL_FOLDER] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_FOLDER_PLAYLIST_DETAIL_FOLDER, index)
     }
 
     suspend fun setPlaylistListSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_PLAYLIST_LIST] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_PLAYLIST_LIST, index)
     }
 
     suspend fun setPlaylistCustomOrder(ids: List<String>) {
@@ -2187,7 +2284,7 @@ class SettingsManager(private val context: Context) {
     }
 
     suspend fun setPlaylistDetailSongSortIndex(index: Int) {
-        context.dataStore.edit { it[KEY_SORT_PLAYLIST_DETAIL_SONG] = index.coerceAtLeast(0) }
+        setSortIndex(KEY_SORT_PLAYLIST_DETAIL_SONG, index)
     }
 
     suspend fun setAddToPlaylistAppendToEnd(appendToEnd: Boolean) {
@@ -2284,15 +2381,15 @@ class SettingsManager(private val context: Context) {
     }
 
     suspend fun setMetadataCategorySortIndex(type: String, index: Int) {
-        context.dataStore.edit { it[metadataCategorySortKey(type)] = index.coerceAtLeast(0) }
+        setSortIndex(metadataCategorySortKey(type), index)
     }
 
     suspend fun setMetadataCategoryDetailSongSortIndex(type: String, index: Int) {
-        context.dataStore.edit { it[metadataCategoryDetailSongSortKey(type)] = index.coerceAtLeast(0) }
+        setSortIndex(metadataCategoryDetailSongSortKey(type), index)
     }
 
     suspend fun setMetadataCategoryDetailAlbumSortIndex(type: String, index: Int) {
-        context.dataStore.edit { it[metadataCategoryDetailAlbumSortKey(type)] = index.coerceAtLeast(0) }
+        setSortIndex(metadataCategoryDetailAlbumSortKey(type), index)
     }
 
     suspend fun setScanIncludeFolders(folders: String) {
@@ -2444,6 +2541,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_BASS_BOOST_ENABLED)
             setBoolean(KEY_VIRTUALIZER_ENABLED)
             setBoolean(KEY_LYRIC_SHARE_USE_LYRIC_FONT)
+            setBoolean(KEY_WEBDAV_AUTO_BACKUP_ENABLED)
 
             setInt(KEY_THEME_MODE)
             setInt(KEY_MONET_COLOR_MODE)
@@ -2513,6 +2611,7 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_SPEED)
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_BLUR)
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_BRIGHTNESS)
+            setInt(KEY_WEBDAV_AUTO_BACKUP_INTERVAL_HOURS)
 
             val dynamicSortKeyPrefixes = listOf(
                 "sort_metadata_category_",
@@ -2533,6 +2632,9 @@ class SettingsManager(private val context: Context) {
             setString(KEY_WEBDAV_LAST_URL)
             setString(KEY_WEBDAV_BACKUP_URL)
             setString(KEY_WEBDAV_BACKUP_PATH)
+            setString(KEY_WEBDAV_BACKUP_USERNAME)
+            setString(KEY_WEBDAV_BACKUP_PASSWORD)
+            setString(KEY_WEBDAV_AUTO_BACKUP_LAST_AT)
             setString(KEY_LX_SOURCE_URL)
             setString(KEY_LX_SOURCE_NAME)
             setString(KEY_LX_SOURCE_SCRIPT)
@@ -2542,11 +2644,17 @@ class SettingsManager(private val context: Context) {
             setString(KEY_NAVIDROME_URL)
             setString(KEY_NAVIDROME_USERNAME)
             setString(KEY_NAVIDROME_PASSWORD)
+            setString(KEY_NAVIDROME_SERVERS)
+            setString(KEY_NAVIDROME_ACTIVE_ID)
+            setString(KEY_OPENSUBSONIC_SERVERS)
+            setString(KEY_OPENSUBSONIC_ACTIVE_ID)
             setString(KEY_EMBY_URL)
             setString(KEY_EMBY_USERNAME)
             setString(KEY_EMBY_TOKEN)
             setString(KEY_EMBY_USER_ID)
             setString(KEY_EMBY_SERVER_NAME)
+            setString(KEY_EMBY_SERVERS)
+            setString(KEY_EMBY_ACTIVE_ID)
             setString(KEY_OPENAI_API_KEY)
             setString(KEY_OPENAI_BASE_URL)
             setString(KEY_OPENAI_MODEL)
@@ -2554,6 +2662,10 @@ class SettingsManager(private val context: Context) {
             setString(KEY_LYRIC_LINE_BLACKLIST)
             setString(KEY_LYRIC_FONT_NAME)
             setString(KEY_LYRIC_FONT_PATH)
+            setString(KEY_LYRIC_WESTERN_FONT_NAME)
+            setString(KEY_LYRIC_WESTERN_FONT_PATH)
+            setString(KEY_LYRIC_CJK_FONT_NAME)
+            setString(KEY_LYRIC_CJK_FONT_PATH)
             setString(KEY_LYRIC_SHARE_CUSTOM_INFO)
             setString(KEY_STARTUP_POSTER_URI)
             setString(KEY_APP_WALLPAPER_URI)

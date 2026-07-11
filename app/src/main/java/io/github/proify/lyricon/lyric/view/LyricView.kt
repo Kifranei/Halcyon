@@ -152,6 +152,7 @@ class LyricView @JvmOverloads constructor(
     private var forcedVerticalAlignment = -1 // -1 = lyric scroll anchor, 0 = top, 1 = center, 2 = bottom
     private var maxMainLines = 0 // 0 = unlimited
     private var singleLineMarqueeEnabled = false
+    private val singleLineMarqueeStartTimes = mutableMapOf<String, Long>()
     private var placeholderFormat = PlaceholderFormat.NAME_ARTIST
     private var currentStyleConfig: RichLyricLineConfig? = null
     private var songName: String? = null
@@ -328,6 +329,7 @@ class LyricView @JvmOverloads constructor(
     fun setSingleLineMarqueeEnabled(enabled: Boolean) {
         if (singleLineMarqueeEnabled == enabled) return
         singleLineMarqueeEnabled = enabled
+        singleLineMarqueeStartTimes.clear()
         rebuildEntries()
         scrollToCurrentLine(false)
         invalidate()
@@ -582,7 +584,11 @@ class LyricView @JvmOverloads constructor(
         enableAnim = config.enableAnim
         mainPaint.typeface = config.primary.typeface
         hlPaint.typeface = config.primary.typeface
-        dimPaint.typeface = Typeface.create(config.primary.typeface, Typeface.NORMAL)
+        // Keep non-current lines on the same typeface as the current line so they break into the
+        // same number of lines. Visual hierarchy is already provided by alpha/color, not by making
+        // the dim typeface lighter (which caused a 3-line lyric to collapse to 2 lines once the
+        // line stopped being highlighted).
+        dimPaint.typeface = config.primary.typeface
         transPaint.typeface = config.secondary.typeface
         hlTransPaint.typeface = config.secondary.typeface
         dimTransPaint.typeface = config.secondary.typeface
@@ -611,6 +617,7 @@ class LyricView @JvmOverloads constructor(
         currentIndex = -1
         activeHighlightIndices = emptySet()
         currentPosMs = 0L
+        singleLineMarqueeStartTimes.clear()
         secondaryVisibilitySignature = 0
         lineAlphas.clear()
         lineScales.clear()
@@ -1244,7 +1251,11 @@ class LyricView @JvmOverloads constructor(
         // 但卡拉OK直接用 baseline 绘制，不含 topPad，所以需要分开处理
         val topPad = mainPaint.fontMetrics.let { it.top - it.ascent }.coerceAtLeast(0f)
         val mainBaseline = mainTopY + topPad + (-mainPaint.fontMetrics.ascent)
-        if (!singleLineMarqueeEnabled && !entry.words.isNullOrEmpty() && isHighlighted) {
+        // Draw karaoke word layout for any line that has word timings, not just the highlighted
+        // line. This keeps non-current lines on the same line breaks as the current line, since
+        // drawTextAligned uses StaticLayout which can break words differently than the word-by-word
+        // karaoke layout used for the highlighted line.
+        if (!singleLineMarqueeEnabled && !entry.words.isNullOrEmpty()) {
             drawKaraokeWords(canvas, entry, index, textStartX, mainBaseline, entry.alignedRight, entry.centered)
         } else {
             val paint = when {
@@ -1376,7 +1387,17 @@ class LyricView @JvmOverloads constructor(
                 else -> startX
             }
         } else {
-            startX - marqueeOffsetPx(textWidth, availableWidth)
+            val key = "${paint.textSize}|$availableWidth|$text"
+            val now = SystemClock.uptimeMillis()
+            val startedAt = singleLineMarqueeStartTimes.getOrPut(key) { now }
+            val frame = calculateSingleLineMarqueeFrame(
+                elapsedMs = now - startedAt,
+                textWidth = textWidth,
+                speedPxPerSecond = (MARQUEE_SPEED_DP_PER_SEC * density).coerceAtLeast(1f),
+                gapPx = MARQUEE_RESTART_GAP_DP * density,
+                initialHoldMs = MARQUEE_HOLD_MS
+            )
+            startX - frame.offsetPx
         }
         val fm = paint.fontMetrics
         val bleed = TEXT_CLIP_BLEED_DP * density
@@ -1388,22 +1409,11 @@ class LyricView @JvmOverloads constructor(
             baseline + fm.bottom + density * 2f
         )
         canvas.drawText(text, drawX, baseline, paint)
-        canvas.restore()
-    }
-
-    private fun marqueeOffsetPx(textWidth: Float, availableWidth: Float): Float {
-        val overflow = (textWidth - availableWidth).coerceAtLeast(0f)
-        if (overflow <= 0f) return 0f
-        val speed = (MARQUEE_SPEED_DP_PER_SEC * density).coerceAtLeast(1f)
-        val restartGap = MARQUEE_RESTART_GAP_DP * density
-        val scrollDistance = overflow + restartGap
-        val scrollMs = ((scrollDistance / speed) * 1000f).toLong().coerceAtLeast(1L)
-        val cycleMs = MARQUEE_HOLD_MS + scrollMs
-        val phase = SystemClock.uptimeMillis() % cycleMs
-        return when {
-            phase < MARQUEE_HOLD_MS -> 0f
-            else -> scrollDistance * ((phase - MARQUEE_HOLD_MS).toFloat() / scrollMs.toFloat())
+        if (textWidth > availableWidth) {
+            val trailingX = drawX + textWidth + MARQUEE_RESTART_GAP_DP * density
+            canvas.drawText(text, trailingX, baseline, paint)
         }
+        canvas.restore()
     }
 
     private fun clearBlurCache() {
@@ -1558,7 +1568,7 @@ class LyricView @JvmOverloads constructor(
         val words = wordsOverride ?: (if (useSecondary) entry.secondaryWords else entry.words) ?: return
         val karaokePos = currentKaraokePosition()
         if (alignedRight) {
-            drawAlignedKaraokeWords(canvas, entry, words, startX, baseline, karaokePos, useSecondary, textOverride)
+            drawAlignedKaraokeWords(canvas, entry, words, lineIndex, startX, baseline, karaokePos, useSecondary, textOverride)
             return
         }
         val availW = (width - paddingLeft - paddingRight - TEXT_EDGE_SAFE_INSET_DP * density).coerceAtLeast(1f)
@@ -1569,7 +1579,7 @@ class LyricView @JvmOverloads constructor(
             drawTextAligned(
                 canvas = canvas,
                 text = displayText,
-                paint = activePaint,
+                paint = if (isLineHighlighted(lineIndex)) activePaint else inactivePaint,
                 startX = startX,
                 baseline = baseline,
                 alignedRight = alignedRight,
@@ -1598,7 +1608,11 @@ class LyricView @JvmOverloads constructor(
             canvas.drawText(info.text, info.drawX(), info.y, inactivePaint)
         }
 
-        val sweepFraction = calculateSweepFraction(entry, karaokePos, words, activePaint)
+        val sweepFraction = if (isLineHighlighted(lineIndex)) {
+            calculateSweepFraction(entry, karaokePos, words, activePaint)
+        } else {
+            0f
+        }
         if (sweepFraction > 0f) {
             val lineGroups = wordInfos.groupBy { it.visualLine }.toSortedMap()
             val lineWidths = lineGroups.mapValues { (_, infos) -> infos.sumOf { it.w.toDouble() }.toFloat() }
@@ -1747,6 +1761,7 @@ class LyricView @JvmOverloads constructor(
         canvas: Canvas,
         entry: LineEntry,
         words: List<LyricWord>,
+        lineIndex: Int,
         startX: Float,
         baseline: Float,
         karaokePos: Long,
@@ -1760,15 +1775,21 @@ class LyricView @JvmOverloads constructor(
         val availW = (width - paddingLeft - paddingRight - TEXT_EDGE_SAFE_INSET_DP * density).toInt().coerceAtLeast(1)
         if (availW <= 0) return
 
+        val isHighlighted = isLineHighlighted(lineIndex)
         val activeLayout = buildLayout(text, activePaint, availW, alignedRight = true)
         val inactiveLayout = buildLayout(text, inactivePaint, availW, alignedRight = true)
-        val progress = calculateKaraokeCharProgress(entry, words, karaokePos)
         val translateY = baseline - activeLayout.getLineBaseline(0).toFloat()
 
         canvas.save()
         canvas.translate(startX, translateY)
         inactiveLayout.draw(canvas)
 
+        if (!isHighlighted) {
+            canvas.restore()
+            return
+        }
+
+        val progress = calculateKaraokeCharProgress(entry, words, karaokePos)
         val activeWordText = progress.activeWordText
         val activeWord = progress.activeWord
         drawAlignedCompletedText(
@@ -2278,4 +2299,29 @@ internal fun isLyricViewLineHighlighted(
     index in activeHighlightIndices
 } else {
     index == currentIndex
+}
+
+internal data class SingleLineMarqueeFrame(
+    val offsetPx: Float,
+    val cycleDistancePx: Float
+)
+
+internal fun calculateSingleLineMarqueeFrame(
+    elapsedMs: Long,
+    textWidth: Float,
+    speedPxPerSecond: Float,
+    gapPx: Float,
+    initialHoldMs: Long
+): SingleLineMarqueeFrame {
+    val distance = (textWidth + gapPx).coerceAtLeast(0f)
+    if (distance <= 0f || speedPxPerSecond <= 0f) {
+        return SingleLineMarqueeFrame(offsetPx = 0f, cycleDistancePx = distance)
+    }
+    val scrollMs = ((distance / speedPxPerSecond) * 1000f).toLong().coerceAtLeast(1L)
+    val movingElapsedMs = (elapsedMs - initialHoldMs).coerceAtLeast(0L)
+    val phaseMs = if (elapsedMs < initialHoldMs) 0L else movingElapsedMs % scrollMs
+    return SingleLineMarqueeFrame(
+        offsetPx = distance * (phaseMs.toFloat() / scrollMs.toFloat()),
+        cycleDistancePx = distance
+    )
 }

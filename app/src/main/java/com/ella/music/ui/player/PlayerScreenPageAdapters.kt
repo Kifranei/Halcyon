@@ -46,6 +46,8 @@ internal fun CoverPageContent(
     dynamicCoverFailedPath: String?,
     dynamicCoverEnabled: Boolean,
     dynamicCoverCustomFolders: List<String>,
+    musicVideoVisible: Boolean,
+    onMusicVideoVisibleChange: (Boolean) -> Unit,
     immersiveAlbumCover: Boolean,
     playerBackgroundEnabled: Boolean,
     playerBackgroundUri: String,
@@ -169,6 +171,10 @@ internal fun CoverPageContent(
         dynamicCoverFailedPath = dynamicCoverFailedPath,
         dynamicCoverEnabled = dynamicCoverEnabled,
         dynamicCoverCustomFolders = dynamicCoverCustomFolders,
+        musicVideoVisible = musicVideoVisible,
+        onToggleMusicVideo = {
+            onMusicVideoVisibleChange(!musicVideoVisible)
+        },
         immersiveAlbumCover = immersiveAlbumCover,
         playerBackgroundEnabled = playerBackgroundEnabled,
         playerBackgroundUri = playerBackgroundUri,
@@ -287,7 +293,7 @@ internal fun CoverPageContent(
                 }
             }
         },
-        onSeek = { fraction -> playerViewModel.seekTo((fraction * duration).toLong()) },
+        onSeek = { fraction -> playerViewModel.seekToProgress(fraction, duration) },
         onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
         onPrevious = { playerViewModel.skipToPrevious() },
         onSwipePrevious = onSwipePrevious,
@@ -703,6 +709,8 @@ internal fun DetailPageContent(
         onArtist = { name -> onNavigateToArtist(name) },
         onComposer = { name -> onNavigateToMetadataCategory("composer", name) },
         onLyricist = { name -> onNavigateToMetadataCategory("lyricist", name) },
+        onYear = { year -> onNavigateToMetadataCategory("year", year) },
+        onGenre = { genre -> onNavigateToMetadataCategory("genre", genre) },
         onNeteaseSong = { openNetease(neteaseInfo?.musicId?.takeIf { it.isNotBlank() }?.let(::neteaseSongUrl)) },
         onNeteaseArtist = { id -> openNetease(neteaseArtistUrl(id)) },
         onNeteaseAlbum = { openNetease(neteaseInfo?.albumId?.takeIf { it.isNotBlank() }?.let(::neteaseAlbumUrl)) },

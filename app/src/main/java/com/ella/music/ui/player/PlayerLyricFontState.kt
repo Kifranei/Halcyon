@@ -9,7 +9,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.ella.music.data.SettingsManager
-import com.ella.music.ui.theme.bundledMiSansSemiboldFontFamily
+import com.ella.music.ui.components.ScriptFontPaths
+import com.ella.music.ui.settings.SYSTEM_FONT_PATH
 
 internal data class PlayerLyricFontState(
     val fontFamily: FontFamily?,
@@ -30,6 +31,8 @@ internal fun rememberPlayerLyricFontState(
     settingsManager: SettingsManager
 ): PlayerLyricFontState {
     val lyricFontPath by settingsManager.lyricFontPath.collectAsState(initial = "")
+    val lyricWesternFontPath by settingsManager.lyricWesternFontPath.collectAsState(initial = "")
+    val lyricCjkFontPath by settingsManager.lyricCjkFontPath.collectAsState(initial = "")
     val lyricFontWeightValue by settingsManager.lyricFontWeight.collectAsState(initial = 800)
     val lyricFontScaleValue by settingsManager.lyricFontScale.collectAsState(initial = 100)
     val lyricSecondaryFontScaleValue by settingsManager.lyricSecondaryFontScale.collectAsState(initial = 100)
@@ -47,33 +50,24 @@ internal fun rememberPlayerLyricFontState(
     )
     val lyricShareUseLyricFont by settingsManager.lyricShareUseLyricFont.collectAsState(initial = false)
     val lyricFontApplyToPage by settingsManager.lyricFontApplyToPage.collectAsState(initial = true)
-    val bundledDefaultLyricFontPath = remember(context) { ensureBundledMiSansSemiboldPath(context) }
-    val preferBundledLyricFontByDefault = remember { !isXiaomiFamilyPlayerDevice() }
-    val defaultLyricFontPath = remember(preferBundledLyricFontByDefault, bundledDefaultLyricFontPath) {
-        bundledDefaultLyricFontPath.takeIf { preferBundledLyricFontByDefault }
+    val bundledInterPath = remember(context) { ensureBundledInterPath(context) }
+    val bundledCjkPath = remember(context) { ensureBundledMiSansSemiboldPath(context) }
+    val migratedLegacyCjkPath = remember(lyricFontPath) {
+        lyricFontPath.takeUnless { it.contains("Inter", ignoreCase = true) }.orEmpty()
     }
-    val effectiveLyricFontPath = remember(lyricFontPath, defaultLyricFontPath) {
-        lyricFontPath.ifBlank { defaultLyricFontPath.orEmpty() }
+    val effectiveWesternPath = lyricWesternFontPath.ifBlank { bundledCjkPath }
+    val effectiveCjkPath = lyricCjkFontPath.ifBlank {
+        migratedLegacyCjkPath.ifBlank { bundledCjkPath }
     }
-    val effectiveLyricFontWeightValue = remember(lyricFontWeightValue, lyricFontPath, defaultLyricFontPath) {
-        when {
-            lyricFontPath.isNotBlank() -> lyricFontWeightValue
-            defaultLyricFontPath != null -> 800
-            else -> lyricFontWeightValue
-        }
+    val effectiveLyricFontPath = remember(effectiveWesternPath, effectiveCjkPath) {
+        ScriptFontPaths(effectiveWesternPath, effectiveCjkPath).encode()
     }
-    val defaultLyricFontFamily = remember(preferBundledLyricFontByDefault, context) {
-        if (!preferBundledLyricFontByDefault) {
-            null
-        } else {
-            bundledMiSansSemiboldFontFamily(context)
-        }
-    }
-    val lyricFontFamily = remember(effectiveLyricFontPath, effectiveLyricFontWeightValue, defaultLyricFontFamily) {
+    val effectiveLyricFontWeightValue = lyricFontWeightValue
+    val lyricFontFamily = remember(effectiveLyricFontPath, effectiveLyricFontWeightValue) {
         effectiveLyricFontPath.toPlayerLyricFontFamily(
             weight = effectiveLyricFontWeightValue,
             italic = false
-        ) ?: defaultLyricFontFamily
+        )
     }
     val lyricFontWeight = remember(effectiveLyricFontWeightValue) {
         FontWeight(effectiveLyricFontWeightValue.coerceIn(100, 900))
@@ -124,10 +118,11 @@ internal fun rememberPlayerLyricFontState(
 
     return PlayerLyricFontState(
         // fontFamily drives the PlayerSongMetaText group (song title + artist + annotation) on
-        // the player/lyrics pages. When the "apply font to page" toggle is off, return null so
-        // those texts fall back to the global app font, leaving the lyric body font untouched.
+        // the player/lyrics pages. fontPath drives the lyric body (SmoothLyricView). Both honour
+        // the "apply font to page" toggle — when off, the entire page (title, artist, AND lyrics)
+        // falls back to the global/system font so the switch is actually effective.
         fontFamily = if (lyricFontApplyToPage) lyricFontFamily else null,
-        fontPath = effectiveLyricFontPath,
+        fontPath = if (lyricFontApplyToPage) effectiveLyricFontPath else "",
         fontWeight = lyricFontWeight,
         fontScale = lyricFontScale,
         secondaryFontScale = lyricSecondaryFontScale,

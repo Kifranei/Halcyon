@@ -172,7 +172,9 @@
     <string name="settings_app_icon">Значок приложения</string>
     <string name="settings_app_icon_summary">Переключает значок на рабочем столе. Текущий: %1$s. Некоторым лаунчерам нужно немного времени для обновления</string>
     <string name="settings_app_icon_default">По умолчанию</string>
-    <string name="settings_app_icon_anime">Аниме</string>
+    <string name="settings_app_icon_anime">Девушка</string>
+    <string name="settings_app_icon_black_hair">Темноволосая девушка</string>
+    <string name="settings_app_icon_loli">Маленькая девочка</string>
 
     <string name="settings_preferences">Настройки приложения</string>
     <string name="settings_preferences_summary">Настройки внешнего вида, дома и персонализации</string>
@@ -401,6 +403,21 @@
     <string name="album_sort_artist">Имя исполнителя</string>
     <string name="album_sort_track">Отследить заказ</string>
     <string name="album_copyright">Авторское право</string>
+    <string name="album_publisher">Издатель</string>
+    <string name="settings_backup_webdav_auto_title">Автоматическое резервное копирование</string>
+    <string name="settings_backup_webdav_auto_summary">Загружать полную копию с выбранным интервалом во время работы приложения</string>
+    <string name="settings_backup_webdav_interval_title">Интервал резервного копирования</string>
+    <string name="settings_backup_webdav_interval_summary">Отсчёт начинается заново после успешного копирования</string>
+    <string name="settings_backup_webdav_interval_value">%1$d ч</string>
+    <string name="remote_server_secondary_url_label">Резервный адрес сервера</string>
+    <string name="remote_server_stream_bitrate_label">Макс. битрейт воспроизведения (кбит/с, 0 — оригинал)</string>
+    <string name="remote_server_download_bitrate_label">Макс. битрейт загрузки (кбит/с, 0 — оригинал)</string>
+    <string name="remote_server_cover_size_label">Размер обложки (64–2048 px)</string>
+    <string name="remote_playlist_write_title">Разрешить изменение удалённых плейлистов</string>
+    <string name="remote_playlist_write_summary">По умолчанию только чтение; разрешает создание, переименование и изменение треков</string>
+    <string name="remote_playlist_write_locked">Запись удалённых плейлистов заблокирована</string>
+    <string name="player_remote_stream_quality">Качество потока: %1$s</string>
+    <string name="player_remote_stream_original">Исходное качество</string>
     <string name="album_release_date">Дата выхода</string>
     <string name="album_participating_artists">Участвующие художники</string>
     <string name="album_stat_songs">Песни</string>
@@ -791,6 +808,11 @@
     <string name="settings_playlist_special_entries">Показывать избранное и пятизвездочные записи на странице плейлиста</string>
     <string name="settings_playlist_special_entries_summary">Если этот параметр отключен, на странице списка воспроизведения отображаются только пользовательские списки воспроизведения; избранное и рейтинги остаются доступными в виде фильтров библиотеки.</string>
     <string name="settings_lyric_font">Лирический шрифт</string>
+    <string name="settings_lyric_font_western">Латинский шрифт</string>
+    <string name="settings_lyric_font_cjk">Шрифт CJK</string>
+    <string name="settings_lyric_font_western_default">Латинский шрифт по умолчанию (Inter)</string>
+    <string name="settings_lyric_font_cjk_default">Шрифт CJK по умолчанию</string>
+    <string name="settings_lyric_font_target_summary">Текущий: %1$s; нажмите и выберите отдельно ниже</string>
     <string name="settings_lyric_font_import">Импортировать шрифт</string>
     <string name="settings_lyric_font_list">Список шрифтов</string>
     <string name="settings_lyric_font_system_default_summary">Отрисовывайте тексты песен с помощью шрифта приложения по умолчанию.</string>
@@ -1031,6 +1053,12 @@
     <string name="player_netease_song_page">Страница песни</string>
     <string name="player_netease_artist_page">Страница исполнителя</string>
     <string name="player_netease_album_page">Страница альбома</string>
+    <string name="player_detail_year">Год</string>
+    <string name="player_detail_genre">Жанр</string>
+    <string name="player_detail_person_summary">%1$d треков · %2$s · %3$d альбомов</string>
+    <string name="player_detail_album_summary">%1$d треков · %2$s · %3$s</string>
+    <string name="player_detail_song_count">%1$d треков</string>
+    <string name="player_detail_song_count_duration">%1$d треков · %2$s</string>
     <string name="player_no_info">Нет доступной информации</string>
     <string name="player_added_to_playlists">Добавлено в плейлисты %1$d.</string>
     <string name="player_added_to_playlist_named">Добавлено в %1$s</string>

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -56,11 +57,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun AlbumCopyrightFooter(
     copyright: String,
-    genres: List<String>,
-    artists: List<String>,
-    composers: List<String>,
-    lyricists: List<String>,
-    year: String?,
+    publisher: String,
+    year: AlbumMetadataDisplayItem?,
+    genres: List<AlbumMetadataDisplayItem>,
+    artists: List<AlbumMetadataDisplayItem>,
+    composers: List<AlbumMetadataDisplayItem>,
+    lyricists: List<AlbumMetadataDisplayItem>,
     onGenreClick: (String) -> Unit,
     onArtistClick: (String) -> Unit,
     onComposerClick: (String) -> Unit,
@@ -71,71 +73,162 @@ internal fun AlbumCopyrightFooter(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        AlbumInfoSection(
-            title = stringResource(R.string.album_copyright),
-            values = copyright.lines().filter { it.isNotBlank() }
-        )
-        if (!year.isNullOrBlank()) {
-            AlbumInfoSection(
-                title = stringResource(R.string.category_year),
-                values = listOf(year),
-                onValueClick = onYearClick
+        copyright.lines().filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { values ->
+            AlbumTextInfoSection(
+                title = stringResource(R.string.album_copyright),
+                values = values
             )
         }
-        AlbumInfoSection(
+        publisher.lines().filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { values ->
+            AlbumTextInfoSection(
+                title = stringResource(R.string.album_publisher),
+                values = values
+            )
+        }
+        year?.let { item ->
+            AlbumMetadataSection(
+                title = stringResource(R.string.category_year),
+                items = listOf(item),
+                circularCover = false,
+                onItemClick = { onYearClick(item.name) }
+            )
+        }
+        AlbumMetadataSection(
             title = stringResource(R.string.category_genre),
-            values = genres,
-            onValueClick = onGenreClick
+            items = genres,
+            circularCover = false,
+            onItemClick = onGenreClick
         )
-        if (artists.isNotEmpty() || composers.isNotEmpty() || lyricists.isNotEmpty()) {
+        AlbumMetadataSection(
+            title = stringResource(R.string.player_detail_artist),
+            items = artists,
+            circularCover = true,
+            onItemClick = onArtistClick
+        )
+        AlbumMetadataSection(
+            title = stringResource(R.string.player_detail_composer),
+            items = composers,
+            circularCover = true,
+            onItemClick = onComposerClick
+        )
+        AlbumMetadataSection(
+            title = stringResource(R.string.player_detail_lyricist),
+            items = lyricists,
+            circularCover = true,
+            onItemClick = onLyricistClick
+        )
+    }
+}
+
+internal data class AlbumMetadataDisplayItem(
+    val name: String,
+    val songCount: Int,
+    val duration: Long,
+    val albumCount: Int,
+    val coverModel: Any?
+)
+
+@Composable
+private fun AlbumTextInfoSection(
+    title: String,
+    values: List<String>
+) {
+    if (values.isEmpty()) return
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.primary
+        )
+        values.forEach { value ->
             Text(
-                text = stringResource(R.string.album_participating_artists_label),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
+                text = value,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            AlbumInfoSection(
-                title = stringResource(R.string.player_detail_artist),
-                values = artists,
-                onValueClick = onArtistClick
-            )
-            AlbumInfoSection(
-                title = stringResource(R.string.player_detail_composer),
-                values = composers,
-                onValueClick = onComposerClick
-            )
-            AlbumInfoSection(
-                title = stringResource(R.string.player_detail_lyricist),
-                values = lyricists,
-                onValueClick = onLyricistClick
             )
         }
     }
 }
 
 @Composable
-private fun AlbumInfoSection(
+private fun AlbumMetadataSection(
     title: String,
-    values: List<String>,
-    onValueClick: ((String) -> Unit)? = null
+    items: List<AlbumMetadataDisplayItem>,
+    circularCover: Boolean,
+    onItemClick: (String) -> Unit
 ) {
-    if (values.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (items.isEmpty()) return
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Text(
             text = title,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            color = MiuixTheme.colorScheme.primary
         )
-        values.forEach { value ->
+        items.forEach { item ->
+            AlbumMetadataRow(
+                item = item,
+                circularCover = circularCover,
+                onClick = { onItemClick(item.name) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlbumMetadataRow(
+    item: AlbumMetadataDisplayItem,
+    circularCover: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SafeCoverImage(
+            model = item.coverModel,
+            contentDescription = item.name,
+            modifier = Modifier
+                .size(52.dp)
+                .clip(if (circularCover) CircleShape else RoundedCornerShape(12.dp)),
+            sizePx = 256
+        )
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = value,
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-                color = if (onValueClick != null) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.clickable(enabled = onValueClick != null) { onValueClick?.invoke(value) }
+                text = item.name,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MiuixTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(
+                    R.string.player_detail_person_summary,
+                    item.songCount,
+                    item.duration.formatPlaybackDuration(),
+                    item.albumCount
+                ),
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

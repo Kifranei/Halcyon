@@ -18,6 +18,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.ella.music.data.AppLogStore
 import com.ella.music.data.SettingsManager
@@ -251,6 +252,20 @@ class ExoPlayerManager(private val context: Context) {
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
+                val currentItem = mediaController?.currentMediaItem
+                val currentSong = _currentSong.value
+                // Replacing MediaMetadata for notification lyrics can surface as an internal
+                // discontinuity with a transient position. It is not a seek and must not reset
+                // the player page's progress or lyric timeline.
+                if (shouldIgnoreMetadataPatchDiscontinuity(
+                        reason = reason,
+                        isMetadataOnlyPatch = currentItem?.isMetadataOnlyPatch() == true,
+                        itemSong = currentItem?.toSongFromMediaItemExtras(),
+                        currentSong = currentSong
+                    )
+                ) {
+                    return
+                }
                 _currentPosition.value = newPosition.positionMs.coerceAtLeast(0L)
                 _duration.value = mediaController?.duration?.coerceAtLeast(0) ?: 0L
                 if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
@@ -260,8 +275,7 @@ class ExoPlayerManager(private val context: Context) {
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                 if (reorderingPlaylistForShuffle) return
-                // Metadata-only patches (bluetooth/notification lyrics, notification artwork,
-                // base session metadata) replace the current item's MediaMetadata via
+                // Artwork and base-session patches replace the current item's MediaMetadata via
                 // replaceMediaItem without changing the actual playback queue. These trigger
                 // onTimelineChanged with SOURCE_UPDATE, but the real playback state (isPlaying,
                 // position, queue, current song) is unchanged. Skip the full refresh to avoid
@@ -880,19 +894,27 @@ class ExoPlayerManager(private val context: Context) {
         }
     }
 
-    fun seekTo(positionMs: Long) {
-        val controller = mediaController ?: return
-        val duration = controller.duration
-        // Never let a seek land on/after the final frame: some formats (notably E-AC-3 / AC-3)
-        // treat that as end-of-stream and Media3 auto-advances to the next track, so dragging the
-        // progress bar to the very end "skips a song". Keep a small guard before the reported end.
-        val target = if (duration > 0L) {
-            positionMs.coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L))
-        } else {
-            positionMs.coerceAtLeast(0L)
-        }
+    fun seekTo(positionMs: Long): Long? {
+        val controller = mediaController ?: return null
+        val target = playbackSeekTarget(positionMs, controller.duration)
         controller.seekTo(target)
+        _currentPosition.value = target
         savePlaybackState(force = true)
+        return target
+    }
+
+    fun seekToProgress(progress: Float, fallbackDurationMs: Long): Long? {
+        val controller = mediaController ?: return null
+        val target = playbackSeekTargetForProgress(
+            progress = progress,
+            playerDurationMs = controller.duration,
+            fallbackDurationMs = fallbackDurationMs
+        ) ?: return null
+        controller.seekTo(target)
+        _currentPosition.value = target
+        if (controller.duration > 0L) _duration.value = controller.duration
+        savePlaybackState(force = true)
+        return target
     }
 
     fun toggleShuffle() {
@@ -1083,57 +1105,36 @@ class ExoPlayerManager(private val context: Context) {
         )
         when (decision.action) {
             MediaNotificationLyricPatchAction.Defer -> return false
-            MediaNotificationLyricPatchAction.Skip -> {
-                if (lyricText != null ||
-                    (currentItem.mediaMetadata.title == song.title &&
-                        currentItem.mediaMetadata.artist == song.artist)
-                ) {
-                    return true
-                }
-            }
+            MediaNotificationLyricPatchAction.Skip -> return true
             MediaNotificationLyricPatchAction.Patch,
             MediaNotificationLyricPatchAction.RestoreSongMetadata -> Unit
         }
 
-        val displayTitle = lyricText ?: song.title
-        val displayArtist = if (lyricText != null) {
-            lyricSecondaryText ?: "${song.title} · ${song.artist}"
-        } else {
-            song.artist
-        }
-
-        if (currentItem.mediaMetadata.title == displayTitle &&
-            currentItem.mediaMetadata.artist == displayArtist
-        ) {
-            bluetoothMetadataPatchState = if (lyricText == null) {
-                MediaNotificationLyricPatchPolicy.onCleared()
-            } else {
-                MediaNotificationLyricPatchPolicy.onPatched(songKey, payload, SystemClock.elapsedRealtime())
+        val commandArgs = Bundle().apply {
+            putString(PlaybackService.EXTRA_NOTIFICATION_LYRIC_SONG_KEY, songKey)
+            lyricText?.let { putString(PlaybackService.EXTRA_NOTIFICATION_LYRIC_TEXT, it) }
+            lyricSecondaryText?.let {
+                putString(PlaybackService.EXTRA_NOTIFICATION_LYRIC_SECONDARY_TEXT, it)
             }
-            return true
         }
-
-        val cachedArtwork = notificationArtworkCache.get(song.notificationArtworkKey())
-        val metadata = song.mediaMetadata(
-            titleOverride = displayTitle,
-            artistOverride = displayArtist,
-            artworkData = cachedArtwork,
-            includeArtworkUri = cachedArtwork != null
-        ).withPatchedExtrasFrom(currentItem, PATCH_REASON_BLUETOOTH_LYRIC)
-
-        val newItem = currentItem.buildUpon()
-            .setMediaMetadata(metadata)
-            .build()
-
         runCatching {
-            controller.replaceMediaItem(index, newItem)
-            bluetoothMetadataPatchState = if (lyricText == null) {
-                MediaNotificationLyricPatchPolicy.onCleared()
-            } else {
-                MediaNotificationLyricPatchPolicy.onPatched(songKey, payload, SystemClock.elapsedRealtime())
-            }
-            Log.d(TIMING_TAG, "media notification lyric metadata ${if (lyricText == null) "restored" else "patched"} mediaId=${song.id}")
+            controller.sendCustomCommand(
+                SessionCommand(PlaybackService.ACTION_UPDATE_NOTIFICATION_LYRIC, Bundle.EMPTY),
+                commandArgs
+            )
+        }.onFailure { error ->
+            Log.w(TIMING_TAG, "media notification lyric presentation update failed", error)
+            return false
         }
+        bluetoothMetadataPatchState = if (lyricText == null) {
+            MediaNotificationLyricPatchPolicy.onCleared()
+        } else {
+            MediaNotificationLyricPatchPolicy.onPatched(songKey, payload, SystemClock.elapsedRealtime())
+        }
+        Log.d(
+            TIMING_TAG,
+            "media notification lyric presentation ${if (lyricText == null) "cleared" else "updated"} mediaId=${song.id}"
+        )
         return true
     }
 
