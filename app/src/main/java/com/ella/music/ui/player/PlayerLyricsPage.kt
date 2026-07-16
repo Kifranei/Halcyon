@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.MusicRepository
-import com.ella.music.ui.components.SmoothLyricView
 import kotlin.math.abs
 
 @Composable
@@ -46,6 +45,7 @@ internal fun LyricsPlayerPage(
     showTranslation: Boolean,
     showPronunciation: Boolean,
     keepScreenOn: Boolean,
+    appleMusicWordLiftEnabled: Boolean,
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
     lyricSourceMode: Int,
@@ -183,30 +183,26 @@ internal fun LyricsPlayerPage(
                     )
             ) {
                 if (!lyricsLoading) {
-                    SmoothLyricView(
-                        songId = song?.id ?: 0L,
-                        songTitle = song?.title.orEmpty(),
-                        songArtist = song?.artist.orEmpty(),
+                    AppleMusicLyricsView(
                         lyrics = lyrics,
                         currentIndex = currentLyricIndex,
                         currentPositionMs = currentPositionMs,
                         isPlaying = isPlaying,
                         showTranslation = showTranslation,
                         showPronunciation = showPronunciation,
-                        fontScale = fontScale,
-                        fontPath = fontPath,
+                        fontFamily = fontFamily,
                         fontWeight = fontWeight,
-                        italic = italic,
-                        lyricTextAlign = lyricTextAlign,
-                        primaryTextSizeSp = primaryTextSizeSp,
+                        fontScale = fontScale,
                         secondaryFontScale = secondaryFontScale,
+                        primaryTextSizeSp = primaryTextSizeSp,
                         secondaryTextSizeSp = secondaryTextSizeSp,
+                        lyricTextAlign = lyricTextAlign,
                         contentColor = palette.onBackground,
-                        // Keep far lines sharp over a busy custom wallpaper so they stay readable.
-                        nonCurrentLineBlurEnabled = !useCustomPlayerBackground,
+                        wordLiftEnabled = appleMusicWordLiftEnabled,
                         onLineClick = onLineClick,
                         onLineDoubleClick = onLineDoubleClick,
                         onLineLongClick = onLineLongClick,
+                        nonCurrentLineBlurEnabled = !useCustomPlayerBackground,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

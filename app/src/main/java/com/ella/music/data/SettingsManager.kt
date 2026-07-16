@@ -118,6 +118,10 @@ class SettingsManager(private val context: Context) {
         val KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY = intPreferencesKey("desktop_lyric_status_bar_secondary")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY_OPACITY = intPreferencesKey("desktop_lyric_status_bar_secondary_opacity")
         val KEY_DESKTOP_LYRIC_STATUS_BAR_MERGE_SECONDARY = booleanPreferencesKey("desktop_lyric_status_bar_merge_secondary")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_FONT_SCALE = intPreferencesKey("desktop_lyric_status_bar_font_scale")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_TRANSLATION_SCALE = intPreferencesKey("desktop_lyric_status_bar_translation_scale")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_OPACITY = intPreferencesKey("desktop_lyric_status_bar_opacity")
+        val KEY_DESKTOP_LYRIC_STATUS_BAR_TEXT_COLOR = intPreferencesKey("desktop_lyric_status_bar_text_color")
         val KEY_DESKTOP_LYRIC_LOCKED = booleanPreferencesKey("desktop_lyric_locked")
         val KEY_DESKTOP_LYRIC_FONT_SCALE = intPreferencesKey("desktop_lyric_font_scale")
         val KEY_DESKTOP_LYRIC_TRANSLATION_SCALE = intPreferencesKey("desktop_lyric_translation_scale")
@@ -146,6 +150,7 @@ class SettingsManager(private val context: Context) {
         val KEY_LYRIC_PRONUNCIATION_BELOW = booleanPreferencesKey("lyric_pronunciation_below")
         val KEY_LYRIC_PAGE_TRANSLATION = booleanPreferencesKey("lyric_page_translation")
         val KEY_LYRIC_PAGE_KEEP_SCREEN_ON = booleanPreferencesKey("lyric_page_keep_screen_on")
+        val KEY_APPLE_MUSIC_LYRICS_WORD_LIFT = booleanPreferencesKey("apple_music_lyrics_word_lift")
         val KEY_MINI_PLAYER_LYRIC_TRANSLATION = booleanPreferencesKey("mini_player_lyric_translation")
         val KEY_MINI_PLAYER_LYRIC_SECONDARY = intPreferencesKey("mini_player_lyric_secondary")
         val KEY_MINI_PLAYER_COVER_ROTATION = booleanPreferencesKey("mini_player_cover_rotation")
@@ -611,6 +616,10 @@ class SettingsManager(private val context: Context) {
     val desktopLyricStatusBarSecondary get() = desktopLyricSettings.desktopLyricStatusBarSecondary
     val desktopLyricStatusBarSecondaryOpacity get() = desktopLyricSettings.desktopLyricStatusBarSecondaryOpacity
     val desktopLyricStatusBarMergeSecondary get() = desktopLyricSettings.desktopLyricStatusBarMergeSecondary
+    val desktopLyricStatusBarFontScale get() = desktopLyricSettings.desktopLyricStatusBarFontScale
+    val desktopLyricStatusBarTranslationScale get() = desktopLyricSettings.desktopLyricStatusBarTranslationScale
+    val desktopLyricStatusBarOpacity get() = desktopLyricSettings.desktopLyricStatusBarOpacity
+    val desktopLyricStatusBarTextColor get() = desktopLyricSettings.desktopLyricStatusBarTextColor
     val desktopLyricLocked get() = desktopLyricSettings.desktopLyricLocked
     val desktopLyricFontScale get() = desktopLyricSettings.desktopLyricFontScale
     val desktopLyricTranslationScale get() = desktopLyricSettings.desktopLyricTranslationScale
@@ -632,6 +641,10 @@ class SettingsManager(private val context: Context) {
     suspend fun setDesktopLyricStatusBarSecondary(mode: Int) = desktopLyricSettings.setDesktopLyricStatusBarSecondary(mode)
     suspend fun setDesktopLyricStatusBarSecondaryOpacity(opacity: Int) = desktopLyricSettings.setDesktopLyricStatusBarSecondaryOpacity(opacity)
     suspend fun setDesktopLyricStatusBarMergeSecondary(enabled: Boolean) = desktopLyricSettings.setDesktopLyricStatusBarMergeSecondary(enabled)
+    suspend fun setDesktopLyricStatusBarFontScale(scale: Int) = desktopLyricSettings.setDesktopLyricStatusBarFontScale(scale)
+    suspend fun setDesktopLyricStatusBarTranslationScale(scale: Int) = desktopLyricSettings.setDesktopLyricStatusBarTranslationScale(scale)
+    suspend fun setDesktopLyricStatusBarOpacity(opacity: Int) = desktopLyricSettings.setDesktopLyricStatusBarOpacity(opacity)
+    suspend fun setDesktopLyricStatusBarTextColor(color: Int) = desktopLyricSettings.setDesktopLyricStatusBarTextColor(color)
     suspend fun setDesktopLyricLocked(locked: Boolean) = desktopLyricSettings.setDesktopLyricLocked(locked)
     suspend fun setDesktopLyricFontScale(scale: Int) = desktopLyricSettings.setDesktopLyricFontScale(scale)
     suspend fun setDesktopLyricTranslationScale(scale: Int) = desktopLyricSettings.setDesktopLyricTranslationScale(scale)
@@ -734,6 +747,8 @@ class SettingsManager(private val context: Context) {
     val lyricPageTranslation: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PAGE_TRANSLATION] ?: true }
     val lyricPageKeepScreenOn: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_LYRIC_PAGE_KEEP_SCREEN_ON] ?: false }
+    val appleMusicLyricsWordLift: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_APPLE_MUSIC_LYRICS_WORD_LIFT] ?: true }
     val miniPlayerLyricTranslation: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_MINI_PLAYER_LYRIC_TRANSLATION] ?: true }
     val miniPlayerLyricSecondary: Flow<Int> = context.dataStore.data.map {
@@ -1421,6 +1436,10 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setLyricPageKeepScreenOn(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRIC_PAGE_KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setAppleMusicLyricsWordLift(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_APPLE_MUSIC_LYRICS_WORD_LIFT] = enabled }
     }
 
     suspend fun setLyricPerspectiveEffect(enabled: Boolean) {
@@ -2488,10 +2507,13 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_AUDIO_FOCUS_DISABLED)
             setBoolean(KEY_LYRIC_PAGE_TRANSLATION)
             setBoolean(KEY_LYRIC_PAGE_KEEP_SCREEN_ON)
+            setBoolean(KEY_APPLE_MUSIC_LYRICS_WORD_LIFT)
+            setBoolean(KEY_LYRIC_PRONUNCIATION_BELOW)
             setBoolean(KEY_LYRIC_FONT_ITALIC)
             setBoolean(KEY_LYRIC_FONT_APPLY_TO_PAGE)
             setBoolean(KEY_LYRIC_FONT_APPLY_TO_DESKTOP)
             setBoolean(KEY_LYRIC_PERSPECTIVE_EFFECT)
+            setBoolean(KEY_FULL_TAG_SEARCH_ENABLED)
             setBoolean(KEY_MINI_PLAYER_LYRIC_TRANSLATION)
             setBoolean(KEY_MINI_PLAYER_COVER_ROTATION)
             setBoolean(KEY_MINI_PLAYER_LYRICS_ENABLED)
@@ -2521,6 +2543,7 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_ADD_TO_PLAYLIST_APPEND_TO_END)
             setBoolean(KEY_SHOW_ALBUM_ARTISTS)
             setBoolean(KEY_HOME_TILE_PIN_BUTTONS_VISIBLE)
+            setBoolean(KEY_HOME_TILE_GRADIENT_ENABLED)
             setBoolean(KEY_USE_ANDROID_MEDIA_LIBRARY)
             setBoolean(KEY_INITIAL_SCAN_PROMPT_HANDLED)
             setBoolean(KEY_LOCAL_PLAYLIST_SCAN_PROMPT_HANDLED)
@@ -2538,15 +2561,24 @@ class SettingsManager(private val context: Context) {
             setBoolean(KEY_MCP_SERVER_ENABLED)
             setBoolean(KEY_SLEEP_TIMER_STOP_AFTER_CURRENT)
             setBoolean(KEY_EQ_ENABLED)
+            setBoolean(KEY_COMP_ENABLED)
             setBoolean(KEY_BASS_BOOST_ENABLED)
             setBoolean(KEY_VIRTUALIZER_ENABLED)
             setBoolean(KEY_LYRIC_SHARE_USE_LYRIC_FONT)
             setBoolean(KEY_WEBDAV_AUTO_BACKUP_ENABLED)
+            setBoolean(KEY_USB_DAC_MODE)
 
             setInt(KEY_THEME_MODE)
             setInt(KEY_MONET_COLOR_MODE)
             setInt(KEY_PLAYER_BACKGROUND_THEME)
             setInt(KEY_EQ_PRESET)
+            setInt(KEY_EQ_Q)
+            setInt(KEY_TONE_BASS_DB)
+            setInt(KEY_TONE_TREBLE_DB)
+            setInt(KEY_COMP_THRESHOLD_DB)
+            setInt(KEY_COMP_RATIO)
+            setInt(KEY_COMP_MAKEUP_DB)
+            setInt(KEY_STEREO_WIDTH)
             setInt(KEY_BASS_BOOST_STRENGTH)
             setInt(KEY_VIRTUALIZER_STRENGTH)
             setInt(KEY_REVERB_PRESET)
@@ -2557,6 +2589,8 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_STARTUP_PLAY_MODE)
             setInt(KEY_COLOROS_LOCK_SCREEN_LYRIC_MODE)
             setInt(KEY_LYRIC_SOURCE_MODE)
+            setInt(KEY_LYRIC_PARSER_ENGINE)
+            setInt(KEY_PLAYER_TITLE_POSITION)
             setInt(KEY_PLAYER_LYRIC_TEXT_ALIGN)
             setInt(KEY_DESKTOP_LYRIC_FONT_SCALE)
             setInt(KEY_DESKTOP_LYRIC_WIDTH)
@@ -2576,6 +2610,7 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_LYRIC_COMPACT_SECONDARY_TEXT_SIZE)
             setInt(KEY_LYRIC_WIDE_PRIMARY_TEXT_SIZE)
             setInt(KEY_LYRIC_WIDE_SECONDARY_TEXT_SIZE)
+            setInt(KEY_LYRIC_PERSPECTIVE_Y_ANGLE)
             setInt(KEY_SORT_LIBRARY_SONG)
             setInt(KEY_SORT_ALBUM_LIST)
             setInt(KEY_SORT_ARTIST_LIST)
@@ -2584,6 +2619,9 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_SORT_ARTIST_DETAIL_ALBUM)
             setInt(KEY_SORT_FOLDER_LIST)
             setInt(KEY_SORT_FOLDER_DETAIL_SONG)
+            setInt(KEY_SORT_FOLDER_PLAYLIST_LIST)
+            setInt(KEY_SORT_FOLDER_PLAYLIST_DETAIL_SONG)
+            setInt(KEY_SORT_FOLDER_PLAYLIST_DETAIL_FOLDER)
             setInt(KEY_SORT_PLAYLIST_LIST)
             setInt(KEY_SORT_PLAYLIST_DETAIL_SONG)
             setInt(KEY_CATEGORY_GRID_COLUMNS)
@@ -2596,6 +2634,10 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_VERTICAL_ALIGN)
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY)
             setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_SECONDARY_OPACITY)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_FONT_SCALE)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_TRANSLATION_SCALE)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_OPACITY)
+            setInt(KEY_DESKTOP_LYRIC_STATUS_BAR_TEXT_COLOR)
             setInt(KEY_SLEEP_TIMER_CUSTOM_MINUTES)
             setInt(KEY_APP_WALLPAPER_OPACITY)
             setInt(KEY_APP_WALLPAPER_DIM)
@@ -2605,9 +2647,11 @@ class SettingsManager(private val context: Context) {
             setInt(KEY_AUDIO_VISUALIZER_OPACITY)
             setInt(KEY_HOME_CARD_OPACITY)
             setString(KEY_HOME_TILE_COLORS)
+            setString(KEY_HOME_TILE_GRADIENT_START_COLOR)
             setString(KEY_HOME_ONLINE_TILE_ORDER)
             setString(KEY_HOME_HIDDEN_ONLINE_TILES)
             setString(KEY_FOLDER_PLAYLISTS)
+            setString(KEY_LIBRARY_SOURCE)
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_SPEED)
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_BLUR)
             setInt(KEY_PLAYER_BEAUTIFUL_LYRICS_BRIGHTNESS)

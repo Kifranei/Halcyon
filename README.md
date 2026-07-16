@@ -57,6 +57,7 @@
 - 支持 Monet 动态取色，可从系统壁纸或当前歌曲封面生成全局强调色。
 - 非沉浸播放页可为 Hi-Res / MQ 音质歌曲显示封面角标。
 - 播放页支持跟手下拉关闭、动态背景、模糊背景、封面左右滑切歌和横屏队列封面切换；平板横屏可在底部播放条和紧凑导航条显示当前歌词。
+- 支持显示歌曲MV，请将”歌曲文件名-MV.mp4”或“歌曲文件名_MV.mp4”放到与歌曲同目录，播放到有MV的歌曲时候会显示MV按钮。
 
 ### 🎤 歌词体验
 
@@ -250,7 +251,7 @@ Halcyon 主项目以 **Apache-2.0** 协议开源。第三方组件保留其各�
 - **LX Music Mobile** — 提供 LX Music API 兼容实现与测试参考。
 - **RawS Music** — 提供 10 段均衡器、BiQuad 参数均衡与 DSP 核心参考。
 - **光锥音乐** — 界面设计与功能实现参考。
-- 感谢 Halcyon 所使用的 Miuix、Media3、FFmpeg、Lyricon、SuperLyricApi、LyricGetter-API、lyrico-audiotag / Lyrico、TagLib、163KeyDecrypter、Kyant Backdrop、Coil、OkHttp、Reorderable、accompanist-lyrics-core、accompanist-lyrics-ui、Beautiful Lyrics、RawS Music 以及其它开源项目。
+- 感谢 Halcyon 所使用的 Miuix、Media3、FFmpeg、Lyricon、SuperLyricApi、LyricGetter-API、lyrico-audiotag / Lyrico、TagLib、163KeyDecrypter、Kyant Backdrop、Coil、OkHttp、Reorderable、accompanist-lyrics-core、Beautiful Lyrics、RawS Music 以及其它开源项目。
 
 * 以及感谢各位群友积极的测试反馈。Halcyon 的开发与测试过程，也离不开各位群友的支持与鼓励。
 

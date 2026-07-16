@@ -57,6 +57,7 @@ It focuses on local music and lyrics, with a MIUI / HyperOS-inspired interface, 
 - Supports Monet dynamic color derived from the system wallpaper or the current song cover.
 - Non-immersive player covers can show a Hi-Res / MQ badge.
 - The player supports pull-down dismissal, dynamic backgrounds, blurred cover backgrounds, cover swipe-to-skip, and landscape queue-cover switching; tablet landscape docks can show the current lyric.
+- Supports displaying the song's music video (MV). Please place "SongFileName-MV.mp4" or "SongFileName_MV.mp4" in the same directory as the song. When playing a song that has an MV, the MV button will be displayed.
 
 ### 🎤 Lyrics
 
@@ -250,7 +251,7 @@ The Halcyon main project is licensed under **Apache-2.0**. Third-party component
 - **LX Music Mobile** — Provides LX Music API compatibility implementation and testing reference.
 - **RawS Music** — Reference for the 10-band equalizer, BiQuad parametric EQ, and DSP core.
 - **Light Cone Music** — Interface design and feature implementation reference.
-- Thanks to Miuix, Media3, FFmpeg, Lyricon, SuperLyricApi, LyricGetter-API, lyrico-audiotag / Lyrico, TagLib, 163KeyDecrypter, Kyant Backdrop, Coil, OkHttp, Reorderable, accompanist-lyrics-core, accompanist-lyrics-ui, Beautiful Lyrics, RawS Music, and other open source projects used by Halcyon.
+- Thanks to Miuix, Media3, FFmpeg, Lyricon, SuperLyricApi, LyricGetter-API, lyrico-audiotag / Lyrico, TagLib, 163KeyDecrypter, Kyant Backdrop, Coil, OkHttp, Reorderable, accompanist-lyrics-core, Beautiful Lyrics, RawS Music, and other open source projects used by Halcyon.
 
 ---
 

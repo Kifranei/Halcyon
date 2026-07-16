@@ -935,6 +935,13 @@
     <string name="settings_desktop_lyric_opacity">桌面歌詞透明度 %1$d%%</string>
     <string name="settings_desktop_lyric_opacity_summary">調低後歌詞會更淡，鎖定狀態也會保留</string>
     <string name="settings_desktop_lyric_color">桌面歌詞顏色</string>
+    <string name="settings_status_lyric_font_scale">狀態列歌詞大小 %1$d%%</string>
+    <string name="settings_status_lyric_font_scale_summary">單獨調整懸浮狀態列歌詞的主行尺寸</string>
+    <string name="settings_status_lyric_translation_scale">狀態列副行大小 %1$d%%</string>
+    <string name="settings_status_lyric_translation_scale_summary">單獨調整懸浮狀態列歌詞的翻譯或注音尺寸</string>
+    <string name="settings_status_lyric_opacity">狀態列歌詞透明度 %1$d%%</string>
+    <string name="settings_status_lyric_opacity_summary">僅調整懸浮狀態列歌詞的整體透明度</string>
+    <string name="settings_status_lyric_color">狀態列歌詞顏色</string>
     <string name="settings_enable_super_lyric">啟用 SuperLyric</string>
     <string name="settings_enable_super_lyric_summary">透過 SuperLyricApi 向 SuperLyric 生態發布逐字歌詞</string>
     <string name="settings_super_lyric_translation">傳送翻譯到 SuperLyric</string>
@@ -1381,7 +1388,6 @@
     <string name="about_summary_superlyricapi">SuperLyric 歌詞發佈 API（LGPL-2.1）</string>
     <string name="about_summary_lyricgetter">Lyric Getter 原文歌詞傳遞 API（LGPL-2.1）</string>
     <string name="about_summary_lyrico">歌曲標籤讀取與應用日誌頁面參考（Apache-2.0）</string>
-    <string name="about_summary_accompanist_lyrics_ui">逐字卡拉OK歌詞渲染與動畫效果（Apache-2.0）</string>
     <string name="about_summary_163keydecrypter">網易雲音樂 163 key 解密流程參考（MIT）</string>
     <string name="about_summary_kyant_backdrop">液態玻璃與背景模糊效果（Apache-2.0）</string>
     <string name="about_summary_coil">Kotlin 圖片載入函式庫（Apache-2.0）</string>
@@ -1712,4 +1718,18 @@
     <string name="remote_server_name_label">名稱（可選）</string>
     <string name="remote_server_empty">還沒有新增伺服器</string>
     <string name="remote_server_delete_message">確定刪除伺服器「%1$s」嗎？</string>
+    <string name="settings_apple_music_lyrics_word_lift">歌詞逐詞上浮</string>
+    <string name="settings_apple_music_lyrics_word_lift_summary">演唱時讓目前單詞輕微上浮；關閉後仍保留逐字羽化與長音發光</string>
+    <string name="folder_playlist_detail_summary_sorted">%1$d 首歌曲 · %2$d 個關聯資料夾 · %3$s</string>
+    <string name="folder_playlist_list_summary_sorted">%1$d 個資料夾播放清單 · %2$s</string>
+    <string name="folder_playlist_selected_playlists">已選擇 %1$d 個資料夾播放清單</string>
+    <string name="player_lyric_style_settings">歌詞樣式</string>
+    <string name="playlist_drag_selection_count">項目：%1$d</string>
+    <string name="remote_playlist_favorites">%1$s 收藏</string>
+    <string name="remote_source_opensubsonic">OpenSubsonic</string>
+    <string name="settings_full_tag_search">完整標籤搜尋</string>
+    <string name="settings_full_tag_search_summary_off">關閉後直接從 Android 媒體庫掃描，僅搜尋基本中繼資料</string>
+    <string name="settings_full_tag_search_summary_on">掃描時讀取完整音訊標籤；搜尋包含作曲者、作詞者、註解、別名與自訂標籤</string>
+    <string name="settings_player_dynamic_flow">Apple Music 背景動態效果</string>
+    <string name="settings_player_dynamic_flow_summary">關閉後保留 Apple Music 背景樣式，但不再持續流動；僅對 Apple Music 背景生效</string>
 </resources>
