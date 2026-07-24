@@ -39,7 +39,8 @@ import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.UserPlaylist
-import com.ella.music.data.tagIdentityKey
+import com.ella.music.data.model.Song
+import com.ella.music.data.model.playlistIdentityKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -49,6 +50,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun AddToPlaylistSheet(
     playlists: List<UserPlaylist>,
+    songsToAdd: List<Song> = emptyList(),
     songCount: Int? = null,
     onDismiss: () -> Unit,
     onCreatePlaylist: () -> Unit,
@@ -58,6 +60,7 @@ fun AddToPlaylistSheet(
     val scope = rememberCoroutineScope()
     val settingsManager = remember(context) { SettingsManager.getInstance(context) }
     val savedAppendToEnd by settingsManager.addToPlaylistAppendToEnd.collectAsState(initial = false)
+    val playlistCustomOrderIds by settingsManager.playlistCustomOrder.collectAsState(initial = emptyList())
     // Server playlists are shown as read-only snapshots. Keep this picker limited to writable
     // local playlists so a tap never looks successful while changing nothing remotely.
     val writablePlaylists = remember(playlists) { playlists.filter { !it.isRemote || it.remoteWritable } }
@@ -66,8 +69,11 @@ fun AddToPlaylistSheet(
     var multiSelect by remember { mutableStateOf(false) }
     var appendToEnd by remember(savedAppendToEnd) { mutableStateOf(savedAppendToEnd) }
     var sortMode by remember { mutableStateOf(AddPlaylistSortMode.Custom) }
-    val sortedPlaylists = remember(writablePlaylists, sortMode) {
-        writablePlaylists.sortedForAddToPlaylist(sortMode)
+    val sortedPlaylists = remember(writablePlaylists, playlistCustomOrderIds, sortMode) {
+        writablePlaylists.sortedForAddToPlaylist(
+            mode = sortMode,
+            customOrderIds = playlistCustomOrderIds
+        )
     }
     val visiblePlaylists = remember(sortedPlaylists, query) {
         query.trim().takeIf { it.isNotBlank() }?.let { q ->
@@ -75,6 +81,7 @@ fun AddToPlaylistSheet(
         } ?: sortedPlaylists
     }
     val selectedPlaylists = writablePlaylists.filter { it.id in selectedIds }
+    val targetSongKeys = remember(songsToAdd) { songsToAdd.mapTo(mutableSetOf()) { it.playlistIdentityKey() } }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -101,13 +108,32 @@ fun AddToPlaylistSheet(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Box(modifier = Modifier.weight(1f)) {
                 SortDropdownMenuContent(
-                    items = AddPlaylistSortMode.entries.map { mode ->
-                        SortDropdownItem(
-                            text = stringResource(mode.labelRes),
-                            selected = sortMode == mode,
-                            onClick = { sortMode = mode }
-                        )
-                    }
+                    items = directionalSortModeDropdownItems(
+                        fields = listOf(
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_sort_custom),
+                                ascendingMode = AddPlaylistSortMode.Custom,
+                                descendingMode = AddPlaylistSortMode.CustomDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_sort_updated_at),
+                                ascendingMode = AddPlaylistSortMode.UpdatedAtAsc,
+                                descendingMode = AddPlaylistSortMode.UpdatedAt
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_sort_name),
+                                ascendingMode = AddPlaylistSortMode.Name,
+                                descendingMode = AddPlaylistSortMode.NameDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_sort_song_count),
+                                ascendingMode = AddPlaylistSortMode.SongCountAsc,
+                                descendingMode = AddPlaylistSortMode.SongCount
+                            )
+                        ),
+                        selectedMode = sortMode,
+                        onSelect = { sortMode = it }
+                    )
                 ) {
                     Box(
                         modifier = Modifier
@@ -161,9 +187,12 @@ fun AddToPlaylistSheet(
             ) {
                 items(visiblePlaylists, key = { it.id }) { playlist ->
                     val selected = playlist.id in selectedIds
+                    val alreadyContainsAll = targetSongKeys.isNotEmpty() &&
+                        targetSongKeys.all { targetKey -> playlist.songs.any { it.key == targetKey } }
                     AddToPlaylistRow(
                         playlist = playlist,
                         selected = selected,
+                        enabled = !alreadyContainsAll,
                         onClick = {
                             if (multiSelect) {
                                 selectedIds = if (selected) {
@@ -206,6 +235,7 @@ fun AddToPlaylistSheet(
 private fun AddToPlaylistRow(
     playlist: UserPlaylist,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val coverModel = remember(playlist.id, playlist.songs) { playlist.coverModel() }
@@ -213,7 +243,7 @@ private fun AddToPlaylistRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -242,14 +272,14 @@ private fun AddToPlaylistRow(
             Text(
                 text = playlist.name,
                 fontSize = 15.sp,
-                color = MiuixTheme.colorScheme.onSurface,
+                color = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = stringResource(R.string.song_count, playlist.songs.size),
                 fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else 0.55f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -302,16 +332,16 @@ private fun AddPlaylistChip(
 @Composable
 internal fun ArtistPickerContent(
     artists: List<String>,
+    mainViewModel: com.ella.music.viewmodel.MainViewModel,
     onArtistSelected: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     SongSheetColumn {
-        artists.distinctBy { it.tagIdentityKey() }.forEach { artist ->
-            BasicComponent(
-                title = artist,
-                onClick = { onArtistSelected(artist) }
-            )
-        }
+        ArtistPickerRows(
+            artists = artists,
+            mainViewModel = mainViewModel,
+            onArtistSelected = onArtistSelected
+        )
         BasicComponent(
             title = stringResource(R.string.common_cancel),
             onClick = onDismiss

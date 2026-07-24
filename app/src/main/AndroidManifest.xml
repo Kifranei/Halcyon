@@ -65,9 +65,14 @@
         <meta-data android:name="lyricon_module_description" android:value="愿所有的心声都在旋律里靠岸。" />
         <meta-data android:name="lyricon_module_tags" android:resource="@array/lyricon_module_tags" />
 
+        <!-- Shown by MIUI/HyperOS in the uninstall confirmation dialog. -->
+        <meta-data android:name="app_description_title" android:resource="@string/miui_uninstall_title" />
+        <meta-data android:name="app_description_content" android:resource="@string/miui_uninstall_content" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:enableOnBackInvokedCallback="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Ella">
@@ -142,6 +147,7 @@
         <activity
             android:name=".ExternalPlaybackActivity"
             android:exported="true"
+            android:enableOnBackInvokedCallback="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@style/Theme.Ella.ExternalPlayback">
@@ -191,6 +197,32 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name=".player.PlaybackCompactWidgetProvider"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_APPWIDGET">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_playback_compact_info" />
+        </receiver>
+
+        <receiver
+            android:name=".player.PlaybackExpandedWidgetProvider"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_APPWIDGET">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_playback_expanded_info" />
+        </receiver>
 
         <service
             android:name=".player.DesktopLyricService"

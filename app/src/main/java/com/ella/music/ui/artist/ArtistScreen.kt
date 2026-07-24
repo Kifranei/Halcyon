@@ -79,6 +79,7 @@ import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.LazyListScrollIndicator
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LibrarySecondaryFloatingControlsBottomPadding
@@ -100,8 +101,9 @@ import com.ella.music.ui.components.ArtworkUsage
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.SongMoreActionHost
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
 import com.ella.music.ui.components.SortDropdownMenu
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.rememberSongArtworkState
@@ -204,8 +206,10 @@ fun ArtistScreen(
     val releaseAlbums = remember(albums, songs, artistName) {
         mainViewModel.getReleaseAlbumsForArtist(artistName)
     }
-    val showReleaseAlbums = remember(albums, songs, artistName, showAlbumArtists) {
-        showAlbumArtists && mainViewModel.hasAlbumArtistTags() && releaseAlbums.isNotEmpty()
+    val showReleaseAlbums = remember(albums, songs, artistName, showAlbumArtists, artistSongs) {
+        mainViewModel.hasAlbumArtistTags() &&
+            releaseAlbums.isNotEmpty() &&
+            (showAlbumArtists || artistSongs.isEmpty())
     }
     val albumDurations = remember(songs) {
         LibraryAlbumAggregator.durationsByAlbumIdentity(songs)
@@ -246,6 +250,9 @@ fun ArtistScreen(
     val hasComposerCategory = remember(songs, artistName) {
         mainViewModel.hasMetadataCategory("composer", artistName)
     }
+    val hasArrangerCategory = remember(songs, artistName) {
+        mainViewModel.hasMetadataCategory("arranger", artistName)
+    }
     val hasLyricistCategory = remember(songs, artistName) {
         mainViewModel.hasMetadataCategory("lyricist", artistName)
     }
@@ -261,7 +268,12 @@ fun ArtistScreen(
     }
     val selectedArtistTab = selectedTabTarget.takeIf { it in tabs } ?: ArtistTab.Songs
     val listState = rememberLazyListState()
-    val hasArtistJumpActions = hasComposerCategory || hasLyricistCategory || !neteaseArtistUrl.isNullOrBlank()
+    RestoreListScrollAfterSearch(
+        searchExpanded = searchExpanded,
+        query = searchQuery,
+        listState = listState
+    )
+    val hasArtistJumpActions = hasComposerCategory || hasArrangerCategory || hasLyricistCategory || !neteaseArtistUrl.isNullOrBlank()
     val artistDetailListBodyStartIndex = 3 + if (hasArtistJumpActions) 1 else 0
     val activeArtistListSize = when (selectedArtistTab) {
         ArtistTab.Songs -> sortedArtistSongs.size
@@ -311,6 +323,16 @@ fun ArtistScreen(
         usage = ArtworkUsage.ArtistImage,
         showDefaultWhenMissing = false
     )
+    // The representative song is still chosen by the #266 policy above; only the decoded
+    // source changes here so that the header is no longer capped at the list thumbnail size.
+    val artistOriginalCoverModel by produceState<Any?>(
+        initialValue = artistCoverState.model,
+        representativeCoverSong?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") }
+    ) {
+        value = withContext(Dispatchers.IO) {
+            representativeCoverSong?.let(mainViewModel::getOriginalCoverModel) ?: artistCoverState.model
+        }
+    }
     val customArtistCoverAssets = rememberArtistCoverAssets(
         artistName = artistName,
         folderLocation = artistCoverFolderUri,
@@ -469,7 +491,7 @@ fun ArtistScreen(
             item {
                 ArtistHeader(
                     artistName = artistName,
-                    fallbackCoverModel = artistCoverState.model,
+                    fallbackCoverModel = artistOriginalCoverModel,
                     customCoverAssets = customArtistCoverAssets,
                     dynamicCoverEnabled = dynamicCoverEnabled,
                     carousel = artistCoverCarousel,
@@ -488,9 +510,11 @@ fun ArtistScreen(
                 item {
                     ArtistJumpActions(
                         hasComposerCategory = hasComposerCategory,
+                        hasArrangerCategory = hasArrangerCategory,
                         hasLyricistCategory = hasLyricistCategory,
                         hasNeteaseArtist = !neteaseArtistUrl.isNullOrBlank(),
                         onComposerClick = { onMetadataCategoryClick("composer", artistName) },
+                        onArrangerClick = { onMetadataCategoryClick("arranger", artistName) },
                         onLyricistClick = { onMetadataCategoryClick("lyricist", artistName) },
                         onNeteaseClick = { openUrl(context, neteaseArtistUrl.orEmpty()) }
                     )
@@ -509,7 +533,11 @@ fun ArtistScreen(
                 ArtistTab.Songs -> {
                     item {
                         Text(
-                            text = stringResource(R.string.artist_song_count_sorted, sortedArtistSongs.size, stringResource(sortMode.labelRes)),
+                            text = stringResource(
+                                R.string.artist_song_count_sorted,
+                                sortedArtistSongs.size,
+                                com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
+                            ),
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -556,7 +584,11 @@ fun ArtistScreen(
                 ArtistTab.ParticipatedAlbums -> {
                     item {
                         Text(
-                            text = stringResource(R.string.artist_participated_album_count_sorted, sortedParticipatedAlbums.size, stringResource(albumSortMode.labelRes)),
+                            text = stringResource(
+                                R.string.artist_participated_album_count_sorted,
+                                sortedParticipatedAlbums.size,
+                                com.ella.music.ui.components.sortLabel(albumSortMode.labelRes, albumSortMode.isDescending())
+                            ),
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -599,7 +631,11 @@ fun ArtistScreen(
                 ArtistTab.ReleaseAlbums -> {
                     item {
                         Text(
-                            text = stringResource(R.string.artist_release_album_count_sorted, sortedReleaseAlbums.size, stringResource(albumSortMode.labelRes)),
+                            text = stringResource(
+                                R.string.artist_release_album_count_sorted,
+                                sortedReleaseAlbums.size,
+                                com.ella.music.ui.components.sortLabel(albumSortMode.labelRes, albumSortMode.isDescending())
+                            ),
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -790,29 +826,82 @@ fun ArtistScreen(
                     .align(Alignment.TopEnd)
             ) {
                 val sortItems = if (selectedArtistTab == ArtistTab.Songs) {
-                    ArtistDetailSongSortMode.entries.map { mode ->
-                        SortDropdownItem(
-                            text = stringResource(mode.labelRes),
-                            selected = sortMode == mode,
-                            onClick = {
-                                LibrarySortUiState.artistDetailSongSortIndex = mode.ordinal
-                                scope.launch { mainViewModel.settingsManager.setArtistDetailSongSortIndex(mode.ordinal) }
-                                scrollToTopRequest++
-                            }
-                        )
-                    }
+                    directionalSortModeDropdownItems(
+                        fields = listOf(
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.artist_sort_title),
+                                ascendingMode = ArtistDetailSongSortMode.Title,
+                                descendingMode = ArtistDetailSongSortMode.TitleDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.artist_sort_album_track),
+                                ascendingMode = ArtistDetailSongSortMode.AlbumTrack,
+                                descendingMode = ArtistDetailSongSortMode.AlbumTrackDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.artist_sort_file_name),
+                                ascendingMode = ArtistDetailSongSortMode.FileName,
+                                descendingMode = ArtistDetailSongSortMode.FileNameDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.artist_sort_duration),
+                                ascendingMode = ArtistDetailSongSortMode.DurationAsc,
+                                descendingMode = ArtistDetailSongSortMode.Duration
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_date_added),
+                                ascendingMode = ArtistDetailSongSortMode.DateAddedAsc,
+                                descendingMode = ArtistDetailSongSortMode.DateAdded
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_date_modified),
+                                ascendingMode = ArtistDetailSongSortMode.DateModifiedAsc,
+                                descendingMode = ArtistDetailSongSortMode.DateModified
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_year),
+                                ascendingMode = ArtistDetailSongSortMode.YearAsc,
+                                descendingMode = ArtistDetailSongSortMode.YearDesc
+                            )
+                        ),
+                        selectedMode = sortMode,
+                        onSelect = { mode ->
+                            LibrarySortUiState.artistDetailSongSortIndex = mode.ordinal
+                            scope.launch { mainViewModel.settingsManager.setArtistDetailSongSortIndex(mode.ordinal) }
+                            scrollToTopRequest++
+                        }
+                    )
                 } else {
-                    ArtistDetailAlbumSortMode.entries.map { mode ->
-                        SortDropdownItem(
-                            text = stringResource(mode.labelRes),
-                            selected = albumSortMode == mode,
-                            onClick = {
-                                LibrarySortUiState.artistDetailAlbumSortIndex = mode.ordinal
-                                scope.launch { mainViewModel.settingsManager.setArtistDetailAlbumSortIndex(mode.ordinal) }
-                                scrollToTopRequest++
-                            }
-                        )
-                    }
+                    directionalSortModeDropdownItems(
+                        fields = listOf(
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_year),
+                                ascendingMode = ArtistDetailAlbumSortMode.YearAsc,
+                                descendingMode = ArtistDetailAlbumSortMode.YearDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.artist_sort_song_count),
+                                ascendingMode = ArtistDetailAlbumSortMode.SongCountAsc,
+                                descendingMode = ArtistDetailAlbumSortMode.SongCount
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.artist_sort_duration),
+                                ascendingMode = ArtistDetailAlbumSortMode.DurationAsc,
+                                descendingMode = ArtistDetailAlbumSortMode.Duration
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.artist_sort_album_name),
+                                ascendingMode = ArtistDetailAlbumSortMode.Name,
+                                descendingMode = ArtistDetailAlbumSortMode.NameDesc
+                            )
+                        ),
+                        selectedMode = albumSortMode,
+                        onSelect = { mode ->
+                            LibrarySortUiState.artistDetailAlbumSortIndex = mode.ordinal
+                            scope.launch { mainViewModel.settingsManager.setArtistDetailAlbumSortIndex(mode.ordinal) }
+                            scrollToTopRequest++
+                        }
+                    )
                 }
                 SortDropdownMenu(
                     items = sortItems,

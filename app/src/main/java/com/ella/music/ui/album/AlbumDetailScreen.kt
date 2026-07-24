@@ -65,16 +65,17 @@ import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.splitGenreNames
 import com.ella.music.ui.LibrarySortUiState
+import com.ella.music.ui.artist.selectArtistCoverSong
 import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.AppleStylePlayButton
 import com.ella.music.ui.components.ArtistPickerSheet
-import com.ella.music.ui.components.ArtworkUsage
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.CoverPreviewDialog
 import com.ella.music.ui.components.CreatePlaylistAndAddSheet
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.DefaultAlbumCover
 import com.ella.music.ui.components.DoubleTapScrollOverlay
+import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.FloatingSelectionControls
@@ -82,14 +83,15 @@ import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LibrarySecondaryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.ShuffleAllFloatingButton
 import com.ella.music.ui.components.SongMoreActionHost
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
 import com.ella.music.ui.components.SortDropdownMenu
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.ellaPageBackground
-import com.ella.music.ui.components.rememberSongArtworkState
 import com.ella.music.ui.components.rememberSongDeleteRequester
 import com.ella.music.ui.components.toFastIndexSection
 import com.ella.music.viewmodel.MainViewModel
@@ -124,6 +126,7 @@ fun AlbumDetailScreen(
     onNavigateToPlayer: () -> Unit
 ) {
     val albums by mainViewModel.albums.collectAsState()
+    val libraryCacheLoaded by mainViewModel.libraryCacheLoaded.collectAsState()
     val playlists by mainViewModel.playlists.collectAsState()
     val context = LocalContext.current
     val currentSong by playerViewModel.currentSong.collectAsState()
@@ -133,6 +136,7 @@ fun AlbumDetailScreen(
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val sortIndex by mainViewModel.settingsManager.albumDetailSongSortIndex.collectAsState(initial = LibrarySortUiState.albumDetailSongSortIndex)
     val showPlayNextInLists by mainViewModel.settingsManager.showPlayNextInLists.collectAsState(initial = false)
+    val artistCoverFolderUri by mainViewModel.settingsManager.artistCoverFolderUri.collectAsState(initial = "")
     val sortMode = AlbumDetailSongSortMode.entries.getOrElse(sortIndex) { AlbumDetailSongSortMode.Track }
     val scope = rememberCoroutineScope()
     var sortExpanded by remember { mutableStateOf(false) }
@@ -179,15 +183,15 @@ fun AlbumDetailScreen(
         }
     }
     val albumArtUri = mainViewModel.getAlbumArtUri(album?.artAlbumId ?: albumSongs.firstOrNull()?.albumId ?: 0L)
-    val albumCoverState = rememberSongArtworkState(
-        song = albumSongs.firstOrNull(),
-        albumArtUri = albumArtUri,
-        loadCoverArt = mainViewModel::getLargeCoverArtBitmap,
-        usage = ArtworkUsage.ArtistImage,
-        showDefaultWhenMissing = false
-    )
-    val albumCoverModel = albumCoverState.model
-    var coverPreviewVisible by remember(albumCoverModel) { mutableStateOf(false) }
+    val albumPreviewModel by produceState<Any?>(
+        initialValue = albumArtUri,
+        albumSongs.firstOrNull()?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") }
+    ) {
+        value = withContext(Dispatchers.IO) {
+            albumSongs.firstOrNull()?.let(mainViewModel::getOriginalCoverModel) ?: albumArtUri
+        }
+    }
+    var coverPreviewVisible by remember(albumPreviewModel) { mutableStateOf(false) }
     val neteaseAlbumUrl by produceState<String?>(initialValue = null, albumId, albumSongs) {
         value = mainViewModel.getNeteaseAlbumUrlForAlbum(albumId)
     }
@@ -244,6 +248,11 @@ fun AlbumDetailScreen(
             .flatMap { splitArtistNames(it.composer) }
             .distinctBy { it.lowercase(Locale.ROOT) }
     }
+    val participatingArrangers = remember(albumSongs) {
+        albumSongs
+            .flatMap { splitArtistNames(it.arranger) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+    }
     val participatingLyricists = remember(albumSongs) {
         albumSongs
             .flatMap { splitArtistNames(it.lyricist) }
@@ -271,11 +280,14 @@ fun AlbumDetailScreen(
     }
     val artistDisplayItems = remember(participatingArtists, albumSongs) {
         participatingArtists.map { artist ->
+            val artistSongs = mainViewModel.getSongsForArtist(artist, includeAlbumArtist = true)
             buildAlbumMetadataDisplayItem(
                 name = artist,
-                songs = mainViewModel.getSongsForArtist(artist),
+                songs = artistSongs,
                 mainViewModel = mainViewModel,
-                fallbackSong = albumSongs.firstOrNull()
+                fallbackSong = albumSongs.firstOrNull(),
+                artistCoverName = artist,
+                artistCoverSong = selectArtistCoverSong(artistSongs, artist)
             )
         }
     }
@@ -284,6 +296,16 @@ fun AlbumDetailScreen(
             buildAlbumMetadataDisplayItem(
                 name = composer,
                 songs = mainViewModel.getSongsForMetadataCategory("composer", composer),
+                mainViewModel = mainViewModel,
+                fallbackSong = albumSongs.firstOrNull()
+            )
+        }
+    }
+    val arrangerDisplayItems = remember(participatingArrangers, albumSongs) {
+        participatingArrangers.map { arranger ->
+            buildAlbumMetadataDisplayItem(
+                name = arranger,
+                songs = mainViewModel.getSongsForMetadataCategory("arranger", arranger),
                 mainViewModel = mainViewModel,
                 fallbackSong = albumSongs.firstOrNull()
             )
@@ -300,6 +322,11 @@ fun AlbumDetailScreen(
         }
     }
     val listState = rememberLazyListState()
+    RestoreListScrollAfterSearch(
+        searchExpanded = searchExpanded,
+        query = searchQuery,
+        listState = listState
+    )
     val albumSongHeaderCount = 2
     val showSongSideIndex = !selectionMode &&
         sortMode == AlbumDetailSongSortMode.Title &&
@@ -402,14 +429,18 @@ fun AlbumDetailScreen(
         }
     }
 
-    BackHandler(enabled = selectionMode || sortExpanded || searchExpanded) {
+    // Keep the explicit album-list restoration path for every system-back route.  Previously
+    // this handler was disabled for the normal detail state, so gesture/system back bypassed
+    // `onBack` and Navigation popped directly without restoring the album-list anchor.
+    BackHandler {
         when {
             selectionMode -> finishSelectionMode()
             searchExpanded -> {
                 searchExpanded = false
                 searchQuery = ""
             }
-            else -> sortExpanded = false
+            sortExpanded -> sortExpanded = false
+            else -> onBack()
         }
     }
 
@@ -429,7 +460,12 @@ fun AlbumDetailScreen(
             .fillMaxSize()
             .background(ellaPageBackground())
     ) {
-        LazyColumn(
+        if (album == null && albumSongs.isEmpty() && !libraryCacheLoaded) {
+            // Do not render AlbumHeader's "unknown album" fallback while a cold-start cache is
+            // still restoring. Besides being misleading, it made a recoverable service crash
+            // look like it had erased the album the user navigated to.
+            EllaCenteredLoadingIndicator()
+        } else LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 120.dp)
@@ -438,7 +474,7 @@ fun AlbumDetailScreen(
                 AlbumHeader(
                     album = album,
                     releaseDate = albumReleaseDate,
-                    albumCoverModel = albumCoverModel,
+                    albumCoverModel = albumPreviewModel,
                     songCount = sortedAlbumSongs.size,
                     duration = albumDuration,
                     hasNeteaseAlbum = !neteaseAlbumUrl.isNullOrBlank(),
@@ -474,7 +510,7 @@ fun AlbumDetailScreen(
                         R.string.album_sort_summary,
                         sortedAlbumSongs.size,
                         albumDuration.formatPlaybackDuration(),
-                        stringResource(sortMode.labelRes)
+                        com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
                     ),
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -550,6 +586,7 @@ fun AlbumDetailScreen(
                 albumGenres.isNotEmpty() ||
                 participatingArtists.isNotEmpty() ||
                 participatingComposers.isNotEmpty() ||
+                participatingArrangers.isNotEmpty() ||
                 participatingLyricists.isNotEmpty() ||
                 albumRecordedYear != null
             ) {
@@ -560,11 +597,15 @@ fun AlbumDetailScreen(
                         genres = genreDisplayItems,
                         artists = artistDisplayItems,
                         composers = composerDisplayItems,
+                        arrangers = arrangerDisplayItems,
                         lyricists = lyricistDisplayItems,
                         year = yearDisplayItem,
+                        mainViewModel = mainViewModel,
+                        artistCoverFolderUri = artistCoverFolderUri,
                         onGenreClick = { genre -> onNavigateToMetadataCategory("genre", genre) },
                         onArtistClick = onNavigateToArtist,
                         onComposerClick = { composer -> onNavigateToMetadataCategory("composer", composer) },
+                        onArrangerClick = { arranger -> onNavigateToMetadataCategory("arranger", arranger) },
                         onLyricistClick = { lyricist -> onNavigateToMetadataCategory("lyricist", lyricist) },
                         onYearClick = { year -> onNavigateToMetadataCategory("year", year) }
                     )
@@ -705,17 +746,46 @@ fun AlbumDetailScreen(
                     .align(Alignment.TopEnd)
             ) {
                 SortDropdownMenu(
-                    items = AlbumDetailSongSortMode.entries.map { mode ->
-                        SortDropdownItem(
-                            text = stringResource(mode.labelRes),
-                            selected = sortMode == mode,
-                            onClick = {
-                                LibrarySortUiState.albumDetailSongSortIndex = mode.ordinal
-                                scope.launch { mainViewModel.settingsManager.setAlbumDetailSongSortIndex(mode.ordinal) }
-                                scrollToTopRequest++
-                            }
-                        )
-                    }
+                    items = directionalSortModeDropdownItems(
+                        fields = listOf(
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.album_sort_track),
+                                ascendingMode = AlbumDetailSongSortMode.Track,
+                                descendingMode = AlbumDetailSongSortMode.TrackDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_title),
+                                ascendingMode = AlbumDetailSongSortMode.Title,
+                                descendingMode = AlbumDetailSongSortMode.TitleDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_file_name),
+                                ascendingMode = AlbumDetailSongSortMode.FileName,
+                                descendingMode = AlbumDetailSongSortMode.FileNameDesc
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_duration),
+                                ascendingMode = AlbumDetailSongSortMode.DurationAsc,
+                                descendingMode = AlbumDetailSongSortMode.Duration
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_date_added),
+                                ascendingMode = AlbumDetailSongSortMode.DateAddedAsc,
+                                descendingMode = AlbumDetailSongSortMode.DateAdded
+                            ),
+                            DirectionalSortModeField(
+                                text = stringResource(R.string.playlist_song_sort_date_modified),
+                                ascendingMode = AlbumDetailSongSortMode.DateModifiedAsc,
+                                descendingMode = AlbumDetailSongSortMode.DateModified
+                            )
+                        ),
+                        selectedMode = sortMode,
+                        onSelect = { mode ->
+                            LibrarySortUiState.albumDetailSongSortIndex = mode.ordinal
+                            scope.launch { mainViewModel.settingsManager.setAlbumDetailSongSortIndex(mode.ordinal) }
+                            scrollToTopRequest++
+                        }
+                    )
                 )
             }
         }
@@ -845,6 +915,7 @@ fun AlbumDetailScreen(
             ) {
                 ArtistPickerSheet(
                     artists = albumArtistChoices,
+                    mainViewModel = mainViewModel,
                     onArtistSelected = { artist ->
                         albumArtistChoices = emptyList()
                         onNavigateToArtist(artist)
@@ -866,6 +937,7 @@ fun AlbumDetailScreen(
                         compareByDescending<UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }
                             .thenByDescending { it.createdAt }
                     ),
+                    songsToAdd = songsToAdd,
                     songCount = songsToAdd.size,
                     onDismiss = { playlistPickerSongs = null },
                     onCreatePlaylist = {
@@ -908,9 +980,9 @@ fun AlbumDetailScreen(
                 finishSelectionMode()
             }
         )
-        if (coverPreviewVisible && albumCoverModel != null) {
+        if (coverPreviewVisible && albumPreviewModel != null) {
             CoverPreviewDialog(
-                model = albumCoverModel,
+                model = albumPreviewModel!!,
                 title = album?.name.orEmpty(),
                 onDismiss = { coverPreviewVisible = false }
             )
@@ -965,7 +1037,9 @@ private fun buildAlbumMetadataDisplayItem(
     name: String,
     songs: List<Song>,
     mainViewModel: MainViewModel,
-    fallbackSong: Song?
+    fallbackSong: Song?,
+    artistCoverName: String? = null,
+    artistCoverSong: Song? = null
 ): AlbumMetadataDisplayItem {
     val representativeSong = songs.firstOrNull() ?: fallbackSong
     return AlbumMetadataDisplayItem(
@@ -974,6 +1048,8 @@ private fun buildAlbumMetadataDisplayItem(
         duration = songs.sumOf { it.duration },
         albumCount = songs.map { it.albumIdentityId() }.distinct().size,
         coverModel = representativeSong?.coverUrl?.takeIf(String::isNotBlank)
-            ?: representativeSong?.albumId?.let(mainViewModel::getAlbumArtUri)
+            ?: representativeSong?.albumId?.let(mainViewModel::getAlbumArtUri),
+        artistCoverName = artistCoverName,
+        artistCoverSong = artistCoverSong
     )
 }

@@ -53,8 +53,10 @@ import com.ella.music.ui.components.EllaMiuixMenuItem
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.LazyListScrollIndicator
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.SideIndexListEndPadding
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.requestPinnedEllaShortcut
 import com.ella.music.ui.components.shareLocalSongs
@@ -123,6 +125,11 @@ fun PlaylistScreen(
     var rangeAnchorPlaylistId by remember { mutableStateOf<String?>(null) }
     var rangeTargetPlaylistId by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    RestoreListScrollAfterSearch(
+        searchExpanded = searchExpanded,
+        query = searchQuery,
+        listState = listState
+    )
     val scope = rememberCoroutineScope()
     val saveScope = context.findComponentActivity()?.lifecycleScope ?: scope
     val favorites = playlists.firstOrNull { it.id == FAVORITES_PLAYLIST_ID }
@@ -132,9 +139,23 @@ fun PlaylistScreen(
     val orderedCustomPlaylists = remember(storedCustomPlaylists, playlistCustomOrderIds) {
         storedCustomPlaylists.applyPlaylistCustomOrder(playlistCustomOrderIds)
     }
-    var manualCustomPlaylists by remember(orderedCustomPlaylists) { mutableStateOf(orderedCustomPlaylists) }
+    // Keep the drag result locally until its exact order is observed from persistence. Recreating
+    // this state for every store/DataStore emission can otherwise restore an earlier drag while a
+    // second drag of the same playlist is in progress.
+    var manualCustomPlaylists by remember { mutableStateOf(orderedCustomPlaylists) }
+    var manualCustomOrderDirty by remember { mutableStateOf(false) }
     LaunchedEffect(orderedCustomPlaylists) {
-        manualCustomPlaylists = orderedCustomPlaylists
+        val persistedIds = orderedCustomPlaylists.map(UserPlaylist::id)
+        if (
+            shouldApplyPersistedPlaylistOrder(
+                localOrderDirty = manualCustomOrderDirty,
+                persistedIds = persistedIds,
+                localIds = manualCustomPlaylists.map(UserPlaylist::id)
+            )
+        ) {
+            manualCustomPlaylists = orderedCustomPlaylists
+            manualCustomOrderDirty = false
+        }
     }
     val customPlaylists = remember(storedCustomPlaylists, orderedCustomPlaylists, playlistSortMode) {
         when (playlistSortMode) {
@@ -407,6 +428,9 @@ fun PlaylistScreen(
         }
         selectionMode = true
     }
+    fun persistManualPlaylistOrder() {
+        mainViewModel.reorderPlaylists(manualCustomPlaylists.map(UserPlaylist::id))
+    }
     val playlistListHeaderCount = (if (showFavorites) 1 else 0) + (if (showFiveStar) 1 else 0) + 1
     val reorderableLazyListState = rememberReorderableLazyListState(
         lazyListState = listState,
@@ -427,6 +451,7 @@ fun PlaylistScreen(
                 selectedKeys = selectedPlaylistIds,
                 keyOf = UserPlaylist::id
             )
+            manualCustomOrderDirty = true
         }
     )
 
@@ -459,17 +484,46 @@ fun PlaylistScreen(
                 selectedCount = selectedPlaylistIds.size,
                 totalCount = displayedCustomPlaylists.size,
                 showBackButton = showBackButton,
-                sortItems = PlaylistSortMode.entries.map { mode ->
-                SortDropdownItem(
-                    text = stringResource(mode.labelRes),
-                    selected = playlistSortMode == mode,
-                    onClick = {
+                sortItems = directionalSortModeDropdownItems(
+                    fields = listOf(
+                        DirectionalSortModeField(
+                            text = stringResource(R.string.playlist_sort_custom),
+                            ascendingMode = PlaylistSortMode.Custom,
+                            descendingMode = PlaylistSortMode.CustomDesc
+                        ),
+                        DirectionalSortModeField(
+                            text = stringResource(R.string.playlist_sort_updated_at),
+                            ascendingMode = PlaylistSortMode.UpdatedAtAsc,
+                            descendingMode = PlaylistSortMode.UpdatedAt
+                        ),
+                        DirectionalSortModeField(
+                            text = stringResource(R.string.playlist_sort_created_at),
+                            ascendingMode = PlaylistSortMode.CreatedAtAsc,
+                            descendingMode = PlaylistSortMode.CreatedAt
+                        ),
+                        DirectionalSortModeField(
+                            text = stringResource(R.string.playlist_sort_name),
+                            ascendingMode = PlaylistSortMode.Name,
+                            descendingMode = PlaylistSortMode.NameDesc
+                        ),
+                        DirectionalSortModeField(
+                            text = stringResource(R.string.playlist_sort_song_count),
+                            ascendingMode = PlaylistSortMode.SongCountAsc,
+                            descendingMode = PlaylistSortMode.SongCount
+                        ),
+                        DirectionalSortModeField(
+                            text = stringResource(R.string.playlist_sort_duration),
+                            ascendingMode = PlaylistSortMode.DurationAsc,
+                            descendingMode = PlaylistSortMode.Duration
+                        )
+                    ),
+                    selectedMode = playlistSortMode,
+                    onSelect = { mode ->
                         LibrarySortUiState.pendingPlaylistListSortIndex = mode.ordinal
                         LibrarySortUiState.playlistListSortIndex = mode.ordinal
                         saveScope.launch { mainViewModel.settingsManager.setPlaylistListSortIndex(mode.ordinal) }
                     }
-                )
-            },
+                ),
             onBackClick = { if (selectionMode) finishSelectionMode() else onBack() },
             onExportSelectedClick = {
                 val targets = selectedPlaylists()
@@ -633,18 +687,14 @@ fun PlaylistScreen(
                                 onDragStarted = { draggedPlaylistId = playlist.id },
                                 onDragStopped = {
                                     draggedPlaylistId = null
-                                    val orderedIds = manualCustomPlaylists.map { it.id }
-                                    scope.launch { mainViewModel.settingsManager.setPlaylistCustomOrder(orderedIds) }
-                                    mainViewModel.reorderPlaylists(orderedIds)
+                                    persistManualPlaylistOrder()
                                 }
                             )
                             .longPressDraggableHandle(
                                 onDragStarted = { draggedPlaylistId = playlist.id },
                                 onDragStopped = {
                                     draggedPlaylistId = null
-                                    val orderedIds = manualCustomPlaylists.map { it.id }
-                                    scope.launch { mainViewModel.settingsManager.setPlaylistCustomOrder(orderedIds) }
-                                    mainViewModel.reorderPlaylists(orderedIds)
+                                    persistManualPlaylistOrder()
                                 }
                             )
                         PlaylistRow(
@@ -807,7 +857,6 @@ fun PlaylistScreen(
                     text = stringResource(R.string.common_pin_to_top),
                     onClick = {
                         val orderedIds = (listOf(playlist.id) + storedCustomPlaylists.map { it.id }).distinct()
-                        scope.launch { mainViewModel.settingsManager.setPlaylistCustomOrder(orderedIds) }
                         mainViewModel.reorderPlaylists(orderedIds)
                         playlistMenuTarget = null
                     }
@@ -917,6 +966,7 @@ fun PlaylistScreen(
                     compareByDescending<UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }
                         .thenByDescending { it.createdAt }
                 ),
+                songsToAdd = songsToAdd,
                 songCount = songsToAdd.size,
                 onDismiss = { playlistPickerSongs = null },
                 onCreatePlaylist = {

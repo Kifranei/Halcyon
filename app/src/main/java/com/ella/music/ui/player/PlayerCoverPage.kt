@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,11 +27,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -40,11 +45,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
+import com.ella.music.ui.components.CoverPreviewDialog
 import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
@@ -54,9 +62,11 @@ import com.ella.music.data.remote.RemoteMusicProvider
 import com.ella.music.data.remote.RemoteMusicSourceConfig
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun CoverPlayerPage(
     context: Context,
     mainViewModel: MainViewModel,
@@ -68,6 +78,7 @@ internal fun CoverPlayerPage(
     dynamicCoverFailedPath: String?,
     dynamicCoverEnabled: Boolean,
     dynamicCoverCustomFolders: List<String>,
+    musicVideoSyncEnabled: Boolean,
     musicVideoVisible: Boolean,
     immersiveAlbumCover: Boolean,
     playerBackgroundEnabled: Boolean,
@@ -100,6 +111,7 @@ internal fun CoverPlayerPage(
     lyricParserEngine: Int,
     lyricLayoutProfile: PlayerLyricLayoutProfile,
     fontFamily: FontFamily?,
+    translationFontFamily: FontFamily? = fontFamily,
     fontPath: String,
     fontWeight: FontWeight,
     fontScale: Float,
@@ -118,6 +130,9 @@ internal fun CoverPlayerPage(
     menuExpanded: Boolean,
     queueExpanded: Boolean,
     playlist: List<Song>,
+    favoriteSongKeys: Set<String> = emptySet(),
+    loadSongRating: (Song) -> Int = { 0 },
+    ratingRevision: Int = 0,
     sleepTimerEndRealtimeMs: Long?,
     stopAfterCurrentEnabled: Boolean,
     sleepTimerCustomMinutes: Int,
@@ -137,6 +152,7 @@ internal fun CoverPlayerPage(
     onPlayerKeepScreenOnChange: (Boolean) -> Unit,
     onDynamicCoverFailed: (String) -> Unit,
     onToggleMusicVideo: () -> Unit,
+    onOpenMusicVideoLandscape: () -> Unit,
     onMatchDynamicCover: () -> Unit,
     onToggleMenu: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -201,7 +217,21 @@ internal fun CoverPlayerPage(
     drawBackground: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val staticCoverPreviewModel by produceState<Any?>(
+        initialValue = resolveCoverPreviewModel(song, embeddedCover),
+        song?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") }
+    ) {
+        value = withContext(Dispatchers.IO) {
+            song?.let(playerViewModel::getOriginalCoverModel)
+                ?: resolveCoverPreviewModel(song, embeddedCover)
+        }
+    }
+    val resolvedStaticCoverPreviewModel = staticCoverPreviewModel
+    // Keep an opened preview as a snapshot.  Changing tracks must update the player behind the
+    // dialog, not dismiss or replace the artwork the user is currently inspecting.
+    var previewCover by remember { mutableStateOf<PlayerCoverPreview?>(null) }
     val bluetoothDeviceName = rememberBluetoothOutputName()
+    val queueLocked by playerViewModel.queueLocked.collectAsState()
     val navidromeConfig by playerViewModel.settingsManager.navidromeConfig.collectAsState(
         initial = RemoteMusicSourceConfig(RemoteMusicProvider.Navidrome, "")
     )
@@ -218,8 +248,8 @@ internal fun CoverPlayerPage(
     // composition janked every song change (even when no cover exists). Resolve it off the main
     // thread, only while the player page is shown. Clear the previous source first so a song
     // switch never keeps rendering the old video's PlayerView while the next source is resolving.
-    val videoSources by produceState(
-        initialValue = PlayerVideoSources(),
+    val resolvedDynamicCover by produceState<DynamicCoverSource?>(
+        initialValue = null,
         dynamicCoverEnabled,
         dynamicCoverCustomFolders,
         dynamicCoverSongKey,
@@ -227,29 +257,42 @@ internal fun CoverPlayerPage(
     ) {
         val current = song
         if (current == null) {
-            value = PlayerVideoSources()
+            value = null
         } else {
-            value = PlayerVideoSources()
+            value = null
             value = withContext(Dispatchers.IO) {
-                PlayerVideoSources(
-                    dynamicCover = current.dynamicCoverSource(
-                        context,
-                        includeExternalFiles = dynamicCoverEnabled,
-                        customRootPaths = dynamicCoverCustomFolders
-                    )?.takeUnless { it.failureKey == dynamicCoverFailedPath },
-                    musicVideo = current.musicVideoSource(
-                        context,
-                        customRootPaths = dynamicCoverCustomFolders
-                    )?.takeUnless { it.failureKey == dynamicCoverFailedPath }
-                )
+                current.dynamicCoverSource(
+                    context,
+                    includeExternalFiles = dynamicCoverEnabled,
+                    customRootPaths = dynamicCoverCustomFolders
+                )?.takeUnless { it.failureKey == dynamicCoverFailedPath }
             }
         }
     }
-    // Stable local so the null-checked usages below can smart-cast (delegated props can't).
-    val resolvedDynamicCover = videoSources.dynamicCover
-    val resolvedMusicVideo = videoSources.musicVideo
-    val displayedDynamicCover = if (musicVideoVisible) resolvedMusicVideo else resolvedDynamicCover
-    val portraitDynamicCover = displayedDynamicCover?.aspectRatio?.let { it < 0.92f } == true
+    // Resolve MV separately.  Its lookup can be relatively expensive, and must never delay the
+    // regular dynamic-cover lookup or prevent it from reaching the screen.
+    val resolvedMusicVideo by produceState<DynamicCoverSource?>(
+        initialValue = null,
+        musicVideoSyncEnabled,
+        dynamicCoverCustomFolders,
+        dynamicCoverSongKey,
+        dynamicCoverFailedPath
+    ) {
+        val current = song
+        value = if (current == null || !musicVideoSyncEnabled) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                current.musicVideoSource(
+                    context,
+                    customRootPaths = dynamicCoverCustomFolders
+                )?.takeUnless { it.failureKey == dynamicCoverFailedPath }
+            }
+        }
+    }
+    val displayedDynamicCover = resolvedDynamicCover
+    val portraitDynamicCover = (if (musicVideoVisible) resolvedMusicVideo else displayedDynamicCover)
+        ?.aspectRatio?.let { it < 0.92f } == true
     val coverSwipeModifier = if (coverSwipeEnabled) {
         rememberCoverSwipeModifier(
             onSwipePrevious = onSwipePrevious,
@@ -320,6 +363,7 @@ internal fun CoverPlayerPage(
                 showPronunciation = showPronunciation,
                 appleMusicWordLiftEnabled = appleMusicWordLiftEnabled,
                 fontFamily = fontFamily,
+                translationFontFamily = translationFontFamily,
                 fontPath = fontPath,
                 fontWeight = fontWeight,
                 fontScale = fontScale,
@@ -334,6 +378,10 @@ internal fun CoverPlayerPage(
                 coverSwipeEnabled = coverSwipeEnabled,
                 queueExpanded = queueExpanded,
                 playlist = playlist,
+                queueLocked = queueLocked,
+                favoriteSongKeys = favoriteSongKeys,
+                loadSongRating = loadSongRating,
+                ratingRevision = ratingRevision,
                 audioSessionId = audioSessionId,
                 visualizerEnabled = visualizerEnabled,
                 visualizerOpacity = visualizerOpacity,
@@ -343,6 +391,7 @@ internal fun CoverPlayerPage(
                 onToggleFavorite = onToggleFavorite,
                 onToggleQueue = onToggleQueue,
                 onDismissQueue = onDismissQueue,
+                onToggleQueueLock = playerViewModel::toggleQueueLock,
                 onShowLyrics = onShowLyrics,
                 onLyricLineClick = onLyricLineClick,
                 onLyricLineLongClick = onLyricLineLongClick,
@@ -385,10 +434,54 @@ internal fun CoverPlayerPage(
                                 clip = true
                             }
                             .clip(immersiveCoverShape)
+                            .then(
+                                if (resolvedStaticCoverPreviewModel != null) {
+                                    Modifier.combinedClickable(
+                                        onClick = {},
+                                        onLongClick = {
+                                            previewCover = PlayerCoverPreview(
+                                                model = resolvedStaticCoverPreviewModel,
+                                                title = song?.title.orEmpty()
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .then(coverSwipeModifier),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (displayedDynamicCover != null) {
+                        androidx.compose.runtime.LaunchedEffect(
+                            resolvedMusicVideo?.failureKey,
+                            currentPosition,
+                            duration,
+                            isPlaying
+                        ) {
+                            resolvedMusicVideo?.let { source ->
+                                MusicVideoPlaybackBridge.syncToAudio(source, currentPosition, duration, isPlaying)
+                            }
+                        }
+                        // Keep MV silent and on the audio clock while its surface is hidden.
+                        resolvedMusicVideo?.let { source ->
+                            DynamicCoverVideo(
+                                source = source,
+                                isPlaying = isPlaying,
+                                syncPositionMs = currentPosition,
+                                syncDurationMs = duration,
+                                onPlaybackError = { onDynamicCoverFailed(source.failureKey) },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = if (musicVideoVisible) 1f else 0.001f },
+                                cornerRadiusDp = 0f,
+                                resizeMode = if (portraitDynamicCover) {
+                                    androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                } else {
+                                    androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                            )
+                        }
+                        if (!musicVideoVisible && displayedDynamicCover != null) {
                             DynamicCoverVideo(
                                 source = displayedDynamicCover,
                                 isPlaying = isPlaying,
@@ -401,10 +494,11 @@ internal fun CoverPlayerPage(
                                     androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
                             )
-                        } else {
+                        } else if (!musicVideoVisible || resolvedMusicVideo == null) {
                             FullBleedCover(
                                 song = song,
                                 embeddedCover = embeddedCover,
+                                coverModel = resolvedStaticCoverPreviewModel,
                                 cornerRadius = immersiveCoverCornerRadius,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -492,6 +586,7 @@ internal fun CoverPlayerPage(
                                 currentPositionMs = currentPosition,
                                 isPlaying = isPlaying,
                                 fontFamily = fontFamily,
+                                translationFontFamily = translationFontFamily,
                                 fontWeight = fontWeight,
                                 fontScale = fontScale,
                                 secondaryFontScale = secondaryFontScale,
@@ -532,6 +627,7 @@ internal fun CoverPlayerPage(
                             duration = duration,
                             audioInfo = audioInfo,
                             bluetoothDeviceName = bluetoothDeviceName,
+                            playbackModeLabel = if (musicVideoVisible) "MV" else null,
                             palette = pagePalette,
                             allowTapSeek = playerTapSeekEnabled,
                             showTotalDuration = playerShowTotalDuration,
@@ -545,8 +641,13 @@ internal fun CoverPlayerPage(
                             palette = pagePalette,
                             queueExpanded = queueExpanded,
                             playlist = playlist,
+                            favoriteSongKeys = favoriteSongKeys,
+                            loadSongRating = loadSongRating,
+                            ratingRevision = ratingRevision,
                             currentSongKey = song?.playlistIdentityKey(),
+                            queueLocked = queueLocked,
                             onCyclePlaybackMode = onCyclePlaybackMode,
+                            onToggleQueueLock = playerViewModel::toggleQueueLock,
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
@@ -608,10 +709,49 @@ internal fun CoverPlayerPage(
                                     clip = true
                                 }
                                 .clip(coverShape)
+                                .then(
+                                    if (resolvedStaticCoverPreviewModel != null) {
+                                        Modifier.combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                previewCover = PlayerCoverPreview(
+                                                    model = resolvedStaticCoverPreviewModel,
+                                                    title = song?.title.orEmpty()
+                                                )
+                                            }
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .then(coverSwipeModifier),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (displayedDynamicCover != null) {
+                            androidx.compose.runtime.LaunchedEffect(
+                                resolvedMusicVideo?.failureKey,
+                                currentPosition,
+                                duration,
+                                isPlaying
+                            ) {
+                                resolvedMusicVideo?.let { source ->
+                                    MusicVideoPlaybackBridge.syncToAudio(source, currentPosition, duration, isPlaying)
+                                }
+                            }
+                            // Keep MV silent and synchronized behind the current cover.
+                            resolvedMusicVideo?.let { source ->
+                                DynamicCoverVideo(
+                                    source = source,
+                                    isPlaying = isPlaying,
+                                    syncPositionMs = currentPosition,
+                                    syncDurationMs = duration,
+                                    onPlaybackError = { onDynamicCoverFailed(source.failureKey) },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = if (musicVideoVisible) 1f else 0.001f },
+                                    cornerRadiusDp = 14f
+                                )
+                            }
+                            if (!musicVideoVisible && displayedDynamicCover != null) {
                                 DynamicCoverVideo(
                                     source = displayedDynamicCover,
                                     isPlaying = isPlaying,
@@ -627,23 +767,50 @@ internal fun CoverPlayerPage(
                                             .padding(10.dp)
                                     )
                                 }
-                            } else {
+                            } else if (!musicVideoVisible || resolvedMusicVideo == null) {
                                 AlbumArtView(
                                     song = song,
                                     embeddedCover = embeddedCover,
+                                    coverModel = resolvedStaticCoverPreviewModel,
                                     cornerRadius = 14.dp,
                                     showHiResLogo = showHiResLogo,
                                     hiResLogoUri = hiResLogoUri,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                            } else if (showHiResLogo) {
+                                HiResLogoBadge(
+                                    logoUri = hiResLogoUri,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(10.dp)
+                                )
                             }
                             if (resolvedMusicVideo != null) {
+                                if (musicVideoVisible) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 10.dp, end = 60.dp)
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(pagePalette.middle.copy(alpha = 0.62f))
+                                            .clickable(onClick = onOpenMusicVideoLandscape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_music_video_landscape),
+                                            contentDescription = stringResource(R.string.player_music_video_landscape),
+                                            tint = pagePalette.onBackground.copy(alpha = 0.94f),
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(10.dp)
                                         .size(42.dp)
-                                        .clip(CircleShape)
+                                .clip(RoundedCornerShape(14.dp))
                                         .background(pagePalette.middle.copy(alpha = 0.62f))
                                         .clickable(onClick = onToggleMusicVideo),
                                     contentAlignment = Alignment.Center
@@ -681,6 +848,7 @@ internal fun CoverPlayerPage(
                                 currentPositionMs = currentPosition,
                                 isPlaying = isPlaying,
                                 fontFamily = fontFamily,
+                                translationFontFamily = translationFontFamily,
                                 fontWeight = fontWeight,
                                 fontScale = fontScale,
                                 secondaryFontScale = secondaryFontScale,
@@ -728,6 +896,7 @@ internal fun CoverPlayerPage(
                             duration = duration,
                             audioInfo = audioInfo,
                             bluetoothDeviceName = bluetoothDeviceName,
+                            playbackModeLabel = if (musicVideoVisible) "MV" else null,
                             palette = pagePalette,
                             allowTapSeek = playerTapSeekEnabled,
                             showTotalDuration = playerShowTotalDuration,
@@ -741,8 +910,13 @@ internal fun CoverPlayerPage(
                             palette = pagePalette,
                             queueExpanded = queueExpanded,
                             playlist = playlist,
+                            favoriteSongKeys = favoriteSongKeys,
+                            loadSongRating = loadSongRating,
+                            ratingRevision = ratingRevision,
                             currentSongKey = song?.playlistIdentityKey(),
+                            queueLocked = queueLocked,
                             onCyclePlaybackMode = onCyclePlaybackMode,
+                            onToggleQueueLock = playerViewModel::toggleQueueLock,
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
@@ -767,11 +941,11 @@ internal fun CoverPlayerPage(
         PlayerCoverActionSheet(
             show = menuExpanded,
             song = song,
-            showLyricsDisplayEntry = useWidePlayer || showPlayerKeepScreenOnAction,
+            showLyricsDisplayEntry = useWidePlayer,
             playbackSpeed = playbackSpeed,
             playbackPitch = playbackPitch,
             visualizerEnabled = visualizerEnabled,
-            visualizerAvailable = immersiveAlbumCover || showPlayerKeepScreenOnAction,
+            visualizerAvailable = immersiveAlbumCover,
             visualizerOpacity = visualizerOpacityPercent,
             lyricOffsetMs = lyricOffsetMs,
             showPronunciation = showPronunciation,
@@ -839,10 +1013,27 @@ internal fun CoverPlayerPage(
             onVisualizerOpacityChange = onVisualizerOpacityChange,
             onPlayerKeepScreenOnChange = onPlayerKeepScreenOnChange,
             onCycleRemoteStreamQuality = playerViewModel::cycleRemoteStreamQuality,
+            onPreviewCover = {
+                resolvedStaticCoverPreviewModel?.let { model ->
+                    previewCover = PlayerCoverPreview(model = model, title = song?.title.orEmpty())
+                }
+            },
             initialPage = actionMenuInitialPage
         )
+        previewCover?.let { cover ->
+            CoverPreviewDialog(
+                model = cover.model,
+                title = cover.title,
+                onDismiss = { previewCover = null }
+            )
+        }
     }
 }
+
+private data class PlayerCoverPreview(
+    val model: Any,
+    val title: String
+)
 
 @Composable
 private fun PlayerCoverTitleRow(

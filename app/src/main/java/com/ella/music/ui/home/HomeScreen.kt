@@ -16,7 +16,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
@@ -67,6 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.StarRate
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.NeteaseKeyInfo
 import com.ella.music.data.decodeNeteaseKey
@@ -93,16 +94,17 @@ import com.ella.music.ui.components.EllaMiuixTextField
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.ArtistPickerSheet
 import com.ella.music.ui.components.DoubleTapScrollOverlay
+import com.ella.music.ui.components.DirectionalSortField
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.LazyListScrollIndicator
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.SideIndexListEndPadding
 import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.SongSelectionActionRow
 import com.ella.music.ui.components.ShuffleAllFloatingButton
 import com.ella.music.ui.components.ScanRefreshIconButton
-import com.ella.music.ui.components.SortDropdownItem
 import com.ella.music.ui.components.SortDropdownMenu
 import com.ella.music.ui.components.TagEditorOption
 import com.ella.music.ui.components.TagEditorOptionKind
@@ -113,6 +115,8 @@ import com.ella.music.ui.components.launchTagEditorOption
 import com.ella.music.ui.components.openSongSpectrumWithAspectPro
 import com.ella.music.ui.components.shareLocalSong
 import com.ella.music.ui.components.wallpaperContentOverlayColor
+import com.ella.music.ui.components.directionalSortDropdownItems
+import com.ella.music.ui.listmodel.SortDirection
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
@@ -170,9 +174,8 @@ fun LibraryScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
-    var ratingFilter by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var ratingFilter by remember { mutableStateOf(HomeRatingFilterUiState.selectedRatings) }
     var favoriteFilter by remember { mutableStateOf(false) }
-    var sortExpanded by remember { mutableStateOf(false) }
     val sortIndex by settingsManager.librarySongSortIndex.collectAsState(initial = LibrarySortUiState.librarySongSortIndex)
     val sortMode = HomeSortMode.entries.getOrElse(sortIndex) { HomeSortMode.Title }
     LaunchedEffect(sortIndex) {
@@ -199,10 +202,6 @@ fun LibraryScreen(
         LibrarySortUiState.librarySongSortIndex = mode.ordinal
         scope.launch { settingsManager.setLibrarySongSortIndex(mode.ordinal) }
         scrollToTopRequest++
-    }
-
-    fun selectHomeSortField(field: HomeSortField) {
-        applyHomeSortMode(sortMode.nextForField(field))
     }
 
     fun navigateToArtistOrChoose(artistText: String) {
@@ -425,15 +424,15 @@ fun LibraryScreen(
                             )
                             if (songs.isNotEmpty()) {
                                 IconButton(onClick = { ratingFilterExpanded = !ratingFilterExpanded }) {
-                                    Text(
-                                        text = "★",
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (ratingFilter.isNotEmpty() || ratingFilterExpanded) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_rating_star_half),
+                                        contentDescription = stringResource(R.string.song_more_set_rating),
+                                        tint = if (ratingFilter.isNotEmpty() || ratingFilterExpanded) {
                                             MiuixTheme.colorScheme.primary
                                         } else {
                                             MiuixTheme.colorScheme.onSurface
-                                        }
+                                        },
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                                 IconButton(onClick = { favoriteFilter = !favoriteFilter }) {
@@ -524,19 +523,31 @@ fun LibraryScreen(
                             )
                         }
                         SortDropdownMenu(
-                            items = HomeSortField.entries.map { field ->
-                                val selected = sortMode.sortField() == field
-                                SortDropdownItem(
-                                    text = stringResource(field.labelRes),
-                                    selected = selected,
-                                    summary = if (selected) {
-                                        stringResource(
-                                            if (sortMode.isDescending()) R.string.common_sort_descending else R.string.common_sort_ascending
-                                        )
-                                    } else {
-                                        null
-                                    },
-                                    onClick = { selectHomeSortField(field) }
+                            items = directionalSortDropdownItems(
+                                fields = HomeSortField.entries.map { field ->
+                                    DirectionalSortField(
+                                        field = field,
+                                        text = stringResource(field.labelRes),
+                                        defaultDirection = when (field) {
+                                            HomeSortField.DateAdded,
+                                            HomeSortField.DateModified,
+                                            HomeSortField.Duration,
+                                            HomeSortField.FileSize -> SortDirection.Descending
+                                            else -> SortDirection.Ascending
+                                        }
+                                    )
+                                },
+                                selectedField = sortMode.sortField(),
+                                selectedDirection = if (sortMode.isDescending()) {
+                                    SortDirection.Descending
+                                } else {
+                                    SortDirection.Ascending
+                                },
+                                ascendingSummary = stringResource(R.string.common_sort_ascending),
+                                descendingSummary = stringResource(R.string.common_sort_descending)
+                            ) { field, direction ->
+                                applyHomeSortMode(
+                                    field.toMode(direction == SortDirection.Descending)
                                 )
                             }
                         )
@@ -552,7 +563,7 @@ fun LibraryScreen(
             )
         }
 
-        BackHandler(enabled = selectionMode || searchExpanded || sortExpanded || ratingFilterExpanded) {
+        BackHandler(enabled = selectionMode || searchExpanded || ratingFilterExpanded) {
             when {
                 selectionMode -> {
                     finishSelectionMode()
@@ -561,50 +572,7 @@ fun LibraryScreen(
                     searchExpanded = false
                     searchQuery = ""
                 }
-                sortExpanded -> sortExpanded = false
                 ratingFilterExpanded -> ratingFilterExpanded = false
-            }
-        }
-
-        AnimatedVisibility(
-            visible = sortExpanded && !selectionMode,
-            enter = expandVertically(),
-            exit = shrinkVertically()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                HomeSortField.entries.forEach { field ->
-                    val selected = sortMode.sortField() == field
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                selectHomeSortField(field)
-                                sortExpanded = false
-                            }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = listOf(
-                                stringResource(field.labelRes),
-                                if (selected) {
-                                    stringResource(
-                                        if (sortMode.isDescending()) R.string.common_sort_descending else R.string.common_sort_ascending
-                                    )
-                                } else {
-                                    null
-                                }
-                            ).filterNotNull().joinToString(" · "),
-                            fontSize = 14.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
-                        )
-                    }
-                }
             }
         }
 
@@ -630,6 +598,7 @@ fun LibraryScreen(
                 selectedRatings = ratingFilter,
                 onRatingsChange = {
                     ratingFilter = it
+                    HomeRatingFilterUiState.selectedRatings = it
                 }
             )
         }
@@ -671,6 +640,11 @@ fun LibraryScreen(
             }
         } else {
             val listState = rememberLazyListState()
+            RestoreListScrollAfterSearch(
+                searchExpanded = searchExpanded,
+                query = searchQuery,
+                listState = listState
+            )
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
             var handledLocateRequest by remember { mutableStateOf(locateCurrentSongRequest) }
             val currentSongKey = remember(currentSong) { currentSong?.playlistIdentityKey() }
@@ -748,8 +722,9 @@ fun LibraryScreen(
                                     R.string.library_song_count_sorted,
                                     sortedSongs.size,
                                     listOfNotNull(
-                                        stringResource(sortMode.sortField().labelRes) + " · " + stringResource(
-                                            if (sortMode.isDescending()) R.string.common_sort_descending else R.string.common_sort_ascending
+                                        com.ella.music.ui.components.sortLabel(
+                                            sortMode.sortField().labelRes,
+                                            sortMode.isDescending()
                                         ),
                                         ratingFilter.summaryLabel(context),
                                     stringResource(R.string.favorite_filter).takeIf { favoriteFilter }
@@ -880,6 +855,7 @@ fun LibraryScreen(
             onDismissAction = { actionSong = null },
             onNavigateToAlbum = onNavigateToAlbum,
             onNavigateToArtist = onNavigateToArtist,
+            showSongTitleInSheetHeader = false,
             onDeleteSong = { song -> requestDeleteSongs(listOf(song)) }
         )
 
@@ -892,6 +868,7 @@ fun LibraryScreen(
             ) {
                 ArtistPickerSheet(
                     artists = artistChoices,
+                    mainViewModel = mainViewModel,
                     onArtistSelected = { artist ->
                         artistChoices = emptyList()
                         onNavigateToArtist(artist)
@@ -909,9 +886,10 @@ fun LibraryScreen(
                 onDismissRequest = { playlistPickerSongs = null }
             ) {
                 AddToPlaylistSheet(
-                    playlists = playlists
-                        .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
-                    songCount = songsToAdd.size,
+                playlists = playlists
+                    .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
+                songsToAdd = songsToAdd,
+                songCount = songsToAdd.size,
                     onDismiss = { playlistPickerSongs = null },
                     onCreatePlaylist = {
                         createPlaylistSongs = songsToAdd

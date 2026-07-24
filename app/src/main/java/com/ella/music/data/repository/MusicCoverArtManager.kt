@@ -128,6 +128,18 @@ internal class MusicCoverArtManager(
         }
     }
 
+    /**
+     * Returns the unscaled source for detail surfaces and export. Keeping this separate from
+     * [getCoverArtBitmap] prevents a rendering bitmap from being mistaken for the source image.
+     */
+    fun getOriginalCoverModel(song: Song): Any? {
+        // Online artwork is the actual source for remote songs. For local files prefer embedded
+        // bytes, but do not let a stale embedded thumbnail replace an explicitly supplied cover.
+        return song.coverUrl.takeIf { it.isNotBlank() }
+            ?: getCoverArt(song)
+            ?: getAlbumArtUri(song.albumId)
+    }
+
     fun getAlbumArtUri(albumId: Long): Uri? {
         if (albumId <= 0L) return null
         return android.content.ContentUris.withAppendedId(

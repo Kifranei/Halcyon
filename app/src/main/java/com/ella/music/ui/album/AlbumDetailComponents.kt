@@ -44,9 +44,12 @@ import com.ella.music.data.model.Song
 import com.ella.music.data.model.formatPlaybackDuration
 import com.ella.music.ui.components.AppleStylePlayButton
 import com.ella.music.ui.components.DefaultAlbumCover
+import com.ella.music.ui.components.ExplicitSongTitle
 import com.ella.music.ui.components.PlayNextQuickButton
+import com.ella.music.ui.components.RatingStarIcon
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.SelectionCheck
+import com.ella.music.ui.artist.rememberArtistCoverModel
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
@@ -62,10 +65,14 @@ internal fun AlbumCopyrightFooter(
     genres: List<AlbumMetadataDisplayItem>,
     artists: List<AlbumMetadataDisplayItem>,
     composers: List<AlbumMetadataDisplayItem>,
+    arrangers: List<AlbumMetadataDisplayItem>,
     lyricists: List<AlbumMetadataDisplayItem>,
+    mainViewModel: MainViewModel,
+    artistCoverFolderUri: String,
     onGenreClick: (String) -> Unit,
     onArtistClick: (String) -> Unit,
     onComposerClick: (String) -> Unit,
+    onArrangerClick: (String) -> Unit,
     onLyricistClick: (String) -> Unit,
     onYearClick: (String) -> Unit
 ) {
@@ -92,6 +99,8 @@ internal fun AlbumCopyrightFooter(
                 title = stringResource(R.string.category_year),
                 items = listOf(item),
                 circularCover = false,
+                mainViewModel = mainViewModel,
+                artistCoverFolderUri = artistCoverFolderUri,
                 onItemClick = { onYearClick(item.name) }
             )
         }
@@ -99,24 +108,40 @@ internal fun AlbumCopyrightFooter(
             title = stringResource(R.string.category_genre),
             items = genres,
             circularCover = false,
+            mainViewModel = mainViewModel,
+            artistCoverFolderUri = artistCoverFolderUri,
             onItemClick = onGenreClick
         )
         AlbumMetadataSection(
             title = stringResource(R.string.player_detail_artist),
             items = artists,
             circularCover = true,
+            mainViewModel = mainViewModel,
+            artistCoverFolderUri = artistCoverFolderUri,
             onItemClick = onArtistClick
         )
         AlbumMetadataSection(
             title = stringResource(R.string.player_detail_composer),
             items = composers,
             circularCover = true,
+            mainViewModel = mainViewModel,
+            artistCoverFolderUri = artistCoverFolderUri,
             onItemClick = onComposerClick
+        )
+        AlbumMetadataSection(
+            title = stringResource(R.string.player_detail_arranger),
+            items = arrangers,
+            circularCover = true,
+            mainViewModel = mainViewModel,
+            artistCoverFolderUri = artistCoverFolderUri,
+            onItemClick = onArrangerClick
         )
         AlbumMetadataSection(
             title = stringResource(R.string.player_detail_lyricist),
             items = lyricists,
             circularCover = true,
+            mainViewModel = mainViewModel,
+            artistCoverFolderUri = artistCoverFolderUri,
             onItemClick = onLyricistClick
         )
     }
@@ -127,7 +152,9 @@ internal data class AlbumMetadataDisplayItem(
     val songCount: Int,
     val duration: Long,
     val albumCount: Int,
-    val coverModel: Any?
+    val coverModel: Any?,
+    val artistCoverName: String? = null,
+    val artistCoverSong: Song? = null
 )
 
 @Composable
@@ -162,6 +189,8 @@ private fun AlbumMetadataSection(
     title: String,
     items: List<AlbumMetadataDisplayItem>,
     circularCover: Boolean,
+    mainViewModel: MainViewModel,
+    artistCoverFolderUri: String,
     onItemClick: (String) -> Unit
 ) {
     if (items.isEmpty()) return
@@ -179,6 +208,8 @@ private fun AlbumMetadataSection(
             AlbumMetadataRow(
                 item = item,
                 circularCover = circularCover,
+                mainViewModel = mainViewModel,
+                artistCoverFolderUri = artistCoverFolderUri,
                 onClick = { onItemClick(item.name) }
             )
         }
@@ -189,8 +220,18 @@ private fun AlbumMetadataSection(
 private fun AlbumMetadataRow(
     item: AlbumMetadataDisplayItem,
     circularCover: Boolean,
+    mainViewModel: MainViewModel,
+    artistCoverFolderUri: String,
     onClick: () -> Unit,
 ) {
+    val coverModel = item.artistCoverName?.let { artistName ->
+        rememberArtistCoverModel(
+            artistName = artistName,
+            representativeSong = item.artistCoverSong,
+            folderLocation = artistCoverFolderUri,
+            mainViewModel = mainViewModel
+        )
+    } ?: item.coverModel
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -201,7 +242,7 @@ private fun AlbumMetadataRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SafeCoverImage(
-            model = item.coverModel,
+            model = coverModel,
             contentDescription = item.name,
             modifier = Modifier
                 .size(52.dp)
@@ -345,8 +386,8 @@ private fun AlbumTrackRow(
         )
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = song.title,
+                ExplicitSongTitle(
+                    title = song.title,
                     fontSize = 15.sp,
                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                     color = if (isCurrent) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
@@ -360,7 +401,13 @@ private fun AlbumTrackRow(
                 }
                 if (rating > 0) {
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "★$rating", fontSize = 11.sp, color = Color(0xFFFFB703))
+                    RatingStarIcon(
+                        filled = true,
+                        tint = Color(0xFFFFB703),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text(text = rating.toString(), fontSize = 11.sp, color = Color(0xFFFFB703))
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -454,7 +501,8 @@ internal fun AlbumHeader(
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
-                        sizePx = 512
+                        sizePx = 512,
+                        loadOriginal = true
                     )
                 } else {
                     DefaultAlbumCover(modifier = Modifier.fillMaxSize())

@@ -2,7 +2,9 @@ package com.ella.music.ui.components
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -31,10 +33,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
+import com.ella.music.data.exception.WritePermissionRequiredException
 import com.ella.music.data.metadata.AudioCoverInfo
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
+import com.ella.music.ui.player.PluginLyricsMatchSheet
 import com.ella.music.viewmodel.MainViewModel
 import com.lonx.audiotag.model.AudioTagKeys
 import kotlinx.coroutines.Dispatchers
@@ -53,18 +57,15 @@ internal fun RatingSheet(
     onRatingSelected: (Int) -> Unit
 ) {
     SongSheetColumn {
-        SongMenuItem(
-            title = if (currentRating <= 0) {
-                "\u2713 ${stringResource(R.string.song_more_rating_none)}"
-            } else {
-                stringResource(R.string.song_more_rating_none)
-            },
+        RatingMenuItem(
+            rating = 0,
+            selected = currentRating <= 0,
             onClick = { onRatingSelected(0) }
         )
         (1..5).forEach { rating ->
-            val stars = "\u2605".repeat(rating) + "\u2606".repeat(5 - rating)
-            SongMenuItem(
-                title = if (currentRating == rating) "\u2713 $stars" else stars,
+            RatingMenuItem(
+                rating = rating,
+                selected = currentRating == rating,
                 onClick = { onRatingSelected(rating) }
             )
         }
@@ -73,11 +74,60 @@ internal fun RatingSheet(
 }
 
 @Composable
+private fun RatingMenuItem(
+    rating: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = MiuixIcons.Basic.Check,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        } else {
+            Spacer(modifier = Modifier.size(18.dp))
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        if (rating == 0) {
+            Text(
+                text = stringResource(R.string.song_more_rating_none),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface
+            )
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                (1..5).forEach { star ->
+                    RatingStarIcon(
+                        filled = star <= rating,
+                        tint = if (star <= rating) MiuixTheme.colorScheme.primary
+                        else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun SongMetadataEditorSheet(
     song: Song,
     mainViewModel: MainViewModel,
     onDismiss: () -> Unit,
-    onSave: (AudioTagInfo, AudioCoverInfo?, Boolean) -> Unit
+    onSave: (AudioTagInfo, AudioCoverInfo?, Boolean) -> Unit,
+    onWritePermissionRequired: (WritePermissionRequiredException, suspend () -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -97,6 +147,7 @@ internal fun SongMetadataEditorSheet(
     var trackNumber by remember(tagInfo) { mutableStateOf(tagInfo?.track.orEmpty()) }
     var discNumber by remember(fullTagInfo) { mutableStateOf(fullTagInfo?.discNumber?.toString().orEmpty()) }
     var composer by remember(tagInfo) { mutableStateOf(tagInfo?.composer.orEmpty()) }
+    var arranger by remember(tagInfo) { mutableStateOf(tagInfo?.arranger.orEmpty()) }
     var lyricist by remember(tagInfo) { mutableStateOf(tagInfo?.lyricist.orEmpty()) }
     var copyright by remember(tagInfo) { mutableStateOf(tagInfo?.copyright.orEmpty()) }
     var comment by remember(tagInfo) { mutableStateOf(tagInfo?.comment.orEmpty()) }
@@ -107,11 +158,12 @@ internal fun SongMetadataEditorSheet(
     var ttmlLyrics by remember(initialTtmlLyrics) { mutableStateOf(initialTtmlLyrics) }
     var rating by remember(tagInfo) { mutableStateOf(tagInfo?.rating ?: 0) }
     val currentCover by produceState<Any?>(initialValue = null, song.id, song.dateModified, song.fileSize) {
-        value = withContext(Dispatchers.IO) { mainViewModel.getMetadataEditorCoverArtBitmap(song) }
+        value = withContext(Dispatchers.IO) { mainViewModel.getOriginalCoverModel(song) }
     }
     var selectedCover by remember(song.id) { mutableStateOf<AudioCoverInfo?>(null) }
     var selectedCoverPreview by remember(song.id) { mutableStateOf<Any?>(null) }
     var coverChanged by remember(song.id) { mutableStateOf(false) }
+    var coverPreviewVisible by remember(song.id) { mutableStateOf(false) }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -135,6 +187,7 @@ internal fun SongMetadataEditorSheet(
         mutableStateOf(initial)
     }
     var showAddTag by remember { mutableStateOf(false) }
+    var showLyricoMatch by remember(song.id) { mutableStateOf(false) }
 
     SongSheetColumn {
         SectionHeader(stringResource(R.string.song_more_metadata_section_cover))
@@ -152,9 +205,11 @@ internal fun SongMetadataEditorSheet(
                     modifier = Modifier
                         .fillMaxWidth(0.52f)
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(16.dp)),
+                        .clip(RoundedCornerShape(16.dp))
+                        .combinedClickable(onClick = {}, onLongClick = { coverPreviewVisible = true }),
                     contentScale = ContentScale.Crop,
-                    sizePx = 1600
+                    sizePx = 3000,
+                    loadOriginal = true
                 )
             } else {
                 Text(
@@ -193,6 +248,24 @@ internal fun SongMetadataEditorSheet(
         }
         Spacer(modifier = Modifier.height(4.dp))
 
+        SectionHeader(stringResource(R.string.song_more_metadata_section_lyrico))
+        EllaMiuixActionRow(
+            actions = listOf(
+                EllaMiuixAction(
+                    text = stringResource(R.string.song_more_metadata_match_lyrico),
+                    onClick = { showLyricoMatch = true },
+                    primary = true
+                )
+            ),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+        )
+        Text(
+            text = stringResource(R.string.song_more_metadata_match_lyrico_summary),
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
+        )
+
         SectionHeader(stringResource(R.string.song_more_metadata_section_basic))
         MetadataField(stringResource(R.string.song_more_metadata_title), title) { title = it }
         MetadataField(stringResource(R.string.song_more_metadata_artist), artist) { artist = it }
@@ -207,6 +280,7 @@ internal fun SongMetadataEditorSheet(
 
         SectionHeader(stringResource(R.string.song_more_metadata_section_credits))
         MetadataField(stringResource(R.string.song_more_metadata_composer), composer) { composer = it }
+        MetadataField(stringResource(R.string.song_more_metadata_arranger), arranger) { arranger = it }
         MetadataField(stringResource(R.string.song_more_metadata_lyricist), lyricist) { lyricist = it }
         MetadataField(stringResource(R.string.song_more_metadata_copyright), copyright) { copyright = it }
         MetadataField(stringResource(R.string.song_more_metadata_comment), comment) { comment = it }
@@ -249,12 +323,11 @@ internal fun SongMetadataEditorSheet(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             (1..5).forEach { star ->
-                val starChar = if (star <= rating) "★" else "☆"
-                Text(
-                    text = starChar,
-                    fontSize = 28.sp,
-                    color = if (star <= rating) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                RatingStarIcon(
+                    filled = star <= rating,
+                    tint = if (star <= rating) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier
+                        .size(28.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .clickable { rating = if (rating == star) 0 else star }
                         .padding(4.dp)
@@ -383,6 +456,7 @@ internal fun SongMetadataEditorSheet(
                     trackNumber = trackNumber.toIntOrNull()?.takeIf { v -> v.toString() != tagInfo?.track },
                     discNumber = discNumber.toIntOrNull()?.takeIf { v -> v != fullTagInfo?.discNumber },
                     composer = composer.takeIf { v -> v != tagInfo?.composer },
+                    arranger = arranger.takeIf { v -> v != tagInfo?.arranger },
                     lyricist = lyricist.takeIf { v -> v != tagInfo?.lyricist },
                     copyright = copyright.takeIf { v -> v != tagInfo?.copyright },
                     comment = comment.takeIf { v -> v != tagInfo?.comment },
@@ -395,6 +469,56 @@ internal fun SongMetadataEditorSheet(
             modifier = Modifier.padding(horizontal = 18.dp)
         )
         Spacer(modifier = Modifier.padding(bottom = 16.dp))
+    }
+
+    if (showLyricoMatch) {
+        EllaMiuixBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = stringResource(R.string.song_more_metadata_lyrico_title),
+            onDismissRequest = { showLyricoMatch = false }
+        ) {
+            PluginLyricsMatchSheet(
+                song = song,
+                mainViewModel = mainViewModel,
+                onDismiss = { showLyricoMatch = false },
+                onWritePermissionRequired = onWritePermissionRequired,
+                onApplyToTagEditor = { match ->
+                    title = match.tags.title ?: title
+                    artist = match.tags.artist ?: artist
+                    album = match.tags.album ?: album
+                    albumArtist = match.tags.albumArtist ?: albumArtist
+                    genre = match.tags.genre ?: genre
+                    year = match.tags.year ?: year
+                    trackNumber = match.tags.trackNumber?.toString() ?: trackNumber
+                    discNumber = match.tags.discNumber?.toString() ?: discNumber
+                    composer = match.tags.composer ?: composer
+                    arranger = match.tags.arranger ?: arranger
+                    lyricist = match.tags.lyricist ?: lyricist
+                    copyright = match.tags.copyright ?: copyright
+                    comment = match.tags.comment ?: comment
+                    if (match.isTtml) {
+                        ttmlLyrics = match.lyrics
+                    } else {
+                        lyrics = match.lyrics
+                        ttmlLyrics = ""
+                    }
+                    showLyricoMatch = false
+                }
+            )
+        }
+    }
+    if (coverPreviewVisible) {
+        val previewModel = selectedCoverPreview ?: currentCover
+        if (previewModel != null) {
+            CoverPreviewDialog(
+                model = previewModel,
+                title = title.ifBlank { song.title.ifBlank { song.fileName } },
+                onDismiss = { coverPreviewVisible = false }
+            )
+        } else {
+            coverPreviewVisible = false
+        }
     }
 }
 

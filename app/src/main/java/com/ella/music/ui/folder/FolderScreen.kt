@@ -57,7 +57,7 @@ import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.LazyListScrollIndicator
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.SortDropdownMenu
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.directionalSortDropdownItems
@@ -171,6 +171,7 @@ fun FolderScreen(
                         }
                     }
                 },
+                titleStartPadding = if (showBackButton) 64.dp else 20.dp,
                 actions = {
                     IconButton(onClick = onNavigateToScanSettings) {
                         Icon(
@@ -204,7 +205,7 @@ fun FolderScreen(
                                         FolderListSortField.AlbumCount,
                                         FolderListSortField.Duration -> SortDirection.Descending
                                     },
-                                    supportsAscending = field == FolderListSortField.Name || field == FolderListSortField.DateModified,
+                                    supportsAscending = true,
                                     supportsDescending = true
                                 )
                             },
@@ -293,8 +294,8 @@ fun FolderScreen(
                 onDismiss = { folderMenuTarget = null },
                 onTogglePin = {
                     val isPinned = pinnedFolderPaths.any { it.equals(folder.path, ignoreCase = true) }
-                    scope.launch { mainViewModel.settingsManager.setPinned("folder", folder.path, !isPinned) }
                     folderMenuTarget = null
+                    scope.launch { mainViewModel.settingsManager.setPinned("folder", folder.path, !isPinned) }
                 },
                 onShare = {
                     shareLocalSongs(context, songsForFolder(folder))
@@ -357,8 +358,9 @@ fun FolderScreen(
                 onDismissRequest = { playlistPickerSongs = null }
             ) {
                 AddToPlaylistSheet(
-                    playlists = playlists,
-                    songCount = songsToAdd.size,
+                playlists = playlists,
+                songsToAdd = songsToAdd,
+                songCount = songsToAdd.size,
                     onDismiss = { playlistPickerSongs = null },
                     onCreatePlaylist = {
                         createPlaylistSongs = songsToAdd
@@ -445,6 +447,11 @@ fun FolderScreen(
                     }
             }
             val listState = rememberLazyListState()
+            RestoreListScrollAfterSearch(
+                searchExpanded = searchExpanded,
+                query = searchQuery,
+                listState = listState
+            )
             LaunchedEffect(scrollToTopRequest) {
                 if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
             }
@@ -461,6 +468,7 @@ fun FolderScreen(
                         FolderListRow(
                             folder = folder,
                             sortMode = folderSortMode,
+                            isPinned = pinnedFolderPaths.any { it.equals(folder.path, ignoreCase = true) },
                             onClick = { onFolderClick(folder.path) },
                             onLongClick = { folderMenuTarget = folder }
                         )

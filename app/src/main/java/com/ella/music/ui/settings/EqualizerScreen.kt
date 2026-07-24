@@ -357,7 +357,7 @@ private fun EqBandColumn(
         Spacer(modifier = Modifier.height(8.dp))
         VerticalSlider(
             value = levelMb.toFloat().coerceIn(minMb.toFloat(), maxMb.toFloat()),
-            onValueChange = { onLevelChange(it.roundToInt()) },
+            onValueChange = { onLevelChange(it.roundToInt().coerceIn(minMb, maxMb)) },
             valueRange = minMb.toFloat()..maxMb.toFloat(),
             width = 18.dp,
             modifier = Modifier.height(180.dp)
@@ -390,12 +390,16 @@ private fun EqControlSlider(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(text = title, fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface)
-            Text(text = valueText, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Text(
+                text = valueText,
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
         }
         Spacer(modifier = Modifier.height(6.dp))
         Slider(
             value = value.toFloat().coerceIn(range.first.toFloat(), range.last.toFloat()),
-            onValueChange = { onChange(it.roundToInt()) },
+            onValueChange = { onChange(it.roundToInt().coerceIn(range)) },
             valueRange = range.first.toFloat()..range.last.toFloat()
         )
     }

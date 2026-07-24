@@ -5,6 +5,8 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ella.music.data.AppLogStore
+import com.ella.music.data.lastfm.LastFmHistoryStore
+import com.ella.music.data.lastfm.ListeningHistorySource
 import com.ella.music.data.PlaylistStore
 import com.ella.music.data.PlaybackStatsStore
 import com.ella.music.data.SettingsManager
@@ -52,9 +54,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val LYRIC_POSITION_BACKWARD_DRIFT_TOLERANCE_MS = 600L
+// Compose lyrics interpolate between position samples on the display clock. 10 Hz is therefore
+// visually smooth while avoiding a 20 Hz controller query / bridge dispatch loop all day.
+private const val PLAYBACK_POSITION_UPDATE_INTERVAL_MS = 100L
+private const val SEEK_EXTERNAL_LYRIC_SYNC_DEBOUNCE_MS = 80L
 
 private const val DECODER_MODE_SYSTEM = 0
-private const val DECODER_MODE_FFMPEG_PREFER = 1
 private const val DECODER_MODE_AUTO = 2
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
@@ -73,18 +78,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val playlistStore = PlaylistStore.getInstance(application)
     private val openSubsonicCollectionsStore = OpenSubsonicCollectionsStore.getInstance(application)
     private val playbackStatsStore = PlaybackStatsStore.getInstance(application)
+    private val lastFmHistoryStore = LastFmHistoryStore.getInstance(application)
     private val navidromeService = NavidromeService(application)
-    private val playbackStatsTracker = PlayerPlaybackStatsTracker(playbackStatsStore) { song ->
-        val config = when (song.onlineSource) {
-            RemoteMusicProvider.Navidrome.id -> settingsManager.navidromeConfig.first()
-            RemoteMusicProvider.OpenSubsonic.id -> settingsManager.openSubsonicConfig.first()
-            else -> null
+    private val playbackStatsTracker = PlayerPlaybackStatsTracker(
+        playbackStatsStore = playbackStatsStore,
+        onPlayCounted = { song ->
+            // Never hold the 10 Hz position/lyrics loop on a network request.
+            viewModelScope.launch(Dispatchers.IO) {
+                val config = when (song.onlineSource) {
+                    RemoteMusicProvider.Navidrome.id -> settingsManager.navidromeConfig.first()
+                    RemoteMusicProvider.OpenSubsonic.id -> settingsManager.openSubsonicConfig.first()
+                    else -> null
+                }
+                if (config?.isConfigured == true && song.onlineId.isNotBlank()) {
+                    runCatching { navidromeService.scrobble(config, song.onlineId) }
+                        .onFailure { AppLogStore.warn(application, "SubsonicScrobble", "Failed to scrobble ${song.title}", it) }
+                }
+            }
+        },
+        onLastFmScrobbleEligible = { song, startedAt ->
+            viewModelScope.launch(Dispatchers.IO) {
+                val source = ListeningHistorySource.fromPreference(settingsManager.listeningHistorySource.first())
+                if (source.usesLastFm) {
+                    lastFmHistoryStore.enqueueScrobble(song, startedAt)
+                }
+            }
         }
-        if (config?.isConfigured == true && song.onlineId.isNotBlank()) {
-            runCatching { navidromeService.scrobble(config, song.onlineId) }
-                .onFailure { AppLogStore.warn(application, "SubsonicScrobble", "Failed to scrobble ${song.title}", it) }
-        }
-    }
+    )
     private val lazyOnlineQueueController = PlayerLazyOnlineQueueController(viewModelScope, playerManager)
 
     val currentSong: StateFlow<Song?> = playerManager.currentSong
@@ -92,6 +112,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val currentPosition: StateFlow<Long> = playerManager.currentPosition
     val duration: StateFlow<Long> = playerManager.duration
     val shuffleEnabled: StateFlow<Boolean> = playerManager.shuffleEnabled
+    val queueLocked: StateFlow<Boolean> = playerManager.queueLocked
     val repeatMode: StateFlow<Int> = playerManager.repeatMode
     val playbackSpeed: StateFlow<Float> = playerManager.playbackSpeed
     val playbackPitch: StateFlow<Float> = playerManager.playbackPitch
@@ -160,7 +181,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     queued
                 }
             }
-            playerManager.setPlaylist(updatedQueue, currentIndex)
+            playerManager.replacePlaylistPreservingQueueLock(updatedQueue, currentIndex)
             playerManager.seekTo(position)
             if (!wasPlaying) playerManager.pause()
         }
@@ -199,6 +220,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val stopAfterCurrentEnabled: StateFlow<Boolean> = sleepTimerController.stopAfterCurrentEnabled
 
     private var positionUpdateJob: Job? = null
+    private var seekExternalLyricSyncJob: Job? = null
     private var lastSentPlayingState: Boolean? = null
     private var lastTickerPayload: Pair<String, String?>? = null
     private var bluetoothLyricEnabled = false
@@ -216,7 +238,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lyricOffsetOverrides = emptyMap<String, Long>()
     private var lyricBlacklistRules = emptyList<LyricBlacklistRule>()
     private var appliedDecoderMode: Int? = null
-    private var appliedDecoderModeOverride: Int? = null
     private var appliedAudioFocusDisabled: Boolean? = null
     private var appliedPlaybackOutputSettings: PlaybackOutputSettings? = null
     private var appliedLyricSourceMode: Int? = null
@@ -247,7 +268,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         initPreviousButtonAction()
         initResumePlaybackPosition()
         initDecoderMode()
-        observeAutoDecoderMode()
         initAudioFocusMode()
         initPlaybackOutputSettings()
         initReplayGain()
@@ -516,37 +536,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 appliedDecoderMode = mode
                 if (mode != DECODER_MODE_AUTO) {
                     PlaybackService.decoderModeOverride.value = null
-                    appliedDecoderModeOverride = null
                 }
                 playerManager.recreatePlaybackService()
                 AppLogStore.info(getApplication(), "PlayerDecoder", "Decoder mode changed to $mode")
-            }
-        }
-    }
-
-    private fun observeAutoDecoderMode() {
-        viewModelScope.launch {
-            currentSong.collect { song ->
-                if (appliedDecoderMode != DECODER_MODE_AUTO) return@collect
-                PlaybackService.decoderModeOverride.value?.let { currentOverride ->
-                    if (currentOverride != appliedDecoderModeOverride) {
-                        appliedDecoderModeOverride = currentOverride
-                    }
-                }
-                val desiredOverride = if (song != null && song.isM4aOrAppleLosslessOrAAC()) DECODER_MODE_FFMPEG_PREFER else null
-                if (desiredOverride == appliedDecoderModeOverride) return@collect
-                if (desiredOverride == DECODER_MODE_FFMPEG_PREFER) {
-                    appliedDecoderModeOverride = DECODER_MODE_FFMPEG_PREFER
-                    PlaybackService.decoderModeOverride.value = DECODER_MODE_FFMPEG_PREFER
-                    if (playerManager.isConnected()) {
-                        playerManager.recreatePlaybackService()
-                        AppLogStore.info(
-                            getApplication(),
-                            "PlayerDecoder",
-                            "Auto decoder switched to FFmpeg for ${song?.title}"
-                        )
-                    }
-                }
             }
         }
     }
@@ -674,7 +666,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun initExternalPlaybackSync() {
         viewModelScope.launch {
-            PlaybackService.externalPlaybackChangeEvent.collect { snapshot ->
+            PlaybackService.externalPlaybackSnapshot.collectLatest { snapshot ->
+                snapshot ?: return@collectLatest
                 playerManager.ensureConnected(refreshStateIfConnected = false)
                 playerManager.applyExternalPlaybackSnapshot(snapshot)
             }
@@ -771,7 +764,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
 
-                delay(50)
+                delay(PLAYBACK_POSITION_UPDATE_INTERVAL_MS)
             }
         }
     }
@@ -780,6 +773,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             playerManager.currentSong.collectLatest { song ->
                 if (song != null) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val source = ListeningHistorySource.fromPreference(settingsManager.listeningHistorySource.first())
+                        if (source.usesLastFm) {
+                            lastFmHistoryStore.updateNowPlaying(song)
+                        }
+                    }
                     val songKey = song.lyricIdentityKey()
                     if (loadedLyricSongKey == songKey) {
                         updateCurrentLyricIndex()
@@ -846,6 +845,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     lastSentPlayingState = playing
                     lyriconBridge.sendPlaybackState(playing)
                     if (!playing) {
+                        seekExternalLyricSyncJob?.cancel()
+                        seekExternalLyricSyncJob = null
                         tickerBridge.clearLyric()
                         if (desktopLyricHideWhenPausedEnabled) {
                             desktopLyricBridge.clearLyric()
@@ -1182,6 +1183,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         resolvedStartSong: Song,
         resolver: suspend (Song) -> Song
     ) {
+        playerManager.setQueueLocked(false)
         lazyOnlineQueueController.setQueue(
             songs = songs,
             startIndex = startIndex,
@@ -1201,6 +1203,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun hasSavedPlaybackQueue(): Boolean = playerManager.hasSavedQueue()
 
     fun togglePlayPause() = playerManager.togglePlayPause()
+    fun pauseForMusicVideo() = playerManager.pause()
+    fun resumeAfterMusicVideo() = playerManager.play()
     fun skipToNext() {
         if (!lazyOnlineQueueController.playOffset(1)) playerManager.skipToNext()
     }
@@ -1248,7 +1252,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun applySeekSideEffects(positionMs: Long) {
         manualSeekAfterPreviousButton = true
-        lyriconBridge.seekTo(positionMs)
 
         val lyrics = _lyrics.value
         val index = currentLyricIndexAt(
@@ -1257,19 +1260,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             suppressLeadingZero = positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
         ).index
         _currentLyricIndex.value = index
-        if (index >= 0) {
-            if (superLyricBridge.isEnabled() && isPlaying.value) {
-                superLyricBridge.sendLyric(
-                    line = lyrics[index],
-                    positionMs = positionMs,
-                    showTranslation = _showLyricTranslation.value && superLyricTranslationEnabled
-                )
-            }
+        scheduleSeekExternalLyricSync(positionMs)
+    }
+
+    /**
+     * A seek is a UI-critical controller command.  The Lyricon/SuperLyric publishers can make
+     * synchronous IPC calls, so issuing them for every tap on the lyric page used to leave those
+     * calls queued ahead of the next pause.  Coalesce a burst and publish only its final target.
+     */
+    private fun scheduleSeekExternalLyricSync(positionMs: Long) {
+        if (!lyriconBridge.isEnabled() && !superLyricBridge.isEnabled()) return
+        seekExternalLyricSyncJob?.cancel()
+        seekExternalLyricSyncJob = viewModelScope.launch {
+            delay(SEEK_EXTERNAL_LYRIC_SYNC_DEBOUNCE_MS)
+            lyriconBridge.seekTo(positionMs)
+            if (!isPlaying.value || !superLyricBridge.isEnabled()) return@launch
+            val line = _lyrics.value.getOrNull(_currentLyricIndex.value) ?: return@launch
+            superLyricBridge.sendLyric(
+                line = line,
+                positionMs = positionMs,
+                showTranslation = _showLyricTranslation.value && superLyricTranslationEnabled
+            )
         }
     }
 
     fun toggleShuffle() = playerManager.toggleShuffle()
     fun toggleRepeat() = playerManager.toggleRepeat()
+    fun toggleQueueLock() = playerManager.toggleQueueLock()
     fun setShuffleMode(mode: Int) {
         viewModelScope.launch {
             settingsManager.setShuffleMode(mode)
@@ -1305,73 +1322,63 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (appliedDecoderMode != safeMode) {
                 appliedDecoderMode = safeMode
                 PlaybackService.decoderModeOverride.value = null
-                appliedDecoderModeOverride = null
                 playerManager.recreatePlaybackService()
                 AppLogStore.info(getApplication(), "PlayerDecoder", "Decoder mode changed to $safeMode")
             }
         }
     }
     fun addToPlaylist(song: Song) {
+        if (queueLocked.value) return
         lazyOnlineQueueController.clear()
         playerManager.addToPlaylist(song)
     }
     fun addToPlaylist(songs: List<Song>) {
+        if (queueLocked.value) return
         lazyOnlineQueueController.clear()
         playerManager.addToPlaylist(songs)
     }
 
     fun playNext(song: Song) {
+        if (queueLocked.value) return
         lazyOnlineQueueController.clear()
         playerManager.playNext(song)
     }
 
     fun playNext(songs: List<Song>) {
+        if (queueLocked.value) return
         lazyOnlineQueueController.clear()
         playerManager.playNext(songs)
     }
 
     /** Re-establish the media controller if the playback session was torn down in the background. */
     fun ensurePlayerConnected() {
-        playerManager.ensureConnected()
+        // The manager already receives live callbacks while this process stays alive. Asking a
+        // healthy controller to refresh on every resume momentarily republishes the queue/song
+        // state, which made the whole app appear to reload after returning from background.
+        playerManager.ensureConnected(refreshStateIfConnected = false)
         startPositionUpdates()
-        viewModelScope.launch {
-            repairAutoDecoderChainIfNeeded()
-        }
     }
 
     fun livePositionMs(): Long = playerManager.livePositionMs()
-
-    private suspend fun repairAutoDecoderChainIfNeeded() {
-        if (settingsManager.decoderMode.first() != DECODER_MODE_AUTO) return
-        val song = currentSong.value ?: return
-        if (!song.isM4aOrAppleLosslessOrAAC()) return
-        if (PlaybackService.decoderModeOverride.value == DECODER_MODE_FFMPEG_PREFER) return
-
-        PlaybackService.decoderModeOverride.value = DECODER_MODE_FFMPEG_PREFER
-        appliedDecoderModeOverride = DECODER_MODE_FFMPEG_PREFER
-        AppLogStore.info(
-            getApplication(),
-            "PlayerDecoder",
-            "Re-establish FFmpeg chain on reconnect for ${song.title}"
-        )
-        playerManager.recreatePlaybackService(resumePlayback = isPlaying.value)
-    }
 
     fun playQueueIndex(index: Int) {
         if (!lazyOnlineQueueController.playIndex(index)) playerManager.playQueueIndex(index)
     }
 
     fun removeFromPlaylist(index: Int) {
+        if (queueLocked.value) return
         lazyOnlineQueueController.clear()
         playerManager.removeFromPlaylist(index)
     }
 
     fun movePlaylistItem(fromIndex: Int, toIndex: Int) {
+        if (queueLocked.value) return
         lazyOnlineQueueController.clear()
         playerManager.movePlaylistItem(fromIndex, toIndex)
     }
 
     fun clearPlaylist() {
+        if (queueLocked.value) return
         lazyOnlineQueueController.clear()
         playerManager.clearPlaylist()
     }
@@ -1385,6 +1392,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun getCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song, 1200, CoverUsage.Player)
+
+    fun getOriginalCoverModel(song: Song): Any? = repository.getOriginalCoverModel(song)
 
     fun getAudioInfo(song: Song) = repository.getAudioInfo(song)
 
@@ -1762,6 +1771,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
         externalLyricResendJob?.cancel()
         positionUpdateJob?.cancel()
+        seekExternalLyricSyncJob?.cancel()
         sleepTimerController.dispose()
         tickerBridge.clearLyric()
         lyricGetterBridge.clearLyric()

@@ -69,9 +69,11 @@ import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyGridScrollIndicator
+import com.ella.music.ui.components.RestoreGridScrollAfterSearch
 import com.ella.music.ui.components.SideIndexListEndPadding
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
 import com.ella.music.ui.components.SortDropdownMenu
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -99,7 +101,10 @@ fun AlbumScreen(
     playerViewModel: PlayerViewModel,
     showBackButton: Boolean = true,
     onBack: () -> Unit,
-    onAlbumClick: (Long) -> Unit
+    onAlbumClick: (albumId: Long, anchorAlbumId: Long?, anchorOffset: Int) -> Unit,
+    restoreScrollRequest: Int = 0,
+    restoreAnchorAlbumId: Long? = null,
+    restoreAnchorOffset: Int = 0
 ) {
     val context = LocalContext.current
     val albums by mainViewModel.albums.collectAsState()
@@ -153,13 +158,21 @@ fun AlbumScreen(
     val sortedAlbums = remember(filteredAlbums, sortMode, albumDurations, pinnedAlbumKeys) {
         val sorted = when (sortMode) {
             AlbumSortMode.Name -> filteredAlbums.sortedBy { it.name.musicSortKey() }
+            AlbumSortMode.NameDesc -> filteredAlbums.sortedByDescending { it.name.musicSortKey() }
             AlbumSortMode.Artist -> filteredAlbums.sortedWith(
                 compareBy<Album> { it.albumArtist.isBlank() && it.artist.isBlank() }
                     .thenBy { it.albumArtist.ifBlank { it.artist }.musicSortKey() }
                     .thenBy { it.name.musicSortKey() }
             )
+            AlbumSortMode.ArtistDesc -> filteredAlbums.sortedWith(
+                compareBy<Album> { it.albumArtist.isBlank() && it.artist.isBlank() }
+                    .thenByDescending { it.albumArtist.ifBlank { it.artist }.musicSortKey() }
+                    .thenBy { it.name.musicSortKey() }
+            )
             AlbumSortMode.SongCount -> filteredAlbums.sortedByDescending { it.songCount }
+            AlbumSortMode.SongCountAsc -> filteredAlbums.sortedBy { it.songCount }
             AlbumSortMode.Duration -> filteredAlbums.sortedByDescending { albumDurations[it.id] ?: 0L }
+            AlbumSortMode.DurationAsc -> filteredAlbums.sortedBy { albumDurations[it.id] ?: 0L }
             AlbumSortMode.YearAsc -> filteredAlbums.sortedWith(compareBy<Album> { it.releaseDateSortKey <= 0 }.thenBy { it.releaseDateSortKey }.thenBy { it.name.musicSortKey() })
             AlbumSortMode.YearDesc -> filteredAlbums.sortedWith(compareBy<Album> { it.releaseDateSortKey <= 0 }.thenByDescending { it.releaseDateSortKey }.thenBy { it.name.musicSortKey() })
         }
@@ -296,6 +309,7 @@ fun AlbumScreen(
                         }
                     }
                 },
+                titleStartPadding = if (showBackButton || selectionMode) 64.dp else 20.dp,
                 actions = {
                     if (selectionMode) {
                         IconButton(onClick = {
@@ -357,16 +371,40 @@ fun AlbumScreen(
                         )
                     }
                     SortDropdownMenu(
-                        items = AlbumSortMode.entries.map { mode ->
-                            SortDropdownItem(
-                                text = stringResource(mode.labelRes),
-                                selected = sortMode == mode,
-                                onClick = {
-                                    LibrarySortUiState.albumListSortIndex = mode.ordinal
-                                    scope.launch { mainViewModel.settingsManager.setAlbumListSortIndex(mode.ordinal) }
-                                }
-                            )
-                        }
+                        items = directionalSortModeDropdownItems(
+                            fields = listOf(
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.album_sort_name),
+                                    ascendingMode = AlbumSortMode.Name,
+                                    descendingMode = AlbumSortMode.NameDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.album_sort_artist),
+                                    ascendingMode = AlbumSortMode.Artist,
+                                    descendingMode = AlbumSortMode.ArtistDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_song_count),
+                                    ascendingMode = AlbumSortMode.SongCountAsc,
+                                    descendingMode = AlbumSortMode.SongCount
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_duration),
+                                    ascendingMode = AlbumSortMode.DurationAsc,
+                                    descendingMode = AlbumSortMode.Duration
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_year),
+                                    ascendingMode = AlbumSortMode.YearAsc,
+                                    descendingMode = AlbumSortMode.YearDesc
+                                )
+                            ),
+                            selectedMode = sortMode,
+                            onSelect = { mode ->
+                                LibrarySortUiState.albumListSortIndex = mode.ordinal
+                                scope.launch { mainViewModel.settingsManager.setAlbumListSortIndex(mode.ordinal) }
+                            }
+                        )
                     )
                     }
                 }
@@ -443,9 +481,63 @@ fun AlbumScreen(
             // reset to the top every time the user leaves and returns to the album grid, which
             // reads as "the page refreshed".
             val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+            RestoreGridScrollAfterSearch(
+                searchExpanded = searchExpanded,
+                query = searchQuery,
+                gridState = gridState
+            )
+            // The pin list is restored asynchronously from DataStore. Lazy grids preserve the
+            // old first-item key while the list is reordered, leaving newly restored pins above
+            // the viewport until the user scrolls. On a fresh album-page entry, explicitly
+            // anchor the first resolved pinned ordering at index zero.
+            var needsInitialPinnedPosition by remember { mutableStateOf(true) }
+            // Navigation restores lazy-grid state by index. Once pinned albums are prepended,
+            // that index can point below every pinned row. Track the actual visible album id
+            // before opening a child and resolve it again after returning instead.
+            // A request can arrive before cache/DataStore-backed pins have finished producing
+            // the final ordering. Remember the restored anchor instead of consuming the request
+            // immediately, then resolve it again whenever the list changes.
+            var restoredRequest by rememberSaveable { mutableStateOf(0) }
+            var restoredPinnedSignature by rememberSaveable { mutableStateOf("") }
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
             LaunchedEffect(scrollToTopRequest) {
                 if (scrollToTopRequest > 0) gridState.animateScrollToItem(0)
+            }
+            LaunchedEffect(
+                restoreScrollRequest,
+                restoreAnchorAlbumId,
+                restoreAnchorOffset,
+                pinnedAlbumKeys,
+                sortedAlbums
+            ) {
+                if (
+                    (restoreScrollRequest > restoredRequest ||
+                        (restoreScrollRequest == restoredRequest &&
+                            restoredPinnedSignature != pinnedAlbumKeys.sorted().joinToString("|"))) &&
+                    restoreAnchorAlbumId != null &&
+                    sortedAlbums.isNotEmpty()
+                ) {
+                    val restoredIndex = sortedAlbums.indexOfFirst { it.id == restoreAnchorAlbumId }
+                    if (restoredIndex >= 0) {
+                        gridState.scrollToItem(restoredIndex, restoreAnchorOffset.coerceAtLeast(0))
+                        restoredRequest = restoreScrollRequest
+                        restoredPinnedSignature = pinnedAlbumKeys.sorted().joinToString("|")
+                        needsInitialPinnedPosition = false
+                    }
+                }
+            }
+            LaunchedEffect(pinnedAlbumKeys, sortedAlbums.size, restoreScrollRequest) {
+                if (restoreScrollRequest > restoredRequest) {
+                    return@LaunchedEffect
+                }
+                if (
+                    needsInitialPinnedPosition &&
+                    pinnedAlbumKeys.isNotEmpty() &&
+                    sortedAlbums.isNotEmpty()
+                ) {
+                    gridState.scrollToItem(0)
+                    needsInitialPinnedPosition = false
+                }
             }
             val fastIndexLetters = remember(sortedAlbums, sortMode) {
                 sortedAlbums.map { it.indexLetter(sortMode) }
@@ -463,7 +555,7 @@ fun AlbumScreen(
                         text = stringResource(
                             R.string.album_list_summary,
                             sortedAlbums.size,
-                            stringResource(sortMode.labelRes)
+                            com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
                         ),
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -500,7 +592,15 @@ fun AlbumScreen(
                                 selected = selected,
                                 isPinned = album.id.toString() in pinnedAlbumKeys,
                                 onClick = {
-                                    if (selectionMode) toggleAlbumSelection(album) else onAlbumClick(album.id)
+                                    if (selectionMode) {
+                                        toggleAlbumSelection(album)
+                                    } else {
+                                        onAlbumClick(
+                                            album.id,
+                                            sortedAlbums.getOrNull(gridState.firstVisibleItemIndex)?.id,
+                                            gridState.firstVisibleItemScrollOffset
+                                        )
+                                    }
                                 },
                                 onLongClick = {
                                     if (selectionMode) {
@@ -514,7 +614,14 @@ fun AlbumScreen(
                     }
                 }
 
-                if ((sortMode == AlbumSortMode.Name || sortMode == AlbumSortMode.Artist) && showAlbumSideIndex) {
+                if (
+                    sortMode in setOf(
+                        AlbumSortMode.Name,
+                        AlbumSortMode.NameDesc,
+                        AlbumSortMode.Artist,
+                        AlbumSortMode.ArtistDesc
+                    ) && showAlbumSideIndex
+                ) {
                     FastIndexBar(
                         letters = fastIndexLetters,
                         modifier = Modifier
@@ -563,6 +670,7 @@ fun AlbumScreen(
                     compareByDescending<UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }
                         .thenByDescending { it.createdAt }
                 ),
+                songsToAdd = songsToAdd,
                 songCount = songsToAdd.size,
                 onDismiss = { playlistPickerSongs = null },
                 onCreatePlaylist = {

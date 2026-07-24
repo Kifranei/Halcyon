@@ -13,8 +13,11 @@ import com.ella.music.data.PlaylistImportMode
 import com.ella.music.data.PlaylistStore
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.PlaybackHistoryEntry
+import com.ella.music.data.PlaybackHistorySource
 import com.ella.music.data.PlaybackStatsStore
 import com.ella.music.data.SongPlaybackStats
+import com.ella.music.data.lastfm.LastFmHistoryStore
+import com.ella.music.data.lastfm.ListeningHistorySource
 import com.ella.music.data.ArtistCoverRepository
 import com.ella.music.data.ArtistCoverAsset
 import com.ella.music.data.matchesArtistName
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +59,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val playlistStore = PlaylistStore.getInstance(application)
     private val openSubsonicCollectionsStore = OpenSubsonicCollectionsStore.getInstance(application)
     private val playbackStatsStore = PlaybackStatsStore.getInstance(application)
+    private val lastFmHistoryStore = LastFmHistoryStore.getInstance(application)
     private val aiCoordinator = MainViewModelAiCoordinator(getApplication(), settingsManager, repository)
     private val neteaseLinkResolver = MainNeteaseLinkResolver(
         repository = repository,
@@ -79,11 +84,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val scanProgress: StateFlow<Int> = repository.scanProgress
     val scanSummaryEvents = repository.scanSummaryEvents
     val playbackStats: StateFlow<List<SongPlaybackStats>> = playbackStatsStore.stats
-    val playbackHistory: StateFlow<List<PlaybackHistoryEntry>> = playbackStatsStore.history
-    val dailyListenMs: StateFlow<Map<String, Long>> = playbackStatsStore.dailyListenMs
+    val listeningHistorySource: StateFlow<ListeningHistorySource> = settingsManager.listeningHistorySource
+        .map(ListeningHistorySource::fromPreference)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ListeningHistorySource.Local)
+    private val lastFmDailyListenMs: StateFlow<Map<String, Long>> = combine(
+        lastFmHistoryStore.history,
+        songs
+    ) { history, librarySongs ->
+        estimateLastFmDailyListenMs(history, librarySongs)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    private val combinedDailyListenMs: StateFlow<Map<String, Long>> = combine(
+        playbackStatsStore.dailyListenMs,
+        playbackStatsStore.history,
+        lastFmHistoryStore.history,
+        songs
+    ) { localDaily, localHistory, lastFmHistory, librarySongs ->
+        mergeDailyListenMs(
+            localDaily,
+            estimateLastFmDailyListenMs(
+                history = lastFmHistory,
+                librarySongs = librarySongs,
+                existingHistory = localHistory
+            )
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    val playbackHistory: StateFlow<List<PlaybackHistoryEntry>> = combine(
+        playbackStatsStore.history,
+        lastFmHistoryStore.history,
+        listeningHistorySource
+    ) { local, lastFm, source ->
+        when (source) {
+            ListeningHistorySource.Local -> local
+            ListeningHistorySource.LastFm -> lastFm.map { it.toPlaybackHistoryEntry() }
+            ListeningHistorySource.Combined -> mergePlaybackHistorySources(local, lastFm.map { it.toPlaybackHistoryEntry() })
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val dailyListenMs: StateFlow<Map<String, Long>> = combine(
+        playbackStatsStore.dailyListenMs,
+        lastFmDailyListenMs,
+        combinedDailyListenMs,
+        listeningHistorySource
+    ) { local, lastFm, combined, source ->
+        when (source) {
+            ListeningHistorySource.Local -> local
+            ListeningHistorySource.LastFm -> lastFm
+            ListeningHistorySource.Combined -> combined
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     suspend fun removePlaybackHistoryEntry(entry: PlaybackHistoryEntry) {
-        playbackStatsStore.removeHistoryEntry(entry)
+        if (entry.source == PlaybackHistorySource.LOCAL) {
+            playbackStatsStore.removeHistoryEntry(entry)
+        }
     }
     val playlists: StateFlow<List<UserPlaylist>> = combine(
         playlistStore.playlists,
@@ -99,31 +151,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
     private var scanJob: Job? = null
+    private var cachedLibraryLoadJob: Job? = null
     private var searchSnapshotPrewarmJob: Job? = null
     private var autoScanRequested = false
     private val metadataCategoryItemsCache = ConcurrentHashMap<String, MetadataCategoryItemsCacheEntry>()
 
     init {
-        viewModelScope.launchNameSplitConfigObservers(settingsManager) {
-            metadataCategoryItemsCache.clear()
-            repository.rebuildAlbumAggregation()
-        }
+        viewModelScope.launchNameSplitConfigObservers(
+            settingsManager = settingsManager,
+            onNameSplitConfigChanged = { metadataCategoryItemsCache.clear() },
+            onAlbumIdentityConfigChanged = { repository.rebuildAlbumAggregation() }
+        )
+        // Start restoring the persisted library before the first composition. Previously the
+        // activity waited for a post-frame LaunchedEffect, so every cold start rendered empty
+        // collections once and then visibly rebuilt them from cache.
+        loadCachedLibrary()
     }
 
     fun selectTab(index: Int) {
         _selectedTab.value = index
     }
 
-    fun scanMusic(fullRescan: Boolean = false, deepRescan: Boolean = fullRescan) {
+    fun scanMusic(fullRescan: Boolean = false, deepRescan: Boolean? = null) {
         if (scanJob?.isActive == true || isScanning.value) return
         scanJob = viewModelScope.launch {
+            awaitCachedLibraryRestoreBeforeScanning()
             val source = settingsManager.librarySource.first()
             if (source != SettingsManager.LIBRARY_SOURCE_LOCAL) {
                 // Remote library: the refresh button re-fetches the whole remote library.
                 loadRemoteLibrarySource(source, forceRefresh = true)
                 return@launch
             }
-            scanFromCurrentSettings(fullRescan = fullRescan, deepRescan = deepRescan)
+            val effectiveDeepRescan = deepRescan ?: (fullRescan || settingsManager.fullTagSearchEnabled.first())
+            scanFromCurrentSettings(fullRescan = fullRescan, deepRescan = effectiveDeepRescan)
         }
     }
 
@@ -133,6 +193,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settingsManager.setLibrarySource(requestedSource)
             val activeSource = settingsManager.librarySource.first()
             scanJob?.cancel()
+            // The prior source's cache restore must not finish after this source switch and put
+            // an obsolete library back into the repository while the new source is scanning.
+            cachedLibraryLoadJob?.cancel()
+            cachedLibraryLoadJob = null
             _libraryCacheLoaded.value = false
             scanJob = viewModelScope.launch {
                 repository.clearInMemoryLibrary()
@@ -169,6 +233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val includeFolders = folders.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (includeFolders.isEmpty()) return
         scanJob = viewModelScope.launch {
+            awaitCachedLibraryRestoreBeforeScanning()
             scanWithIncludeFolders(
                 includeFolders = includeFolders,
                 preferExplicitFolders = true,
@@ -191,6 +256,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val normalizedFolders = folders.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (normalizedFolders.isEmpty()) return
         scanJob = viewModelScope.launch {
+            awaitCachedLibraryRestoreBeforeScanning()
             repository.startScanning()
             val summary = try {
                 val minDuration = settingsManager.minDurationSec.first() * 1000L
@@ -215,6 +281,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoScanRequested = true
         if (scanJob?.isActive == true || isScanning.value) return
         scanJob = viewModelScope.launch {
+            awaitCachedLibraryRestoreBeforeScanning()
             val source = settingsManager.librarySource.first()
             if (source != SettingsManager.LIBRARY_SOURCE_LOCAL) {
                 // Remote libraries are already restored during startup via loadCachedLibrary().
@@ -225,6 +292,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (!settingsManager.autoScan.first()) return@launch
             scanFromCurrentSettings(fullRescan = false, deepRescan = false)
         }
+    }
+
+    /**
+     * A cache restore and a full scan both replace the entire library state. Let the lightweight
+     * restore finish first so an old on-disk snapshot cannot win a race after a user-initiated
+     * scan has already discovered moved files and rebuilt their metadata.
+     */
+    private suspend fun awaitCachedLibraryRestoreBeforeScanning() {
+        cachedLibraryLoadJob?.takeIf { it.isActive }?.join()
     }
 
     private suspend fun scanFromCurrentSettings(fullRescan: Boolean = false, deepRescan: Boolean = fullRescan) {
@@ -248,30 +324,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val excludeFolders = settingsManager.scanExcludeFolders.first().toFolderFilterList()
             val useAndroidMediaLibrary = settingsManager.useAndroidMediaLibrary.first()
             val fullTagSearchEnabled = settingsManager.fullTagSearchEnabled.first()
-            val effectiveUseAndroidMediaLibrary = useAndroidMediaLibrary || !fullTagSearchEnabled
-            val effectiveDeepRescan = deepRescan && fullTagSearchEnabled
+            // The media-store source and deep-tag indexing are independent preferences.  In
+            // particular, disabling full tag search must not silently turn the media-store
+            // source back on, otherwise the UI cannot honour an explicit "off" choice.
+            val effectiveUseAndroidMediaLibrary = useAndroidMediaLibrary
+            // A long-press full scan is intentionally stronger than the normal full-tag-search
+            // preference: it re-reads tags and also checks configured folders that MediaStore may
+            // not have indexed yet.
+            val effectiveDeepRescan = fullRescan || (deepRescan && fullTagSearchEnabled)
+            val scanIncludeFolders = when {
+                preferExplicitFolders -> includeFolders
+                effectiveUseAndroidMediaLibrary -> emptyList()
+                else -> includeFolders.ifEmpty { listOf("__ella_no_custom_folder__") }
+            }
+            val filesystemFallbackFolders = when {
+                preferExplicitFolders -> includeFolders
+                fullRescan && effectiveUseAndroidMediaLibrary -> includeFolders
+                else -> scanIncludeFolders
+            }
             var summary = repository.scanMusic(
                 minDuration,
-                if (preferExplicitFolders) {
-                    includeFolders
-                } else if (effectiveUseAndroidMediaLibrary) {
-                    emptyList()
-                } else {
-                    includeFolders.ifEmpty { listOf("__ella_no_custom_folder__") }
-                },
+                scanIncludeFolders,
                 excludeFolders,
                 fullRescan = fullRescan,
                 deepRescan = effectiveDeepRescan,
-                deepMetadataEnabled = fullTagSearchEnabled
+                deepMetadataEnabled = fullRescan || fullTagSearchEnabled,
+                filesystemFallbackFolders = filesystemFallbackFolders
             )
-            if (!preferExplicitFolders && summary.total == 0 && useAndroidMediaLibrary && fullTagSearchEnabled && includeFolders.isNotEmpty()) {
+            if (!preferExplicitFolders && summary.total == 0 && includeFolders.isNotEmpty() && (fullRescan || useAndroidMediaLibrary)) {
                 summary = repository.scanMusic(
                     minDuration,
                     includeFolders,
                     excludeFolders,
                     fullRescan = fullRescan,
                     deepRescan = effectiveDeepRescan,
-                    deepMetadataEnabled = true
+                    deepMetadataEnabled = fullRescan || fullTagSearchEnabled
                 )
             }
             val usbFolderUris = settingsManager.usbFolderUris.first()
@@ -298,7 +385,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadCachedLibrary() {
-        viewModelScope.launch {
+        if (_libraryCacheLoaded.value || cachedLibraryLoadJob?.isActive == true) return
+        cachedLibraryLoadJob = viewModelScope.launch {
             val source = settingsManager.librarySource.first()
             if (source != SettingsManager.LIBRARY_SOURCE_LOCAL) {
                 // Load the cached remote library instantly on startup (network refresh happens via
@@ -419,6 +507,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun getAlbumCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song, 512, CoverUsage.AlbumGrid)
 
     fun getLargeCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song, 1200, CoverUsage.Player)
+
+    fun getOriginalCoverModel(song: Song): Any? = repository.getOriginalCoverModel(song)
 
     fun getMetadataEditorCoverArtBitmap(song: Song) = repository.getCoverArtBitmap(song, 1600, CoverUsage.Player)
 

@@ -35,6 +35,7 @@ import com.ella.music.data.model.Song
 import com.ella.music.ui.components.ArtworkUsage
 import com.ella.music.ui.components.CloverShape
 import com.ella.music.ui.components.CookieShape
+import com.ella.music.ui.components.ExplicitSongTitle
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.rememberSongArtworkState
 import com.ella.music.ui.components.requestPinnedEllaShortcut
@@ -45,7 +46,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Messages
+import top.yukonga.miuix.kmp.icon.extended.Community
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.util.Locale
@@ -97,7 +98,7 @@ internal fun AiMixCard(
             }
             IconButton(onClick = onChat) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Messages,
+                    imageVector = MiuixIcons.Regular.Community,
                     contentDescription = stringResource(R.string.home_ai_chat_open),
                     tint = Color.White.copy(alpha = 0.92f),
                     modifier = Modifier.size(26.dp)
@@ -293,12 +294,13 @@ internal fun CompactRecentSongRow(
             sizePx = 128
         )
         Column(modifier = Modifier.padding(start = 12.dp).weight(1f)) {
-            Text(
-                text = song.title,
+            ExplicitSongTitle(
+                title = song.title,
                 color = cardText,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth()
             )
             Text(
                 text = song.artist,

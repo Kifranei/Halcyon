@@ -70,6 +70,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 enum class CoverUsage {
     ListThumbnail,
@@ -99,6 +100,11 @@ class MusicRepository(private val context: Context) {
             instance ?: synchronized(this) {
                 instance ?: MusicRepository(context.applicationContext).also { instance = it }
             }
+
+        /** Releases repository caches without creating the repository just to trim memory. */
+        fun clearMemoryCachesIfInitialized() {
+            instance?.clearCache()
+        }
     }
 
     data class LyricFormatAvailability(
@@ -125,6 +131,7 @@ class MusicRepository(private val context: Context) {
 
     private val _albums = MutableStateFlow<List<Album>>(emptyList())
     val albums: StateFlow<List<Album>> = _albums.asStateFlow()
+    private val albumAggregationGeneration = AtomicLong(0L)
 
     private val scanProgressState = LibraryScanProgressState()
     val isScanning: StateFlow<Boolean> = scanProgressState.isScanning
@@ -172,27 +179,33 @@ class MusicRepository(private val context: Context) {
         excludeFolders: List<String> = emptyList(),
         fullRescan: Boolean = false,
         deepRescan: Boolean = fullRescan,
-        deepMetadataEnabled: Boolean = true
+        deepMetadataEnabled: Boolean = true,
+        filesystemFallbackFolders: List<String> = includeFolders
     ): MusicScanSummary {
         val mode = if (includeFolders.isEmpty()) "media_library" else "custom_folders"
-        val previousSongs = readLocalScanBaselineSongs()
+        val previousSongs = readLocalScanBaselineSongs().ifEmpty { _songs.value }
         AppLogStore.info(
             context,
             "MusicScanner",
-            "Start scan mode=$mode minDuration=${minDurationMs}ms include=${includeFolders.size} exclude=${excludeFolders.size} fullRescan=$fullRescan deepRescan=$deepRescan deepMetadataEnabled=$deepMetadataEnabled",
+            "Start scan mode=$mode minDuration=${minDurationMs}ms include=${includeFolders.size} fallbackFolders=${filesystemFallbackFolders.size} exclude=${excludeFolders.size} fullRescan=$fullRescan deepRescan=$deepRescan deepMetadataEnabled=$deepMetadataEnabled",
             AppLogType.LIBRARY
         )
-        val effectiveDeepRescan = deepRescan && deepMetadataEnabled
+        // A complete scan must always rebuild tags, even when the normal-scan full-tag option is
+        // off. Otherwise a long press only re-enumerates MediaStore and can retain stale metadata.
+        val effectiveDeepRescan = fullRescan || (deepRescan && deepMetadataEnabled)
         if (effectiveDeepRescan) {
             clearScanMetadataCaches()
+            if (fullRescan) snapshotManager.clearLibraryCache()
         }
         val scanResult = if (fullRescan || effectiveDeepRescan) {
             val scannedSongs = scanner.scanAllSongs(
                 minDurationMs = minDurationMs,
                 includeFolders = includeFolders,
                 excludeFolders = excludeFolders,
-                deepMetadata = effectiveDeepRescan
-            ) { count -> scanProgressState.update(count) }
+                deepMetadata = effectiveDeepRescan,
+                onProgress = { count -> scanProgressState.update(count) },
+                filesystemFallbackFolders = filesystemFallbackFolders
+            )
             LibraryScanResult(
                 songs = scannedSongs,
                 summary = buildFullScanSummary(previousSongs, scannedSongs, fullRescan = true)
@@ -207,19 +220,37 @@ class MusicRepository(private val context: Context) {
             )
         }
         val scannedSongs = scanResult.songs
-        val clearedRatingSnapshots = snapshotManager.clearMissingFileSnapshots(scannedSongs.map { it.path }.toSet())
-        val albums = scannedSongs.toAlbums()
-        _songs.value = scannedSongs
+        // A transient MediaStore/provider failure must not overwrite both on-disk snapshots with
+        // an empty library during an ordinary refresh. A deliberate full scan still owns the
+        // result, including an intentionally empty library.
+        val preservePreviousLibrary = !fullRescan && scannedSongs.isEmpty() && previousSongs.isNotEmpty()
+        val resolvedSongs = if (preservePreviousLibrary) previousSongs else scannedSongs
+        if (preservePreviousLibrary) {
+            AppLogStore.warn(
+                context,
+                "MusicScanner",
+                "Ignoring unexpected empty incremental scan and preserving ${previousSongs.size} cached songs",
+                type = AppLogType.LIBRARY
+            )
+        }
+        val resolvedSummary = if (preservePreviousLibrary) {
+            MusicScanSummary(total = resolvedSongs.size, failed = scanResult.summary.failed)
+        } else {
+            scanResult.summary.copy(total = resolvedSongs.size)
+        }
+        val clearedRatingSnapshots = snapshotManager.clearMissingFileSnapshots(resolvedSongs.map { it.path }.toSet())
+        val albums = resolvedSongs.toAlbums()
+        _songs.value = resolvedSongs
         _albums.value = albums
-        saveLibraryCache(scannedSongs, albums)
-        saveLocalScanBaseline(scannedSongs, albums)
+        saveLibraryCache(resolvedSongs, albums)
+        saveLocalScanBaseline(resolvedSongs, albums)
         AppLogStore.info(
             context,
             "MusicScanner",
-            "Scan finished mode=$mode songs=${scannedSongs.size} albums=${_albums.value.size} added=${scanResult.summary.added} removed=${scanResult.summary.deleted} updated=${scanResult.summary.updated} ratingSnapshotsCleared=$clearedRatingSnapshots",
+            "Scan finished mode=$mode songs=${resolvedSongs.size} albums=${_albums.value.size} added=${resolvedSummary.added} removed=${resolvedSummary.deleted} updated=${resolvedSummary.updated} ratingSnapshotsCleared=$clearedRatingSnapshots preservedPrevious=$preservePreviousLibrary",
             AppLogType.LIBRARY
         )
-        return scanResult.summary.copy(total = scannedSongs.size)
+        return resolvedSummary
     }
 
     /**
@@ -417,8 +448,21 @@ class MusicRepository(private val context: Context) {
             scanProgressState.update(index + 1)
         }
 
+        // MediaStore can lag behind filesystem changes.  A fast scan must not throw away songs
+        // discovered by a previous full scan merely because the provider has not indexed them
+        // yet; retain those entries until their local file actually disappears.
+        val retainedFromFilesystem = cachedSongs.filter { song ->
+            song.librarySyncKey() !in currentKeys &&
+                song.path !in currentPaths &&
+                song.hasExistingLocalFile()
+        }
+        retainedFromFilesystem.forEach { retained ->
+            if (mergedSongs.none { it.path == retained.path }) mergedSongs += retained
+        }
         val deletedSongs = cachedSongs.filter { song ->
-            song.librarySyncKey() !in currentKeys && song.path !in currentPaths
+            song.librarySyncKey() !in currentKeys &&
+                song.path !in currentPaths &&
+                song !in retainedFromFilesystem
         }
         deletedSongs.forEach(::clearMetadataCache)
         val summary = buildLibraryDeltaSummary(previousSummarySongs, mergedSongs)
@@ -427,12 +471,12 @@ class MusicRepository(private val context: Context) {
         AppLogStore.info(
             context,
             "MusicScanner",
-            "Incremental scan finished total=${currentItems.size} added=${summary.added} updated=${summary.updated} reused=$reusedCount deleted=${summary.deleted} failed=$failedCount",
+            "Incremental scan finished total=${currentItems.size} added=${summary.added} updated=${summary.updated} reused=$reusedCount retained=${retainedFromFilesystem.size} deleted=${summary.deleted} failed=$failedCount",
             AppLogType.LIBRARY
         )
         Log.d(
             "MusicScanner",
-            "Incremental scan finished total=${currentItems.size} added=${summary.added} updated=${summary.updated} reused=$reusedCount deleted=${summary.deleted} failed=$failedCount"
+            "Incremental scan finished total=${currentItems.size} added=${summary.added} updated=${summary.updated} reused=$reusedCount retained=${retainedFromFilesystem.size} deleted=${summary.deleted} failed=$failedCount"
         )
         LibraryScanResult(
             songs = mergedSongs,
@@ -520,21 +564,49 @@ class MusicRepository(private val context: Context) {
     }
 
     suspend fun loadCachedLibrary() = withContext(Dispatchers.IO) {
-        if (!libraryCacheFile.exists()) {
-            clearInMemoryLibrary()
-            return@withContext
-        }
-
-        runCatching {
-            val songs = readLibraryCacheSongs(libraryCacheFile)
+        fun applyCachedSongs(songs: List<Song>) {
             val albums = songs.toAlbums()
             _songs.value = songs
             _albums.value = albums
-            if (!localScanBaselineFile.exists()) {
+            if (!hasLibraryCache(localScanBaselineFile)) {
                 saveLocalScanBaseline(songs, albums)
             }
-        }.onFailure {
-            Log.w("MusicRepo", "Failed to load music library cache", it)
+        }
+
+        val primarySongs = if (hasLibraryCache(libraryCacheFile)) {
+            runCatching { readLibraryCacheSongs(libraryCacheFile) }
+                .onFailure { Log.w("MusicRepo", "Failed to load music library cache", it) }
+                .getOrNull()
+        } else {
+            null
+        }
+        if (!primarySongs.isNullOrEmpty()) {
+            applyCachedSongs(primarySongs)
+            return@withContext
+        }
+
+        // If a service-process crash lands between the primary and baseline writes, the primary
+        // cache can be a valid-but-empty snapshot while the baseline still has the last complete
+        // library. Prefer that non-empty recovery snapshot, then heal the primary cache.
+        val baselineSongs = if (hasLibraryCache(localScanBaselineFile)) {
+            runCatching { readLibraryCacheSongs(localScanBaselineFile) }
+                .onFailure { Log.w("MusicRepo", "Failed to restore local scan baseline", it) }
+                .getOrNull()
+        } else {
+            null
+        }
+        if (!baselineSongs.isNullOrEmpty()) {
+            val albums = baselineSongs.toAlbums()
+            _songs.value = baselineSongs
+            _albums.value = albums
+            saveLibraryCacheTo(libraryCacheFile, baselineSongs, albums)
+        } else if (primarySongs != null) {
+            applyCachedSongs(primarySongs)
+        } else if (baselineSongs != null) {
+            applyCachedSongs(baselineSongs)
+            saveLibraryCacheTo(libraryCacheFile, baselineSongs, baselineSongs.toAlbums())
+        } else {
+            clearInMemoryLibrary()
         }
     }
 
@@ -556,7 +628,7 @@ class MusicRepository(private val context: Context) {
             ?: runCatching { readLibraryCacheSongs(cacheFile) }.getOrDefault(emptyList())
 
         fun applyCache(): Boolean {
-            if (!cacheFile.exists()) return false
+            if (!hasLibraryCache(cacheFile)) return false
             val cached = runCatching { readLibraryCacheSongs(cacheFile) }.getOrDefault(emptyList())
             if (cached.isEmpty()) return false
             _songs.value = cached
@@ -678,14 +750,14 @@ class MusicRepository(private val context: Context) {
                 .put("version", 1)
                 .put("songs", songsToLibraryCacheJsonArray(songs))
                 .put("albums", albumsToLibraryCacheJsonArray(albums))
-            file.writeText(root.toString())
+            writeLibraryCacheAtomically(file, root.toString())
         }.onFailure {
             Log.w("MusicRepo", "Failed to save library cache snapshot", it)
         }
     }
 
     private fun readCachedSongs(): List<Song> {
-        if (!libraryCacheFile.exists()) return emptyList()
+        if (!hasLibraryCache(libraryCacheFile)) return emptyList()
         return runCatching {
             readLibraryCacheSongs(libraryCacheFile)
         }.getOrElse {
@@ -695,8 +767,8 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun readLocalScanBaselineSongs(): List<Song> {
-        val baselineFile = if (localScanBaselineFile.exists()) localScanBaselineFile else libraryCacheFile
-        if (!baselineFile.exists()) return emptyList()
+        val baselineFile = if (hasLibraryCache(localScanBaselineFile)) localScanBaselineFile else libraryCacheFile
+        if (!hasLibraryCache(baselineFile)) return emptyList()
         return runCatching {
             readLibraryCacheSongs(baselineFile)
         }.getOrElse {
@@ -1155,6 +1227,8 @@ class MusicRepository(private val context: Context) {
 
     fun getCoverArt(song: Song): ByteArray? = coverArtManager.getCoverArt(song)
 
+    fun getOriginalCoverModel(song: Song): Any? = coverArtManager.getOriginalCoverModel(song)
+
     fun getCoverArtBitmap(
         song: Song,
         maxSize: Int = 512,
@@ -1256,8 +1330,19 @@ class MusicRepository(private val context: Context) {
     }
 
     /** Rebuilds album identities after a grouping rule changes without scanning media again. */
-    fun rebuildAlbumAggregation() {
-        _albums.value = _songs.value.toAlbums()
+    suspend fun rebuildAlbumAggregation() {
+        val aggregationGeneration = albumAggregationGeneration.incrementAndGet()
+        val currentSongs = _songs.value
+        val rebuiltAlbums = withContext(Dispatchers.Default) {
+            currentSongs.toAlbums()
+        }
+        // Settings flows emit immediately at startup. If their aggregation began while the
+        // in-memory list was still empty, do not let that stale result overwrite the cache that
+        // finished restoring in the meantime. The generation check also prevents an older
+        // grouping-rule calculation from winning a later settings update for the same song list.
+        if (albumAggregationGeneration.get() == aggregationGeneration && _songs.value === currentSongs) {
+            _albums.value = rebuiltAlbums
+        }
     }
 
     fun clearCache() {
@@ -1447,7 +1532,7 @@ class MusicRepository(private val context: Context) {
                 .put("version", 1)
                 .put("songs", songsToLibraryCacheJsonArray(songs))
                 .put("albums", albumsToLibraryCacheJsonArray(albums))
-            targetFile.writeText(root.toString())
+            writeLibraryCacheAtomically(targetFile, root.toString())
         }.onFailure {
             Log.w("MusicRepo", "Failed to save music library cache", it)
         }
@@ -1492,6 +1577,7 @@ class MusicRepository(private val context: Context) {
             genre = tagInfo?.genre.takeIf { it.isUsableTagText() } ?: wavMetadata?.genre.takeIf { it.isUsableTagText() } ?: genre,
             year = tagInfo?.year.takeIf { it.isUsableTagText() } ?: wavMetadata?.year.takeIf { it.isUsableTagText() } ?: year,
             composer = tagInfo?.composer.takeIf { it.isUsableTagText() } ?: wavMetadata?.composer.takeIf { it.isUsableTagText() } ?: composer,
+            arranger = tagInfo?.arranger.takeIf { it.isUsableTagText() } ?: wavMetadata?.arranger.takeIf { it.isUsableTagText() } ?: arranger,
             lyricist = tagInfo?.lyricist.takeIf { it.isUsableTagText() } ?: wavMetadata?.lyricist.takeIf { it.isUsableTagText() } ?: lyricist,
             trackNumber = tagInfo?.trackNumber ?: wavMetadata?.trackNumber ?: trackNumber,
             discNumber = tagInfo?.discNumber ?: wavMetadata?.discNumber ?: discNumber
@@ -1605,6 +1691,7 @@ class MusicRepository(private val context: Context) {
                 genre = tagInfo.genre.ifBlank { wavInfo?.genre.orEmpty().ifBlank { song.genre } },
                 year = tagInfo.year.ifBlank { wavInfo?.year.orEmpty().ifBlank { song.year } },
                 composer = tagInfo.composer.ifBlank { wavInfo?.composer.orEmpty().ifBlank { song.composer } },
+                arranger = tagInfo.arranger.ifBlank { wavInfo?.arranger.orEmpty().ifBlank { song.arranger } },
                 lyricist = tagInfo.lyricist.ifBlank { wavInfo?.lyricist.orEmpty().ifBlank { song.lyricist } },
                 coverUrl = song.coverUrl,
                 onlineSource = song.onlineSource,
@@ -1719,6 +1806,11 @@ class MusicRepository(private val context: Context) {
             path
         }
 
+    private fun Song.hasExistingLocalFile(): Boolean {
+        if (path.isBlank() || path.isContentAudioSource() || path.isHttpAudioSource()) return false
+        return runCatching { File(path).isFile }.getOrDefault(false)
+    }
+
     private fun Song.scanSummaryKey(): String = path.ifBlank { librarySyncKey() }
 
     private fun Song.toLibrarySyncInfo(): LibrarySyncInfo =
@@ -1789,6 +1881,7 @@ class MusicRepository(private val context: Context) {
             genre = genre.orEmpty(),
             year = year.orEmpty(),
             composer = composer.orEmpty(),
+            arranger = arranger.orEmpty(),
             lyricist = lyricist.orEmpty(),
             track = trackNumber?.toString().orEmpty(),
             comment = comment.orEmpty(),

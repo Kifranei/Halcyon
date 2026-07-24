@@ -99,6 +99,7 @@ import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LibrarySecondaryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LazyGridScrollIndicator
 import com.ella.music.ui.components.LazyListScrollIndicator
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.DefaultAlbumCover
 import com.ella.music.ui.components.SafeCoverImage
@@ -107,8 +108,9 @@ import com.ella.music.ui.components.SideIndexListEndPadding
 import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.ArtworkUsage
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
 import com.ella.music.ui.components.SortDropdownMenu
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.rememberSongArtworkState
@@ -224,7 +226,7 @@ fun MetadataCategoryDetailScreen(
         updateRangeAnchorsForManualSelection(songId, selecting)
         if (selectedIds.isEmpty()) selectionMode = false
     }
-    val showAlbumTab = type == "genre" || type == "year" || type == "composer" || type == "lyricist"
+    val showAlbumTab = type == "genre" || type == "year" || type in PERSON_METADATA_CATEGORY_TYPES
     val shouldBuildAlbumTabContent = showAlbumTab && selectedTab == MetadataDetailTab.Albums
     val detailAlbums = remember(songs, libraryAlbums, shouldBuildAlbumTabContent) {
         if (shouldBuildAlbumTabContent) {
@@ -260,16 +262,22 @@ fun MetadataCategoryDetailScreen(
         }
     }
     val albumArtistContextName = remember(type, name) {
-        name.takeIf { type == "composer" || type == "lyricist" }
+        name.takeIf { type in PERSON_METADATA_CATEGORY_TYPES }
     }
-    val hasSameNameArtist = remember(type, name, librarySongs) {
-        (type == "composer" || type == "lyricist") && mainViewModel.getSongsForArtist(name).isNotEmpty()
+    val hasSameNameArtist = remember(type, name, librarySongs, libraryAlbums) {
+        type in PERSON_METADATA_CATEGORY_TYPES && (
+            mainViewModel.getSongsForArtist(name).isNotEmpty() ||
+                mainViewModel.getReleaseAlbumsForArtist(name).isNotEmpty()
+        )
     }
     val hasSameNameComposer = remember(type, name, librarySongs) {
-        type == "lyricist" && mainViewModel.getSongsForMetadataCategory("composer", name).isNotEmpty()
+        type != "composer" && mainViewModel.getSongsForMetadataCategory("composer", name).isNotEmpty()
+    }
+    val hasSameNameArranger = remember(type, name, librarySongs) {
+        type != "arranger" && mainViewModel.getSongsForMetadataCategory("arranger", name).isNotEmpty()
     }
     val hasSameNameLyricist = remember(type, name, librarySongs) {
-        type == "composer" && mainViewModel.getSongsForMetadataCategory("lyricist", name).isNotEmpty()
+        type != "lyricist" && mainViewModel.getSongsForMetadataCategory("lyricist", name).isNotEmpty()
     }
     val pageBackground = ellaPageBackground()
     val folderRootName = stringResource(R.string.folder_root)
@@ -278,6 +286,11 @@ fun MetadataCategoryDetailScreen(
         if (type == "folder") name.folderDisplayName(folderRootName) else name.ifBlank { defaultCategoryTitle }
     }
     val listState = rememberLazyListState()
+    RestoreListScrollAfterSearch(
+        searchExpanded = searchExpanded,
+        query = searchQuery,
+        listState = listState
+    )
     val scope = rememberCoroutineScope()
     val saveScope = context.findComponentActivity()?.lifecycleScope ?: scope
     var fastScrollJob by remember { mutableStateOf<Job?>(null) }
@@ -533,29 +546,88 @@ fun MetadataCategoryDetailScreen(
                             )
                         }
                         val sortItems = if (selectedTab == MetadataDetailTab.Albums) {
-                            MetadataDetailAlbumSortMode.entries.map { mode ->
-                                SortDropdownItem(
-                                    text = mode.label(),
-                                    selected = albumSortMode == mode,
-                                    onClick = {
-                                        LibrarySortUiState.updateMetadataCategoryDetailAlbumSortIndex(type, mode.ordinal)
-                                        saveScope.launch { mainViewModel.settingsManager.setMetadataCategoryDetailAlbumSortIndex(type, mode.ordinal) }
-                                    }
-                                )
-                            }
-                        } else {
-                            MetadataDetailSongSortMode.entries
-                                .filterNot { type == "folder" && it == MetadataDetailSongSortMode.AlbumTrack }
-                                .map { mode ->
-                                    SortDropdownItem(
-                                        text = mode.label(),
-                                        selected = sortMode == mode,
-                                        onClick = {
-                                            LibrarySortUiState.updateMetadataCategoryDetailSongSortIndex(type, mode.ordinal)
-                                            saveScope.launch { mainViewModel.settingsManager.setMetadataCategoryDetailSongSortIndex(type, mode.ordinal) }
-                                        }
+                            directionalSortModeDropdownItems(
+                                fields = listOf(
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.playlist_song_sort_year),
+                                        ascendingMode = MetadataDetailAlbumSortMode.YearAsc,
+                                        descendingMode = MetadataDetailAlbumSortMode.YearDesc
+                                    ),
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.playlist_sort_song_count),
+                                        ascendingMode = MetadataDetailAlbumSortMode.SongCountAsc,
+                                        descendingMode = MetadataDetailAlbumSortMode.SongCount
+                                    ),
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.playlist_sort_duration),
+                                        ascendingMode = MetadataDetailAlbumSortMode.DurationAsc,
+                                        descendingMode = MetadataDetailAlbumSortMode.Duration
+                                    ),
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.category_sort_album_name),
+                                        ascendingMode = MetadataDetailAlbumSortMode.Name,
+                                        descendingMode = MetadataDetailAlbumSortMode.NameDesc
                                     )
+                                ),
+                                selectedMode = albumSortMode,
+                                onSelect = { mode ->
+                                    LibrarySortUiState.updateMetadataCategoryDetailAlbumSortIndex(type, mode.ordinal)
+                                    saveScope.launch { mainViewModel.settingsManager.setMetadataCategoryDetailAlbumSortIndex(type, mode.ordinal) }
                                 }
+                            )
+                        } else {
+                            directionalSortModeDropdownItems(
+                                fields = buildList {
+                                    if (type != "folder") {
+                                        add(
+                                            DirectionalSortModeField(
+                                                text = stringResource(R.string.category_sort_album_track),
+                                                ascendingMode = MetadataDetailSongSortMode.AlbumTrack,
+                                                descendingMode = MetadataDetailSongSortMode.AlbumTrackDesc
+                                            )
+                                        )
+                                    }
+                                    addAll(
+                                        listOf(
+                                            DirectionalSortModeField(
+                                                text = stringResource(R.string.playlist_song_sort_title),
+                                                ascendingMode = MetadataDetailSongSortMode.Title,
+                                                descendingMode = MetadataDetailSongSortMode.TitleDesc
+                                            ),
+                                            DirectionalSortModeField(
+                                                text = stringResource(R.string.playlist_song_sort_file_name),
+                                                ascendingMode = MetadataDetailSongSortMode.FileName,
+                                                descendingMode = MetadataDetailSongSortMode.FileNameDesc
+                                            ),
+                                            DirectionalSortModeField(
+                                                text = stringResource(R.string.playlist_sort_duration),
+                                                ascendingMode = MetadataDetailSongSortMode.DurationAsc,
+                                                descendingMode = MetadataDetailSongSortMode.Duration
+                                            ),
+                                            DirectionalSortModeField(
+                                                text = stringResource(R.string.playlist_song_sort_year),
+                                                ascendingMode = MetadataDetailSongSortMode.YearAsc,
+                                                descendingMode = MetadataDetailSongSortMode.YearDesc
+                                            ),
+                                            DirectionalSortModeField(
+                                                text = stringResource(R.string.playlist_song_sort_date_added),
+                                                ascendingMode = MetadataDetailSongSortMode.DateAddedAsc,
+                                                descendingMode = MetadataDetailSongSortMode.DateAdded
+                                            ),
+                                            DirectionalSortModeField(
+                                                text = stringResource(R.string.playlist_song_sort_date_modified),
+                                                ascendingMode = MetadataDetailSongSortMode.DateModifiedAsc,
+                                                descendingMode = MetadataDetailSongSortMode.DateModified
+                                            )
+                                        )
+                                    )
+                                },
+                                selectedMode = sortMode,
+                                onSelect = { mode ->
+                                    LibrarySortUiState.updateMetadataCategoryDetailSongSortIndex(type, mode.ordinal)
+                                    saveScope.launch { mainViewModel.settingsManager.setMetadataCategoryDetailSongSortIndex(type, mode.ordinal) }
+                                }
+                            )
                         }
                         SortDropdownMenu(items = sortItems)
                     }
@@ -653,11 +725,21 @@ fun MetadataCategoryDetailScreen(
                         val summaryText = if (selectionMode) {
                             stringResource(R.string.library_selected_fraction, selectedIds.size, currentSelectionIds.size)
                         } else if (selectedTab == MetadataDetailTab.Albums) {
-                            stringResource(R.string.category_album_summary, sortedAlbums.size, type.categoryTitle(), albumSortMode.label())
+                            stringResource(
+                                R.string.category_album_summary,
+                                sortedAlbums.size,
+                                type.categoryTitle(),
+                                albumSortMode.displayLabel()
+                            )
                         } else {
-                            stringResource(R.string.category_song_summary, sortedSongs.size, type.categoryTitle(), sortMode.label())
+                            stringResource(
+                                R.string.category_song_summary,
+                                sortedSongs.size,
+                                type.categoryTitle(),
+                                sortMode.displayLabel()
+                            )
                         }
-                        if (type == "composer" || type == "lyricist") {
+                        if (type in PERSON_METADATA_CATEGORY_TYPES) {
                             Row(
                                 modifier = Modifier.padding(bottom = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -672,6 +754,12 @@ fun MetadataCategoryDetailScreen(
                                     MetadataDetailLinkChip(
                                         text = stringResource(R.string.category_composer_page),
                                         onClick = { onMetadataCategoryClick("composer", name) }
+                                    )
+                                }
+                                if (hasSameNameArranger) {
+                                    MetadataDetailLinkChip(
+                                        text = stringResource(R.string.category_arranger_page),
+                                        onClick = { onMetadataCategoryClick("arranger", name) }
                                     )
                                 }
                                 if (hasSameNameLyricist) {

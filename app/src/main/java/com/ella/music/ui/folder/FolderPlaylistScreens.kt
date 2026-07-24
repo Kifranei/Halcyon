@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +72,7 @@ import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LibrarySecondaryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.rememberSongDeleteRequester
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.ScanRefreshIconButton
@@ -78,8 +80,9 @@ import com.ella.music.ui.components.SelectionCheck
 import com.ella.music.ui.components.ShuffleAllFloatingButton
 import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
 import com.ella.music.ui.components.SortDropdownMenu
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -87,8 +90,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Button
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
@@ -125,10 +131,9 @@ fun FolderPlaylistsScreen(
     val availableFolders = remember(songs) { songs.availableFolderPlaylistFolders() }
     var editorTarget by remember { mutableStateOf<FolderPlaylist?>(null) }
     var showEditor by remember { mutableStateOf(false) }
-    // Hoist the editor's draft state so it persists across dialog open/close within the same
-    // session. Reset only when the editor target changes (i.e. user opens "new" or a different
-    // playlist). This keeps previously-selected folders pinned to the top even after closing
-    // and reopening the editor, avoiding accidental mis-taps.
+    // Keep an edit draft while reopening the same existing playlist, but explicitly clear every
+    // field when creating a new folder playlist. `null` is not a distinct remember key for two
+    // consecutive "new" actions, so relying on the target key alone retains the old draft.
     var editorDraftName by remember(editorTarget?.id) { mutableStateOf(editorTarget?.name.orEmpty()) }
     var editorDraftFolders by remember(editorTarget?.id) { mutableStateOf(editorTarget?.folders.orEmpty().toSet()) }
     // Folders that should stay pinned to the top for the duration of this editor session. Unlike
@@ -138,9 +143,22 @@ fun FolderPlaylistsScreen(
     var editorPinnedFolders by remember(editorTarget?.id) {
         mutableStateOf(editorTarget?.folders.orEmpty().toSet())
     }
+    fun openNewFolderPlaylistEditor() {
+        editorTarget = null
+        editorDraftName = ""
+        editorDraftFolders = emptySet()
+        editorPinnedFolders = emptySet()
+        showEditor = true
+    }
     var pendingDelete by remember { mutableStateOf<FolderPlaylist?>(null) }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    RestoreListScrollAfterSearch(
+        searchExpanded = searchExpanded,
+        query = searchQuery,
+        listState = listState
+    )
     var moreMenuTarget by remember { mutableStateOf<FolderPlaylist?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedPlaylistIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -346,16 +364,50 @@ fun FolderPlaylistsScreen(
                         )
                     }
                     SortDropdownMenu(
-                        items = FolderPlaylistSortMode.entries.map { mode ->
-                            SortDropdownItem(
-                                text = stringResource(mode.labelRes),
-                                selected = sortMode == mode,
-                                onClick = {
-                                    LibrarySortUiState.folderPlaylistListSortIndex = mode.ordinal
-                                    scope.launch { mainViewModel.settingsManager.setFolderPlaylistListSortIndex(mode.ordinal) }
-                                }
-                            )
-                        }
+                        items = directionalSortModeDropdownItems(
+                            fields = listOf(
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_custom),
+                                    ascendingMode = FolderPlaylistSortMode.Custom,
+                                    descendingMode = FolderPlaylistSortMode.CustomDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_updated_at),
+                                    ascendingMode = FolderPlaylistSortMode.DateUpdatedAsc,
+                                    descendingMode = FolderPlaylistSortMode.DateUpdated
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_created_at),
+                                    ascendingMode = FolderPlaylistSortMode.DateCreated,
+                                    descendingMode = FolderPlaylistSortMode.DateCreatedDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_name),
+                                    ascendingMode = FolderPlaylistSortMode.Name,
+                                    descendingMode = FolderPlaylistSortMode.NameDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.folder_playlist_sort_folder_count),
+                                    ascendingMode = FolderPlaylistSortMode.FolderCountAsc,
+                                    descendingMode = FolderPlaylistSortMode.FolderCount
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_song_count),
+                                    ascendingMode = FolderPlaylistSortMode.SongCountAsc,
+                                    descendingMode = FolderPlaylistSortMode.SongCount
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_duration),
+                                    ascendingMode = FolderPlaylistSortMode.DurationAsc,
+                                    descendingMode = FolderPlaylistSortMode.Duration
+                                )
+                            ),
+                            selectedMode = sortMode,
+                            onSelect = { mode ->
+                                LibrarySortUiState.folderPlaylistListSortIndex = mode.ordinal
+                                scope.launch { mainViewModel.settingsManager.setFolderPlaylistListSortIndex(mode.ordinal) }
+                            }
+                        )
                     )
                 }
             }
@@ -380,13 +432,22 @@ fun FolderPlaylistsScreen(
                         text = stringResource(R.string.folder_playlist_empty),
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = {
-                        editorTarget = null
-                        showEditor = true
-                    }) {
-                        Text(text = stringResource(R.string.folder_playlist_create))
-                    }
+                }
+                FloatingActionButton(
+                    onClick = ::openNewFolderPlaylistEditor,
+                    minWidth = 46.dp,
+                    minHeight = 46.dp,
+                    containerColor = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Regular.Add,
+                        contentDescription = stringResource(R.string.folder_playlist_create),
+                        tint = MiuixTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(21.dp)
+                    )
                 }
             }
         } else {
@@ -400,7 +461,11 @@ fun FolderPlaylistsScreen(
                     text = if (selectionMode) {
                         stringResource(R.string.library_selected_fraction, selectedPlaylistIds.size, filteredPlaylists.size)
                     } else {
-                        stringResource(R.string.folder_playlist_list_summary_sorted, filteredPlaylists.size, stringResource(sortMode.labelRes))
+                        stringResource(
+                            R.string.folder_playlist_list_summary_sorted,
+                            filteredPlaylists.size,
+                            com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
+                        )
                     },
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -411,14 +476,12 @@ fun FolderPlaylistsScreen(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.clickable {
-                        editorTarget = null
-                        showEditor = true
-                    }
+                    modifier = Modifier.clickable(onClick = ::openNewFolderPlaylistEditor)
                 )
             }
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 130.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -640,6 +703,7 @@ fun FolderPlaylistsScreen(
             AddToPlaylistSheet(
                 playlists = userPlaylists
                     .sortedWith(compareByDescending<UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
+                songsToAdd = songsToAdd,
                 songCount = songsToAdd.size,
                 onDismiss = { playlistPickerSongs = null },
                 onCreatePlaylist = {
@@ -789,6 +853,16 @@ fun FolderPlaylistDetailScreen(
     }
     val songsListState = rememberLazyListState()
     val foldersListState = rememberLazyListState()
+    RestoreListScrollAfterSearch(
+        searchExpanded = searchExpanded,
+        query = searchQuery,
+        listState = songsListState
+    )
+    RestoreListScrollAfterSearch(
+        searchExpanded = searchExpanded,
+        query = searchQuery,
+        listState = foldersListState
+    )
     val displayedSongIndexByKey = remember(displayedSongs) {
         buildMap {
             displayedSongs.forEachIndexed { index, song ->
@@ -808,12 +882,16 @@ fun FolderPlaylistDetailScreen(
             currentSong?.playlistIdentityKey()?.let(displayedSongIndexByKey::get) ?: -1
         }
     }
-    val currentSortLabel = stringResource(
-        when (selectedTab) {
-            FolderPlaylistTab.Songs -> songSortMode.labelRes
-            FolderPlaylistTab.Folders -> folderSortMode.labelRes
-        }
-    )
+    val currentSortLabel = when (selectedTab) {
+        FolderPlaylistTab.Songs -> com.ella.music.ui.components.sortLabel(
+            songSortMode.labelRes,
+            songSortMode.isDescending()
+        )
+        FolderPlaylistTab.Folders -> com.ella.music.ui.components.sortLabel(
+            folderSortMode.labelRes,
+            folderSortMode.isDescending()
+        )
+    }
 
     // ---- Multi-select helpers (shared by the Songs and Folders tabs) ----
     val displayedKeysForTab: List<String> = when (selectedTab) {
@@ -1040,20 +1118,87 @@ fun FolderPlaylistDetailScreen(
                 }
                 SortDropdownMenu(
                     items = when (selectedTab) {
-                        FolderPlaylistTab.Songs -> FolderPlaylistSongSortMode.entries.map { mode ->
-                            SortDropdownItem(
-                                text = stringResource(mode.labelRes),
-                                selected = songSortMode == mode,
-                                onClick = { scope.launch { mainViewModel.settingsManager.setFolderPlaylistDetailSongSortIndex(mode.ordinal) } }
-                            )
-                        }
-                        FolderPlaylistTab.Folders -> FolderPlaylistFolderSortMode.entries.map { mode ->
-                            SortDropdownItem(
-                                text = stringResource(mode.labelRes),
-                                selected = folderSortMode == mode,
-                                onClick = { scope.launch { mainViewModel.settingsManager.setFolderPlaylistDetailFolderSortIndex(mode.ordinal) } }
-                            )
-                        }
+                        FolderPlaylistTab.Songs -> directionalSortModeDropdownItems(
+                            fields = listOf(
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_custom),
+                                    ascendingMode = FolderPlaylistSongSortMode.Custom,
+                                    descendingMode = FolderPlaylistSongSortMode.CustomDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_title),
+                                    ascendingMode = FolderPlaylistSongSortMode.Title,
+                                    descendingMode = FolderPlaylistSongSortMode.TitleDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_file_name),
+                                    ascendingMode = FolderPlaylistSongSortMode.FileName,
+                                    descendingMode = FolderPlaylistSongSortMode.FileNameDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_duration),
+                                    ascendingMode = FolderPlaylistSongSortMode.DurationAsc,
+                                    descendingMode = FolderPlaylistSongSortMode.Duration
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_year),
+                                    ascendingMode = FolderPlaylistSongSortMode.YearAsc,
+                                    descendingMode = FolderPlaylistSongSortMode.YearDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_date_added),
+                                    ascendingMode = FolderPlaylistSongSortMode.DateAddedAsc,
+                                    descendingMode = FolderPlaylistSongSortMode.DateAdded
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_date_modified),
+                                    ascendingMode = FolderPlaylistSongSortMode.DateModifiedAsc,
+                                    descendingMode = FolderPlaylistSongSortMode.DateModified
+                                )
+                            ),
+                            selectedMode = songSortMode,
+                            onSelect = { mode ->
+                                scope.launch { mainViewModel.settingsManager.setFolderPlaylistDetailSongSortIndex(mode.ordinal) }
+                            }
+                        )
+                        FolderPlaylistTab.Folders -> directionalSortModeDropdownItems(
+                            fields = listOf(
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_custom),
+                                    ascendingMode = FolderPlaylistFolderSortMode.Custom,
+                                    descendingMode = FolderPlaylistFolderSortMode.CustomDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_name),
+                                    ascendingMode = FolderPlaylistFolderSortMode.Name,
+                                    descendingMode = FolderPlaylistFolderSortMode.NameDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_song_count),
+                                    ascendingMode = FolderPlaylistFolderSortMode.SongCountAsc,
+                                    descendingMode = FolderPlaylistFolderSortMode.SongCount
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.folder_sort_album_count),
+                                    ascendingMode = FolderPlaylistFolderSortMode.AlbumCountAsc,
+                                    descendingMode = FolderPlaylistFolderSortMode.AlbumCount
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_duration),
+                                    ascendingMode = FolderPlaylistFolderSortMode.DurationAsc,
+                                    descendingMode = FolderPlaylistFolderSortMode.Duration
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_date_modified),
+                                    ascendingMode = FolderPlaylistFolderSortMode.DateModifiedAsc,
+                                    descendingMode = FolderPlaylistFolderSortMode.DateModified
+                                )
+                            ),
+                            selectedMode = folderSortMode,
+                            onSelect = { mode ->
+                                scope.launch { mainViewModel.settingsManager.setFolderPlaylistDetailFolderSortIndex(mode.ordinal) }
+                            }
+                        )
                     }
                 )
                 }
@@ -1321,6 +1466,7 @@ fun FolderPlaylistDetailScreen(
             AddToPlaylistSheet(
                 playlists = userPlaylists
                     .sortedWith(compareByDescending<UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
+                songsToAdd = songsToAdd,
                 songCount = songsToAdd.size,
                 onDismiss = { playlistPickerSongs = null },
                 onCreatePlaylist = {
@@ -1447,15 +1593,48 @@ private fun FolderPlaylistEditorSheet(
                 folder.substringAfterLast('/').contains(searchQuery, ignoreCase = true)
         }
     }
+    // Calculating every nested folder's stats can be expensive in a large library. Keep the
+    // editor sheet responsive, then fill the optional sort data after it has appeared.
+    val editorFolderStats by produceState<Map<String, EditorFolderStats>>(
+        initialValue = emptyMap(),
+        availableFolders,
+        songs
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val songsByFolder = songs.groupBy { it.folderPath().normalizeFolderPath() }
+            availableFolders.associateWith { folder ->
+                val folderSongs = songsByFolder[folder.normalizeFolderPath()].orEmpty()
+                EditorFolderStats(
+                    songCount = folderSongs.size,
+                    dateModified = folderSongs.maxOfOrNull(Song::dateModified) ?: 0L
+                )
+            }
+        }
+    }
 
     // Pin folders to the top using the session-persistent pinnedFolders set, which only grows as
     // the user selects new folders and never shrinks on uncheck. This keeps a previously-selected
     // folder pinned even after an accidental mis-tap, until the editor target changes.
-    val sortedFilteredFolders = remember(filteredFolders, editorSort, pinnedFolders) {
+    val sortedFilteredFolders = remember(filteredFolders, editorSort, pinnedFolders, editorFolderStats) {
         val base = when (editorSort) {
             EditorFolderSort.Name -> filteredFolders.sortedBy { it.substringAfterLast('/').lowercase() }
-            EditorFolderSort.ModifiedTime -> filteredFolders.sortedByDescending { it }
-            EditorFolderSort.SongCount -> filteredFolders
+            EditorFolderSort.NameDesc -> filteredFolders.sortedByDescending { it.substringAfterLast('/').lowercase() }
+            EditorFolderSort.ModifiedTime -> filteredFolders.sortedWith(
+                compareByDescending<String> { editorFolderStats[it]?.dateModified ?: 0L }
+                    .thenBy { it.substringAfterLast('/').lowercase() }
+            )
+            EditorFolderSort.ModifiedTimeAsc -> filteredFolders.sortedWith(
+                compareBy<String> { editorFolderStats[it]?.dateModified ?: 0L }
+                    .thenBy { it.substringAfterLast('/').lowercase() }
+            )
+            EditorFolderSort.SongCount -> filteredFolders.sortedWith(
+                compareByDescending<String> { editorFolderStats[it]?.songCount ?: 0 }
+                    .thenBy { it.substringAfterLast('/').lowercase() }
+            )
+            EditorFolderSort.SongCountAsc -> filteredFolders.sortedWith(
+                compareBy<String> { editorFolderStats[it]?.songCount ?: 0 }
+                    .thenBy { it.substringAfterLast('/').lowercase() }
+            )
         }
         base.sortedWith(
             compareByDescending<String> { it in pinnedFolders }
@@ -1472,9 +1651,7 @@ private fun FolderPlaylistEditorSheet(
         }
         sortedFilteredFolders.associateWith { folder ->
             val normalized = folder.normalizeFolderPath()
-            (firstByFolder[normalized]
-                ?: songs.firstOrNull { it.folderPath().normalizeFolderPath().startsWith(normalized) })
-                .folderPlaylistCoverModel()
+            firstByFolder[normalized].folderPlaylistCoverModel()
         }
     }
 
@@ -1539,13 +1716,27 @@ private fun FolderPlaylistEditorSheet(
                         modifier = Modifier.weight(1f)
                     )
                     SortDropdownMenu(
-                        items = EditorFolderSort.entries.map { mode ->
-                            SortDropdownItem(
-                                text = stringResource(mode.labelRes),
-                                selected = editorSort == mode,
-                                onClick = { editorSort = mode }
-                            )
-                        }
+                        items = directionalSortModeDropdownItems(
+                            fields = listOf(
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_date_modified),
+                                    ascendingMode = EditorFolderSort.ModifiedTimeAsc,
+                                    descendingMode = EditorFolderSort.ModifiedTime
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_name),
+                                    ascendingMode = EditorFolderSort.Name,
+                                    descendingMode = EditorFolderSort.NameDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_song_count),
+                                    ascendingMode = EditorFolderSort.SongCountAsc,
+                                    descendingMode = EditorFolderSort.SongCount
+                                )
+                            ),
+                            selectedMode = editorSort,
+                            onSelect = { editorSort = it }
+                        )
                     )
                 }
             }
@@ -1644,4 +1835,9 @@ private fun FolderPlaylistEditorSheet(
         }
     }
 }
+
+private data class EditorFolderStats(
+    val songCount: Int,
+    val dateModified: Long
+)
 

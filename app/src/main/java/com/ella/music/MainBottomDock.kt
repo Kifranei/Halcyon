@@ -59,6 +59,7 @@ import com.ella.music.ui.components.GlassPill
 import com.ella.music.ui.components.LiquidGlassBottomBar
 import com.ella.music.ui.components.LiquidGlassBottomBarItem
 import com.ella.music.ui.components.MiniPlayer
+import com.ella.music.ui.components.MiniPlayerLyricTiming
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.simpleLuminance
 import com.ella.music.ui.navigation.Screen
@@ -68,6 +69,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Music
+import top.yukonga.miuix.kmp.icon.extended.Home
 import top.yukonga.miuix.kmp.icon.extended.Playlist
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -94,6 +96,8 @@ internal fun FloatingBottomControls(
     lyricText: String?,
     lyricTranslation: String?,
     lyricProgress: Float,
+    lyricPositionMs: Long,
+    lyricTiming: MiniPlayerLyricTiming?,
     miniPlayerRightButton: Int = 0,
     tabs: List<BottomDockTab>,
     currentTabRoute: String?,
@@ -117,8 +121,11 @@ internal fun FloatingBottomControls(
     var queueSongsForNewPlaylist by remember { mutableStateOf<List<Song>?>(null) }
     val playlist by playerViewModel.playlist.collectAsState()
     val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsState()
+    val queueLocked by playerViewModel.queueLocked.collectAsState()
     val repeatMode by playerViewModel.repeatMode.collectAsState()
     val userPlaylists by mainViewModel.playlists.collectAsState()
+    val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
+    val ratingRevision by mainViewModel.ratingRevision.collectAsState()
     val currentSongKey = currentSong?.playlistIdentityKey()
     val effectiveMode = if (showMiniPlayer && canCompact) bottomDockMode else BottomDockMode.Expanded
     AnimatedContent(
@@ -141,6 +148,8 @@ internal fun FloatingBottomControls(
                 lyricText = lyricText,
                 lyricTranslation = lyricTranslation,
                 lyricProgress = lyricProgress,
+                lyricPositionMs = lyricPositionMs,
+                lyricTiming = lyricTiming,
                 coverRotationEnabled = coverRotationEnabled,
                 albumArtUri = mainViewModel.getAlbumArtUri(currentSong.albumId),
                 loadCoverArt = mainViewModel::getCoverArtBitmap,
@@ -183,6 +192,8 @@ internal fun FloatingBottomControls(
                                 onSkipPrevious = { playerViewModel.skipToPrevious() },
                                 onShowQueue = { queueSheetExpanded = true },
                                 lyricProgress = lyricProgress,
+                                lyricPositionMs = lyricPositionMs,
+                                lyricTiming = lyricTiming,
                             )
                         }
                     }
@@ -274,7 +285,12 @@ internal fun FloatingBottomControls(
                 currentSongKey = currentSongKey,
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode,
+                queueLocked = queueLocked,
+                favoriteSongKeys = favoriteSongKeys,
+                loadSongRating = mainViewModel::getSongRating,
+                ratingRevision = ratingRevision,
                 onCyclePlaybackMode = { playerViewModel.cyclePlaybackMode() },
+                onToggleQueueLock = { playerViewModel.toggleQueueLock() },
                 onSongClick = { index ->
                     queueSheetExpanded = false
                     playerViewModel.playQueueIndex(index)
@@ -306,6 +322,7 @@ internal fun FloatingBottomControls(
                     compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }
                         .thenByDescending { it.createdAt }
                 ),
+                songsToAdd = songsToAdd,
                 onDismiss = { queueSongsToAdd = null },
                 onCreatePlaylist = {
                     queueSongsForNewPlaylist = songsToAdd
@@ -352,6 +369,8 @@ private fun CompactBottomDock(
     lyricText: String?,
     lyricTranslation: String?,
     lyricProgress: Float,
+    lyricPositionMs: Long,
+    lyricTiming: MiniPlayerLyricTiming?,
     coverRotationEnabled: Boolean,
     albumArtUri: Uri?,
     loadCoverArt: ((Song) -> android.graphics.Bitmap?)?,
@@ -368,7 +387,7 @@ private fun CompactBottomDock(
 ) {
     val showCompactLyrics = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val isHomeSelected = currentTabRoute == Screen.Home.route
-    val leftIcon = currentTab?.icon ?: if (isHomeSelected) MiuixIcons.Regular.Music else MiuixIcons.Regular.Playlist
+    val leftIcon = currentTab?.icon ?: if (isHomeSelected) MiuixIcons.Regular.Home else MiuixIcons.Regular.Music
     val leftLabel = currentTab?.label ?: if (isHomeSelected) stringResource(R.string.tab_home) else stringResource(R.string.tab_library)
     Row(
         modifier = Modifier
@@ -394,6 +413,8 @@ private fun CompactBottomDock(
             lyricText = if (showCompactLyrics) lyricText else null,
             lyricTranslation = if (showCompactLyrics) lyricTranslation else null,
             lyricProgress = if (showCompactLyrics) lyricProgress else 0f,
+            lyricPositionMs = lyricPositionMs,
+            lyricTiming = if (showCompactLyrics) lyricTiming else null,
             coverRotationEnabled = coverRotationEnabled,
             albumArtUri = albumArtUri,
             loadCoverArt = loadCoverArt,

@@ -95,7 +95,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.viewModels
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -117,6 +117,7 @@ import com.ella.music.ui.components.GlassPill
 import com.ella.music.ui.components.LiquidGlassBottomBar
 import com.ella.music.ui.components.LiquidGlassBottomBarItem
 import com.ella.music.ui.components.MiniPlayer
+import com.ella.music.ui.components.MiniPlayerLyricTiming
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.TagEditorEditTracker
 import com.ella.music.ui.components.simpleLuminance
@@ -131,6 +132,7 @@ import com.ella.music.ui.player.PlayerScreen
 import com.ella.music.ui.player.PlayerPalette
 import com.ella.music.ui.player.loadPaletteCoverBitmap
 import com.ella.music.ui.theme.EllaTheme
+import com.ella.music.ui.components.ScriptFontPaths
 import com.ella.music.ui.theme.MONET_COVER
 import com.ella.music.ui.theme.THEME_DARK
 import com.ella.music.ui.theme.THEME_FOLLOW_SYSTEM
@@ -144,6 +146,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Album
 import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
+import top.yukonga.miuix.kmp.icon.extended.Home
 import top.yukonga.miuix.kmp.icon.extended.Folder
 import top.yukonga.miuix.kmp.icon.extended.Music
 import top.yukonga.miuix.kmp.icon.extended.Playlist
@@ -153,17 +156,15 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 
 class MainActivity : ComponentActivity() {
 
+    // Construct both view models before the first Compose frame. This lets their persisted
+    // library/playback snapshots begin restoring while the window is being created instead of
+    // rendering one empty frame and visibly rebuilding it afterwards.
+    private val startupMainViewModel: MainViewModel by viewModels()
+    private val startupPlayerViewModel: PlayerViewModel by viewModels()
+
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            lifecycleScope.launch {
-                if (SettingsManager.getInstance(this@MainActivity).initialScanPromptHandled.first()) {
-                    mainViewModel?.scanMusicIfAutoEnabled()
-                }
-            }
-        }
-    }
+    ) { }
 
     private var mainViewModel: MainViewModel? = null
     private var appliedLanguageTag: String? = null
@@ -196,9 +197,12 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
 
+        val preloadedMainViewModel = startupMainViewModel
+        val preloadedPlayerViewModel = startupPlayerViewModel
+
         setContent {
-            val mainVm: MainViewModel = viewModel()
-            val playerVm: PlayerViewModel = viewModel()
+            val mainVm = preloadedMainViewModel
+            val playerVm = preloadedPlayerViewModel
             mainViewModel = mainVm
 
             val settingsManager = remember { SettingsManager.getInstance(this@MainActivity) }
@@ -206,8 +210,18 @@ class MainActivity : ComponentActivity() {
             val appLanguage by settingsManager.appLanguage.collectAsState(
                 initial = appliedLanguageTag ?: SettingsManager.APP_LANGUAGE_SYSTEM
             )
-            val appFontPath by settingsManager.lyricFontPath.collectAsState(initial = "")
+            val legacyAppFontPath by settingsManager.lyricFontPath.collectAsState(initial = "")
+            val globalWesternFontPath by settingsManager.globalWesternFontPath.collectAsState(initial = "")
+            val globalCjkFontPath by settingsManager.globalCjkFontPath.collectAsState(initial = "")
             val appFontWeight by settingsManager.lyricFontWeight.collectAsState(initial = 800)
+            val appFontPath = remember(legacyAppFontPath, globalWesternFontPath, globalCjkFontPath) {
+                val western = globalWesternFontPath.ifBlank { legacyAppFontPath }
+                if (western.isBlank() && globalCjkFontPath.isBlank()) {
+                    ""
+                } else {
+                    ScriptFontPaths(western, globalCjkFontPath).encode()
+                }
+            }
             val monetMode by settingsManager.monetColorMode.collectAsState(initial = 0)
             val hideSystemBars by settingsManager.hideSystemBars.collectAsState(initial = false)
             val monetSong by playerVm.currentSong.collectAsState()
@@ -280,8 +294,7 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
-                val canScanNow = checkAndRequestPermissions()
-                mainVm.loadCachedLibrary()
+                checkAndRequestPermissions()
                 if (!startupPlaybackHandled) {
                     startupPlaybackHandled = true
                     when (settingsManager.startupPlayMode.first()) {
@@ -298,9 +311,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                }
-                if (canScanNow && settingsManager.initialScanPromptHandled.first()) {
-                    mainVm.scanMusicIfAutoEnabled()
                 }
             }
 
@@ -420,13 +430,16 @@ fun EllaApp(
     val isPlayerVisible = showPlayerOverlay || currentRoute == Screen.Player.route
     val libraryCacheLoaded by mainViewModel.libraryCacheLoaded.collectAsState()
     val initialScanPromptHandled by settingsManager.initialScanPromptHandled.collectAsState(initial = true)
+    val fullTagSearchPromptHandled by settingsManager.fullTagSearchPromptHandled.collectAsState(initial = true)
     val localPlaylistScanPromptHandled by settingsManager.localPlaylistScanPromptHandled.collectAsState(initial = true)
     val autoScanLocalPlaylists by settingsManager.autoScanLocalPlaylists.collectAsState(initial = false)
     val shortcutLibraryLabel by settingsManager.shortcutLibraryLabel.collectAsState(initial = SettingsManager.DEFAULT_SHORTCUT_LIBRARY_LABEL)
     val shortcutPlaylistsLabel by settingsManager.shortcutPlaylistsLabel.collectAsState(initial = SettingsManager.DEFAULT_SHORTCUT_PLAYLISTS_LABEL)
     val shortcutFolderLabel by settingsManager.shortcutFolderLabel.collectAsState(initial = SettingsManager.DEFAULT_SHORTCUT_FOLDER_LABEL)
+    val appShortcutOrder by settingsManager.appShortcutOrder.collectAsState(initial = SettingsManager.DEFAULT_APP_SHORTCUT_ORDER)
     val isScanning by mainViewModel.isScanning.collectAsState()
     var showInitialScanPrompt by remember { mutableStateOf(false) }
+    var showFullTagSearchPrompt by remember { mutableStateOf(false) }
     var showLocalPlaylistScanPrompt by remember { mutableStateOf(false) }
     var localPlaylistAutoScanHandled by rememberSaveable { mutableStateOf(false) }
 
@@ -516,9 +529,10 @@ fun EllaApp(
         currentProcessingIntent.value?.setData(null)
     }
 
-    LaunchedEffect(shortcutLibraryLabel, shortcutPlaylistsLabel, shortcutFolderLabel) {
+    LaunchedEffect(appShortcutOrder, shortcutLibraryLabel, shortcutPlaylistsLabel, shortcutFolderLabel) {
         updateEllaDynamicShortcuts(
             context = context,
+            shortcutIds = appShortcutOrder,
             libraryLabel = shortcutLibraryLabel,
             searchLabel = shortcutPlaylistsLabel,
             shuffleLabel = shortcutFolderLabel
@@ -575,13 +589,38 @@ fun EllaApp(
         bottomDockMode = BottomDockMode.Expanded
     }
 
-    LaunchedEffect(libraryCacheLoaded, initialScanPromptHandled, isScanning, librarySongs) {
+    LaunchedEffect(
+        libraryCacheLoaded,
+        initialScanPromptHandled,
+        fullTagSearchPromptHandled,
+        isScanning,
+        librarySongs
+    ) {
         if (!libraryCacheLoaded || initialScanPromptHandled) return@LaunchedEffect
         if (librarySongs.isNotEmpty()) {
             settingsManager.setInitialScanPromptHandled(true)
-            mainViewModel.scanMusicIfAutoEnabled()
+        } else if (!fullTagSearchPromptHandled) {
+            showFullTagSearchPrompt = true
         } else if (!isScanning) {
             showInitialScanPrompt = true
+        }
+    }
+
+    LaunchedEffect(
+        libraryCacheLoaded,
+        initialScanPromptHandled,
+        fullTagSearchPromptHandled,
+        showInitialScanPrompt,
+        librarySongs
+    ) {
+        if (
+            libraryCacheLoaded &&
+            initialScanPromptHandled &&
+            !fullTagSearchPromptHandled &&
+            !showInitialScanPrompt &&
+            librarySongs.isNotEmpty()
+        ) {
+            showFullTagSearchPrompt = true
         }
     }
 
@@ -637,6 +676,9 @@ fun EllaApp(
     val appWallpaperDim by settingsManager.appWallpaperDim.collectAsState(initial = 30)
     val startupPosterEnabled by settingsManager.startupPosterEnabled.collectAsState(initial = false)
     val startupPosterUri by settingsManager.startupPosterUri.collectAsState(initial = "")
+    val startupPosterDurationMs by settingsManager.startupPosterDurationMs.collectAsState(
+        initial = SettingsManager.DEFAULT_STARTUP_POSTER_DURATION_MS
+    )
     val notificationPermissionPromptHandled by settingsManager.notificationPermissionPromptHandled.collectAsState(initial = false)
     var showStartupPoster by rememberSaveable { mutableStateOf(true) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -652,9 +694,9 @@ fun EllaApp(
         }
     }
 
-    LaunchedEffect(startupPosterEnabled, startupPosterUri) {
+    LaunchedEffect(startupPosterEnabled, startupPosterUri, startupPosterDurationMs) {
         if (startupPosterEnabled && startupPosterUri.isNotBlank() && showStartupPoster) {
-            kotlinx.coroutines.delay(3_000L)
+            kotlinx.coroutines.delay(startupPosterDurationMs.toLong())
             showStartupPoster = false
         }
     }
@@ -679,35 +721,20 @@ fun EllaApp(
     }
 
     val nextLyricLine = lyrics.getOrNull(currentLyricIndex + 1)
-
-    val miniPlayerLyricProgress = if (isPlaying && currentLyricLine != null) {
-        val start = currentLyricLine.timeMs
-        val end = currentLyricLine.endMs
-            ?: nextLyricLine?.timeMs
-            ?: (start + 5_000L)
-        val words = currentLyricLine.words
-        if (words.isNotEmpty()) {
-            val wordCount = words.size
-            val activeIndex = words.indexOfLast { currentPosition >= it.startMs }
-            if (activeIndex >= 0) {
-                val word = words[activeIndex]
-                val wordProgress = if (word.endMs > word.startMs) {
-                    ((currentPosition - word.startMs).toFloat() /
-                        (word.endMs - word.startMs).toFloat()).coerceIn(0f, 1f)
-                } else 1f
-                ((activeIndex + wordProgress) / wordCount.toFloat()).coerceIn(0f, 1f)
-            } else if (currentPosition < start) {
-                0f
-            } else {
-                0f
-            }
-        } else {
-            ((currentPosition - start).toFloat() / (end - start).coerceAtLeast(1L).toFloat())
-                .coerceIn(0f, 1f)
-        }
+    val miniPlayerLyricTiming = if (isPlaying && miniPlayerLyricsVisible && currentLyricLine != null) {
+        val lineStartMs = currentLyricLine.timeMs
+        MiniPlayerLyricTiming(
+            lineStartMs = lineStartMs,
+            lineEndMs = currentLyricLine.endMs
+                ?: nextLyricLine?.timeMs
+                ?: (lineStartMs + 5_000L),
+            words = currentLyricLine.words
+        )
     } else {
-        0f
+        null
     }
+
+    val miniPlayerLyricProgress = miniPlayerLyricTiming?.progressAt(currentPosition) ?: 0f
 
     val showMiniPlayer = currentSong != null &&
         currentRoute != Screen.Player.route &&
@@ -736,12 +763,12 @@ fun EllaApp(
         SettingsManager.BOTTOM_DOCK_ITEM_HOME to BottomDockTab(
             route = Screen.Home.route,
             label = stringResource(R.string.tab_home),
-            icon = MiuixIcons.Regular.Music
+            icon = MiuixIcons.Regular.Home
         ),
         SettingsManager.BOTTOM_DOCK_ITEM_LIBRARY to BottomDockTab(
             route = Screen.Library.route,
             label = stringResource(R.string.tab_library),
-            icon = MiuixIcons.Regular.Playlist
+            icon = MiuixIcons.Regular.Music
         ),
         SettingsManager.BOTTOM_DOCK_ITEM_PLAYLISTS to BottomDockTab(
             route = Screen.Playlists.createRoute(fromDock = true),
@@ -791,6 +818,11 @@ fun EllaApp(
         SettingsManager.BOTTOM_DOCK_ITEM_COMPOSER to BottomDockTab(
             route = Screen.MetadataCategory.createRoute("composer", fromDock = true),
             label = stringResource(R.string.category_composer),
+            icon = MiuixIcons.Regular.ContactsCircle
+        ),
+        SettingsManager.BOTTOM_DOCK_ITEM_ARRANGER to BottomDockTab(
+            route = Screen.MetadataCategory.createRoute("arranger", fromDock = true),
+            label = stringResource(R.string.category_arranger),
             icon = MiuixIcons.Regular.ContactsCircle
         ),
         SettingsManager.BOTTOM_DOCK_ITEM_LYRICIST to BottomDockTab(
@@ -916,6 +948,8 @@ fun EllaApp(
                     lyricText = miniPlayerLyricText,
                     lyricTranslation = miniPlayerLyricSecondaryText,
                     lyricProgress = miniPlayerLyricProgress,
+                    lyricPositionMs = currentPosition,
+                    lyricTiming = miniPlayerLyricTiming,
                     miniPlayerRightButton = miniPlayerRightButton,
                     tabs = tabs,
                     currentTabRoute = currentTabRoute,
@@ -1024,6 +1058,22 @@ fun EllaApp(
                         settingsManager.setUseAndroidMediaLibrary(true)
                         settingsManager.setAutoScan(false)
                         mainViewModel.scanMusic()
+                    }
+                }
+            )
+
+            FullTagSearchPromptDialog(
+                show = showFullTagSearchPrompt,
+                onChoose = { enabled ->
+                    showFullTagSearchPrompt = false
+                    scope.launch {
+                        settingsManager.setFullTagSearchEnabled(enabled)
+                        settingsManager.setFullTagSearchPromptHandled(true)
+                        // On a fresh library, choose the scan strategy before showing the
+                        // initial scan confirmation so the first scan never uses the old mode.
+                        if (!initialScanPromptHandled && librarySongs.isEmpty()) {
+                            showInitialScanPrompt = true
+                        }
                     }
                 }
             )

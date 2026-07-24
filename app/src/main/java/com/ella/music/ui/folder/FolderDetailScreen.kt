@@ -81,13 +81,15 @@ import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LibrarySecondaryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.ShuffleAllFloatingButton
 import com.ella.music.ui.components.SideIndexListEndPadding
 import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
 import com.ella.music.ui.components.SortDropdownMenu
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.requestPinnedEllaShortcut
@@ -468,15 +470,42 @@ fun FolderDetailScreen(
                         )
                     }
                     SortDropdownMenu(
-                        items = FolderSongSortMode.entries.map { mode ->
-                            SortDropdownItem(
-                                text = stringResource(mode.labelRes),
-                                selected = sortMode == mode,
-                                onClick = {
-                                    updateSortMode(mode)
-                                }
-                            )
-                        }
+                        items = directionalSortModeDropdownItems(
+                            fields = listOf(
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_title),
+                                    ascendingMode = FolderSongSortMode.Title,
+                                    descendingMode = FolderSongSortMode.TitleDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_file_name),
+                                    ascendingMode = FolderSongSortMode.FileName,
+                                    descendingMode = FolderSongSortMode.FileNameDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_duration),
+                                    ascendingMode = FolderSongSortMode.DurationAsc,
+                                    descendingMode = FolderSongSortMode.Duration
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_date_added),
+                                    ascendingMode = FolderSongSortMode.DateAddedAsc,
+                                    descendingMode = FolderSongSortMode.DateAdded
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_date_modified),
+                                    ascendingMode = FolderSongSortMode.DateModifiedAsc,
+                                    descendingMode = FolderSongSortMode.DateModified
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_year),
+                                    ascendingMode = FolderSongSortMode.YearAsc,
+                                    descendingMode = FolderSongSortMode.YearDesc
+                                )
+                            ),
+                            selectedMode = sortMode,
+                            onSelect = ::updateSortMode
+                        )
                     )
                 }
             }
@@ -548,6 +577,11 @@ fun FolderDetailScreen(
             }
         } else {
             val listState = remember(normalizedFolderPath) { LazyListState() }
+            RestoreListScrollAfterSearch(
+                searchExpanded = searchExpanded,
+                query = searchQuery,
+                listState = listState
+            )
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
             LaunchedEffect(scrollToTopRequest) {
                 if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
@@ -607,9 +641,18 @@ fun FolderDetailScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     Text(
                         text = if (searchQuery.isBlank()) {
-                            stringResource(R.string.folder_detail_current_summary, childFolders.size, sortedSongs.size)
+                            stringResource(
+                                R.string.folder_detail_current_summary,
+                                childFolders.size,
+                                sortedSongs.size,
+                                com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
+                            )
                         } else {
-                            stringResource(R.string.folder_detail_search_summary, sortedSongs.size)
+                            stringResource(
+                                R.string.folder_detail_search_summary,
+                                sortedSongs.size,
+                                com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
+                            )
                         },
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -731,8 +774,8 @@ fun FolderDetailScreen(
                 isPinned = isPinned,
                 onDismiss = { folderMenuTarget = null },
                 onTogglePin = {
-                    scope.launch { mainViewModel.settingsManager.setPinned("folder", folder.path, !isPinned) }
                     folderMenuTarget = null
+                    scope.launch { mainViewModel.settingsManager.setPinned("folder", folder.path, !isPinned) }
                 },
                 onShare = {
                     shareLocalSongs(context, folderSongs)
@@ -807,9 +850,10 @@ fun FolderDetailScreen(
                 onDismissRequest = { playlistPickerSongs = null }
             ) {
                 AddToPlaylistSheet(
-                    playlists = playlists
-                        .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
-                    songCount = songsToAdd.size,
+                playlists = playlists
+                    .sortedWith(compareByDescending<com.ella.music.data.model.UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
+                songsToAdd = songsToAdd,
+                songCount = songsToAdd.size,
                     onDismiss = { playlistPickerSongs = null },
                     onCreatePlaylist = {
                         createPlaylistSongs = songsToAdd

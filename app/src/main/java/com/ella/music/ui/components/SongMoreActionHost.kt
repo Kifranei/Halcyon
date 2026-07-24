@@ -7,24 +7,48 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.data.exception.WritePermissionRequiredException
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.albumIdentityId
+import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.tagIdentityKey
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
 fun SongMoreActionHost(
@@ -41,6 +65,7 @@ fun SongMoreActionHost(
     showAddToQueue: Boolean = true,
     resolveSongForAction: (suspend (Song) -> Song)? = null,
     onDeleteSong: ((Song) -> Unit)? = null,
+    showSongTitleInSheetHeader: Boolean = true,
     extraTopContent: (@Composable ColumnScope.() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -70,6 +95,7 @@ fun SongMoreActionHost(
     var ratingSong by remember { mutableStateOf<Song?>(null) }
     var infoSong by remember { mutableStateOf<Song?>(null) }
     var aiSong by remember { mutableStateOf<Song?>(null) }
+    var coverPreviewSong by remember { mutableStateOf<Song?>(null) }
     var artistChoices by remember { mutableStateOf<List<String>>(emptyList()) }
     var dangerConfirmTitle by remember { mutableStateOf("") }
     var dangerConfirmMessage by remember { mutableStateOf("") }
@@ -77,6 +103,14 @@ fun SongMoreActionHost(
     var dangerConfirmAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pendingWriteRetry by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
     val writePermissionNeeded = stringResource(R.string.song_more_metadata_write_permission_needed)
+    val actionCoverModel by produceState<Any?>(
+        initialValue = null,
+        actionSong?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") }
+    ) {
+        value = actionSong?.let { song ->
+            withContext(Dispatchers.IO) { mainViewModel.getOriginalCoverModel(song) }
+        }
+    }
 
     val writePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -126,12 +160,42 @@ fun SongMoreActionHost(
         EllaMiuixBottomSheet(
             show = true,
             enableNestedScroll = false,
-            title = song.title.ifBlank { actionSheetTitle },
+            title = if (showSongTitleInSheetHeader) {
+                song.title.toSongTitlePresentation().text.ifBlank { actionSheetTitle }
+            } else {
+                actionSheetTitle
+            },
             onDismissRequest = ::closeAction
         ) {
             SongMoreActionSheet(
                 song = song,
-                extraTopContent = extraTopContent,
+                extraTopContent = {
+                    SongMoreCoverPreview(
+                        song = song,
+                        coverModel = actionCoverModel,
+                        onPreview = { coverPreviewSong = song },
+                        onArtist = {
+                            val artists = splitArtistNames(song.artist)
+                                .distinctBy { it.tagIdentityKey() }
+                            when (artists.size) {
+                                0 -> Toast.makeText(context, noArtistJump, Toast.LENGTH_SHORT).show()
+                                1 -> onNavigateToArtist(artists.first())
+                                else -> artistChoices = artists
+                            }
+                            closeAction()
+                        },
+                        onAlbum = {
+                            val albumId = song.albumIdentityId()
+                            if (albumId > 0L) {
+                                onNavigateToAlbum(albumId)
+                                closeAction()
+                            } else {
+                                Toast.makeText(context, noAlbumJump, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                    extraTopContent?.invoke(this)
+                },
                 onDismiss = ::closeAction,
                 onAddToPlaylist = {
                     runResolvedSongAction(song, addToPlaylistFailed) { resolvedSong ->
@@ -305,6 +369,7 @@ fun SongMoreActionHost(
         ) {
             ArtistPickerContent(
                 artists = artistChoices,
+                mainViewModel = mainViewModel,
                 onArtistSelected = { artist ->
                     artistChoices = emptyList()
                     onNavigateToArtist(artist)
@@ -364,4 +429,87 @@ fun SongMoreActionHost(
             )
         }
     )
+
+    coverPreviewSong?.let { song ->
+        val model = if (song == actionSong) actionCoverModel else null
+        if (model != null) {
+            CoverPreviewDialog(
+                model = model,
+                title = song.title.ifBlank { song.fileName },
+                onDismiss = { coverPreviewSong = null }
+            )
+        } else {
+            coverPreviewSong = null
+        }
+    }
+}
+
+@Composable
+private fun SongMoreCoverPreview(
+    song: Song,
+    coverModel: Any?,
+    onPreview: () -> Unit,
+    onArtist: () -> Unit,
+    onAlbum: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .then(
+                    if (coverModel != null) {
+                        Modifier.combinedClickable(onClick = {}, onLongClick = onPreview)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            if (coverModel != null) {
+                SafeCoverImage(
+                    model = coverModel,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    sizePx = 3000,
+                    loadOriginal = true
+                )
+            } else {
+                DefaultAlbumCover(modifier = Modifier.fillMaxSize())
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f).padding(top = 2.dp)) {
+            Text(
+                text = song.title.ifBlank { song.fileName },
+                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = song.artist.ifBlank { stringResource(R.string.player_unknown_artist) },
+                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = onArtist)
+            )
+            Text(
+                text = song.album.ifBlank { stringResource(R.string.player_unknown_album) },
+                color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = onAlbum)
+            )
+        }
+    }
 }

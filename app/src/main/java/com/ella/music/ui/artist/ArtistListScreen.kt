@@ -69,9 +69,11 @@ import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.SideIndexListEndPadding
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
 import com.ella.music.ui.components.SortDropdownMenu
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
@@ -255,10 +257,15 @@ fun ArtistListScreen(
         }
         val sorted = when (sortMode) {
             ArtistSortMode.Name -> filtered.sortedBy { it.name.musicSortKey() }
+            ArtistSortMode.NameDesc -> filtered.sortedByDescending { it.name.musicSortKey() }
             ArtistSortMode.SongCount -> filtered.sortedByDescending { it.songCount }
+            ArtistSortMode.SongCountAsc -> filtered.sortedBy { it.songCount }
             ArtistSortMode.AlbumCount -> filtered.sortedByDescending { it.albumCount }
+            ArtistSortMode.AlbumCountAsc -> filtered.sortedBy { it.albumCount }
             ArtistSortMode.ReleaseAlbumCount -> filtered.sortedByDescending { releaseAlbumCounts[it.name.tagIdentityKey()] ?: 0 }
+            ArtistSortMode.ReleaseAlbumCountAsc -> filtered.sortedBy { releaseAlbumCounts[it.name.tagIdentityKey()] ?: 0 }
             ArtistSortMode.Duration -> filtered.sortedByDescending { artistDurations[it.name.tagIdentityKey()] ?: 0L }
+            ArtistSortMode.DurationAsc -> filtered.sortedBy { artistDurations[it.name.tagIdentityKey()] ?: 0L }
         }
         if (pinnedArtistKeys.isEmpty()) {
             sorted
@@ -398,6 +405,7 @@ fun ArtistListScreen(
                         }
                     }
                 },
+                titleStartPadding = if (showBackButton || selectionMode) 64.dp else 20.dp,
                 actions = {
                     if (selectionMode) {
                         IconButton(onClick = {
@@ -459,16 +467,40 @@ fun ArtistListScreen(
                             )
                         }
                         SortDropdownMenu(
-                            items = ArtistSortMode.entries.map { mode ->
-                                SortDropdownItem(
-                                    text = stringResource(mode.labelRes),
-                                    selected = sortMode == mode,
-                                    onClick = {
-                                        LibrarySortUiState.artistListSortIndex = mode.ordinal
-                                        scope.launch { mainViewModel.settingsManager.setArtistListSortIndex(mode.ordinal) }
-                                    }
-                                )
-                            }
+                            items = directionalSortModeDropdownItems(
+                                fields = listOf(
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.artist_list_sort_name),
+                                        ascendingMode = ArtistSortMode.Name,
+                                        descendingMode = ArtistSortMode.NameDesc
+                                    ),
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.artist_list_sort_song_count),
+                                        ascendingMode = ArtistSortMode.SongCountAsc,
+                                        descendingMode = ArtistSortMode.SongCount
+                                    ),
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.artist_list_sort_album_count),
+                                        ascendingMode = ArtistSortMode.AlbumCountAsc,
+                                        descendingMode = ArtistSortMode.AlbumCount
+                                    ),
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.artist_list_sort_release_album_count),
+                                        ascendingMode = ArtistSortMode.ReleaseAlbumCountAsc,
+                                        descendingMode = ArtistSortMode.ReleaseAlbumCount
+                                    ),
+                                    DirectionalSortModeField(
+                                        text = stringResource(R.string.artist_list_sort_duration),
+                                        ascendingMode = ArtistSortMode.DurationAsc,
+                                        descendingMode = ArtistSortMode.Duration
+                                    )
+                                ),
+                                selectedMode = sortMode,
+                                onSelect = { mode ->
+                                    LibrarySortUiState.artistListSortIndex = mode.ordinal
+                                    scope.launch { mainViewModel.settingsManager.setArtistListSortIndex(mode.ordinal) }
+                                }
+                            )
                         )
                     }
                 }
@@ -526,6 +558,11 @@ fun ArtistListScreen(
             }
         } else {
             val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+            RestoreListScrollAfterSearch(
+                searchExpanded = searchExpanded,
+                query = searchQuery,
+                listState = listState
+            )
             var fastScrollJob by remember { mutableStateOf<Job?>(null) }
             LaunchedEffect(scrollToTopRequest) {
                 if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
@@ -550,7 +587,11 @@ fun ArtistListScreen(
                 ) {
                     item {
                         Text(
-                            text = stringResource(R.string.artist_list_summary, filteredArtists.size, stringResource(sortMode.labelRes)),
+                            text = stringResource(
+                                R.string.artist_list_summary,
+                                filteredArtists.size,
+                                com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
+                            ),
                             fontSize = 13.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -589,7 +630,7 @@ fun ArtistListScreen(
                     }
                 }
 
-                if (sortMode == ArtistSortMode.Name && showArtistSideIndex) {
+                if (sortMode in setOf(ArtistSortMode.Name, ArtistSortMode.NameDesc) && showArtistSideIndex) {
                     FastIndexBar(
                         letters = fastIndexLetters,
                         modifier = Modifier
@@ -638,6 +679,7 @@ fun ArtistListScreen(
                     compareByDescending<UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }
                         .thenByDescending { it.createdAt }
                 ),
+                songsToAdd = songsToAdd,
                 songCount = songsToAdd.size,
                 onDismiss = { playlistPickerSongs = null },
                 onCreatePlaylist = {

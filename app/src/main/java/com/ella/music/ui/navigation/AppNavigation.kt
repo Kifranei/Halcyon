@@ -48,11 +48,16 @@ import com.ella.music.ui.settings.BackupSettingsScreen
 import com.ella.music.ui.settings.LyricFontScreen
 import com.ella.music.ui.settings.LyricPluginSourceSettingsScreen
 import com.ella.music.ui.settings.LogScreen
+import com.ella.music.ui.settings.LastFmSettingsScreen
 import com.ella.music.ui.settings.SettingsDetailScreen
 import com.ella.music.ui.settings.SettingsDetailMode
 import com.ella.music.ui.settings.SettingsScreen
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
+
+private const val AlbumListRestoreScrollRequestKey = "album_list_restore_scroll_request"
+private const val AlbumListRestoreAnchorIdKey = "album_list_restore_anchor_id"
+private const val AlbumListRestoreAnchorOffsetKey = "album_list_restore_anchor_offset"
 
 sealed class Screen(val route: String) {
     data object Home : Screen("home")
@@ -138,8 +143,12 @@ sealed class Screen(val route: String) {
         fun createRoute(highlight: String = "") = "library_settings?highlight=${java.net.URLEncoder.encode(highlight, "UTF-8")}"
     }
     data object IntegrationSettings : Screen("integration_settings?highlight={highlight}") {
-        fun createRoute(highlight: String = "") = "integration_settings?highlight=${java.net.URLEncoder.encode(highlight, "UTF-8")}"
+        fun createRoute(highlight: String = ""): String {
+            val encodedHighlight = java.net.URLEncoder.encode(highlight, "UTF-8")
+            return "integration_settings?highlight=$encodedHighlight"
+        }
     }
+    data object LastFmSettings : Screen("lastfm_settings")
     data object LyricSettings : Screen("lyric_settings?highlight={highlight}") {
         fun createRoute(highlight: String = "") = "lyric_settings?highlight=${java.net.URLEncoder.encode(highlight, "UTF-8")}"
     }
@@ -282,14 +291,28 @@ fun AppNavigation(
             arguments = listOf(navArgument("fromDock") { type = NavType.BoolType; defaultValue = false })
         ) { backStackEntry ->
             val fromDock = backStackEntry.arguments?.getBoolean("fromDock") == true
+            val restoreScrollRequest by backStackEntry.savedStateHandle
+                .getStateFlow(AlbumListRestoreScrollRequestKey, 0)
+                .collectAsState()
+            val restoreAnchorAlbumId by backStackEntry.savedStateHandle
+                .getStateFlow<Long?>(AlbumListRestoreAnchorIdKey, null)
+                .collectAsState()
+            val restoreAnchorOffset by backStackEntry.savedStateHandle
+                .getStateFlow(AlbumListRestoreAnchorOffsetKey, 0)
+                .collectAsState()
             AlbumScreen(
                 mainViewModel = mainViewModel,
                 playerViewModel = playerViewModel,
                 showBackButton = !(fromDock && isDockItem(SettingsManager.BOTTOM_DOCK_ITEM_ALBUM)),
                 onBack = { navController.popBackStack() },
-                onAlbumClick = { albumId ->
+                onAlbumClick = { albumId, anchorAlbumId, anchorOffset ->
+                    backStackEntry.savedStateHandle[AlbumListRestoreAnchorIdKey] = anchorAlbumId
+                    backStackEntry.savedStateHandle[AlbumListRestoreAnchorOffsetKey] = anchorOffset
                     navController.navigate(Screen.AlbumDetail.createRoute(albumId))
-                }
+                },
+                restoreScrollRequest = restoreScrollRequest,
+                restoreAnchorAlbumId = restoreAnchorAlbumId,
+                restoreAnchorOffset = restoreAnchorOffset
             )
         }
 
@@ -318,7 +341,17 @@ fun AppNavigation(
                 albumId = albumId,
                 mainViewModel = mainViewModel,
                 playerViewModel = playerViewModel,
-                onBack = { navController.popBackStack() },
+                onBack = {
+                    val previousEntry = navController.previousBackStackEntry
+                    if (previousEntry?.destination?.route == Screen.Album.route) {
+                        val nextRequest = previousEntry.savedStateHandle
+                            .get<Int>(AlbumListRestoreScrollRequestKey)
+                            ?: 0
+                            .plus(1)
+                        previousEntry.savedStateHandle[AlbumListRestoreScrollRequestKey] = nextRequest
+                    }
+                    navController.popBackStack()
+                },
                 onNavigateToAlbum = { targetAlbumId ->
                     navController.navigate(Screen.AlbumDetail.createRoute(targetAlbumId))
                 },
@@ -698,8 +731,13 @@ fun AppNavigation(
                 onBack = { navController.popBackStack() },
                 onNavigateToLyricFont = { navController.navigate(Screen.LyricFont.route) },
                 mode = SettingsDetailMode.Integrations,
-                highlightKey = backStackEntry.arguments?.getString("highlight").orEmpty()
+                highlightKey = backStackEntry.arguments?.getString("highlight").orEmpty(),
+                onNavigateToLastFmSettings = { navController.navigate(Screen.LastFmSettings.route) }
             )
+        }
+
+        composable(Screen.LastFmSettings.route) {
+            LastFmSettingsScreen(onBack = { navController.popBackStack() })
         }
 
         composable(
@@ -827,6 +865,7 @@ private fun String.bottomDockItemIdForMetadataCategory(): String? = when (this) 
     "year" -> SettingsManager.BOTTOM_DOCK_ITEM_YEAR
     "genre" -> SettingsManager.BOTTOM_DOCK_ITEM_GENRE
     "composer" -> SettingsManager.BOTTOM_DOCK_ITEM_COMPOSER
+    "arranger" -> SettingsManager.BOTTOM_DOCK_ITEM_ARRANGER
     "lyricist" -> SettingsManager.BOTTOM_DOCK_ITEM_LYRICIST
     else -> null
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
@@ -17,6 +18,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -32,6 +35,9 @@ import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.formatPlaybackDuration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.ella.music.ui.components.ExplicitSongTitle
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -57,16 +63,24 @@ internal fun PlayerDetailPage(
     onAlbum: () -> Unit,
     onArtist: (String) -> Unit,
     onComposer: (String) -> Unit,
+    onArranger: (String) -> Unit,
     onLyricist: (String) -> Unit,
     onYear: (String) -> Unit,
     onGenre: (String) -> Unit,
     onNeteaseSong: () -> Unit,
     onNeteaseArtist: (String) -> Unit,
     onNeteaseAlbum: () -> Unit,
+    musicVideoEnabled: Boolean = false,
+    musicVideoCustomFolders: List<String> = emptyList(),
+    onMusicVideo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val composerNames = remember(tagInfo?.composer, song?.composer) {
         splitArtistNames(tagInfo?.composer?.ifBlank { song?.composer.orEmpty() }.orEmpty())
+    }
+    val arrangerNames = remember(tagInfo?.arranger, song?.arranger) {
+        splitArtistNames(tagInfo?.arranger?.ifBlank { song?.arranger.orEmpty() }.orEmpty())
     }
     val lyricistNames = remember(tagInfo?.lyricist, song?.lyricist) {
         splitArtistNames(tagInfo?.lyricist?.ifBlank { song?.lyricist.orEmpty() }.orEmpty())
@@ -109,6 +123,16 @@ internal fun PlayerDetailPage(
             )
         }
     }
+    val arrangerDetails = remember(arrangerNames, effectiveLibrarySongs) {
+        arrangerNames.map { name ->
+            PlayerDetailEntity(
+                name = name,
+                songs = effectiveLibrarySongs.filter { candidate ->
+                    splitArtistNames(candidate.arranger).any { it.equals(name, ignoreCase = true) }
+                }
+            )
+        }
+    }
     val lyricistDetails = remember(lyricistNames, effectiveLibrarySongs) {
         lyricistNames.map { name ->
             PlayerDetailEntity(
@@ -135,6 +159,26 @@ internal fun PlayerDetailPage(
     }
     val genreSongs = remember(genre, effectiveLibrarySongs) {
         effectiveLibrarySongs.filter { it.genre.matchesGenreName(genreCategoryName) }
+    }
+    val musicVideoSource by produceState<DynamicCoverSource?>(
+        initialValue = null,
+        song?.dynamicCoverResolutionKey(),
+        musicVideoEnabled,
+        musicVideoCustomFolders
+    ) {
+        value = if (musicVideoEnabled && song != null) {
+            withContext(Dispatchers.IO) { song.musicVideoSource(context, musicVideoCustomFolders) }
+        } else {
+            null
+        }
+    }
+    val musicVideoDurationMs by produceState(
+        initialValue = 0L,
+        musicVideoSource?.failureKey
+    ) {
+        value = musicVideoSource?.let { source ->
+            withContext(Dispatchers.IO) { context.readMusicVideoDurationMs(source.uri) }
+        } ?: 0L
     }
 
     if (showNeteaseArtistPicker) {
@@ -190,11 +234,12 @@ internal fun PlayerDetailPage(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = song?.title.orEmpty().ifBlank { stringResource(R.string.player_unknown_song) },
+                ExplicitSongTitle(
+                    title = song?.title.orEmpty().ifBlank { stringResource(R.string.player_unknown_song) },
                     color = LocalPlayerContentColor.current.copy(alpha = 0.96f),
                     fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 aliasText.takeIf { it.isNotBlank() }?.let { alias ->
                     Spacer(modifier = Modifier.height(8.dp))
@@ -240,6 +285,22 @@ internal fun PlayerDetailPage(
                 }
             }
 
+            musicVideoSource?.let { source ->
+                item {
+                    PlayerDetailGroupCard(title = stringResource(R.string.player_detail_music_video)) {
+                        PlayerDetailGroupedActionRow(
+                            title = song?.title.orEmpty(),
+                            summary = listOf(
+                                song?.artist.orEmpty().ifBlank { stringResource(R.string.player_unknown_artist) },
+                                musicVideoDurationMs.formatPlaybackDuration()
+                            ).joinToString(" · "),
+                            coverModel = source.uri,
+                            onClick = onMusicVideo
+                        )
+                    }
+                }
+            }
+
             if (year.isNotBlank() || genre.isNotBlank()) {
                 item {
                     PlayerDetailDualInfoCard(
@@ -263,6 +324,20 @@ internal fun PlayerDetailPage(
                                 title = detail.name,
                                 summary = detail.songs.stats().personSummary(),
                                 onClick = { onComposer(detail.name) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (arrangerDetails.isNotEmpty()) {
+                item {
+                    PlayerDetailGroupCard(title = stringResource(R.string.player_detail_arranger)) {
+                        arrangerDetails.forEach { detail ->
+                            PlayerDetailGroupedActionRow(
+                                title = detail.name,
+                                summary = detail.songs.stats().personSummary(),
+                                onClick = { onArranger(detail.name) }
                             )
                         }
                     }

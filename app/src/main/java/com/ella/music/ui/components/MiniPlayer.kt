@@ -68,6 +68,7 @@ import kotlin.math.abs
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clipToBounds
@@ -81,6 +82,8 @@ fun MiniPlayer(
     lyricText: String? = null,
     lyricTranslation: String? = null,
     lyricProgress: Float = 0f,
+    lyricPositionMs: Long = 0L,
+    lyricTiming: MiniPlayerLyricTiming? = null,
     coverRotationEnabled: Boolean = true,
     albumArtUri: Uri? = null,
     loadCoverArt: ((Song) -> Bitmap?)? = null,
@@ -230,6 +233,9 @@ fun MiniPlayer(
             textState = textState,
             transitionDirection = transitionDirection,
             lyricProgress = lyricProgress,
+            lyricPositionMs = lyricPositionMs,
+            lyricTiming = lyricTiming,
+            isPlaying = isPlaying,
             modifier = Modifier.weight(1f)
         )
 
@@ -282,9 +288,10 @@ fun MiniPlayer(
                 onClick = onShowQueue,
                 modifier = Modifier.size(36.dp)
             ) {
-                QueueListIcon(
+                PlayerQueueListIcon(
+                    contentDescription = stringResource(R.string.player_queue_title),
                     color = MiuixTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -298,6 +305,8 @@ fun CompactMiniPlayer(
     lyricText: String? = null,
     lyricTranslation: String? = null,
     lyricProgress: Float = 0f,
+    lyricPositionMs: Long = 0L,
+    lyricTiming: MiniPlayerLyricTiming? = null,
     coverRotationEnabled: Boolean = true,
     albumArtUri: Uri? = null,
     loadCoverArt: ((Song) -> Bitmap?)? = null,
@@ -364,6 +373,9 @@ fun CompactMiniPlayer(
                     textState = textState,
                     transitionDirection = transitionDirection,
                     lyricProgress = lyricProgress,
+                    lyricPositionMs = lyricPositionMs,
+                    lyricTiming = lyricTiming,
+                    isPlaying = isPlaying,
                     modifier = Modifier.weight(1f),
                     primaryFontSize = 14,
                     primaryFontWeight = FontWeight.SemiBold,

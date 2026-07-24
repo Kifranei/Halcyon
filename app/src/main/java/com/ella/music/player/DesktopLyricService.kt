@@ -273,6 +273,11 @@ class DesktopLyricService : Service() {
             setOnTouchListener(::onDrag)
         }
 
+        // Must happen before WindowManager attaches the overlay. On some ROMs Compose creates
+        // its recomposer while dispatching the root LinearLayout's attach event, before the
+        // child view's onAttachedToWindow callback gets a chance to install this owner.
+        lyric.installLifecycleOwnerOn(root)
+
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -634,9 +639,11 @@ class DesktopLyricService : Service() {
         // back to the system default typeface instead of the custom lyric font.
         lyricFontPath = if (settingsManager.lyricFontApplyToDesktop.first()) {
             val defaultCjkPath = ensureBundledMiSansBoldPath(this@DesktopLyricService)
-            val western = settingsManager.lyricWesternFontPath.first()
+            val western = settingsManager.lyricOriginalWesternFontPath.first()
+                .ifBlank { settingsManager.lyricWesternFontPath.first() }
                 .ifBlank { defaultCjkPath }
-            val cjk = settingsManager.lyricCjkFontPath.first()
+            val cjk = settingsManager.lyricOriginalCjkFontPath.first()
+                .ifBlank { settingsManager.lyricCjkFontPath.first() }
                 .ifBlank { defaultCjkPath }
             ScriptFontPaths(western, cjk).encode()
         } else {

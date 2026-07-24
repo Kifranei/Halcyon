@@ -95,7 +95,7 @@
     <string name="common_unfavorite">取消收藏</string>
     <string name="common_unknown">未知</string>
     <string name="common_all">全部</string>
-    <string name="common_select_artist">选择歌手</string>
+    <string name="common_select_artist">选择艺术家</string>
     <string name="common_add_to_queue">添加到队列</string>
     <string name="common_pin_to_top">置顶</string>
     <string name="common_unpin">取消置顶</string>
@@ -109,6 +109,10 @@
     <string name="folder_scan_manual_needed">已添加文件夹，可手动扫描新增内容</string>
     <string name="initial_scan_title">无歌曲</string>
     <string name="initial_scan_message">当前没有歌曲，是否现在扫描歌曲？</string>
+    <string name="full_tag_search_prompt_title">启用全字段搜索？</string>
+    <string name="full_tag_search_prompt_message">启用后可搜索歌曲元数据中的更多字段，但扫描歌曲会变慢；不启用时仅搜索歌曲名、艺术家、专辑等基本信息，并使用更快的扫描方式。</string>
+    <string name="full_tag_search_prompt_basic">使用快速基本搜索</string>
+    <string name="full_tag_search_prompt_enable">启用全字段搜索</string>
     <string name="local_playlist_scan_title">扫描本地歌单文件</string>
     <string name="local_playlist_scan_message">是否扫描设备中的 M3U / M3U8 歌单文件并导入到 Halcyon？拒绝后仍可在设置中开启自动扫描。</string>
     <string name="local_playlist_scan_confirm">扫描歌单</string>
@@ -305,6 +309,13 @@
     <string name="settings_artist_cover_folder_remove_summary">清除当前艺术家封面目录设置，艺术家页将回退到现有专辑封面</string>
     <string name="settings_artist_cover_folder_saved">艺术家封面目录已保存</string>
     <string name="settings_artist_cover_folder_cleared">艺术家封面目录已清除</string>
+    <string name="settings_cover_export_folder">封面保存目录</string>
+    <string name="settings_cover_export_folder_summary">未设置时保存到系统图片/Halcyon；设置后将保存到选定目录</string>
+    <string name="settings_cover_export_folder_selected">已选择自定义封面保存目录</string>
+    <string name="settings_cover_export_folder_remove">恢复默认封面保存目录</string>
+    <string name="settings_cover_export_folder_remove_summary">之后保存的封面将回到系统图片/Halcyon 目录</string>
+    <string name="settings_cover_export_folder_saved">封面保存目录已保存</string>
+    <string name="settings_cover_export_folder_cleared">已恢复默认封面保存目录</string>
     <string name="settings_open_player_on_play">播放后进入播放页</string>
     <string name="settings_open_player_on_play_summary">本地、WebDAV 和在线歌曲点播放后自动打开播放界面</string>
     <string name="settings_show_play_next_in_lists">列表中显示下一首播放</string>
@@ -490,6 +501,13 @@
     <string name="settings_full_tag_search">全标签搜索</string>
     <string name="settings_full_tag_search_summary_on">扫描时读取完整音频标签，搜索支持作曲、作词、注释、别名和自定义标签</string>
     <string name="settings_full_tag_search_summary_off">关闭后直接使用 Android 媒体库扫描，搜索仅匹配基础元数据</string>
+    <string name="settings_search_all_categories">搜索“所有”页的分类结果</string>
+    <string name="settings_search_all_categories_summary">仅控制“所有”标签页中显示的文件夹、作曲等分类结果，不影响对应独立标签页或歌曲搜索。</string>
+    <string name="settings_search_all_song_match_types">搜索“所有”页的歌曲分类</string>
+    <string name="settings_search_all_song_match_types_summary">控制“所有”标签页内按歌名、别名、注释、文件名、歌词等分类显示的歌曲结果；不影响“歌曲”或其它独立标签页。</string>
+    <string name="settings_song_rating_display_stars">列表评分显示为星星数</string>
+    <string name="settings_song_rating_display_stars_summary">显示与喜欢图标等高的多颗星星</string>
+    <string name="settings_song_rating_display_number_summary">显示一颗星星和较大的评分数字</string>
     <string name="folder_sort_album_count">专辑数</string>
     <string name="folder_unknown_modified_time">未知修改时间</string>
     <string name="folder_library_analysis_summary">总览、音频格式和音质统计</string>
@@ -536,8 +554,8 @@
     <string name="folder_detail_header_summary">%1$d 个子目录 · %2$d 首歌曲</string>
     <string name="folder_detail_search_placeholder">搜索歌曲、艺术家、专辑或文件名</string>
     <string name="folder_detail_empty">该文件夹没有音乐文件</string>
-    <string name="folder_detail_current_summary">%1$d 个子目录 · %2$d 首当前目录歌曲</string>
-    <string name="folder_detail_search_summary">%1$d 首匹配歌曲 · 含子目录</string>
+    <string name="folder_detail_current_summary">%1$d 个子目录 · %2$d 首当前目录歌曲 · %3$s</string>
+    <string name="folder_detail_search_summary">%1$d 首匹配歌曲 · 含子目录 · %2$s</string>
     <string name="folder_child_summary">%1$d 首歌曲 · %2$s</string>
     <string name="webdav_library_title">WebDAV 音乐库</string>
     <string name="webdav_settings">WebDAV 设置</string>
@@ -735,6 +753,8 @@
     <string name="settings_library_tile_year_summary">按年份归档</string>
     <string name="settings_library_tile_composer">作曲家</string>
     <string name="settings_library_tile_composer_summary">按作曲家浏览</string>
+    <string name="settings_library_tile_arranger">编曲家</string>
+    <string name="settings_library_tile_arranger_summary">按编曲家浏览</string>
     <string name="settings_library_tile_lyricist">作词家</string>
     <string name="settings_library_tile_lyricist_summary">按作词家浏览</string>
     <string name="settings_home_tile_pin_buttons">显示首页快捷方式按钮</string>
@@ -743,6 +763,9 @@
     <string name="settings_system_section">系统</string>
     <string name="settings_gapless_playback">无缝播放</string>
     <string name="settings_gapless_playback_summary">歌曲之间无间隙切换</string>
+    <string name="settings_crossfade">交叉淡入淡出</string>
+    <string name="settings_crossfade_summary">在当前歌曲结束前淡出，同时淡入下一首；0 秒为关闭</string>
+    <string name="settings_crossfade_value">%1$d 秒</string>
     <string name="settings_startup_play">启动后自动播放</string>
     <string name="settings_bluetooth_auto_play">蓝牙连接自动播放</string>
     <string name="settings_bluetooth_auto_play_summary">蓝牙音频设备连接后自动开始播放</string>
@@ -844,7 +867,7 @@
     <string name="settings_color_warm_yellow">暖黄色</string>
     <string name="settings_color_orange">橙色</string>
     <string name="settings_home_sections_order_summary">用英文逗号分隔：library,online,recent</string>
-    <string name="settings_home_library_grid_order_summary">artist,album,folder,folder_tree,folder_playlist,playlist,analytics,genre,year,composer,lyricist</string>
+    <string name="settings_home_library_grid_order_summary">artist,album,folder,folder_tree,folder_playlist,playlist,analytics,genre,year,composer,arranger,lyricist</string>
     <string name="common_select_all">全选</string>
     <string name="common_invert_selection">反选</string>
     <string name="player_choose_metadata_editor">选择元数据编辑器</string>
@@ -876,6 +899,10 @@
     <string name="song_more_metadata_cover_remove">移除封面</string>
     <string name="song_more_metadata_cover_remove_pending">保存后将移除内嵌封面</string>
     <string name="song_more_metadata_section_basic">基本信息</string>
+    <string name="song_more_metadata_section_lyrico">Lyrico 在线匹配</string>
+    <string name="song_more_metadata_lyrico_title">Lyrico 匹配</string>
+    <string name="song_more_metadata_match_lyrico">从 Lyrico 匹配</string>
+    <string name="song_more_metadata_match_lyrico_summary">搜索歌词在线源；选择结果后会填入歌词和可用歌曲信息，保存即可写入音乐文件。</string>
     <string name="song_more_metadata_section_track">音轨信息</string>
     <string name="song_more_metadata_section_credits">创作信息</string>
     <string name="song_more_metadata_section_rating">评分</string>
@@ -896,6 +923,7 @@
     <string name="song_more_metadata_year">年份</string>
     <string name="song_more_metadata_track_number">音轨号</string>
     <string name="song_more_metadata_composer">作曲家</string>
+    <string name="song_more_metadata_arranger">编曲家</string>
     <string name="song_more_metadata_lyricist">作词家</string>
     <string name="song_more_metadata_copyright">版权</string>
     <string name="song_more_metadata_comment">备注</string>
@@ -904,6 +932,7 @@
     <string name="category_genre">流派</string>
     <string name="category_year">年份</string>
     <string name="category_composer">作曲家</string>
+    <string name="category_arranger">编曲家</string>
     <string name="category_lyricist">作词家</string>
     <string name="home_count_artists">%1$d 位</string>
     <string name="home_count_albums">%1$d 张</string>
@@ -928,6 +957,7 @@
     <string name="library_search_playlists">歌单</string>
     <string name="library_search_folders">文件夹</string>
     <string name="library_search_composers">作曲家</string>
+    <string name="library_search_arrangers">编曲家</string>
     <string name="library_search_lyricists">作词家</string>
     <string name="library_search_lyrics">歌词</string>
     <string name="library_search_genres">流派</string>
@@ -950,12 +980,14 @@
     <string name="library_search_match_genre">流派</string>
     <string name="library_search_match_year">年份</string>
     <string name="library_search_match_composer">作曲</string>
+    <string name="library_search_match_arranger">编曲</string>
     <string name="library_search_match_lyricist">作词</string>
     <string name="library_search_match_file_name">文件名</string>
     <string name="library_search_match_comment">注释</string>
     <string name="library_search_match_alias">别名</string>
     <string name="library_search_match_tag">标签</string>
     <string name="rating_filter_all">全部星级</string>
+    <string name="rating_filter_rated">全部评分</string>
     <string name="rating_filter_unrated">未评分</string>
     <string name="rating_filter_star">%1$d 星</string>
     <string name="favorite_filter">喜欢</string>
@@ -975,6 +1007,9 @@
     <string name="settings_dynamic_cover_folder_saved">已添加动态封面文件夹</string>
     <string name="settings_startup_poster">开屏海报</string>
     <string name="settings_startup_poster_summary">开启并选择图片后，每次打开 Halcyon 时显示约 3 秒</string>
+    <string name="settings_startup_poster_duration">开屏海报时长</string>
+    <string name="settings_startup_poster_duration_summary">设置每次启动时显示海报的时长</string>
+    <string name="settings_startup_poster_duration_value">%1$.1f 秒</string>
     <string name="settings_startup_poster_image">选择开屏海报图片</string>
     <string name="settings_app_wallpaper">全局自定义壁纸</string>
     <string name="settings_app_wallpaper_summary">在音乐库、专辑、歌单、文件夹等页面背后显示自定义壁纸</string>
@@ -1041,6 +1076,12 @@
     <string name="settings_lyric_font">歌词字体</string>
     <string name="settings_lyric_font_western">西文字体</string>
     <string name="settings_lyric_font_cjk">中日韩字体</string>
+    <string name="settings_font_global_western">全局字体（主字体）</string>
+    <string name="settings_font_global_cjk">全局字体（中日韩补缺）</string>
+    <string name="settings_font_original_western">原文歌词（主字体）</string>
+    <string name="settings_font_original_cjk">原文歌词（中日韩补缺）</string>
+    <string name="settings_font_translation_western">翻译歌词（主字体）</string>
+    <string name="settings_font_translation_cjk">翻译歌词（中日韩补缺）</string>
     <string name="settings_lyric_font_western_default">西文默认字体（Inter）</string>
     <string name="settings_lyric_font_cjk_default">中日韩默认字体</string>
     <string name="settings_lyric_font_target_summary">当前：%1$s；点击后从下方列表单独选择</string>
@@ -1098,6 +1139,11 @@
     <string name="settings_shortcut_playlists">搜索</string>
     <string name="settings_shortcut_folder">随机全部</string>
     <string name="settings_shortcut_summary">长按桌面图标时显示的快捷方式名称</string>
+    <string name="settings_shortcuts_manage_summary">选择最多 %1$d 个快捷方式；长按并拖动可调整顺序</string>
+    <string name="settings_shortcuts_selected">已选快捷方式（%1$d/%2$d）</string>
+    <string name="settings_shortcuts_available">可添加的快捷方式</string>
+    <string name="settings_shortcuts_empty">尚未添加快捷方式</string>
+    <string name="settings_shortcuts_add">添加</string>
     <string name="settings_scan">扫描</string>
     <string name="settings_auto_scan">自动扫描</string>
     <string name="settings_auto_scan_summary">启动时自动扫描音乐文件</string>
@@ -1290,6 +1336,8 @@
     <string name="player_playback_mode_in_order">顺序播放</string>
     <string name="player_locate_current_song">定位当前歌曲</string>
     <string name="player_clear_queue">清空播放列表</string>
+    <string name="player_lock_queue">锁定播放列表</string>
+    <string name="player_unlock_queue">解除播放列表锁定</string>
     <string name="player_remove_from_queue">从播放列表移除</string>
     <string name="player_queue_empty">暂无歌曲</string>
     <string name="player_sleep_timer_title">定时关闭</string>
@@ -1306,6 +1354,7 @@
     <string name="player_detail_album_section">专辑</string>
     <string name="player_no_album_info">无专辑信息</string>
     <string name="player_detail_composer">作曲家</string>
+    <string name="player_detail_arranger">编曲家</string>
     <string name="player_detail_lyricist">作词家</string>
     <string name="player_detail_year">年份</string>
     <string name="player_detail_genre">流派</string>
@@ -1369,6 +1418,11 @@
     <string name="playlist_song_sort_title">歌曲名称</string>
     <string name="playlist_song_sort_file_name">文件名</string>
     <string name="playlist_song_sort_duration">歌曲时长</string>
+    <string name="playlist_song_sort_file_size">文件大小</string>
+    <string name="settings_music_video_sync">同步播放无声 MV</string>
+    <string name="settings_music_video_sync_summary">播放歌曲时同步无声 MV；关闭后不扫描 MV，也不显示播放页 MV 入口</string>
+    <string name="player_detail_music_video">MV</string>
+    <string name="player_music_video_landscape">横屏</string>
     <string name="playlist_song_sort_year">发行时间</string>
     <string name="playlist_song_sort_year_asc">发行时间正序</string>
     <string name="playlist_song_sort_year_desc">发行时间倒序</string>
@@ -1412,7 +1466,7 @@
     <string name="song_more_added_to_queue">已添加到播放队列</string>
     <string name="song_more_no_artist_jump">这首歌没有可跳转的歌手信息</string>
     <string name="song_more_no_album_jump">这首歌没有可跳转的专辑信息</string>
-    <string name="song_more_select_artist">选择歌手</string>
+    <string name="song_more_select_artist">选择艺术家</string>
     <string name="song_more_add_to_playlist_title">添加到歌单</string>
     <string name="song_more_remove_from_playlist_message">确定要从当前歌单移除《%1$s》吗？不会删除本地文件。</string>
     <string name="song_more_delete_song_title">永久删除歌曲</string>
@@ -1491,6 +1545,7 @@
     <string name="artist_release_album_count_sorted">%1$d 个发行专辑 · %2$s</string>
     <string name="artist_no_albums">暂无专辑</string>
     <string name="artist_composer_page">作曲家页</string>
+    <string name="artist_arranger_page">编曲家页</string>
     <string name="artist_lyricist_page">作词家页</string>
     <string name="artist_netease_artist_page">网易云歌手页</string>
     <string name="artist_sort_title">歌曲名称</string>
@@ -1531,12 +1586,14 @@
     <string name="category_song_summary">%1$d 首歌曲 · %2$s · %3$s</string>
     <string name="category_artist_page">艺术家页</string>
     <string name="category_composer_page">作曲家页</string>
+    <string name="category_arranger_page">编曲家页</string>
     <string name="category_lyricist_page">作词家页</string>
     <string name="category_selected_songs">已选择 %1$d 首歌曲</string>
     <string name="category_song_count_card">%1$d 首歌曲</string>
     <string name="category_general">分类</string>
     <string name="category_count_genres">%1$d 种流派</string>
     <string name="category_count_composers">%1$d 位作曲家</string>
+    <string name="category_count_arrangers">%1$d 位编曲家</string>
     <string name="category_count_lyricists">%1$d 位作词家</string>
     <string name="category_count_folders">%1$d 个文件夹</string>
     <string name="category_count_years">%1$d 个年份</string>
@@ -1719,6 +1776,7 @@
     <string name="lyric_match_include_translation">获取翻译</string>
     <string name="lyric_match_include_romanization">获取罗马音</string>
     <string name="lyric_match_preview">歌词预览</string>
+    <string name="lyric_match_apply_to_tag_editor">应用到标签编辑器</string>
     <string name="lyric_match_write_embedded">写入内嵌歌词</string>
     <string name="lyric_match_ttml_write_choice">这是 TTML 歌词，请选择写入的标签。</string>
     <string name="lyric_match_write_ttml_tag">写入 TTMLLYRIC 标签</string>
@@ -1729,10 +1787,57 @@
     <string name="lyric_match_remote_not_supported">在线歌曲暂不支持写入歌词</string>
     <string name="settings_hide_system_bars">隐藏状态栏和导航栏</string>
     <string name="settings_hide_system_bars_summary">进入全屏沉浸，隐藏系统状态栏与导航栏，适合车机等场景</string>
+    <string name="cover_preview_back">返回</string>
+    <string name="cover_preview_share">分享封面</string>
+    <string name="cover_preview_resolution">%1$d × %2$d</string>
+    <string name="cover_preview_share_failed">封面分享失败</string>
+    <string name="cover_preview_save">保存图片</string>
+    <string name="cover_preview_saved">图片已保存到系统相册</string>
+    <string name="cover_preview_save_failed">保存图片失败</string>
     <string name="settings_player_bg_theme">播放页背景</string>
 
     <string name="settings_apple_music_lyrics_page">Apple Music 风格歌词页</string>
     <string name="settings_apple_music_lyrics_page_summary">使用内建焦点歌词、弹簧过渡和光晕效果；关闭后使用原词幕歌词页</string>
     <string name="settings_apple_music_lyrics_word_lift">歌词逐词上浮</string>
     <string name="settings_apple_music_lyrics_word_lift_summary">演唱时让当前单词轻微上浮；关闭后仍保留逐字羽化与长音发光</string>
+    <string name="player_enable_lyrics_word_lift">开启歌词逐词上浮</string>
+    <string name="player_disable_lyrics_word_lift">关闭歌词逐词上浮</string>
+
+    <!-- Last.fm listening history -->
+    <string name="settings_lastfm">Last.fm 听歌历史</string>
+    <string name="settings_lastfm_summary">授权后同步完整历史，并在播放达到条件时自动 Scrobble</string>
+    <string name="lastfm_history_source">听歌历史来源</string>
+    <string name="lastfm_history_source_summary">可仅查看本地记录、完整 Last.fm 历史，或将两者合并显示</string>
+    <string name="lastfm_history_source_local">仅本地历史</string>
+    <string name="lastfm_history_source_lastfm">仅 Last.fm 历史</string>
+    <string name="lastfm_history_source_combined">本地与 Last.fm 合并</string>
+    <string name="lastfm_connection">Last.fm 连接</string>
+    <string name="lastfm_api_key">Last.fm API Key</string>
+    <string name="lastfm_api_key_summary">在你的 Last.fm API 应用页面获取；仅用于公开请求</string>
+    <string name="lastfm_shared_secret">Last.fm Shared Secret</string>
+    <string name="lastfm_shared_secret_summary">仅用于签名授权和 Scrobble；使用 Android Keystore 加密保存，不会写入备份</string>
+    <string name="lastfm_connected_as">已连接：%1$s</string>
+    <string name="lastfm_not_connected">尚未连接 Last.fm</string>
+    <string name="lastfm_open_authorization">在浏览器中授权</string>
+    <string name="lastfm_open_authorization_summary">生成一次性 token，并打开 Last.fm 的授权页面</string>
+    <string name="lastfm_complete_authorization">我已在浏览器授权，完成连接</string>
+    <string name="lastfm_complete_authorization_summary">交换 session 并立即同步完整历史</string>
+    <string name="lastfm_sync_all_history">同步全部 Last.fm 历史</string>
+    <string name="lastfm_sync_all_history_summary">按 Last.fm 分页读取并缓存全部历史，离线也可浏览</string>
+    <string name="lastfm_retry_scrobbles">重新发送待上报记录</string>
+    <string name="lastfm_retry_scrobbles_summary">当前有 %1$d 条待上报记录</string>
+    <string name="lastfm_disconnect">断开 Last.fm</string>
+    <string name="lastfm_disconnect_summary">移除账号 session；已缓存的历史不会被删除</string>
+    <string name="lastfm_disconnected">已断开 Last.fm</string>
+    <string name="lastfm_action_success">操作完成</string>
+    <string name="lastfm_action_failed">操作失败：%1$s</string>
+    <string name="lastfm_sync_idle">尚未同步；待上报 %1$d 条</string>
+    <string name="lastfm_syncing">正在同步第 %1$d / %2$d 页，已获取 %3$d 条</string>
+    <string name="lastfm_sync_complete">已缓存 %1$d 条历史；待上报 %2$d 条</string>
+    <string name="lastfm_sync_failed">同步失败：%1$s</string>
+    <string name="lastfm_source_badge">Last.fm</string>
+
+    <!-- Shown by MIUI/HyperOS in the uninstall confirmation dialog. -->
+    <string name="miui_uninstall_title">就要说再见了吗？</string>
+    <string name="miui_uninstall_content">谢谢你陪 Halcyon 走过这一程，愿旋律仍在你心里回响。</string>
 </resources>

@@ -52,11 +52,13 @@ import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LibrarySecondaryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
+import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.ShuffleAllFloatingButton
 import com.ella.music.ui.components.SongItem
 import com.ella.music.ui.components.SongMoreActionHost
-import com.ella.music.ui.components.SortDropdownItem
+import com.ella.music.ui.components.DirectionalSortModeField
+import com.ella.music.ui.components.directionalSortModeDropdownItems
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.toFastIndexSection
@@ -114,6 +116,11 @@ fun PlaylistDetailScreen(
     val sortMode = PlaylistSongSortMode.entries.getOrElse(sortIndex) { PlaylistSongSortMode.AddedAt }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    RestoreListScrollAfterSearch(
+        searchExpanded = searchExpanded,
+        query = searchQuery,
+        listState = listState
+    )
     var removeFromPlaylistSong by remember { mutableStateOf<Song?>(null) }
     var removeSelectedPlaylistSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var playlistPickerSongs by remember { mutableStateOf<List<Song>?>(null) }
@@ -446,23 +453,62 @@ fun PlaylistDetailScreen(
                 item {
                     PlaylistPlayAllBar(
                         songCount = displayedSongs.size,
-                        sortLabel = stringResource(sortMode.labelRes),
+                        sortLabel = com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending()),
                         onPlayAll = {
                             if (displayedSongs.isNotEmpty()) {
                                 playerViewModel.setPlaylist(displayedSongs, 0)
                                 if (openPlayerOnPlay) onNavigateToPlayer()
                             }
                         },
-                        sortItems = PlaylistSongSortMode.entries.map { mode ->
-                            SortDropdownItem(
-                                text = stringResource(mode.labelRes),
-                                selected = sortMode == mode,
-                                onClick = {
-                                    scope.launch { mainViewModel.settingsManager.setPlaylistDetailSongSortIndex(mode.ordinal) }
-                                    scope.launch { listState.animateScrollToItem(0) }
-                                }
-                            )
-                        }
+                        sortItems = directionalSortModeDropdownItems(
+                            fields = listOf(
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_sort_custom),
+                                    ascendingMode = PlaylistSongSortMode.Custom,
+                                    descendingMode = PlaylistSongSortMode.CustomDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_added_at),
+                                    ascendingMode = PlaylistSongSortMode.AddedAt,
+                                    descendingMode = PlaylistSongSortMode.AddedAtDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_title),
+                                    ascendingMode = PlaylistSongSortMode.Title,
+                                    descendingMode = PlaylistSongSortMode.TitleDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_file_name),
+                                    ascendingMode = PlaylistSongSortMode.FileName,
+                                    descendingMode = PlaylistSongSortMode.FileNameDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_duration),
+                                    ascendingMode = PlaylistSongSortMode.DurationAsc,
+                                    descendingMode = PlaylistSongSortMode.Duration
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_year),
+                                    ascendingMode = PlaylistSongSortMode.YearAsc,
+                                    descendingMode = PlaylistSongSortMode.YearDesc
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_date_added),
+                                    ascendingMode = PlaylistSongSortMode.DateAddedAsc,
+                                    descendingMode = PlaylistSongSortMode.DateAdded
+                                ),
+                                DirectionalSortModeField(
+                                    text = stringResource(R.string.playlist_song_sort_date_modified),
+                                    ascendingMode = PlaylistSongSortMode.DateModifiedAsc,
+                                    descendingMode = PlaylistSongSortMode.DateModified
+                                )
+                            ),
+                            selectedMode = sortMode,
+                            onSelect = { mode ->
+                                scope.launch { mainViewModel.settingsManager.setPlaylistDetailSongSortIndex(mode.ordinal) }
+                                scope.launch { listState.animateScrollToItem(0) }
+                            }
+                        )
                     )
                 }
 
@@ -671,6 +717,7 @@ fun PlaylistDetailScreen(
                     AddToPlaylistSheet(
                         playlists = playlists
                             .sortedWith(compareByDescending<UserPlaylist> { it.id == FAVORITES_PLAYLIST_ID }.thenByDescending { it.createdAt }),
+                        songsToAdd = songsToAdd,
                         songCount = songsToAdd.size,
                         onDismiss = { playlistPickerSongs = null },
                         onCreatePlaylist = {

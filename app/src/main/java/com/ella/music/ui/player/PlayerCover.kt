@@ -44,6 +44,7 @@ import androidx.media3.common.Player as Media3Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import coil3.size.Size
 import com.ella.music.data.model.Song
 import com.ella.music.ui.components.DefaultAlbumCover
 import java.io.File
@@ -54,18 +55,20 @@ import androidx.compose.ui.text.font.FontWeight
 internal fun FullBleedCover(
     song: Song?,
     embeddedCover: Bitmap?,
+    coverModel: Any? = null,
     cornerRadius: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
-    val coverModel = resolveCoverPreviewModel(song, embeddedCover)
+    val resolvedCoverModel = coverModel ?: resolveCoverPreviewModel(song, embeddedCover)
     Box(modifier = modifier.background(Color.Black), contentAlignment = Alignment.Center) {
-        if (coverModel != null) {
+        if (resolvedCoverModel != null) {
             PlayerCoverImage(
-                model = coverModel,
+                model = resolvedCoverModel,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit,
                 sizePx = 768,
+                loadOriginal = true,
                 cornerRadius = cornerRadius
             )
         } else {
@@ -92,6 +95,7 @@ internal fun PlayerCoverImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     sizePx: Int = 1200,
+    loadOriginal: Boolean = false,
     cornerRadius: Dp = 20.dp
 ) {
     val context = LocalContext.current
@@ -102,17 +106,19 @@ internal fun PlayerCoverImage(
                 ?.let { it.width.toFloat() / it.height.toFloat() }
         )
     }
-    val request = remember(context, model, sizePx) {
-        if (model is Uri || model is String) {
-            coil3.request.ImageRequest.Builder(context)
-                .data(model)
-                .size(sizePx)
-                .build()
-        } else {
-            model
-        }
+    val request = remember(context, model, sizePx, loadOriginal) {
+        coil3.request.ImageRequest.Builder(context)
+            .data(model)
+            .apply {
+                if (loadOriginal) {
+                    size(Size.ORIGINAL)
+                } else {
+                    size(sizePx)
+                }
+            }
+            .build()
     }
-    if (request != null) {
+    if (model != null) {
         val roundedContentModifier = if (cornerRadius > 0.dp && contentScale == ContentScale.Fit) {
             Modifier.drawWithContent {
                 val aspectRatio = sourceAspectRatio
@@ -173,25 +179,28 @@ internal fun PlayerCoverImage(
 internal fun AlbumArtView(
     song: Song?,
     embeddedCover: Bitmap?,
+    coverModel: Any? = null,
     cornerRadius: Dp = 20.dp,
     contentScale: ContentScale = ContentScale.Fit,
+    loadOriginal: Boolean = true,
     showHiResLogo: Boolean = false,
     hiResLogoUri: String = "",
     modifier: Modifier = Modifier
 ) {
-    val coverModel = resolveCoverPreviewModel(song, embeddedCover)
+    val resolvedCoverModel = coverModel ?: resolveCoverPreviewModel(song, embeddedCover)
 
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        if (coverModel != null) {
+        if (resolvedCoverModel != null) {
             PlayerCoverImage(
-                model = coverModel,
+                model = resolvedCoverModel,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale,
                 sizePx = 768,
+                loadOriginal = loadOriginal,
                 cornerRadius = cornerRadius
             )
         } else {

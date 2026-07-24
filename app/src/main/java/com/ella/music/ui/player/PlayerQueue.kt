@@ -1,6 +1,7 @@
 package com.ella.music.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -54,9 +55,12 @@ import com.ella.music.data.repository.CoverUsage
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.ui.components.ArtworkUsage
 import com.ella.music.ui.components.DefaultAlbumCover
+import com.ella.music.ui.components.ExplicitSongTitle
+import com.ella.music.ui.components.RatingStarIcon
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.rememberSongArtworkState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.DragGestureDetector
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -105,7 +109,12 @@ internal fun PlayerQueueMenu(
     currentSongKey: String?,
     shuffleEnabled: Boolean,
     repeatMode: Int,
+    queueLocked: Boolean,
+    favoriteSongKeys: Set<String> = emptySet(),
+    loadSongRating: (Song) -> Int = { 0 },
+    ratingRevision: Int = 0,
     onCyclePlaybackMode: () -> Unit,
+    onToggleQueueLock: () -> Unit,
     onSongClick: (Int) -> Unit,
     onRemoveSong: (Int) -> Unit,
     onMoveSong: (Int, Int) -> Unit,
@@ -126,9 +135,16 @@ internal fun PlayerQueueMenu(
             listState.scrollToItem(currentIndex)
         }
     }
+    LaunchedEffect(queueLocked) {
+        if (queueLocked) {
+            pendingMoveStart = null
+            pendingMoveTarget = null
+        }
+    }
     val reorderableLazyListState = rememberReorderableLazyListState(
         lazyListState = listState,
         onMove = { from, to ->
+            if (queueLocked) return@rememberReorderableLazyListState
             if (from.index !in manualPlaylist.indices || to.index !in manualPlaylist.indices) return@rememberReorderableLazyListState
             manualPlaylist = manualPlaylist.toMutableList().apply {
                 add(to.index, removeAt(from.index))
@@ -178,6 +194,26 @@ internal fun PlayerQueueMenu(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
+                        .playerNoIndicationClick(onToggleQueueLock),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_desktop_lock),
+                        contentDescription = stringResource(
+                            if (queueLocked) R.string.player_unlock_queue else R.string.player_lock_queue
+                        ),
+                        tint = if (queueLocked) {
+                            MiuixTheme.colorScheme.primary
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
                         .playerNoIndicationClick(onAddQueueToPlaylist),
                     contentAlignment = Alignment.Center
                 ) {
@@ -206,19 +242,21 @@ internal fun PlayerQueueMenu(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .playerNoIndicationClick(onClearQueue),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_delete),
-                        contentDescription = stringResource(R.string.player_clear_queue),
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (!queueLocked) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .playerNoIndicationClick(onClearQueue),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_delete),
+                            contentDescription = stringResource(R.string.player_clear_queue),
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -239,23 +277,38 @@ internal fun PlayerQueueMenu(
                         state = reorderableLazyListState,
                         key = item.stableKey
                     ) { isDragging ->
-                        val dragHandleModifier = Modifier.draggableHandle(
-                            dragGestureDetector = LongPressDragHandleGestureDetector,
-                            onDragStopped = {
-                                val move = resolveQueueMoveCommit(
-                                    fromIndex = pendingMoveStart,
-                                    toIndex = pendingMoveTarget,
-                                    queueSize = manualPlaylist.size
-                                )
-                                if (move != null) {
-                                    onMoveSong(move.fromIndex, move.toIndex)
+                        val dragHandleModifier = if (queueLocked) {
+                            Modifier
+                        } else {
+                            Modifier.draggableHandle(
+                                dragGestureDetector = LongPressDragHandleGestureDetector,
+                                onDragStopped = {
+                                    val move = resolveQueueMoveCommit(
+                                        fromIndex = pendingMoveStart,
+                                        toIndex = pendingMoveTarget,
+                                        queueSize = manualPlaylist.size
+                                    )
+                                    if (move != null) {
+                                        onMoveSong(move.fromIndex, move.toIndex)
+                                    }
+                                    pendingMoveStart = null
+                                    pendingMoveTarget = null
                                 }
-                                pendingMoveStart = null
-                                pendingMoveTarget = null
-                            }
-                        )
+                            )
+                        }
                         val queueSong = item.song
                         val isCurrentSong = queueSong.playlistIdentityKey() == currentSongKey
+                        val isFavorite = queueSong.playlistIdentityKey() in favoriteSongKeys
+                        val rating by androidx.compose.runtime.produceState(
+                            initialValue = 0,
+                            queueSong.id,
+                            queueSong.dateModified,
+                            ratingRevision
+                        ) {
+                            value = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                loadSongRating(queueSong).coerceIn(0, 5)
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -279,14 +332,39 @@ internal fun PlayerQueueMenu(
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = queueSong.title,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isCurrentSong) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isCurrentSong) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ExplicitSongTitle(
+                                        title = queueSong.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isCurrentSong) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrentSong) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isFavorite) {
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        HeartIcon(
+                                            color = Color(0xFFFF4D6D),
+                                            filled = true,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                    if (rating > 0) {
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        RatingStarIcon(
+                                            filled = true,
+                                            tint = Color(0xFFFFB703),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Text(
+                                            text = rating.toString(),
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFFFB703)
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = queueSong.artist,
                                     fontSize = 11.sp,
@@ -295,42 +373,44 @@ internal fun PlayerQueueMenu(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .then(dragHandleModifier)
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(
-                                        if (isDragging) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                        else Color.Transparent
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "\u2630",
-                                    fontSize = 15.sp,
-                                    color = if (isDragging) {
-                                        MiuixTheme.colorScheme.primary
-                                    } else {
-                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    }
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .playerNoIndicationClick { onRemoveSong(index) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_delete),
-                                    contentDescription = stringResource(R.string.player_remove_from_queue),
-                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            if (!queueLocked) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .then(dragHandleModifier)
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(
+                                            if (isDragging) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            else Color.Transparent
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "\u2630",
+                                        fontSize = 15.sp,
+                                        color = if (isDragging) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                        }
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .playerNoIndicationClick { onRemoveSong(index) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_delete),
+                                        contentDescription = stringResource(R.string.player_remove_from_queue),
+                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -421,22 +501,10 @@ private fun QueuePlaybackModeIcon(
     repeatMode: Int,
     color: Color
 ) {
-    val iconRes = when {
-        shuffleEnabled -> R.drawable.ic_shuffle
-        repeatMode == Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one
-        repeatMode == Player.REPEAT_MODE_ALL -> R.drawable.ic_repeat
-        else -> R.drawable.ic_playback_order
-    }
-    val label = when {
-        shuffleEnabled -> stringResource(R.string.player_playback_mode_shuffle)
-        repeatMode == Player.REPEAT_MODE_ONE -> stringResource(R.string.player_playback_mode_repeat_one)
-        repeatMode == Player.REPEAT_MODE_ALL -> stringResource(R.string.player_playback_mode_repeat_all)
-        else -> stringResource(R.string.player_playback_mode_in_order)
-    }
-    Icon(
-        painter = painterResource(id = iconRes),
-        contentDescription = label,
-        tint = color,
+    PlaybackModeIcon(
+        shuffleEnabled = shuffleEnabled,
+        repeatMode = repeatMode,
+        color = color,
         modifier = Modifier.size(20.dp)
     )
 }
