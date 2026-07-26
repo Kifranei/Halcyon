@@ -113,6 +113,7 @@ fun PlaylistScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedPlaylistIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var draggedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var pressedDragHandlePlaylistId by remember { mutableStateOf<String?>(null) }
     var showExportAllFormatSheet by remember { mutableStateOf(false) }
     var pendingExportAllFormat by remember { mutableStateOf<PlaylistExportFormat?>(null) }
     var playlistMenuTarget by remember { mutableStateOf<UserPlaylist?>(null) }
@@ -367,7 +368,6 @@ fun PlaylistScreen(
         val next = if (selecting) selectedPlaylistIds + playlist.id else selectedPlaylistIds - playlist.id
         selectedPlaylistIds = next
         updateRangeAnchorsForManualSelection(playlist.id, selecting)
-        if (next.isEmpty()) selectionMode = false
     }
     fun selectedPlaylists(): List<UserPlaylist> =
         displayedCustomPlaylists.filter { !it.isRemote && it.id in selectedPlaylistIds }
@@ -682,18 +682,17 @@ fun PlaylistScreen(
                         state = reorderableLazyListState,
                         key = playlist.id
                     ) { isDragging ->
+                        // The reorder handle must not turn an unselected row into a selection.
                         val dragHandleModifier = Modifier
                             .draggableHandle(
-                                onDragStarted = { draggedPlaylistId = playlist.id },
+                                dragGestureDetector = ImmediateOrLongPressDragGestureDetector,
+                                onDragStarted = {
+                                    pressedDragHandlePlaylistId = playlist.id
+                                    draggedPlaylistId = playlist.id
+                                },
                                 onDragStopped = {
                                     draggedPlaylistId = null
-                                    persistManualPlaylistOrder()
-                                }
-                            )
-                            .longPressDraggableHandle(
-                                onDragStarted = { draggedPlaylistId = playlist.id },
-                                onDragStopped = {
-                                    draggedPlaylistId = null
+                                    pressedDragHandlePlaylistId = null
                                     persistManualPlaylistOrder()
                                 }
                             )
@@ -716,6 +715,7 @@ fun PlaylistScreen(
                                 null
                             } else {
                                 {
+                                    if (pressedDragHandlePlaylistId == playlist.id) return@PlaylistRow
                                     if (selectionMode) {
                                         if (shouldSelectPlaylistOnLongPress(true, playlist.id in selectedPlaylistIds)) {
                                             togglePlaylistSelection(playlist)

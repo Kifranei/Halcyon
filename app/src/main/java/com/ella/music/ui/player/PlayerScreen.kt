@@ -238,6 +238,7 @@ fun PlayerScreen(
     val musicVideoSyncEnabled = playerSettings.musicVideoSyncEnabled
     val dynamicCoverCustomFolders = playerSettings.dynamicCoverCustomFolders
     val immersiveAlbumCover = playerSettings.immersiveAlbumCover
+    val coverContentColor = playerSettings.coverContentColor
     val playerBackgroundEnabled = playerSettings.playerBackgroundEnabled
     val playerBackgroundUri = playerSettings.playerBackgroundUri
     val playerBackgroundOpacity = playerSettings.playerBackgroundOpacity / 100f
@@ -325,12 +326,10 @@ fun PlayerScreen(
         uiState.deleteConfirmSong = targetSong
     }
     val playerBackgroundTheme by settingsManager.playerBackgroundTheme
-        .collectAsState(initial = SettingsManager.PLAYER_BG_THEME_FOLLOW_SYSTEM)
+        .collectAsState(initial = SettingsManager.PLAYER_BG_THEME_DARK)
     val playerLight = when (playerBackgroundTheme) {
         SettingsManager.PLAYER_BG_THEME_LIGHT -> true
         SettingsManager.PLAYER_BG_THEME_DARK -> false
-        // Follow the app's effective theme (which itself follows the system or an in-app override),
-        // not the raw OS dark mode, so the player tracks an in-app light/dark switch too.
         else -> MiuixTheme.colorScheme.background.luminance() >= 0.5f
     }
     val songPresentation = rememberPlayerSongPresentationState(
@@ -341,8 +340,16 @@ fun PlayerScreen(
     )
     val embeddedCover = songPresentation.embeddedCover
     val paletteBitmap = songPresentation.paletteBitmap
-    val palette = songPresentation.palette
-    val lyricPalette = songPresentation.lyricPalette
+    val palette = if (coverContentColor) {
+        songPresentation.palette.withCoverContentColor()
+    } else {
+        songPresentation.palette
+    }
+    val lyricPalette = if (coverContentColor) {
+        songPresentation.lyricPalette.withCoverContentColor()
+    } else {
+        songPresentation.lyricPalette
+    }
     val audioInfo = songPresentation.audioInfo
     val tagInfo = songPresentation.tagInfo
     val songAnnotation = songPresentation.annotation
@@ -485,7 +492,7 @@ fun PlayerScreen(
     ) { dismissingPlayer ->
         Box(modifier = Modifier.fillMaxSize()) {
           CompositionLocalProvider(
-              LocalPlayerContentColor provides palette.onBackground,
+              LocalPlayerContentColor provides if (coverContentColor) palette.onBackground else Color.White,
               LocalPlayerSurfaceActive provides playerVisible
           ) {
             // Keep one background composed for both pages. Recreating Apple/Beautiful Lyrics
@@ -506,6 +513,19 @@ fun PlayerScreen(
                 useBlurBackground = false,
                 modifier = Modifier.fillMaxSize()
             )
+            if (!coverContentColor) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.34f),
+                                0.48f to Color.Black.copy(alpha = 0.18f),
+                                1f to Color.Black.copy(alpha = 0.42f)
+                            )
+                        )
+                )
+            }
 
             PlayerScreenPageHost(
                 immersiveAlbumCover = immersiveAlbumCover,
@@ -535,7 +555,9 @@ fun PlayerScreen(
                         dynamicCoverEnabled = dynamicCoverEnabled,
                         dynamicCoverCustomFolders = dynamicCoverCustomFolders,
                         musicVideoSyncEnabled = musicVideoSyncEnabled,
-                        musicVideoVisible = uiState.musicVideoVisible,
+                        // The landscape host owns its MV decoder while expanded. Keeping the
+                        // portrait surface composed underneath created a second video pipeline.
+                        musicVideoVisible = uiState.musicVideoVisible && !landscapeState.expanded,
                         onMusicVideoVisibleChange = { visible ->
                             if (!musicVideoSyncEnabled) {
                                 uiState.musicVideoVisible = false
@@ -550,10 +572,12 @@ fun PlayerScreen(
                             if (musicVideoSyncEnabled) {
                                 uiState.musicVideoVisible = true
                                 landscapeState.coverMode = true
+                                landscapeState.openedFromMusicVideo = true
                                 landscapeState.expanded = true
                             }
                         },
                         immersiveAlbumCover = immersiveAlbumCover,
+                        coverContentColor = coverContentColor,
                         playerBackgroundEnabled = playerBackgroundEnabled,
                         playerBackgroundUri = playerBackgroundUri,
                         playerBackgroundOpacity = playerBackgroundOpacity,
@@ -639,7 +663,14 @@ fun PlayerScreen(
                         onPlaylistPickerSongChange = { uiState.playlistPickerSong = it },
                         onPlaylistPickerSongsChange = { uiState.playlistPickerSongs = it },
                         onLandscapeCoverModeChange = { landscapeState.coverMode = it },
-                        onLandscapeExpandedChange = { landscapeState.expanded = it },
+                        onLandscapeExpandedChange = {
+                            // The More-menu landscape action is a cover player, never an MV.
+                            if (it) {
+                                uiState.musicVideoVisible = false
+                                landscapeState.openedFromMusicVideo = false
+                            }
+                            landscapeState.expanded = it
+                        },
                         onSongInfoExpandedChange = { uiState.songInfoExpanded = it },
                         onRatingSheetSongChange = { uiState.ratingSheetSong = it },
                         onAiSheetSongChange = { uiState.aiSheetSong = it },
@@ -737,11 +768,14 @@ fun PlayerScreen(
                         onNavigateToArtist = onNavigateToArtist,
                         onNavigateToMetadataCategory = onNavigateToMetadataCategory,
                         openNetease = ::openNetease,
-                        musicVideoEnabled = musicVideoSyncEnabled,
+                        // Detail-page MVs are an independent, audible player. The sync switch
+                        // only controls the silent MV surface on the main playback page.
+                        musicVideoEnabled = dynamicCoverEnabled,
                         musicVideoCustomFolders = dynamicCoverCustomFolders,
-                        onOpenMusicVideo = {
-                            uiState.musicVideoVisible = true
-                            scope.launch { playerPagerState.animateScrollToPage(PLAYER_PAGE_COVER) }
+                        onOpenMusicVideo = { source ->
+                            uiState.musicVideoVisible = false
+                            playerViewModel.pauseForMusicVideo()
+                            com.ella.music.MusicVideoLauncher.open(context, song, source)
                         },
                         drawBackground = false,
                         modifier = pageModifier
@@ -759,6 +793,7 @@ fun PlayerScreen(
                 dynamicCoverCustomFolders = dynamicCoverCustomFolders,
                 musicVideoEnabled = musicVideoSyncEnabled,
                 musicVideoVisible = uiState.musicVideoVisible,
+                hideNeighborCoversInitially = landscapeState.openedFromMusicVideo,
                 song = song,
                 embeddedCover = embeddedCover,
                 paletteBitmap = paletteBitmap,
@@ -839,6 +874,7 @@ fun PlayerScreen(
                 onDismiss = {
                     landscapeState.expanded = false
                     landscapeState.coverMode = false
+                    landscapeState.openedFromMusicVideo = false
                 }
             )
           }
@@ -873,6 +909,8 @@ fun PlayerScreen(
                 lyricTimingEditorId = lyricTimingEditorId,
                 metadataEditorSong = uiState.metadataEditorSong,
                 onMetadataEditorSongChange = { uiState.metadataEditorSong = it },
+                lyricTimingEditorSong = uiState.lyricTimingEditorSong,
+                onLyricTimingEditorSongChange = { uiState.lyricTimingEditorSong = it },
                 onWritePermissionRequired = { error, retry ->
                     uiState.pendingWriteRetry = retry
                     deletePermissionLauncher.launch(

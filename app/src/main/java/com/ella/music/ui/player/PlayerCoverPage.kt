@@ -81,6 +81,7 @@ internal fun CoverPlayerPage(
     musicVideoSyncEnabled: Boolean,
     musicVideoVisible: Boolean,
     immersiveAlbumCover: Boolean,
+    coverContentColor: Boolean,
     playerBackgroundEnabled: Boolean,
     playerBackgroundUri: String,
     playerBackgroundOpacity: Float,
@@ -313,7 +314,29 @@ internal fun CoverPlayerPage(
         val showHiResLogo = hiResLogoEnabled && audioInfo?.isHiResLogoTrack() == true
         val titleAboveCover = !immersiveAlbumCover &&
             playerTitlePosition == com.ella.music.data.SettingsManager.PLAYER_TITLE_POSITION_ABOVE_COVER
-        val pagePalette = palette
+        // A visible annotation belongs in the title row, not in the cover-size calculation.
+        // This keeps the non-immersive composition equally spacious in both states.
+        val constrainedPortraitContent = !immersiveAlbumCover && maxHeight < 620.dp
+        val nonImmersiveCoverFraction = when {
+            constrainedPortraitContent && titleAboveCover -> 0.76f
+            constrainedPortraitContent -> 0.82f
+            titleAboveCover -> 0.88f
+            else -> 0.92f
+        }
+        // The player has a fixed transport area at the bottom.  Cap the artwork against the
+        // available height as well as width so metadata or a credit line never pushes controls
+        // into the gesture navigation area.
+        val nonImmersiveCoverSize = minOf(
+            ((maxWidth - 56.dp).coerceAtLeast(0.dp)) * nonImmersiveCoverFraction,
+            maxHeight * if (constrainedPortraitContent) 0.42f else 0.46f
+        )
+        // Credits reserve artwork space, but must not turn the lyric preview into an unusable
+        // single strip. Only genuinely compact windows use the compact lyric presentation.
+        val compactNonImmersiveLyrics = compactWindow
+        // The shared player background may be a bright wallpaper or cover.  Its extracted
+        // foreground color is not a reliable contrast signal, so use the root safety color
+        // consistently for every page component that receives a palette directly.
+        val pagePalette = palette.copy(onBackground = LocalPlayerContentColor.current)
         val showCustomPlayerBackground =
             playerBackgroundEnabled && playerBackgroundUri.isNotBlank() && (useWidePlayer || !immersiveAlbumCover)
         if (drawBackground && !useWidePlayer && !immersiveAlbumCover) {
@@ -404,6 +427,7 @@ internal fun CoverPlayerPage(
                 onQueueSongClick = onQueueSongClick,
                 onRemoveQueueSong = onRemoveQueueSong,
                 onMoveQueueSong = onMoveQueueSong,
+                onRandomizeQueue = playerViewModel::randomizePlaylistOrder,
                 onAddQueueToPlaylist = onAddQueueToPlaylist,
                 onClearQueue = onClearQueue,
                 onLineClick = onShowLyrics,
@@ -412,6 +436,10 @@ internal fun CoverPlayerPage(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            val immersiveCoverHeight = minOf(
+                maxWidth,
+                maxHeight * if (annotation.isNotBlank()) 0.42f else 0.47f
+            )
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -426,7 +454,7 @@ internal fun CoverPlayerPage(
                                 if (portraitDynamicCover) {
                                     Modifier.weight(1f)
                                 } else {
-                                    Modifier.aspectRatio(1f)
+                                    Modifier.height(immersiveCoverHeight)
                                 }
                             )
                             .graphicsLayer {
@@ -458,12 +486,12 @@ internal fun CoverPlayerPage(
                             duration,
                             isPlaying
                         ) {
-                            resolvedMusicVideo?.let { source ->
+                            if (musicVideoVisible) resolvedMusicVideo?.let { source ->
                                 MusicVideoPlaybackBridge.syncToAudio(source, currentPosition, duration, isPlaying)
                             }
                         }
                         // Keep MV silent and on the audio clock while its surface is hidden.
-                        resolvedMusicVideo?.let { source ->
+                        if (musicVideoVisible) resolvedMusicVideo?.let { source ->
                             DynamicCoverVideo(
                                 source = source,
                                 isPlaying = isPlaying,
@@ -506,27 +534,37 @@ internal fun CoverPlayerPage(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.18f),
-                                            Color.White.copy(alpha = 0.06f),
-                                            Color.White.copy(alpha = 0.16f)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = if (pagePalette.isLight) {
+                                        listOf(
+                                            Color.White.copy(alpha = 0.20f),
+                                            Color.White.copy(alpha = 0.12f),
+                                            Color.White.copy(alpha = 0.34f)
                                         )
-                                    )
+                                    } else {
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.22f),
+                                            Color.Black.copy(alpha = 0.12f),
+                                            Color.Black.copy(alpha = 0.38f)
+                                        )
+                                    }
                                 )
+                            )
                         )
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(220.dp)
+                                // Fade the full-bleed artwork into the content surface before the
+                                // layout switches from the cover box to the detail column.
+                                .height(280.dp)
                                 .background(
                                     Brush.verticalGradient(
                                         colorStops = arrayOf(
                                             0.0f to Color.Transparent,
-                                            0.48f to pagePalette.middle.copy(alpha = 0.42f),
-                                            0.78f to pagePalette.middle.copy(alpha = 0.86f),
+                                            0.40f to pagePalette.middle.copy(alpha = 0.30f),
+                                            0.72f to pagePalette.middle.copy(alpha = 0.82f),
                                             1.0f to pagePalette.middle
                                         )
                                     )
@@ -656,6 +694,7 @@ internal fun CoverPlayerPage(
                             onQueueSongClick = onQueueSongClick,
                             onRemoveQueueSong = onRemoveQueueSong,
                             onMoveQueueSong = onMoveQueueSong,
+                            onRandomizeQueue = playerViewModel::randomizePlaylistOrder,
                             onAddQueueToPlaylist = onAddQueueToPlaylist,
                             onClearQueue = onClearQueue,
                             modifier = Modifier.requiredHeight(76.dp)
@@ -667,7 +706,7 @@ internal fun CoverPlayerPage(
                                 isPlaying = isPlaying,
                                 positionMs = currentPosition,
                                 opacity = visualizerOpacity,
-                                accent = Color.White.copy(alpha = 0.86f),
+                                accent = pagePalette.accent.copy(alpha = 0.88f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(30.dp)
@@ -685,7 +724,8 @@ internal fun CoverPlayerPage(
                             .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Spacer(modifier = Modifier.height(22.dp))
+                        // Keep the cover slightly higher while reserving a stable bottom area.
+                        Spacer(modifier = Modifier.height(2.dp))
                         if (titleAboveCover) {
                             PlayerCoverTitleRow(
                                 song = song,
@@ -695,15 +735,16 @@ internal fun CoverPlayerPage(
                                 isFavorite = isFavorite,
                                 onArtist = onArtist,
                                 onToggleFavorite = onToggleFavorite,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .width(nonImmersiveCoverSize)
+                                    .align(Alignment.CenterHorizontally)
                             )
                             Spacer(modifier = Modifier.height(14.dp))
                         }
                         val coverShape = RoundedCornerShape(14.dp)
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1f)
+                                .size(nonImmersiveCoverSize)
                                 .graphicsLayer {
                                     shape = coverShape
                                     clip = true
@@ -733,12 +774,12 @@ internal fun CoverPlayerPage(
                                 duration,
                                 isPlaying
                             ) {
-                                resolvedMusicVideo?.let { source ->
+                                if (musicVideoVisible) resolvedMusicVideo?.let { source ->
                                     MusicVideoPlaybackBridge.syncToAudio(source, currentPosition, duration, isPlaying)
                                 }
                             }
                             // Keep MV silent and synchronized behind the current cover.
-                            resolvedMusicVideo?.let { source ->
+                            if (musicVideoVisible) resolvedMusicVideo?.let { source ->
                                 DynamicCoverVideo(
                                     source = source,
                                     isPlaying = isPlaying,
@@ -834,11 +875,16 @@ internal fun CoverPlayerPage(
                                 isFavorite = isFavorite,
                                 onArtist = onArtist,
                                 onToggleFavorite = onToggleFavorite,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .width(nonImmersiveCoverSize)
+                                    .align(Alignment.CenterHorizontally)
                             )
                         }
 
                         if (effectiveMiniLyricLine != null) {
+                            // Flexible room belongs above the lyric preview, keeping lyrics close
+                            // to the transport actions without reducing their fixed control area.
+                            Spacer(modifier = Modifier.weight(1f))
                             Spacer(modifier = Modifier.height(8.dp))
                             MiniLyricsPreview(
                                 lyrics = lyrics,
@@ -853,14 +899,15 @@ internal fun CoverPlayerPage(
                                 fontScale = fontScale,
                                 secondaryFontScale = secondaryFontScale,
                                 lyricTextAlign = lyricTextAlign,
-                                compact = compactWindow,
+                                compact = compactNonImmersiveLyrics,
                                 contentColor = pagePalette.onBackground,
                                 wordLiftEnabled = appleMusicWordLiftEnabled,
                                 onLineClick = { onShowLyrics() },
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .width(nonImmersiveCoverSize)
+                                    .align(Alignment.CenterHorizontally)
                                     .height(
-                                        if (compactWindow) {
+                                        if (compactNonImmersiveLyrics) {
                                             miniLyricsCompactHeight()
                                         } else {
                                             miniLyricsPreviewHeight(compact = true)
@@ -868,29 +915,37 @@ internal fun CoverPlayerPage(
                                     )
                             )
                         } else if (lyrics.isEmpty() && !lyricsLoading) {
+                            Spacer(modifier = Modifier.weight(1f))
                             Spacer(modifier = Modifier.height(8.dp))
                             MiniNoLyricsPreview(
                                 contentColor = pagePalette.onBackground,
                                 fontWeight = fontWeight,
                                 onClick = onShowLyrics,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(if (compactWindow) 40.dp else 150.dp)
+                                    .width(nonImmersiveCoverSize)
+                                    .align(Alignment.CenterHorizontally)
+                                    .height(if (compactNonImmersiveLyrics) 40.dp else 150.dp)
                             )
                         } else {
                             Spacer(modifier = Modifier.height(12.dp))
                         }
 
-                        Spacer(modifier = Modifier.weight(1f))
+                        // With lyrics (or no-lyrics) the flexible room is placed before the
+                        // preview above. Keep this fallback for loading and compact states.
+                        if (effectiveMiniLyricLine == null && (lyrics.isNotEmpty() || lyricsLoading)) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        Spacer(modifier = Modifier.height(if (compactNonImmersiveLyrics) 8.dp else 12.dp))
                         PlayerQuickActionRow(
                             onSongInfo = onSongInfo,
                             onShareSong = onShareSong,
                             onTimer = onOpenTimer,
                             onEditMetadata = onOpenMetadataEditor,
                             onMore = onToggleMenu,
+                            accent = if (coverContentColor) pagePalette.accent else null,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         PlayerProgressBlock(
                             currentPosition = currentPosition,
                             duration = duration,
@@ -925,6 +980,7 @@ internal fun CoverPlayerPage(
                             onQueueSongClick = onQueueSongClick,
                             onRemoveQueueSong = onRemoveQueueSong,
                             onMoveQueueSong = onMoveQueueSong,
+                            onRandomizeQueue = playerViewModel::randomizePlaylistOrder,
                             onAddQueueToPlaylist = onAddQueueToPlaylist,
                             onClearQueue = onClearQueue,
                             modifier = Modifier.requiredHeight(92.dp)

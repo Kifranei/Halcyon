@@ -129,6 +129,7 @@ fun PlaylistDetailScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedSongKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var draggedSongKey by remember { mutableStateOf<String?>(null) }
+    var pressedDragHandleSongKey by remember { mutableStateOf<String?>(null) }
     var rangeAnchorSongKey by remember { mutableStateOf<String?>(null) }
     var rangeTargetSongKey by remember { mutableStateOf<String?>(null) }
     val sortedSongs = remember(songs, sortMode) { songs.sortedForPlaylistDetail(sortMode) }
@@ -139,6 +140,7 @@ fun PlaylistDetailScreen(
         selectionMode = false
         selectedSongKeys = emptySet()
         draggedSongKey = null
+        pressedDragHandleSongKey = null
     }
     val reorderEnabled = !isRemoteReadOnly &&
         playlist?.isFiveStarRating != true &&
@@ -241,7 +243,6 @@ fun PlaylistDetailScreen(
         val next = if (selecting) selectedSongKeys + key else selectedSongKeys - key
         selectedSongKeys = next
         updateRangeAnchorsForManualSelection(key, selecting)
-        if (next.isEmpty()) selectionMode = false
     }
     fun selectAllDisplayedSongs() {
         val displayedKeys = displayedSongs.mapTo(mutableSetOf()) { it.playlistIdentityKey() }
@@ -535,18 +536,17 @@ fun PlaylistDetailScreen(
                                 manualOrder.map { it.playlistIdentityKey() }
                             )
                         }
+                        val songKey = song.playlistIdentityKey()
                         val dragHandleModifier = Modifier
                             .draggableHandle(
-                                onDragStarted = { draggedSongKey = song.playlistIdentityKey() },
+                                dragGestureDetector = ImmediateOrLongPressDragGestureDetector,
+                                onDragStarted = {
+                                    pressedDragHandleSongKey = songKey
+                                    draggedSongKey = songKey
+                                },
                                 onDragStopped = {
                                     draggedSongKey = null
-                                    settleManualOrder()
-                                }
-                            )
-                            .longPressDraggableHandle(
-                                onDragStarted = { draggedSongKey = song.playlistIdentityKey() },
-                                onDragStopped = {
-                                    draggedSongKey = null
+                                    pressedDragHandleSongKey = null
                                     settleManualOrder()
                                 }
                             )
@@ -576,8 +576,8 @@ fun PlaylistDetailScreen(
                                 }
                             },
                             onLongClick = {
+                                if (pressedDragHandleSongKey == songKey) return@SongItem
                                 selectionMode = true
-                                val songKey = song.playlistIdentityKey()
                                 selectedSongKeys = selectedSongKeys + songKey
                                 updateRangeAnchorsForManualSelection(songKey, selectedNow = true)
                             },
