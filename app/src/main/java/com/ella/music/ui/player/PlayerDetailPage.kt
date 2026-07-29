@@ -21,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,7 +36,10 @@ import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.formatPlaybackDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.ella.music.ui.artist.rememberArtistCoverModel
+import com.ella.music.ui.artist.selectArtistCoverSong
 import com.ella.music.ui.components.ExplicitSongTitle
+import com.ella.music.viewmodel.MainViewModel
 import top.yukonga.miuix.kmp.basic.Text
 
 @Composable
@@ -49,6 +51,8 @@ internal fun PlayerDetailPage(
     neteaseInfo: NeteaseKeyInfo?,
     librarySongs: List<Song>,
     albumArtForAlbum: (Long) -> Any?,
+    artistCoverFolderUri: String,
+    mainViewModel: MainViewModel,
     palette: PlayerPalette,
     currentPositionMs: Long,
     isPlaying: Boolean,
@@ -68,10 +72,12 @@ internal fun PlayerDetailPage(
     onYear: (String) -> Unit,
     onGenre: (String) -> Unit,
     onNeteaseSong: () -> Unit,
+    onNeteaseMusicVideo: () -> Unit,
     onNeteaseArtist: (String) -> Unit,
     onNeteaseAlbum: () -> Unit,
     musicVideoEnabled: Boolean = false,
     musicVideoCustomFolders: List<String> = emptyList(),
+    dynamicCoverCustomFolders: List<String> = emptyList(),
     onMusicVideo: (DynamicCoverSource) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -95,6 +101,14 @@ internal fun PlayerDetailPage(
     val aliasText = remember(neteaseInfo?.aliases) {
         neteaseInfo
             ?.aliases
+            .orEmpty()
+            .mapNotNull { it.trim().takeIf(String::isNotBlank) }
+            .distinct()
+            .joinToString(" · ")
+    }
+    val translatedNameText = remember(neteaseInfo?.translatedNames) {
+        neteaseInfo
+            ?.translatedNames
             .orEmpty()
             .mapNotNull { it.trim().takeIf(String::isNotBlank) }
             .distinct()
@@ -151,23 +165,36 @@ internal fun PlayerDetailPage(
         Regex("""\d{4}""").find(song?.year.orEmpty())?.value.orEmpty()
     }
     val genre = song?.genre.orEmpty().trim()
-    val genreCategoryName = remember(genre) { splitGenreNames(genre).firstOrNull().orEmpty() }
+    val genreNames = remember(genre) { splitGenreNames(genre) }
+    val singleGenreName = genreNames.singleOrNull().orEmpty()
     val yearSongs = remember(year, effectiveLibrarySongs) {
         effectiveLibrarySongs.filter { candidate ->
             Regex("""\d{4}""").find(candidate.year)?.value == year
         }
     }
-    val genreSongs = remember(genre, effectiveLibrarySongs) {
-        effectiveLibrarySongs.filter { it.genre.matchesGenreName(genreCategoryName) }
+    val singleGenreSongs = remember(singleGenreName, effectiveLibrarySongs) {
+        if (singleGenreName.isBlank()) emptyList()
+        else effectiveLibrarySongs.filter { it.genre.matchesGenreName(singleGenreName) }
     }
     val musicVideoSource by produceState<DynamicCoverSource?>(
         initialValue = null,
         song?.dynamicCoverResolutionKey(),
         musicVideoEnabled,
-        musicVideoCustomFolders
+        musicVideoCustomFolders,
+        dynamicCoverCustomFolders
     ) {
-        value = if (musicVideoEnabled && song != null) {
-            withContext(Dispatchers.IO) { song.musicVideoSource(context, musicVideoCustomFolders) }
+        val currentSong = song
+        // A producer retains its previous value when its keys change. Clear it before the new
+        // file lookup so the previous song's MV row cannot linger during a slower SAF scan.
+        value = null
+        value = if (musicVideoEnabled && currentSong != null) {
+            withContext(Dispatchers.IO) {
+                currentSong.musicVideoSource(
+                    context,
+                    customRootPaths = dynamicCoverCustomFolders,
+                    musicVideoCustomFolders = musicVideoCustomFolders
+                )
+            }
         } else {
             null
         }
@@ -176,7 +203,9 @@ internal fun PlayerDetailPage(
         initialValue = 0L,
         musicVideoSource?.failureKey
     ) {
-        value = musicVideoSource?.let { source ->
+        val currentSource = musicVideoSource
+        value = 0L
+        value = currentSource?.let { source ->
             withContext(Dispatchers.IO) { context.readMusicVideoDurationMs(source.uri) }
         } ?: 0L
     }
@@ -184,7 +213,9 @@ internal fun PlayerDetailPage(
         initialValue = null,
         musicVideoSource?.failureKey
     ) {
-        value = musicVideoSource?.let { source ->
+        val currentSource = musicVideoSource
+        value = null
+        value = currentSource?.let { source ->
             withContext(Dispatchers.IO) { context.readMusicVideoPreviewFrame(source.uri) }
         }
     }
@@ -249,6 +280,13 @@ internal fun PlayerDetailPage(
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.fillMaxWidth()
                 )
+                translatedNameText.takeIf { it.isNotBlank() }?.let { translatedName ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    PlayerDetailInfoLine(
+                        stringResource(R.string.player_detail_translated_name),
+                        translatedName
+                    )
+                }
                 aliasText.takeIf { it.isNotBlank() }?.let { alias ->
                     Spacer(modifier = Modifier.height(8.dp))
                     PlayerDetailInfoLine(stringResource(R.string.player_detail_alias), alias)
@@ -264,12 +302,19 @@ internal fun PlayerDetailPage(
                 item {
                     PlayerDetailGroupCard(title = stringResource(R.string.player_detail_artist_label)) {
                         artistDetails.forEach { detail ->
-                            val representativeSong = detail.songs.firstOrNull()
+                            val representativeSong = remember(effectiveLibrarySongs, detail.name) {
+                                selectArtistCoverSong(effectiveLibrarySongs, detail.name)
+                            }
+                            val artistCoverModel = rememberArtistCoverModel(
+                                artistName = detail.name,
+                                representativeSong = representativeSong,
+                                folderLocation = artistCoverFolderUri,
+                                mainViewModel = mainViewModel
+                            )
                             PlayerDetailGroupedActionRow(
                                 title = detail.name,
                                 summary = detail.songs.stats().personSummary(),
-                                coverModel = representativeSong?.coverUrl?.takeIf { it.isNotBlank() }
-                                    ?: representativeSong?.albumId?.let(albumArtForAlbum),
+                                coverModel = artistCoverModel,
                                 circularCover = true,
                                 onClick = { onArtist(detail.name) }
                             )
@@ -297,11 +342,15 @@ internal fun PlayerDetailPage(
                 item {
                     PlayerDetailGroupCard(title = stringResource(R.string.player_detail_music_video)) {
                         PlayerDetailGroupedActionRow(
-                            title = song?.title.orEmpty(),
+                            title = song?.title.orEmpty().ifBlank {
+                                stringResource(R.string.player_unknown_song)
+                            },
                             summary = listOf(
-                                song?.artist.orEmpty().ifBlank { stringResource(R.string.player_unknown_artist) },
+                                song?.artist.orEmpty().ifBlank {
+                                    stringResource(R.string.player_unknown_artist)
+                                },
                                 musicVideoDurationMs.formatPlaybackDuration()
-                            ).joinToString(" · "),
+                            ).filter(String::isNotBlank).joinToString(" · "),
                             // Video stills are deliberately shown in a wide frame, rather than
                             // pretending the MV is square album artwork.
                             coverModel = musicVideoPreviewFrame ?: source.uri,
@@ -312,18 +361,39 @@ internal fun PlayerDetailPage(
                 }
             }
 
-            if (year.isNotBlank() || genre.isNotBlank()) {
+            if (year.isNotBlank() || singleGenreName.isNotBlank()) {
                 item {
                     PlayerDetailDualInfoCard(
                         year = year,
                         yearSongCount = yearSongs.size,
                         yearDuration = yearSongs.sumOf { it.duration },
-                        genre = genre,
-                        genreSongCount = genreSongs.size,
-                        genreDuration = genreSongs.sumOf { it.duration },
+                        genre = singleGenreName,
+                        genreSongCount = singleGenreSongs.size,
+                        genreDuration = singleGenreSongs.sumOf { it.duration },
                         onYearClick = { onYear(year) },
-                        onGenreClick = { onGenre(genreCategoryName) }
+                        onGenreClick = { onGenre(singleGenreName) }
                     )
+                }
+            }
+
+            if (genreNames.size > 1) {
+                item {
+                    PlayerDetailGroupCard(title = stringResource(R.string.player_detail_genre)) {
+                        genreNames.forEach { genreName ->
+                            val songsForGenre = remember(genreName, effectiveLibrarySongs) {
+                                effectiveLibrarySongs.filter { it.genre.matchesGenreName(genreName) }
+                            }
+                            PlayerDetailGroupedActionRow(
+                                title = genreName,
+                                summary = stringResource(
+                                    R.string.player_detail_song_count_duration,
+                                    songsForGenre.size,
+                                    songsForGenre.sumOf { it.duration }.formatPlaybackDuration()
+                                ),
+                                onClick = { onGenre(genreName) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -401,6 +471,13 @@ internal fun PlayerDetailPage(
                                 title = stringResource(R.string.player_netease_album_page),
                                 summary = neteaseInfo.albumName.ifBlank { neteaseInfo.albumId },
                                 onClick = onNeteaseAlbum
+                            )
+                        }
+                        neteaseInfo.mvId.takeIf(String::isNotBlank)?.let { mvId ->
+                            PlayerDetailGroupedActionRow(
+                                title = stringResource(R.string.player_detail_music_video),
+                                summary = neteaseInfo.musicName.ifBlank { mvId },
+                                onClick = onNeteaseMusicVideo
                             )
                         }
                     }

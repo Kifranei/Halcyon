@@ -1,35 +1,22 @@
 package com.ella.music.ui.artist
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,32 +36,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.style.TextOverflow
-import com.ella.music.data.detailedAudioInfo
-import com.ella.music.data.model.AudioInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import com.ella.music.R
 import com.ella.music.data.LibraryAlbumAggregator
-import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
-import com.ella.music.data.model.Album
 import com.ella.music.data.model.Song
-import com.ella.music.data.model.SongTagInfo
-import com.ella.music.data.model.UserPlaylist
 import com.ella.music.data.model.albumIdentityId
-import com.ella.music.data.model.formatPlaybackDuration
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.ui.LibrarySortUiState
-import com.ella.music.ui.components.AppleStylePlayButton
-import com.ella.music.ui.components.DefaultAlbumCover
 import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.FastIndexBar
@@ -85,27 +58,15 @@ import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LibrarySecondaryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.ShuffleAllFloatingButton
-import com.ella.music.ui.components.SafeCoverImage
-import com.ella.music.ui.components.EllaMiuixBottomSheet
-import com.ella.music.ui.components.EllaMiuixSheetActions
-import com.ella.music.ui.components.EllaMiuixTextField
 import com.ella.music.ui.components.ellaPageBackground
-import com.ella.music.ui.components.buildTagEditorOptions
-import com.ella.music.ui.components.TagEditorOptionKind
-import com.ella.music.ui.components.launchTagEditorOption
-import com.ella.music.ui.components.openSongSpectrumWithAspectPro
-import com.ella.music.ui.components.shareLocalSong
 import com.ella.music.ui.components.SongItem
-import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.ArtworkUsage
-import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaSearchBar
-import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.DirectionalSortModeField
 import com.ella.music.ui.components.SortDropdownMenu
 import com.ella.music.ui.components.directionalSortModeDropdownItems
-import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.FloatingSelectionControls
+import com.ella.music.ui.components.rememberLibrarySelectionState
 import com.ella.music.ui.components.rememberSongArtworkState
 import com.ella.music.ui.components.rememberSongDeleteRequester
 import com.ella.music.ui.components.toFastIndexSection
@@ -113,21 +74,16 @@ import com.ella.music.ui.components.wallpaperContentOverlayColor
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.MapAlbum
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
-import top.yukonga.miuix.kmp.icon.extended.Sort
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -167,10 +123,7 @@ fun ArtistScreen(
     var selectedTabTarget by rememberSaveable(artistName) { mutableStateOf(ArtistTab.Songs) }
     var scrollToTopRequest by remember { mutableStateOf(0) }
     var actionSong by remember { mutableStateOf<Song?>(null) }
-    var selectionMode by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf(setOf<Long>()) }
-    var rangeAnchorId by remember { mutableStateOf<Long?>(null) }
-    var rangeTargetId by remember { mutableStateOf<Long?>(null) }
+    val selection = rememberLibrarySelectionState<Long>()
     var pendingDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
     var createPlaylistSong by remember { mutableStateOf<Song?>(null) }
@@ -280,7 +233,7 @@ fun ArtistScreen(
         ArtistTab.ParticipatedAlbums -> sortedParticipatedAlbums.size
         ArtistTab.ReleaseAlbums -> sortedReleaseAlbums.size
     }
-    val showSongSideIndex = !selectionMode &&
+    val showSongSideIndex = !selection.selectionMode &&
         selectedArtistTab == ArtistTab.Songs &&
         sortMode == ArtistDetailSongSortMode.Title &&
         sortedArtistSongs.size > 30
@@ -300,7 +253,7 @@ fun ArtistScreen(
         }
     }
     val currentSongItemIndex = remember(sortedArtistSongIndexById, currentSong?.id, selectedArtistTab, artistDetailListBodyStartIndex) {
-        if (selectedArtistTab != ArtistTab.Songs || selectionMode) {
+        if (selectedArtistTab != ArtistTab.Songs || selection.selectionMode) {
             -1
         } else {
             (currentSong?.id?.let { sortedArtistSongIndexById[it] } ?: -1)
@@ -361,12 +314,12 @@ fun ArtistScreen(
     }
     fun selectedActionSongs(): List<Song> {
         val selectedAlbums = when (selectedArtistTab) {
-            ArtistTab.ParticipatedAlbums -> sortedParticipatedAlbums.filter { it.id in selectedIds }
-            ArtistTab.ReleaseAlbums -> sortedReleaseAlbums.filter { it.id in selectedIds }
+            ArtistTab.ParticipatedAlbums -> sortedParticipatedAlbums.filter { it.id in selection.selectedIds }
+            ArtistTab.ReleaseAlbums -> sortedReleaseAlbums.filter { it.id in selection.selectedIds }
             ArtistTab.Songs -> emptyList()
         }
         return when (selectedArtistTab) {
-            ArtistTab.Songs -> sortedArtistSongs.filter { it.id in selectedIds }
+            ArtistTab.Songs -> sortedArtistSongs.filter { it.id in selection.selectedIds }
             ArtistTab.ParticipatedAlbums,
             ArtistTab.ReleaseAlbums -> selectedAlbums
                 .flatMap { librarySongsByAlbumId[it.id].orEmpty() }
@@ -374,76 +327,16 @@ fun ArtistScreen(
         }
     }
 
-    fun finishSelectionMode() {
-        selectionMode = false
-        selectedIds = emptySet()
-        rangeAnchorId = null
-        rangeTargetId = null
+    val selectedVisibleCount = remember(selection.selectedIds, currentSelectionIds) {
+        currentSelectionIds.count { it in selection.selectedIds }
     }
-    fun updateRangeAnchorsForManualSelection(songId: Long, selectedNow: Boolean) {
-        if (selectedNow) {
-            when {
-                rangeAnchorId == null -> rangeAnchorId = songId
-                rangeAnchorId == songId -> Unit
-                else -> rangeTargetId = songId
-            }
-        } else {
-            if (rangeTargetId == songId) rangeTargetId = null
-            if (rangeAnchorId == songId) {
-                rangeAnchorId = rangeTargetId ?: selectedIds.firstOrNull { it != songId }
-                rangeTargetId = null
-            }
-        }
-    }
-    fun toggleSelection(id: Long) {
-        val selecting = id !in selectedIds
-        val next = if (selecting) selectedIds + id else selectedIds - id
-        selectedIds = next
-        updateRangeAnchorsForManualSelection(id, selecting)
-    }
-    val selectedVisibleCount = remember(selectedIds, currentSelectionIds) {
-        currentSelectionIds.count { it in selectedIds }
-    }
-    val rangeSelectionAvailable = remember(currentSelectionIndexById, selectedIds, rangeAnchorId, rangeTargetId) {
-        val anchor = rangeAnchorId
-        val target = rangeTargetId
-        anchor != null &&
-            target != null &&
-            anchor != target &&
-            anchor in selectedIds &&
-            target in selectedIds &&
-            anchor in currentSelectionIndexById &&
-            target in currentSelectionIndexById
-    }
-    fun applyRangeSelection() {
-        val anchor = rangeAnchorId ?: return
-        val target = rangeTargetId ?: return
-        val anchorIndex = currentSelectionIndexById[anchor] ?: return
-        val targetIndex = currentSelectionIndexById[target] ?: return
-        if (anchorIndex == targetIndex) return
-        val bounds = if (anchorIndex < targetIndex) anchorIndex..targetIndex else targetIndex..anchorIndex
-        selectedIds = selectedIds + bounds.map { currentSelectionIds[it] }
-        rangeAnchorId = target
-        rangeTargetId = null
-    }
-    fun toggleSelectAllVisibleItems() {
-        if (currentSelectionIds.isEmpty()) return
-        val ids = currentSelectionIds.toMutableSet()
-        if (ids.all { it in selectedIds }) {
-            selectedIds = selectedIds - ids
-            rangeAnchorId = null
-            rangeTargetId = null
-        } else {
-            selectedIds = selectedIds + ids
-            rangeAnchorId = currentSelectionIds.firstOrNull()
-            rangeTargetId = currentSelectionIds.lastOrNull()
-        }
-        selectionMode = true
+    val rangeSelectionAvailable = remember(selection.selectedIds, selection.rangeAnchorId, selection.rangeTargetId, currentSelectionIndexById) {
+        selection.isRangeSelectionAvailable(currentSelectionIndexById)
     }
 
-    BackHandler(enabled = selectionMode || sortExpanded || searchExpanded) {
+    BackHandler(enabled = selection.selectionMode || sortExpanded || searchExpanded) {
         when {
-            selectionMode -> finishSelectionMode()
+            selection.selectionMode -> selection.finishSelectionMode()
             searchExpanded -> {
                 searchExpanded = false
                 searchQuery = ""
@@ -453,14 +346,14 @@ fun ArtistScreen(
     }
 
     LaunchedEffect(selectedArtistTab) {
-        if (selectionMode) finishSelectionMode()
+        if (selection.selectionMode) selection.finishSelectionMode()
     }
-    LaunchedEffect(selectionMode, currentSelectionIds) {
-        if (!selectionMode) return@LaunchedEffect
+    LaunchedEffect(selection.selectionMode, currentSelectionIds) {
+        if (!selection.selectionMode) return@LaunchedEffect
         val visibleIds = currentSelectionIds.toMutableSet()
-        selectedIds = selectedIds.filterTo(mutableSetOf()) { it in visibleIds }
-        if (rangeAnchorId !in visibleIds) rangeAnchorId = selectedIds.firstOrNull()
-        if (rangeTargetId !in visibleIds) rangeTargetId = null
+        selection.selectedIds = selection.selectedIds.filterTo(mutableSetOf()) { it in visibleIds }
+        if (selection.rangeAnchorId !in visibleIds) selection.rangeAnchorId = selection.selectedIds.firstOrNull()
+        if (selection.rangeTargetId !in visibleIds) selection.rangeTargetId = null
     }
 
     LaunchedEffect(scrollToTopRequest) {
@@ -531,20 +424,17 @@ fun ArtistScreen(
             when (selectedArtistTab) {
                 ArtistTab.Songs -> {
                     item {
-                        Text(
+                        com.ella.music.ui.components.SortSummaryHeader(
                             text = stringResource(
                                 R.string.artist_song_count_sorted,
                                 sortedArtistSongs.size,
                                 com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
-                            ),
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
                         )
                     }
 
                     itemsIndexed(sortedArtistSongs) { index, song ->
-                        val selected = song.id in selectedIds
+                        val selected = song.id in selection.selectedIds
                         val albumArtUri = remember(song.albumId) {
                             song.albumId
                                 .takeIf { it > 0L }
@@ -559,20 +449,20 @@ fun ArtistScreen(
                             isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
                             loadSongRating = mainViewModel::getSongRating,
                             showPlayNextInLists = showPlayNextInLists,
-                            selectionMode = selectionMode,
+                            selectionMode = selection.selectionMode,
                             selected = selected,
                             onClick = {
-                                if (selectionMode) {
-                                    toggleSelection(song.id)
+                                if (selection.selectionMode) {
+                                    selection.toggleSelection(song.id)
                                 } else {
                                     playerViewModel.setPlaylist(sortedArtistSongs, index)
                                     if (openPlayerOnPlay) onNavigateToPlayer()
                                 }
                             },
                             onLongClick = {
-                                selectionMode = true
-                                selectedIds = selectedIds + song.id
-                                updateRangeAnchorsForManualSelection(song.id, selectedNow = true)
+                                selection.selectionMode = true
+                                selection.selectedIds = selection.selectedIds + song.id
+                                selection.updateRangeAnchorsForManualSelection(song.id, selectedNow = true)
                             },
                             onPlayNext = { playerViewModel.playNext(song) },
                             onMore = { actionSong = song }
@@ -582,15 +472,12 @@ fun ArtistScreen(
 
                 ArtistTab.ParticipatedAlbums -> {
                     item {
-                        Text(
+                        com.ella.music.ui.components.SortSummaryHeader(
                             text = stringResource(
                                 R.string.artist_participated_album_count_sorted,
                                 sortedParticipatedAlbums.size,
                                 com.ella.music.ui.components.sortLabel(albumSortMode.labelRes, albumSortMode.isDescending())
-                            ),
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
                         )
                     }
                     items(
@@ -609,19 +496,19 @@ fun ArtistScreen(
                             representativeSong = representativeSongsByAlbumId[album.id],
                             loadCoverArt = mainViewModel::getLargeCoverArtBitmap,
                             contextArtistName = artistName,
-                            selectionMode = selectionMode,
-                            selected = album.id in selectedIds,
+                            selectionMode = selection.selectionMode,
+                            selected = album.id in selection.selectedIds,
                             onClick = {
-                                if (selectionMode) {
-                                    toggleSelection(album.id)
+                                if (selection.selectionMode) {
+                                    selection.toggleSelection(album.id)
                                 } else {
                                     onAlbumClick(album.id)
                                 }
                             },
                             onLongClick = {
-                                selectionMode = true
-                                selectedIds = selectedIds + album.id
-                                updateRangeAnchorsForManualSelection(album.id, selectedNow = true)
+                                selection.selectionMode = true
+                                selection.selectedIds = selection.selectedIds + album.id
+                                selection.updateRangeAnchorsForManualSelection(album.id, selectedNow = true)
                             }
                         )
                     }
@@ -629,15 +516,12 @@ fun ArtistScreen(
 
                 ArtistTab.ReleaseAlbums -> {
                     item {
-                        Text(
+                        com.ella.music.ui.components.SortSummaryHeader(
                             text = stringResource(
                                 R.string.artist_release_album_count_sorted,
                                 sortedReleaseAlbums.size,
                                 com.ella.music.ui.components.sortLabel(albumSortMode.labelRes, albumSortMode.isDescending())
-                            ),
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
                         )
                     }
                     items(
@@ -656,19 +540,19 @@ fun ArtistScreen(
                             representativeSong = representativeSongsByAlbumId[album.id],
                             loadCoverArt = mainViewModel::getLargeCoverArtBitmap,
                             contextArtistName = artistName,
-                            selectionMode = selectionMode,
-                            selected = album.id in selectedIds,
+                            selectionMode = selection.selectionMode,
+                            selected = album.id in selection.selectedIds,
                             onClick = {
-                                if (selectionMode) {
-                                    toggleSelection(album.id)
+                                if (selection.selectionMode) {
+                                    selection.toggleSelection(album.id)
                                 } else {
                                     onAlbumClick(album.id)
                                 }
                             },
                             onLongClick = {
-                                selectionMode = true
-                                selectedIds = selectedIds + album.id
-                                updateRangeAnchorsForManualSelection(album.id, selectedNow = true)
+                                selection.selectionMode = true
+                                selection.selectedIds = selection.selectedIds + album.id
+                                selection.updateRangeAnchorsForManualSelection(album.id, selectedNow = true)
                             }
                         )
                     }
@@ -714,7 +598,7 @@ fun ArtistScreen(
         }
 
         IconButton(
-            onClick = { if (selectionMode) finishSelectionMode() else onBack() },
+            onClick = { if (selection.selectionMode) selection.finishSelectionMode() else onBack() },
             modifier = Modifier
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(start = 8.dp, top = 8.dp)
@@ -731,14 +615,14 @@ fun ArtistScreen(
 
         IconButton(
             onClick = {
-                if (selectionMode) {
+                if (selection.selectionMode) {
                     val selected = selectedActionSongs()
                     if (selected.isNotEmpty()) playlistPickerSongs = selected
                 } else {
-                    selectionMode = true
-                    selectedIds = emptySet()
-                    rangeAnchorId = null
-                    rangeTargetId = null
+                    selection.selectionMode = true
+                    selection.selectedIds = emptySet()
+                    selection.rangeAnchorId = null
+                    selection.rangeTargetId = null
                 }
             },
             modifier = Modifier
@@ -748,20 +632,20 @@ fun ArtistScreen(
                 .align(Alignment.TopEnd)
         ) {
             Icon(
-                imageVector = if (selectionMode) MiuixIcons.Regular.Add else MiuixIcons.Regular.SelectAll,
-                contentDescription = stringResource(if (selectionMode) R.string.player_add_to_playlist else R.string.common_multi_select),
+                imageVector = if (selection.selectionMode) MiuixIcons.Regular.Add else MiuixIcons.Regular.SelectAll,
+                contentDescription = stringResource(if (selection.selectionMode) R.string.player_add_to_playlist else R.string.common_multi_select),
                 tint = Color.White,
                 modifier = Modifier.size(24.dp)
             )
         }
 
-        if (selectionMode) {
+        if (selection.selectionMode) {
             IconButton(
                 onClick = {
                     val selected = selectedActionSongs()
                     if (selected.isNotEmpty()) {
                         playerViewModel.playNext(selected)
-                        finishSelectionMode()
+                        selection.finishSelectionMode()
                     }
                 },
                 modifier = Modifier
@@ -797,7 +681,7 @@ fun ArtistScreen(
             }
         }
 
-        if (!selectionMode) {
+        if (!selection.selectionMode) {
             IconButton(
                 onClick = {
                     searchExpanded = !searchExpanded
@@ -940,9 +824,9 @@ fun ArtistScreen(
             endPadding = 208.dp
         )
 
-        if (selectionMode) {
+        if (selection.selectionMode) {
             Text(
-                text = stringResource(R.string.library_selected_fraction, selectedIds.size, currentSelectionIds.size),
+                text = stringResource(R.string.library_selected_fraction, selection.selectedIds.size, currentSelectionIds.size),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
@@ -1009,7 +893,7 @@ fun ArtistScreen(
         }
 
         ShuffleAllFloatingButton(
-            visible = !selectionMode && sortedArtistSongs.isNotEmpty(),
+            visible = !selection.selectionMode && sortedArtistSongs.isNotEmpty(),
             onClick = {
                 playerViewModel.setPlaylist(sortedArtistSongs.shuffled(), 0)
                 if (openPlayerOnPlay) onNavigateToPlayer()
@@ -1027,11 +911,11 @@ fun ArtistScreen(
                 .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
         )
         FloatingSelectionControls(
-            visible = selectionMode && currentSelectionIds.isNotEmpty(),
+            visible = selection.selectionMode && currentSelectionIds.isNotEmpty(),
             rangeEnabled = rangeSelectionAvailable,
             allSelected = currentSelectionIds.isNotEmpty() && selectedVisibleCount == currentSelectionIds.size,
-            onRangeSelect = ::applyRangeSelection,
-            onSelectAll = ::toggleSelectAllVisibleItems,
+            onRangeSelect = { selection.applyRangeSelection(currentSelectionIds, currentSelectionIndexById) },
+            onSelectAll = { selection.toggleSelectAll(currentSelectionIds) },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
@@ -1057,7 +941,7 @@ fun ArtistScreen(
             pendingDeleteSongs = pendingDeleteSongs,
             onPendingDeleteSongsChange = { pendingDeleteSongs = it },
             onRequestDeleteSongs = requestDeleteSongs,
-            onFinishSelectionMode = ::finishSelectionMode,
+            onFinishSelectionMode = selection::finishSelectionMode,
             tagEditorSong = tagEditorSong,
             onTagEditorSongChange = { tagEditorSong = it },
             songInfoSheetSong = songInfoSheetSong,

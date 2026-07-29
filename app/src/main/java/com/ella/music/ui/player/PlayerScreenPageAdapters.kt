@@ -21,6 +21,7 @@ import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.neteaseAlbumUrl
 import com.ella.music.data.neteaseArtistUrl
+import com.ella.music.data.neteaseMvUrl
 import com.ella.music.data.neteaseSongUrl
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.ui.components.TagEditorOptionKind
@@ -46,8 +47,10 @@ internal fun CoverPageContent(
     dynamicCoverFailedPath: String?,
     dynamicCoverEnabled: Boolean,
     dynamicCoverCustomFolders: List<String>,
+    musicVideoCustomFolders: List<String>,
     musicVideoSyncEnabled: Boolean,
     musicVideoVisible: Boolean,
+    videoPlaybackActive: Boolean,
     onMusicVideoVisibleChange: (Boolean) -> Unit,
     onOpenMusicVideoLandscape: () -> Unit,
     immersiveAlbumCover: Boolean,
@@ -127,7 +130,6 @@ internal fun CoverPageContent(
     onDynamicCoverSheetSongChange: (Song?) -> Unit,
     onPlaylistPickerSongChange: (Song?) -> Unit,
     onPlaylistPickerSongsChange: (List<Song>?) -> Unit,
-    onLandscapeCoverModeChange: (Boolean) -> Unit,
     onLandscapeExpandedChange: (Boolean) -> Unit,
     onSongInfoExpandedChange: (Boolean) -> Unit,
     onRatingSheetSongChange: (Song?) -> Unit,
@@ -179,8 +181,10 @@ internal fun CoverPageContent(
         dynamicCoverFailedPath = dynamicCoverFailedPath,
         dynamicCoverEnabled = dynamicCoverEnabled,
         dynamicCoverCustomFolders = dynamicCoverCustomFolders,
+        musicVideoCustomFolders = musicVideoCustomFolders,
         musicVideoSyncEnabled = musicVideoSyncEnabled,
         musicVideoVisible = musicVideoVisible,
+        videoPlaybackActive = videoPlaybackActive,
         onToggleMusicVideo = {
             onMusicVideoVisibleChange(!musicVideoVisible)
         },
@@ -355,7 +359,6 @@ internal fun CoverPageContent(
         },
         onLandscape = {
             onMenuExpandedChange(false)
-            onLandscapeCoverModeChange(true)
             onLandscapeExpandedChange(true)
         },
         onSongInfo = {
@@ -418,7 +421,7 @@ internal fun CoverPageContent(
             val current = song
             if (current != null) {
                 onMenuExpandedChange(false)
-                context.startActivity(SpectrumViewerLauncher.createIntent(context, current))
+                scope.launch { SpectrumViewerLauncher.openSelected(context, current) }
             } else {
                 Toast.makeText(context, context.getString(R.string.player_no_song_playing), Toast.LENGTH_SHORT).show()
             }
@@ -683,6 +686,8 @@ internal fun DetailPageContent(
     neteaseInfo: NeteaseKeyInfo?,
     librarySongs: List<Song>,
     albumArtForAlbum: (Long) -> Any?,
+    artistCoverFolderUri: String,
+    mainViewModel: MainViewModel,
     lyricPalette: PlayerPalette,
     currentPosition: Long,
     isPlaying: Boolean,
@@ -699,6 +704,7 @@ internal fun DetailPageContent(
     openNetease: (String?) -> Unit,
     musicVideoEnabled: Boolean,
     musicVideoCustomFolders: List<String>,
+    dynamicCoverCustomFolders: List<String>,
     onOpenMusicVideo: (DynamicCoverSource) -> Unit,
     drawBackground: Boolean = true,
     modifier: Modifier = Modifier
@@ -711,6 +717,8 @@ internal fun DetailPageContent(
         neteaseInfo = neteaseInfo,
         librarySongs = librarySongs,
         albumArtForAlbum = albumArtForAlbum,
+        artistCoverFolderUri = artistCoverFolderUri,
+        mainViewModel = mainViewModel,
         palette = lyricPalette,
         currentPositionMs = currentPosition,
         isPlaying = isPlaying,
@@ -736,10 +744,14 @@ internal fun DetailPageContent(
         onYear = { year -> onNavigateToMetadataCategory("year", year) },
         onGenre = { genre -> onNavigateToMetadataCategory("genre", genre) },
         onNeteaseSong = { openNetease(neteaseInfo?.musicId?.takeIf { it.isNotBlank() }?.let(::neteaseSongUrl)) },
+        onNeteaseMusicVideo = {
+            openNetease(neteaseInfo?.mvId?.takeIf { it.isNotBlank() }?.let(::neteaseMvUrl))
+        },
         onNeteaseArtist = { id -> openNetease(neteaseArtistUrl(id)) },
         onNeteaseAlbum = { openNetease(neteaseInfo?.albumId?.takeIf { it.isNotBlank() }?.let(::neteaseAlbumUrl)) },
         musicVideoEnabled = musicVideoEnabled,
         musicVideoCustomFolders = musicVideoCustomFolders,
+        dynamicCoverCustomFolders = dynamicCoverCustomFolders,
         onMusicVideo = onOpenMusicVideo,
         modifier = modifier
     )

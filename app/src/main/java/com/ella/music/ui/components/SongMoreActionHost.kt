@@ -1,7 +1,6 @@
 package com.ella.music.ui.components
 
 import android.app.Activity
-import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -226,7 +225,7 @@ fun SongMoreActionHost(
                     }
                 },
                 onSpectrum = {
-                    context.startActivity(SpectrumViewerLauncher.createIntent(context, song))
+                    scope.launch { SpectrumViewerLauncher.openSelected(context, song) }
                     closeAction()
                 },
                 onInfo = {

@@ -20,13 +20,14 @@ import kotlinx.coroutines.flow.combine
  */
 internal data class PlayerScreenSettings(
     val playerTapSeekEnabled: Boolean = true,
-    val playerShowTotalDuration: Boolean = false,
+    val playerShowTotalDuration: Boolean = SettingsManager.DEFAULT_PLAYER_SHOW_TOTAL_DURATION,
     val lyricSourceMode: Int = SettingsManager.LYRIC_SOURCE_AUTO,
     val audioVisualizerEnabled: Boolean = false,
     val audioVisualizerOpacity: Int = 100,
     val dynamicCoverEnabled: Boolean = false,
-    val musicVideoSyncEnabled: Boolean = false,
+    val musicVideoSyncEnabled: Boolean = SettingsManager.DEFAULT_MUSIC_VIDEO_SYNC_ENABLED,
     val dynamicCoverCustomFolders: List<String> = emptyList(),
+    val musicVideoCustomFolders: List<String> = emptyList(),
     val immersiveAlbumCover: Boolean = false,
     val coverContentColor: Boolean = false,
     val playerBackgroundEnabled: Boolean = false,
@@ -34,11 +35,12 @@ internal data class PlayerScreenSettings(
     val playerBackgroundOpacity: Int = 100,
     val playerBackgroundDim: Int = 26,
     val beautifulLyricsBackground: Boolean = false,
-    val playerDynamicFlowEnabled: Boolean = false,
+    val playerDynamicFlowEnabled: Boolean = SettingsManager.DEFAULT_PLAYER_DYNAMIC_FLOW_ENABLED,
     val showSongAnnotation: Boolean = true,
     val coverSwipeEnabled: Boolean = true,
     val lyricParserEngine: Int = SettingsManager.LYRIC_PARSER_ENGINE_ELLA,
     val playerTitlePosition: Int = SettingsManager.PLAYER_TITLE_POSITION_BELOW_COVER,
+    val playerLandscapeStyle: Int = SettingsManager.DEFAULT_PLAYER_LANDSCAPE_STYLE,
     val playerKeepScreenOn: Boolean = false,
     val hiResLogoEnabled: Boolean = false,
     val hiResLogoUri: String = "",
@@ -62,7 +64,15 @@ private data class PlayerSettingsGroupA(
     val audioVisualizerOpacity: Int,
     val dynamicCoverEnabled: Boolean,
     val musicVideoSyncEnabled: Boolean,
-    val dynamicCoverCustomFolders: List<String>
+    val dynamicCoverCustomFolders: List<String>,
+    val musicVideoCustomFolders: List<String>
+)
+
+private data class PlayerSettingsDynamicCover(
+    val dynamicCoverEnabled: Boolean,
+    val musicVideoSyncEnabled: Boolean,
+    val dynamicCoverCustomFolders: List<String>,
+    val musicVideoCustomFolders: List<String>
 )
 
 private data class PlayerSettingsVisualizer(
@@ -83,6 +93,7 @@ private data class PlayerSettingsGroupB(
     val coverSwipeEnabled: Boolean,
     val lyricParserEngine: Int,
     val playerTitlePosition: Int,
+    val playerLandscapeStyle: Int,
     val playerKeepScreenOn: Boolean,
     val hiResLogoEnabled: Boolean,
     val hiResLogoUri: String
@@ -108,6 +119,7 @@ private data class PlayerSettingsGroupBExtra(
     val coverSwipeEnabled: Boolean,
     val lyricParserEngine: Int,
     val playerTitlePosition: Int,
+    val playerLandscapeStyle: Int,
     val playerKeepScreenOn: Boolean,
     val hiResLogoEnabled: Boolean,
     val hiResLogoUri: String
@@ -128,6 +140,7 @@ private data class PlayerSettingsGroupBFlags(
     val coverSwipeEnabled: Boolean,
     val lyricParserEngine: Int,
     val playerTitlePosition: Int,
+    val playerLandscapeStyle: Int,
     val playerKeepScreenOn: Boolean
 )
 
@@ -164,9 +177,10 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
         val dynamicCoverSettings = combine(
             settingsManager.dynamicCoverEnabled,
             settingsManager.musicVideoSyncEnabled,
-            settingsManager.dynamicCoverCustomFolders
-        ) { enabled, musicVideoEnabled, customFolders ->
-            Triple(enabled, musicVideoEnabled, customFolders)
+            settingsManager.dynamicCoverCustomFolders,
+            settingsManager.musicVideoCustomFolders
+        ) { enabled, musicVideoEnabled, customFolders, musicVideoFolders ->
+            PlayerSettingsDynamicCover(enabled, musicVideoEnabled, customFolders, musicVideoFolders)
         }
         val groupA = combine(
             settingsManager.playerTapSeekEnabled,
@@ -181,9 +195,10 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 lyricSourceMode = lyricSource,
                 audioVisualizerEnabled = visualizerState.enabled,
                 audioVisualizerOpacity = visualizerState.opacity,
-                dynamicCoverEnabled = dynamicCover.first,
-                musicVideoSyncEnabled = dynamicCover.second,
-                dynamicCoverCustomFolders = dynamicCover.third
+                dynamicCoverEnabled = dynamicCover.dynamicCoverEnabled,
+                musicVideoSyncEnabled = dynamicCover.musicVideoSyncEnabled,
+                dynamicCoverCustomFolders = dynamicCover.dynamicCoverCustomFolders,
+                musicVideoCustomFolders = dynamicCover.musicVideoCustomFolders
             )
         }
         val playerBackground = combine(
@@ -219,8 +234,9 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
         val groupBFlags = combine(
             groupBFlagsPart1,
             settingsManager.playerTitlePosition,
+            settingsManager.playerLandscapeStyle,
             settingsManager.playerKeepScreenOn
-        ) { part1, titlePosition, keepScreenOn ->
+        ) { part1, titlePosition, landscapeStyle, keepScreenOn ->
             PlayerSettingsGroupBFlags(
                 beautifulLyricsBackground = part1.beautifulLyricsBackground,
                 playerDynamicFlowEnabled = part1.playerDynamicFlowEnabled,
@@ -228,6 +244,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 coverSwipeEnabled = part1.coverSwipeEnabled,
                 lyricParserEngine = part1.lyricParserEngine,
                 playerTitlePosition = titlePosition,
+                playerLandscapeStyle = landscapeStyle,
                 playerKeepScreenOn = keepScreenOn
             )
         }
@@ -245,6 +262,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 coverSwipeEnabled = flags.coverSwipeEnabled,
                 lyricParserEngine = flags.lyricParserEngine,
                 playerTitlePosition = flags.playerTitlePosition,
+                playerLandscapeStyle = flags.playerLandscapeStyle,
                 playerKeepScreenOn = flags.playerKeepScreenOn,
                 hiResLogoEnabled = hiRes.hiResLogoEnabled,
                 hiResLogoUri = hiRes.hiResLogoUri
@@ -264,6 +282,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 coverSwipeEnabled = extra.coverSwipeEnabled,
                 lyricParserEngine = extra.lyricParserEngine,
                 playerTitlePosition = extra.playerTitlePosition,
+                playerLandscapeStyle = extra.playerLandscapeStyle,
                 playerKeepScreenOn = extra.playerKeepScreenOn,
                 hiResLogoEnabled = extra.hiResLogoEnabled,
                 hiResLogoUri = extra.hiResLogoUri
@@ -303,6 +322,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 dynamicCoverEnabled = a.dynamicCoverEnabled,
                 musicVideoSyncEnabled = a.musicVideoSyncEnabled,
                 dynamicCoverCustomFolders = a.dynamicCoverCustomFolders,
+                musicVideoCustomFolders = a.musicVideoCustomFolders,
                 immersiveAlbumCover = b.immersiveAlbumCover,
                 coverContentColor = b.coverContentColor,
                 playerBackgroundEnabled = b.playerBackgroundEnabled,
@@ -315,6 +335,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 coverSwipeEnabled = b.coverSwipeEnabled,
                 lyricParserEngine = b.lyricParserEngine,
                 playerTitlePosition = b.playerTitlePosition,
+                playerLandscapeStyle = b.playerLandscapeStyle,
                 playerKeepScreenOn = b.playerKeepScreenOn,
                 hiResLogoEnabled = b.hiResLogoEnabled,
                 hiResLogoUri = b.hiResLogoUri,
