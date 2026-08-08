@@ -61,6 +61,7 @@ import com.ella.music.ui.components.FastIndexBar
 import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.LazyGridScrollIndicator
 import com.ella.music.ui.components.RestoreGridScrollAfterSearch
+import com.ella.music.ui.components.ShuffleAllSummaryButton
 import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.SideIndexListEndPadding
@@ -68,7 +69,6 @@ import com.ella.music.ui.components.SortDropdownMenu
 import com.ella.music.ui.components.directionalSortDropdownItems
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.wallpaperContentOverlayColor
-import com.ella.music.ui.components.selectMetadataCategoryCoverSong
 import com.ella.music.ui.folder.toFolderSettingList
 import com.ella.music.ui.listmodel.SortDirection
 import com.ella.music.ui.settings.findComponentActivity
@@ -193,6 +193,12 @@ fun MetadataCategoryScreen(
     }
     val rangeSelectionAvailable = remember(currentSelectionIndexByName, selection.selectedIds, selection.rangeAnchorId, selection.rangeTargetId) {
         selection.isRangeSelectionAvailable(currentSelectionIndexByName)
+    }
+    val displayedCategoryNames = remember(displayedItems) { displayedItems.map { it.name } }
+    val randomCategorySongs by produceState(emptyList<Song>(), type, songs, displayedCategoryNames) {
+        value = withContext(Dispatchers.Default) {
+            mainViewModel.getSongsForMetadataCategories(type, displayedCategoryNames)
+        }
     }
     BackHandler(enabled = selection.selectionMode || sortExpanded || searchExpanded || folderToBlock != null) {
         when {
@@ -443,13 +449,17 @@ fun MetadataCategoryScreen(
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         com.ella.music.ui.components.SortSummaryHeader(
-                            text = "${type.categoryCountSummary(displayedItems.size)} · ${sortMode.displayLabel(type)}"
+                            text = "${type.categoryCountSummary(displayedItems.size)} · ${sortMode.displayLabel(type)}",
+                            leadingContent = {
+                                ShuffleAllSummaryButton(
+                                    visible = !selection.selectionMode && randomCategorySongs.isNotEmpty(),
+                                    onClick = { playerViewModel.setPlaylist(randomCategorySongs.shuffled(), 0) }
+                                )
+                            }
                         )
                     }
                     items(displayedItems, key = { it.name }) { item ->
-                        val coverSong = remember(songs, type, item.name) {
-                            selectMetadataCategoryCoverSong(songs, type, item.name) ?: item.representativeSong
-                        }
+                        val coverSong = item.representativeSong
                         val albumArtUri = remember(coverSong?.albumId, item.coverAlbumIds) {
                             coverSong?.albumId?.takeIf { it > 0L }?.let(mainViewModel::getAlbumArtUri)
                                 ?: item.coverAlbumIds.firstOrNull()?.let(mainViewModel::getAlbumArtUri)
