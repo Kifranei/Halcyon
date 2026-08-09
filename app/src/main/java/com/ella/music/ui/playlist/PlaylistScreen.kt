@@ -384,7 +384,9 @@ fun PlaylistScreen(
             .map { displayedCustomPlaylists[it] }
             .filterNot { it.isRemote }
             .map { it.id }
-        selection.rangeAnchorId = target
+        // A range action completes the current anchor/target gesture. The next two taps must
+        // start a fresh range instead of extending the previous one (#246).
+        selection.rangeAnchorId = null
         selection.rangeTargetId = null
     }
     fun persistManualPlaylistOrder() {
@@ -484,6 +486,16 @@ fun PlaylistScreen(
                     }
                 ),
             onBackClick = { if (selection.selectionMode) finishSelectionMode() else onBack() },
+            onPinSelectedClick = {
+                val keys = selection.selectedIdsInSelectionOrder()
+                if (keys.isNotEmpty()) {
+                    val orderedIds = keys + storedCustomPlaylists
+                        .map(UserPlaylist::id)
+                        .filterNot { it in keys }
+                    mainViewModel.reorderPlaylists(orderedIds)
+                    finishSelectionMode()
+                }
+            },
             onExportSelectedClick = {
                 val targets = selectedPlaylists()
                 if (targets.isEmpty()) {

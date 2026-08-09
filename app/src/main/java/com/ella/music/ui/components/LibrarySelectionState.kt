@@ -48,6 +48,13 @@ class LibrarySelectionState<T : Any> {
         updateRangeAnchorsForManualSelection(id, selecting)
     }
 
+    /**
+     * [selectedIds] is built through ordered set operations, so its iteration order reflects
+     * the user's selection sequence. Expose that intent at the call site instead of making
+     * each category screen re-sort by its current grid/list order.
+     */
+    fun selectedIdsInSelectionOrder(): List<T> = selectedIds.toList()
+
     fun isRangeSelectionAvailable(indexById: Map<T, Int>): Boolean {
         val anchor = rangeAnchorId
         val target = rangeTargetId
@@ -68,7 +75,9 @@ class LibrarySelectionState<T : Any> {
         if (anchorIndex == targetIndex) return
         val bounds = if (anchorIndex < targetIndex) anchorIndex..targetIndex else targetIndex..anchorIndex
         selectedIds = selectedIds + bounds.map { orderedIds[it] }
-        rangeAnchorId = target
+        // A completed range is one selection gesture. The next two manual taps must create a
+        // fresh anchor/target pair instead of extending the previous range from its old target.
+        rangeAnchorId = null
         rangeTargetId = null
     }
 
