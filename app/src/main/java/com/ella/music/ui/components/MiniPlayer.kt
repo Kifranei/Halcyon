@@ -23,7 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -32,10 +34,9 @@ import androidx.compose.ui.unit.dp
 import com.ella.music.R
 import com.ella.music.data.BottomBarGlassEffect
 import com.ella.music.data.model.Song
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.Shadow
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.drawBackdrop
+import top.yukonga.miuix.kmp.blur.highlight.Highlight
 import kotlin.math.abs
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -58,6 +59,7 @@ fun MiniPlayer(
     liquidGlass: Boolean = false,
     glassEffect: BottomBarGlassEffect = BottomBarGlassEffect.Blur,
     showQueueButton: Boolean = false,
+    swipeUpToOpenPlayer: Boolean = true,
     onClick: () -> Unit,
     onPlayPause: () -> Unit,
     onSkipPrevious: () -> Unit = {},
@@ -110,7 +112,7 @@ fun MiniPlayer(
                     onDragCancel = { dragAmount = 0f }
                 )
             }
-            .pointerInput(song.id) {
+            .pointerInput(song.id, swipeUpToOpenPlayer) {
                 var verticalDragAmount = 0f
                 detectVerticalDragGestures(
                     onDragStart = { verticalDragAmount = 0f },
@@ -119,7 +121,7 @@ fun MiniPlayer(
                         change.consume()
                     },
                     onDragEnd = {
-                        if (verticalDragAmount < -48f) onClick()
+                        if (swipeUpToOpenPlayer && verticalDragAmount < -48f) onClick()
                         verticalDragAmount = 0f
                     },
                     onDragCancel = { verticalDragAmount = 0f }
@@ -133,6 +135,14 @@ fun MiniPlayer(
             .then(
                 if (glassBackdrop != null) {
                     Modifier
+                        .dropShadow(
+                            shape = shape,
+                            shadow = Shadow(
+                                radius = 10.dp,
+                                color = Color.Black,
+                                alpha = if (!isLight) 0.2f else 0.1f,
+                            ),
+                        )
                         .clip(shape)
                         .drawBackdrop(
                             backdrop = glassBackdrop,
@@ -150,16 +160,6 @@ fun MiniPlayer(
                                         BottomBarGlassEffect.Blur -> if (isLight) 0.26f else 0.16f
                                         BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.18f else 0.10f
                                     }
-                                )
-                            },
-                            shadow = {
-                                Shadow.Default.copy(
-                                    color = Color.Black.copy(
-                                        alpha = when (glassEffect) {
-                                            BottomBarGlassEffect.Blur -> if (isLight) 0.12f else 0.30f
-                                            BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.12f else 0.26f
-                                        }
-                                    )
                                 )
                             },
                             onDrawSurface = {
@@ -228,7 +228,7 @@ fun MiniPlayer(
             modifier = Modifier.size(36.dp)
         ) {
             Icon(
-                painter = painterResource(id = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                painter = painterResource(id = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play_legacy),
                 contentDescription = if (isPlaying) stringResource(R.string.common_pause) else stringResource(R.string.common_play),
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp)
@@ -258,7 +258,7 @@ fun MiniPlayer(
                 PlayerQueueListIcon(
                     contentDescription = stringResource(R.string.player_queue_title),
                     color = MiuixTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
@@ -283,6 +283,7 @@ fun CompactMiniPlayer(
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit = {},
     showSkipButton: Boolean = true,
+    swipeUpToOpenPlayer: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val coverState = rememberMiniPlayerCoverModel(song, albumArtUri, loadCoverArt)
@@ -305,7 +306,7 @@ fun CompactMiniPlayer(
                 modifier = Modifier
                     .weight(1f)
                     .height(64.dp)
-                    .pointerInput(song.id) {
+                    .pointerInput(song.id, swipeUpToOpenPlayer) {
                         var verticalDragAmount = 0f
                         detectVerticalDragGestures(
                             onDragStart = { verticalDragAmount = 0f },
@@ -314,7 +315,7 @@ fun CompactMiniPlayer(
                                 change.consume()
                             },
                             onDragEnd = {
-                                if (verticalDragAmount < -48f) onClick()
+                                if (swipeUpToOpenPlayer && verticalDragAmount < -48f) onClick()
                                 verticalDragAmount = 0f
                             },
                             onDragCancel = { verticalDragAmount = 0f }
@@ -354,7 +355,7 @@ fun CompactMiniPlayer(
                 modifier = Modifier.size(36.dp)
             ) {
                 Icon(
-                    painter = painterResource(id = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                    painter = painterResource(id = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play_legacy),
                     contentDescription = if (isPlaying) stringResource(R.string.common_pause) else stringResource(R.string.common_play),
                     tint = MiuixTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)

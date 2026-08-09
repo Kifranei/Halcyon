@@ -54,6 +54,7 @@ internal fun SettingsLyricsSection(
     val hideLyricExtraInfo by settingsManager.hideLyricExtraInfo.collectAsState(initial = true)
     var showBlacklistSheet by remember { mutableStateOf(false) }
     var showLyricSizingSheet by remember { mutableStateOf(false) }
+    var showXiaomiSuperIslandSheet by remember { mutableStateOf(false) }
     var blacklistDraft by remember(lyricLineBlacklist) { mutableStateOf(lyricLineBlacklist.joinToString("\n")) }
 
     SettingsCardGroup(highlight = highlightKey == "lyric_basic" || highlightKey == "lyric_plugin_sources") {
@@ -63,7 +64,9 @@ internal fun SettingsLyricsSection(
                 summary = stringResource(R.string.settings_lyric_plugin_sources_summary),
                 onClick = onNavigateToLyricPluginSources
             )
-            SettingsPlayerLyricAlignmentPreference()
+            SettingsFocusAnchor(active = highlightKey == "lyric_basic") {
+                SettingsPlayerLyricAlignmentPreference()
+            }
             ArrowPreference(
                 title = stringResource(R.string.player_lyric_style_settings),
                 summary = stringResource(R.string.settings_lyrics_summary),
@@ -113,13 +116,13 @@ internal fun SettingsLyricsSection(
 
     SettingsCardGroup(highlight = highlightKey == "mini_lyrics") {
         Column {
-            SettingsMiniLyricsControls()
+            SettingsMiniLyricsControls(highlightKey = highlightKey)
         }
     }
 
     SettingsCardGroup(highlight = highlightKey == "lyricon") {
         Column {
-            SettingsLyriconControls(playerViewModel = playerViewModel)
+            SettingsLyriconControls(playerViewModel = playerViewModel, highlightKey = highlightKey)
         }
     }
 
@@ -127,20 +130,39 @@ internal fun SettingsLyricsSection(
         Column {
             SettingsLiveUpdateLyricControls(
                 playerViewModel = playerViewModel,
-                highlightKey = highlightKey
+                highlightKey = highlightKey,
+                onOpenXiaomiSuperIslandSettings = { showXiaomiSuperIslandSheet = true }
             )
+        }
+    }
+
+    EllaMiuixBottomSheet(
+        show = showXiaomiSuperIslandSheet,
+        title = stringResource(R.string.settings_xiaomi_super_island_custom),
+        onDismissRequest = { showXiaomiSuperIslandSheet = false }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 650.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            SettingsXiaomiSuperIslandControls()
         }
     }
 
     SettingsCardGroup(highlight = highlightKey == "desktop_lyric") {
         Column {
-            SettingsDesktopLyricControls(playerViewModel = playerViewModel)
+            SettingsDesktopLyricControls(playerViewModel = playerViewModel, highlightKey = highlightKey)
         }
     }
 
     SettingsCardGroup(highlight = highlightKey == "lyric_output" || highlightKey == "coloros_lock_screen_lyric") {
         Column {
-            SettingsLyricOutputControls(playerViewModel = playerViewModel)
+            SettingsLyricOutputControls(
+                playerViewModel = playerViewModel,
+                highlightKey = highlightKey
+            )
         }
     }
 

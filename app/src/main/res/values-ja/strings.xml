@@ -1484,7 +1484,6 @@
     <string name="about_summary_lyricgetter">Lyric Getter 原文歌詞送信 API（LGPL-2.1）</string>
     <string name="about_summary_lyrico">曲タグの読み取りとアプリログページの参考（Apache-2.0）</string>
     <string name="about_summary_163keydecrypter">ネットイース音楽 163 key 復号フローの参考（MIT）</string>
-    <string name="about_summary_kyant_backdrop">リキッドグラスと背景ぼかし効果（Apache-2.0）</string>
     <string name="about_summary_coil">Kotlin 画像読み込みライブラリ（Apache-2.0）</string>
     <string name="about_summary_quickjs">LX Music API JavaScript ランタイム（Apache-2.0）</string>
     <string name="about_summary_lxmusic">オンライン音楽ソースと API 適配の参考（Apache-2.0）</string>
@@ -1723,10 +1722,10 @@
     <string name="library_search_match_lyricist">作詞者</string>
     <string name="library_search_match_tag">タグ</string>
     <string name="library_search_filter_no_lyrics">歌詞なし</string>
-    <string name="library_search_filter_ttml_lyrics">TTML 歌詞</string>
+    <string name="library_search_filter_ttml_lyrics">TTML歌詞</string>
     <string name="library_search_filter_mv">MV</string>
-    <string name="library_search_filter_local_mv">ローカル MV</string>
-    <string name="library_search_filter_online_mv">オンライン MV</string>
+    <string name="library_search_filter_local_mv">ローカルMV</string>
+    <string name="library_search_filter_online_mv">オンラインMV</string>
     <string name="library_search_filter_dynamic_cover">動的カバー</string>
     <string name="library_search_match_title">曲名</string>
     <string name="library_search_match_year">年</string>

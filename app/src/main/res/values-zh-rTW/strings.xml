@@ -1504,7 +1504,6 @@
     <string name="about_summary_lyricgetter">Lyric Getter 原文歌詞傳遞 API（LGPL-2.1）</string>
     <string name="about_summary_lyrico">歌曲標籤讀取與應用日誌頁面參考（Apache-2.0）</string>
     <string name="about_summary_163keydecrypter">網易雲音樂 163 key 解密流程參考（MIT）</string>
-    <string name="about_summary_kyant_backdrop">液態玻璃與背景模糊效果（Apache-2.0）</string>
     <string name="about_summary_coil">Kotlin 圖片載入函式庫（Apache-2.0）</string>
     <string name="about_summary_quickjs">LX Music API JavaScript 執行環境（Apache-2.0）</string>
     <string name="about_summary_lxmusic">線上音樂來源與 API 適配參考（Apache-2.0）</string>
@@ -1747,10 +1746,10 @@
     <string name="library_search_match_lyricist">作詞</string>
     <string name="library_search_match_tag">標籤</string>
     <string name="library_search_filter_no_lyrics">無歌詞</string>
-    <string name="library_search_filter_ttml_lyrics">TTML 歌詞</string>
+    <string name="library_search_filter_ttml_lyrics">TTML歌詞</string>
     <string name="library_search_filter_mv">MV</string>
-    <string name="library_search_filter_local_mv">本地 MV</string>
-    <string name="library_search_filter_online_mv">在線 MV</string>
+    <string name="library_search_filter_local_mv">本地MV</string>
+    <string name="library_search_filter_online_mv">在線MV</string>
     <string name="library_search_filter_dynamic_cover">動態封面</string>
     <string name="library_search_match_title">歌名</string>
     <string name="library_search_match_year">年份</string>
