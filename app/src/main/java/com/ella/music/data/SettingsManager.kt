@@ -61,6 +61,7 @@ class SettingsManager(private val context: Context) :
         val KEY_AUTO_SCAN = booleanPreferencesKey("auto_scan")
         val KEY_AUTO_SCAN_LOCAL_PLAYLISTS = booleanPreferencesKey("auto_scan_local_playlists")
         val KEY_GAPLESS = booleanPreferencesKey("gapless_playback")
+        val KEY_KARAOKE_ACCOMPANIMENT = booleanPreferencesKey("karaoke_accompaniment")
         val KEY_CROSSFADE_DURATION_MS = intPreferencesKey("crossfade_duration_ms")
         val KEY_CROSSFADE_CURVE = intPreferencesKey("crossfade_curve")
         val KEY_THEME_MODE = intPreferencesKey("theme_mode")
@@ -120,6 +121,7 @@ class SettingsManager(private val context: Context) :
         val KEY_SUPER_LYRIC_PRONUNCIATION = booleanPreferencesKey("super_lyric_pronunciation")
         val KEY_LYRIC_GETTER_ENABLED = booleanPreferencesKey("lyric_getter_enabled")
         val KEY_MIN_DURATION = intPreferencesKey("min_duration_sec")
+        val KEY_FILTER_VIDEO_FILES = booleanPreferencesKey("filter_video_files")
         val KEY_REPLAYGAIN_ENABLED = booleanPreferencesKey("replaygain_enabled")
         val KEY_REPLAYGAIN_MODE = intPreferencesKey("replaygain_mode")
         val KEY_RESUME_PLAYBACK_POSITION = booleanPreferencesKey("resume_playback_position")
@@ -138,12 +140,18 @@ class SettingsManager(private val context: Context) :
         val KEY_LYRIC_PAGE_TRANSLATION = booleanPreferencesKey("lyric_page_translation")
         val KEY_LYRIC_PAGE_KEEP_SCREEN_ON = booleanPreferencesKey("lyric_page_keep_screen_on")
         val KEY_APPLE_MUSIC_LYRICS_WORD_LIFT = booleanPreferencesKey("apple_music_lyrics_word_lift")
+        val KEY_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS = intPreferencesKey("apple_music_lyrics_sustain_threshold_ms")
+        const val DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS = 1_200
+        const val MIN_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS = 300
+        const val MAX_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS = 3_000
+        const val STEP_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS = 1
         val KEY_MINI_PLAYER_LYRIC_TRANSLATION = booleanPreferencesKey("mini_player_lyric_translation")
         val KEY_MINI_PLAYER_LYRIC_SECONDARY = intPreferencesKey("mini_player_lyric_secondary")
         val KEY_MINI_PLAYER_COVER_ROTATION = booleanPreferencesKey("mini_player_cover_rotation")
         val KEY_MINI_PLAYER_LYRICS_ENABLED = booleanPreferencesKey("mini_player_lyrics_enabled")
         val KEY_MINI_PLAYER_RIGHT_BUTTON = intPreferencesKey("mini_player_right_button")
         val KEY_MINI_PLAYER_SWIPE_TO_OPEN_PLAYER = booleanPreferencesKey("mini_player_swipe_to_open_player")
+        val KEY_MINI_PLAYER_LONG_PRESS_SOURCE = booleanPreferencesKey("mini_player_long_press_source")
         val KEY_PLAYER_PROGRESS_INFO_INDEX = intPreferencesKey("player_progress_info_index")
         val KEY_TRANSPORT_BUTTON_OUTLINES = booleanPreferencesKey("transport_button_outlines")
         val KEY_PLAYER_TAP_SEEK_ENABLED = booleanPreferencesKey("player_tap_seek_enabled")
@@ -152,6 +160,8 @@ class SettingsManager(private val context: Context) :
         val KEY_PLAYER_COVER_SWIPE_ENABLED = booleanPreferencesKey("player_cover_swipe_enabled")
         val KEY_LYRIC_PARSER_ENGINE = intPreferencesKey("lyric_parser_engine")
         val KEY_PLAYER_TITLE_POSITION = intPreferencesKey("player_title_position")
+        val KEY_PLAYER_PAGE_STYLE = intPreferencesKey("player_page_style")
+        val KEY_PLAYER_LYRICS_CORNER_ACTIONS = booleanPreferencesKey("player_lyrics_corner_actions")
         val KEY_PLAYER_LANDSCAPE_STYLE = intPreferencesKey("player_landscape_style")
         val KEY_PLAYER_KEEP_SCREEN_ON = booleanPreferencesKey("player_keep_screen_on")
         val KEY_PLAYER_HDR_GLOW = booleanPreferencesKey("player_hdr_glow")
@@ -217,9 +227,13 @@ class SettingsManager(private val context: Context) :
         val KEY_DYNAMIC_COVER_ENABLED = booleanPreferencesKey("dynamic_cover_enabled")
         val KEY_MUSIC_VIDEO_SYNC_ENABLED = booleanPreferencesKey("music_video_sync_enabled")
         val KEY_MUSIC_VIDEO_CAPTURE_SUBTITLES = booleanPreferencesKey("music_video_capture_subtitles")
+        val KEY_MUSIC_VIDEO_STRETCH_ENABLED = booleanPreferencesKey("music_video_stretch_enabled")
+        val KEY_MUSIC_VIDEO_ORIENTATION = intPreferencesKey("music_video_orientation")
         val KEY_MUSIC_VIDEO_OFFSETS_JSON = stringPreferencesKey("music_video_offsets_json")
         val KEY_DYNAMIC_COVER_CUSTOM_FOLDERS = stringPreferencesKey("dynamic_cover_custom_folders")
         val KEY_MUSIC_VIDEO_CUSTOM_FOLDERS = stringPreferencesKey("music_video_custom_folders")
+        val KEY_SHOW_LOCAL_MV_IN_LISTS = booleanPreferencesKey("show_local_mv_in_lists")
+        val KEY_SHOW_ONLINE_MV_IN_LISTS = booleanPreferencesKey("show_online_mv_in_lists")
         val KEY_ARTIST_COVER_FOLDER_URI = stringPreferencesKey("artist_cover_folder_uri")
         val KEY_ARTIST_COVER_CAROUSEL = booleanPreferencesKey("artist_cover_carousel")
         val KEY_STARTUP_POSTER_ENABLED = booleanPreferencesKey("startup_poster_enabled")
@@ -254,11 +268,15 @@ class SettingsManager(private val context: Context) :
         val KEY_SHOW_REMOVE_FROM_PLAYLIST_BUTTON = booleanPreferencesKey("show_remove_from_playlist_button")
         val KEY_EXCLUDE_SEARCH_RESULTS_FROM_PLAYLIST = booleanPreferencesKey("exclude_search_results_from_playlist")
         val KEY_AUTO_SHOW_SEARCH_KEYBOARD = booleanPreferencesKey("auto_show_search_keyboard")
+        val KEY_SEARCH_REOPEN_BEHAVIOR = intPreferencesKey("search_reopen_behavior")
         val KEY_PLAY_NEXT_MODE = intPreferencesKey("play_next_mode")
         val KEY_ADD_TO_PLAYLIST_APPEND_TO_END = booleanPreferencesKey("add_to_playlist_append_to_end")
         val KEY_LYRIC_SHARE_CUSTOM_INFO = stringPreferencesKey("lyric_share_custom_info")
         val KEY_LYRIC_SHARE_USE_LYRIC_FONT = booleanPreferencesKey("lyric_share_use_lyric_font")
         val KEY_SHOW_ALBUM_ARTISTS = booleanPreferencesKey("show_album_artists")
+        val KEY_SHOW_ARTIST_INTRODUCTION = booleanPreferencesKey("show_artist_introduction")
+        val KEY_ARTIST_BIO_DOWNLOAD = intPreferencesKey("artist_bio_download")
+        val KEY_ARTIST_BIO_LASTFM_LANG = stringPreferencesKey("artist_bio_lastfm_lang")
         val KEY_METADATA_EDITOR_ID = stringPreferencesKey("metadata_editor_id")
         val KEY_LYRIC_TIMING_EDITOR_ID = stringPreferencesKey("lyric_timing_editor_id")
         val KEY_SPECTRUM_VIEWER_ID = stringPreferencesKey("spectrum_viewer_id")
@@ -377,6 +395,7 @@ class SettingsManager(private val context: Context) :
         val KEY_LISTENING_HISTORY_SOURCE = intPreferencesKey("listening_history_source")
         val KEY_HOME_DAILY_MIX_VISIBLE = booleanPreferencesKey("home_daily_mix_visible")
         val KEY_HOME_AI_MIX_VISIBLE = booleanPreferencesKey("home_ai_mix_visible")
+        val KEY_CONTINUE_PLAYBACK_ROW_VISIBLE = booleanPreferencesKey("continue_playback_row_visible")
         val KEY_HOME_RECENT_SECTION_MODE = intPreferencesKey("home_recent_section_mode")
         val KEY_HOME_SECTION_ORDER = stringPreferencesKey("home_section_order")
         val KEY_HOME_HIDDEN_SECTIONS = stringPreferencesKey("home_hidden_sections")
@@ -424,6 +443,10 @@ class SettingsManager(private val context: Context) :
         const val REPLAY_GAIN_AUTO = 3
         const val PLAYER_TITLE_POSITION_BELOW_COVER = 0
         const val PLAYER_TITLE_POSITION_ABOVE_COVER = 1
+        const val PLAYER_PAGE_STYLE_HALCYON = 0
+        const val PLAYER_PAGE_STYLE_APPLE_MUSIC = 1
+        const val PLAYER_PAGE_STYLE_IMMERSIVE_LYRICS = 2
+        const val DEFAULT_PLAYER_PAGE_STYLE = PLAYER_PAGE_STYLE_HALCYON
         const val PLAYER_LANDSCAPE_STYLE_WIDE = 0
         const val PLAYER_LANDSCAPE_STYLE_COVER_FLOW = 2
         const val PLAYER_LANDSCAPE_STYLE_MUSIC_VIDEO = 3
@@ -434,6 +457,37 @@ class SettingsManager(private val context: Context) :
             PLAYER_LANDSCAPE_STYLE_COVER_FLOW,
             PLAYER_LANDSCAPE_STYLE_MUSIC_VIDEO -> style
             else -> DEFAULT_PLAYER_LANDSCAPE_STYLE
+        }
+
+        fun normalizePlayerPageStyle(style: Int?): Int = when (style) {
+            PLAYER_PAGE_STYLE_HALCYON,
+            PLAYER_PAGE_STYLE_APPLE_MUSIC,
+            PLAYER_PAGE_STYLE_IMMERSIVE_LYRICS -> style
+            else -> DEFAULT_PLAYER_PAGE_STYLE
+        }
+
+        const val SEARCH_REOPEN_SELECT = 0
+        const val SEARCH_REOPEN_CLEAR = 1
+        const val SEARCH_REOPEN_KEEP = 2
+        const val DEFAULT_SEARCH_REOPEN_BEHAVIOR = SEARCH_REOPEN_CLEAR
+
+        fun normalizeSearchReopenBehavior(behavior: Int?): Int = when (behavior) {
+            SEARCH_REOPEN_SELECT,
+            SEARCH_REOPEN_CLEAR,
+            SEARCH_REOPEN_KEEP -> behavior
+            else -> DEFAULT_SEARCH_REOPEN_BEHAVIOR
+        }
+
+        const val ARTIST_BIO_DOWNLOAD_ALWAYS = 0
+        const val ARTIST_BIO_DOWNLOAD_WIFI = 1
+        const val ARTIST_BIO_DOWNLOAD_NEVER = 2
+        const val DEFAULT_ARTIST_BIO_DOWNLOAD = ARTIST_BIO_DOWNLOAD_WIFI
+
+        fun normalizeArtistBioDownload(mode: Int?): Int = when (mode) {
+            ARTIST_BIO_DOWNLOAD_ALWAYS,
+            ARTIST_BIO_DOWNLOAD_WIFI,
+            ARTIST_BIO_DOWNLOAD_NEVER -> mode
+            else -> DEFAULT_ARTIST_BIO_DOWNLOAD
         }
 
         const val SYSTEM_BARS_MODE_SHOW_BOTH = 0
@@ -521,6 +575,12 @@ class SettingsManager(private val context: Context) :
         const val DEFAULT_TRANSPORT_BUTTON_OUTLINES = true
         const val DEFAULT_PLAYER_SHOW_TOTAL_DURATION = true
         const val DEFAULT_MUSIC_VIDEO_SYNC_ENABLED = true
+        const val DEFAULT_MUSIC_VIDEO_STRETCH_ENABLED = false
+        const val MUSIC_VIDEO_ORIENTATION_SYSTEM = 0
+        const val MUSIC_VIDEO_ORIENTATION_VIDEO = 1
+        const val MUSIC_VIDEO_ORIENTATION_LANDSCAPE = 2
+        const val MUSIC_VIDEO_ORIENTATION_PORTRAIT = 3
+        const val DEFAULT_MUSIC_VIDEO_ORIENTATION = MUSIC_VIDEO_ORIENTATION_VIDEO
 
         const val LYRIC_SOURCE_AUTO = 0
         const val LYRIC_SOURCE_EXTERNAL = 1
@@ -584,6 +644,7 @@ class SettingsManager(private val context: Context) :
         const val BOTTOM_DOCK_ITEM_ARRANGER = "arranger"
         const val BOTTOM_DOCK_ITEM_LYRICIST = "lyricist"
         const val BOTTOM_DOCK_ITEM_ANALYTICS = "analytics"
+        const val BOTTOM_DOCK_ITEM_LIBRARY_ANALYSIS = "library_analysis"
         const val MAX_BOTTOM_DOCK_ITEMS = 4
         const val DEFAULT_BOTTOM_DOCK_ITEMS = "$BOTTOM_DOCK_ITEM_HOME,$BOTTOM_DOCK_ITEM_LIBRARY,$BOTTOM_DOCK_ITEM_SETTINGS,$BOTTOM_DOCK_ITEM_PLAYLISTS"
         const val DESKTOP_LYRIC_STATUS_POSITION_LEFT = 0
@@ -668,6 +729,7 @@ class SettingsManager(private val context: Context) :
         const val APP_SHORTCUT_ARRANGERS = "arrangers"
         const val APP_SHORTCUT_LYRICISTS = "lyricists"
         const val APP_SHORTCUT_ANALYTICS = "analytics"
+        const val APP_SHORTCUT_LIBRARY_ANALYSIS = "library_analysis"
         const val APP_SHORTCUT_SCAN_SETTINGS = "scan_settings"
         const val APP_SHORTCUT_SETTINGS = "settings"
         const val MAX_APP_SHORTCUTS = 5
@@ -688,6 +750,7 @@ class SettingsManager(private val context: Context) :
             APP_SHORTCUT_ARRANGERS,
             APP_SHORTCUT_LYRICISTS,
             APP_SHORTCUT_ANALYTICS,
+            APP_SHORTCUT_LIBRARY_ANALYSIS,
             APP_SHORTCUT_SCAN_SETTINGS,
             APP_SHORTCUT_SETTINGS
         )
@@ -742,7 +805,8 @@ class SettingsManager(private val context: Context) :
             BOTTOM_DOCK_ITEM_COMPOSER,
             BOTTOM_DOCK_ITEM_ARRANGER,
             BOTTOM_DOCK_ITEM_LYRICIST,
-            BOTTOM_DOCK_ITEM_ANALYTICS
+            BOTTOM_DOCK_ITEM_ANALYTICS,
+            BOTTOM_DOCK_ITEM_LIBRARY_ANALYSIS
         )
 
         fun normalizeLyricSourcePriority(value: String): String {
@@ -887,6 +951,7 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_LYRICON_PRONUNCIATION)
             setBoolean(KEY_AUTO_SCAN)
             setBoolean(KEY_AUTO_SCAN_LOCAL_PLAYLISTS)
+            setBoolean(KEY_FILTER_VIDEO_FILES)
             setBoolean(KEY_GAPLESS)
             setInt(KEY_CROSSFADE_DURATION_MS)
             setInt(KEY_CROSSFADE_CURVE)
@@ -921,6 +986,7 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_LYRIC_PAGE_TRANSLATION)
             setBoolean(KEY_LYRIC_PAGE_KEEP_SCREEN_ON)
             setBoolean(KEY_APPLE_MUSIC_LYRICS_WORD_LIFT)
+            setInt(KEY_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS)
             setBoolean(KEY_LYRIC_PRONUNCIATION_BELOW)
             setBoolean(KEY_LYRIC_FONT_ITALIC)
             setBoolean(KEY_LYRIC_FONT_APPLY_TO_PAGE)
@@ -932,12 +998,14 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_MINI_PLAYER_COVER_ROTATION)
             setBoolean(KEY_MINI_PLAYER_LYRICS_ENABLED)
             setBoolean(KEY_MINI_PLAYER_SWIPE_TO_OPEN_PLAYER)
+            setBoolean(KEY_MINI_PLAYER_LONG_PRESS_SOURCE)
             setInt(KEY_MINI_PLAYER_RIGHT_BUTTON)
             setBoolean(KEY_TRANSPORT_BUTTON_OUTLINES)
             setBoolean(KEY_PLAYER_TAP_SEEK_ENABLED)
             setBoolean(KEY_PLAYER_SHOW_TOTAL_DURATION)
             setBoolean(KEY_PLAYER_SHOW_SONG_ANNOTATION)
             setBoolean(KEY_PLAYER_COVER_SWIPE_ENABLED)
+            setBoolean(KEY_PLAYER_LYRICS_CORNER_ACTIONS)
             setBoolean(KEY_PLAYER_KEEP_SCREEN_ON)
             setBoolean(KEY_PLAYER_HDR_GLOW)
             setBoolean(KEY_PLAYER_IMMERSIVE_COVER)
@@ -951,6 +1019,9 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_DYNAMIC_COVER_ENABLED)
             setBoolean(KEY_MUSIC_VIDEO_SYNC_ENABLED)
             setBoolean(KEY_MUSIC_VIDEO_CAPTURE_SUBTITLES)
+            setBoolean(KEY_MUSIC_VIDEO_STRETCH_ENABLED)
+            setBoolean(KEY_SHOW_LOCAL_MV_IN_LISTS)
+            setBoolean(KEY_SHOW_ONLINE_MV_IN_LISTS)
             setBoolean(KEY_ARTIST_COVER_CAROUSEL)
             setBoolean(KEY_STARTUP_POSTER_ENABLED)
             setBoolean(KEY_APP_WALLPAPER_ENABLED)
@@ -962,8 +1033,12 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_SHOW_REMOVE_FROM_PLAYLIST_BUTTON)
             setBoolean(KEY_EXCLUDE_SEARCH_RESULTS_FROM_PLAYLIST)
             setBoolean(KEY_AUTO_SHOW_SEARCH_KEYBOARD)
+            setInt(KEY_SEARCH_REOPEN_BEHAVIOR)
             setBoolean(KEY_ADD_TO_PLAYLIST_APPEND_TO_END)
             setBoolean(KEY_SHOW_ALBUM_ARTISTS)
+            setBoolean(KEY_SHOW_ARTIST_INTRODUCTION)
+            setInt(KEY_ARTIST_BIO_DOWNLOAD)
+            setString(KEY_ARTIST_BIO_LASTFM_LANG)
             setBoolean(KEY_HOME_TILE_PIN_BUTTONS_VISIBLE)
             setBoolean(KEY_HOME_TILE_GRADIENT_ENABLED)
             setBoolean(KEY_USE_ANDROID_MEDIA_LIBRARY)
@@ -980,6 +1055,7 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_STARTUP_AUTO_PLAY)
             setBoolean(KEY_HOME_DAILY_MIX_VISIBLE)
             setBoolean(KEY_HOME_AI_MIX_VISIBLE)
+            setBoolean(KEY_CONTINUE_PLAYBACK_ROW_VISIBLE)
             setBoolean(KEY_MCP_SERVER_ENABLED)
             setBoolean(KEY_WEB_MUSIC_SERVER_ENABLED)
             setBoolean(KEY_SLEEP_TIMER_STOP_AFTER_CURRENT)
@@ -1051,7 +1127,9 @@ class SettingsManager(private val context: Context) :
             setInt(KEY_LYRIC_SOURCE_MODE)
             setInt(KEY_LYRIC_PARSER_ENGINE)
             setInt(KEY_PLAYER_TITLE_POSITION)
+            setInt(KEY_PLAYER_PAGE_STYLE)
             setInt(KEY_PLAYER_LANDSCAPE_STYLE)
+            setInt(KEY_MUSIC_VIDEO_ORIENTATION)
             setInt(KEY_PLAYER_LYRIC_TEXT_ALIGN)
             setInt(KEY_DESKTOP_LYRIC_FONT_SCALE)
             setInt(KEY_DESKTOP_LYRIC_WIDTH)

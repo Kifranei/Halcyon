@@ -20,9 +20,11 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.AddFolder
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.extended.Forward
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.Playlist
 import top.yukonga.miuix.kmp.icon.extended.Share
@@ -70,6 +72,7 @@ internal fun LibrarySearchFilterBar(
     filter: SearchFilter,
     trimmedQuery: String,
     duplicatesOnlyActive: Boolean,
+    songOnlyResults: Boolean,
     songResultsCount: Int,
     albumResultsCount: Int,
     artistResultsCount: Int,
@@ -84,11 +87,17 @@ internal fun LibrarySearchFilterBar(
             .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        SearchFilter.entries.forEach { item ->
+        // Music Videos has its own content-filter row. Keeping it out of the main row avoids
+        // showing two MV tabs and keeps the local/online intersection controls together.
+        val visibleFilters = SearchFilter.entries.filter { item ->
+            item != SearchFilter.MusicVideos && (!songOnlyResults || item.acceptsSongResults)
+        }
+        visibleFilters.forEach { item ->
             val baseLabel = stringResource(item.labelRes())
             val itemCount = when (item) {
                 SearchFilter.All -> songResultsCount + albumResultsCount + artistResultsCount + playlistResultsCount + categoryResultsByType.values.sumOf { it.size }
                 SearchFilter.Songs -> if (filter in listOf(SearchFilter.All, SearchFilter.Songs) || duplicatesOnlyActive) songResultsCount else 0
+                SearchFilter.MusicVideos -> if (filter == SearchFilter.MusicVideos) songResultsCount else 0
                 SearchFilter.Lyrics -> if (filter == SearchFilter.Lyrics) songResultsCount else 0
                 SearchFilter.Albums -> albumResultsCount
                 SearchFilter.Artists -> artistResultsCount
@@ -112,16 +121,18 @@ internal fun LibrarySearchFilterBar(
 @Composable
 internal fun LibrarySearchContentFilterBar(
     visible: Boolean,
+    musicVideoTab: Boolean,
     duplicatesOnly: Boolean,
     onDuplicatesToggle: () -> Unit,
     filters: LibrarySearchContentFilters,
     mvExpanded: Boolean,
     onNoLyricsChange: (Boolean) -> Unit,
     onTtmlLyricsChange: (Boolean) -> Unit,
-    onMvExpandedChange: (Boolean) -> Unit,
+    onMusicVideoChange: (Boolean) -> Unit,
     onLocalMusicVideoChange: (Boolean) -> Unit,
     onOnlineMusicVideoChange: (Boolean) -> Unit,
-    onDynamicCoverChange: (Boolean) -> Unit
+    onDynamicCoverChange: (Boolean) -> Unit,
+    onContentFilterInteraction: () -> Unit = {}
 ) {
     if (!visible) return
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -132,31 +143,58 @@ internal fun LibrarySearchContentFilterBar(
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SearchPill(
-                text = stringResource(R.string.library_search_duplicates),
-                selected = duplicatesOnly,
-                onClick = onDuplicatesToggle
-            )
-            SearchPill(
-                text = stringResource(R.string.library_search_filter_no_lyrics),
-                selected = filters.noLyrics,
-                onClick = { onNoLyricsChange(!filters.noLyrics) }
-            )
-            SearchPill(
-                text = stringResource(R.string.library_search_filter_ttml_lyrics),
-                selected = filters.ttmlLyrics,
-                onClick = { onTtmlLyricsChange(!filters.ttmlLyrics) }
-            )
+            if (!musicVideoTab) {
+                SearchPill(
+                    text = stringResource(R.string.library_search_duplicates),
+                    selected = duplicatesOnly,
+                    onClick = {
+                        onContentFilterInteraction()
+                        onDuplicatesToggle()
+                    }
+                )
+                SearchPill(
+                    text = stringResource(R.string.library_search_filter_no_lyrics),
+                    selected = filters.noLyrics,
+                    onClick = {
+                        onContentFilterInteraction()
+                        onNoLyricsChange(!filters.noLyrics)
+                    }
+                )
+                SearchPill(
+                    text = stringResource(R.string.library_search_filter_ttml_lyrics),
+                    selected = filters.ttmlLyrics,
+                    onClick = {
+                        onContentFilterInteraction()
+                        onTtmlLyricsChange(!filters.ttmlLyrics)
+                    }
+                )
+            }
             SearchPill(
                 text = stringResource(R.string.library_search_filter_mv),
-                selected = filters.localMusicVideo || filters.onlineMusicVideo,
-                onClick = { onMvExpandedChange(!mvExpanded) }
+                selected = musicVideoTab || filters.musicVideo,
+                onClick = {
+                    onContentFilterInteraction()
+                    if (musicVideoTab) {
+                        // On the dedicated MV tab, tapping the parent filter is the reset
+                        // action: clear both child filters and collapse their row.
+                        onMusicVideoChange(false)
+                    } else if (mvExpanded) {
+                        onMusicVideoChange(false)
+                    } else {
+                        onMusicVideoChange(true)
+                    }
+                }
             )
-            SearchPill(
-                text = stringResource(R.string.library_search_filter_dynamic_cover),
-                selected = filters.dynamicCover,
-                onClick = { onDynamicCoverChange(!filters.dynamicCover) }
-            )
+            if (!musicVideoTab) {
+                SearchPill(
+                    text = stringResource(R.string.library_search_filter_dynamic_cover),
+                    selected = filters.dynamicCover,
+                    onClick = {
+                        onContentFilterInteraction()
+                        onDynamicCoverChange(!filters.dynamicCover)
+                    }
+                )
+            }
         }
         if (mvExpanded) {
             Row(
@@ -169,12 +207,18 @@ internal fun LibrarySearchContentFilterBar(
                 SearchPill(
                     text = stringResource(R.string.library_search_filter_local_mv),
                     selected = filters.localMusicVideo,
-                    onClick = { onLocalMusicVideoChange(!filters.localMusicVideo) }
+                    onClick = {
+                        onContentFilterInteraction()
+                        onLocalMusicVideoChange(!filters.localMusicVideo)
+                    }
                 )
                 SearchPill(
                     text = stringResource(R.string.library_search_filter_online_mv),
                     selected = filters.onlineMusicVideo,
-                    onClick = { onOnlineMusicVideoChange(!filters.onlineMusicVideo) }
+                    onClick = {
+                        onContentFilterInteraction()
+                        onOnlineMusicVideoChange(!filters.onlineMusicVideo)
+                    }
                 )
             }
         }
@@ -213,19 +257,15 @@ internal fun LibrarySearchSelectionToolbar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onPlayNext) {
-            Icon(
-                imageVector = MiuixIcons.Regular.Play,
+            com.ella.music.ui.components.PlayNextActionIcon(
                 contentDescription = stringResource(R.string.song_more_play_next),
-                tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
+                tint = MiuixTheme.colorScheme.primary
             )
         }
         IconButton(onClick = onAddToPlaylist) {
-            Icon(
-                imageVector = MiuixIcons.Regular.Add,
+            com.ella.music.ui.components.AddToPlaylistActionIcon(
                 contentDescription = stringResource(R.string.player_add_to_playlist),
-                tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
+                tint = MiuixTheme.colorScheme.primary
             )
         }
         IconButton(onClick = onAddToQueue) {
@@ -233,7 +273,7 @@ internal fun LibrarySearchSelectionToolbar(
                 imageVector = MiuixIcons.Regular.Playlist,
                 contentDescription = stringResource(R.string.common_add_to_queue),
                 tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
         IconButton(onClick = onShare) {

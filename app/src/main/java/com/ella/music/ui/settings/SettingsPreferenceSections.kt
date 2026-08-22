@@ -29,6 +29,8 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.ui.components.TagEditorOptionIds
 import com.ella.music.ui.components.SpectrumViewerLauncher
 import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.components.EllaMiuixDialog
+import com.ella.music.ui.components.EllaMiuixDialogActions
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -46,6 +48,7 @@ internal fun SettingsHomeCustomizeSection(
     val settingsManager = remember { SettingsManager.getInstance(context) }
     val homeDailyMixVisible by settingsManager.homeDailyMixVisible.collectAsState(initial = true)
     val homeAiMixVisible by settingsManager.homeAiMixVisible.collectAsState(initial = true)
+    val continuePlaybackRowVisible by settingsManager.continuePlaybackRowVisible.collectAsState(initial = true)
 
     SmallTitle(text = stringResource(R.string.settings_home_customize))
 
@@ -65,6 +68,14 @@ internal fun SettingsHomeCustomizeSection(
                 checked = homeAiMixVisible,
                 onCheckedChange = {
                     scope.launch { settingsManager.setHomeAiMixVisible(it) }
+                }
+            )
+            SwitchPreference(
+                title = stringResource(R.string.settings_continue_playback_row),
+                summary = stringResource(R.string.settings_continue_playback_row_summary),
+                checked = continuePlaybackRowVisible,
+                onCheckedChange = {
+                    scope.launch { settingsManager.setContinuePlaybackRowVisible(it) }
                 }
             )
             ArrowPreference(
@@ -333,7 +344,8 @@ internal fun SettingsTagScrapingSection(
     val spectrumViewerOptions = listOf(
         SpectrumViewerLauncher.BUILTIN to stringResource(R.string.settings_spectrum_builtin),
         SpectrumViewerLauncher.ASPECT_PRO to stringResource(R.string.settings_spectrum_aspect_pro),
-        SpectrumViewerLauncher.KASPEK to stringResource(R.string.settings_spectrum_kaspek)
+        SpectrumViewerLauncher.KASPEK to stringResource(R.string.settings_spectrum_kaspek),
+        SpectrumViewerLauncher.HEARUSY to stringResource(R.string.settings_spectrum_hearusy)
     )
     val metadataEditorIndex = metadataEditorOptions
         .indexOfFirst { it.first == metadataEditorId }
@@ -460,6 +472,8 @@ internal fun SettingsScanSection(
     val settingsManager = remember { SettingsManager.getInstance(context) }
     val autoScanLocalPlaylists by settingsManager.autoScanLocalPlaylists.collectAsState(initial = false)
     val minDurationSec by settingsManager.minDurationSec.collectAsState(initial = 15)
+    val filterVideoFiles by settingsManager.filterVideoFiles.collectAsState(initial = true)
+    var confirmAutoPlaylistScan by remember { mutableStateOf(false) }
     val artistSeparators by settingsManager.artistSeparators.collectAsState(
         initial = SettingsManager.DEFAULT_ARTIST_SEPARATORS
     )
@@ -470,6 +484,10 @@ internal fun SettingsScanSection(
     val genreProtectedNames by settingsManager.genreProtectedNames.collectAsState(initial = "")
     val tagIgnoreCase by settingsManager.tagIgnoreCase.collectAsState(initial = false)
     val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = true)
+    val showArtistIntroduction by settingsManager.showArtistIntroduction.collectAsState(initial = true)
+    val artistBioDownload by settingsManager.artistBioDownload.collectAsState(
+        initial = SettingsManager.DEFAULT_ARTIST_BIO_DOWNLOAD
+    )
     val artistCoverFolderUri by settingsManager.artistCoverFolderUri.collectAsState(initial = "")
     val coverExportFolderUri by settingsManager.coverExportFolderUri.collectAsState(initial = "")
     val artistCoverCarousel by settingsManager.artistCoverCarousel.collectAsState(initial = true)
@@ -532,10 +550,11 @@ internal fun SettingsScanSection(
                     title = stringResource(R.string.settings_auto_scan_local_playlists),
                     summary = stringResource(R.string.settings_auto_scan_local_playlists_summary),
                     checked = autoScanLocalPlaylists,
-                    onCheckedChange = {
-                        scope.launch {
-                            settingsManager.setAutoScanLocalPlaylists(it)
-                            settingsManager.setLocalPlaylistScanPromptHandled(true)
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            confirmAutoPlaylistScan = true
+                        } else {
+                            scope.launch { settingsManager.setAutoScanLocalPlaylists(false) }
                         }
                     }
                 )
@@ -548,6 +567,14 @@ internal fun SettingsScanSection(
                     valueRange = 0..60,
                     valueText = stringResource(R.string.settings_seconds_value, minDurationSec.coerceIn(0, 60)),
                     onValueChange = { sec -> scope.launch { settingsManager.setMinDurationSec(sec) } }
+                )
+            }
+            SettingsFocusAnchor(active = highlightKey == "filter_video_files") {
+                SwitchPreference(
+                    title = stringResource(R.string.settings_filter_video_files),
+                    summary = stringResource(R.string.settings_filter_video_files_summary),
+                    checked = filterVideoFiles,
+                    onCheckedChange = { scope.launch { settingsManager.setFilterVideoFiles(it) } }
                 )
             }
             SettingsFocusAnchor(active = highlightKey == "tag_ignore_case") {
@@ -564,6 +591,35 @@ internal fun SettingsScanSection(
                     summary = stringResource(R.string.settings_show_album_artists_summary),
                     checked = showAlbumArtists,
                     onCheckedChange = { scope.launch { settingsManager.setShowAlbumArtists(it) } }
+                )
+            }
+            SettingsFocusAnchor(active = highlightKey == "show_artist_introduction") {
+                SwitchPreference(
+                    title = stringResource(R.string.settings_show_artist_introduction),
+                    summary = stringResource(R.string.settings_show_artist_introduction_summary),
+                    checked = showArtistIntroduction,
+                    onCheckedChange = { scope.launch { settingsManager.setShowArtistIntroduction(it) } }
+                )
+            }
+            SettingsFocusAnchor(active = highlightKey == "artist_bio_download") {
+                val bioLabels = listOf(
+                    stringResource(R.string.settings_artist_bio_download_always),
+                    stringResource(R.string.settings_artist_bio_download_wifi),
+                    stringResource(R.string.settings_artist_bio_download_never)
+                )
+                val selectedBio = SettingsManager.normalizeArtistBioDownload(artistBioDownload)
+                    .coerceIn(bioLabels.indices)
+                WindowSpinnerPreference(
+                    title = stringResource(R.string.settings_artist_bio_download),
+                    summary = stringResource(
+                        R.string.settings_current_value,
+                        bioLabels[selectedBio]
+                    ),
+                    items = bioLabels.map { DropdownItem(title = it) },
+                    selectedIndex = selectedBio,
+                    onSelectedIndexChange = { index ->
+                        scope.launch { settingsManager.setArtistBioDownload(index) }
+                    }
                 )
             }
             SettingsFocusAnchor(active = highlightKey == "song_rating_display_stars") {
@@ -586,6 +642,26 @@ internal fun SettingsScanSection(
                 )
             }
         }
+    }
+
+    EllaMiuixDialog(
+        show = confirmAutoPlaylistScan,
+        title = stringResource(R.string.settings_auto_scan_local_playlists_confirm_title),
+        summary = stringResource(R.string.settings_auto_scan_local_playlists_confirm_summary),
+        onDismissRequest = { confirmAutoPlaylistScan = false }
+    ) {
+        EllaMiuixDialogActions(
+            cancelText = stringResource(R.string.common_cancel),
+            confirmText = stringResource(R.string.common_confirm),
+            onCancel = { confirmAutoPlaylistScan = false },
+            onConfirm = {
+                confirmAutoPlaylistScan = false
+                scope.launch {
+                    settingsManager.setAutoScanLocalPlaylists(true)
+                    settingsManager.setLocalPlaylistScanPromptHandled(true)
+                }
+            }
+        )
     }
 
     SettingsCardGroup(highlight = highlightKey == "scan") {

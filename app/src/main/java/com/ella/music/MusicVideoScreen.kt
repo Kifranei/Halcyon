@@ -79,6 +79,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.ella.music.data.SettingsManager
@@ -91,7 +92,9 @@ import com.ella.music.player.CenterChannelSuppressorAudioProcessor
 import com.ella.music.player.EllaRenderersFactory
 import com.ella.music.ui.player.GlowSeekBar
 import com.ella.music.ui.player.MusicVideoKtvLyrics
+import com.ella.music.ui.player.VideoAspectFrame
 import com.ella.music.ui.player.buildMusicVideoMediaItem
+import com.ella.music.ui.player.toPlaybackAspectRatio
 import com.ella.music.viewmodel.lyricIdentityKey
 import com.ella.music.viewmodel.LyricBlacklistRule
 import com.ella.music.viewmodel.filterBlacklistedLyricLines
@@ -125,19 +128,24 @@ internal fun DetailMusicVideoScreen(
     song: Song,
     source: Uri,
     videoAspectRatio: Float?,
+    initialLandscape: Boolean,
+    initialOrientationMode: Int,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as MusicVideoActivity
     val inPictureInPictureMode = activity.pictureInPictureMode
-    var landscape by remember { mutableStateOf(true) }
-    var captionsEnabled by remember { mutableStateOf(false) }
-    var ktvLyricsEnabled by remember { mutableStateOf(false) }
-    var accompanimentEnabled by remember { mutableStateOf(false) }
-    var controlsLocked by remember { mutableStateOf(false) }
+    var landscape by remember { mutableStateOf(initialLandscape) }
+    var orientationMode by remember { mutableStateOf(initialOrientationMode) }
     val captionPreferences = remember(context) {
         context.getSharedPreferences(MUSIC_VIDEO_CAPTION_PREFERENCES, Context.MODE_PRIVATE)
     }
+    var captionsEnabled by remember {
+        mutableStateOf(captionPreferences.getBoolean(MUSIC_VIDEO_CAPTIONS_ENABLED, false))
+    }
+    var ktvLyricsEnabled by remember { mutableStateOf(false) }
+    var accompanimentEnabled by remember { mutableStateOf(false) }
+    var controlsLocked by remember { mutableStateOf(false) }
     var captionTranslationEnabled by remember {
         mutableStateOf(
             captionPreferences.getBoolean(
@@ -155,17 +163,35 @@ internal fun DetailMusicVideoScreen(
     var captionSyncOffsetMs by remember(source) {
         mutableStateOf(captionPreferences.getLong(source.captionSyncPreferenceKey(), 0L))
     }
+    var videoResizeMode by remember(captionPreferences) {
+        mutableStateOf(
+            captionPreferences.getInt(
+                MUSIC_VIDEO_RESIZE_MODE,
+                AspectRatioFrameLayout.RESIZE_MODE_FIT
+            ).normalizedMusicVideoResizeMode()
+        )
+    }
     var showCaptionSettings by remember { mutableStateOf(false) }
     var showCaptureActions by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     val settingsManager = remember(context) { SettingsManager.getInstance(context) }
     val captureSubtitles by settingsManager.musicVideoCaptureSubtitles.collectAsState(initial = false)
+    val musicVideoStretchEnabled by settingsManager.musicVideoStretchEnabled.collectAsState(
+        initial = SettingsManager.DEFAULT_MUSIC_VIDEO_STRETCH_ENABLED
+    )
     val lyricOffsets by settingsManager.lyricOffsetOverrides.collectAsState(initial = emptyMap())
     val lyricLineBlacklist by settingsManager.lyricLineBlacklist.collectAsState(initial = emptyList())
     val hideLyricExtraInfo by settingsManager.hideLyricExtraInfo.collectAsState(initial = true)
     val importedMvOffsets by settingsManager.musicVideoOffsetsJson.collectAsState(initial = "")
     val effectiveMvOffsetMs = remember(source, importedMvOffsets) {
         MusicVideoOffsetsParser.loadForSource(context, source, importedMvOffsets).forSource(source)
+    }
+    // FIT/ZOOM remain the per-player choices. The global switch is an explicit opt-in override
+    // for videos whose author expects the surface to be stretched edge-to-edge.
+    val playbackVideoResizeMode = if (musicVideoStretchEnabled) {
+        AspectRatioFrameLayout.RESIZE_MODE_FILL
+    } else {
+        videoResizeMode
     }
     val repository = remember(context) { MusicRepository.getInstance(context) }
     val lyricsNeeded = captionsEnabled || ktvLyricsEnabled || (showCaptureActions && captureSubtitles)
@@ -196,12 +222,21 @@ internal fun DetailMusicVideoScreen(
     }
     val accompanimentProcessor = remember { CenterChannelSuppressorAudioProcessor() }
     val player = remember(source) {
+        val trackSelector = DefaultTrackSelector(context).apply {
+            // MV subtitle tracks are often undetermined-language TTML/WebVTT tracks. Keep them
+            // selectable so PlayerView can render the embedded KTV line when the video provides it.
+            parameters = buildUponParameters()
+                .setSelectUndeterminedTextLanguage(true)
+                .build()
+        }
         val renderersFactory = EllaRenderersFactory(context).apply {
             setExtraAudioProcessors(listOf(accompanimentProcessor))
             setEnableDecoderFallback(true)
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         }
-        ExoPlayer.Builder(context, renderersFactory).build().apply {
+        ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(trackSelector)
+            .build().apply {
             setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -264,11 +299,14 @@ internal fun DetailMusicVideoScreen(
             delay(100L)
         }
     }
-    LaunchedEffect(landscape) {
-        activity.requestedOrientation = if (landscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    LaunchedEffect(landscape, orientationMode) {
+        activity.requestedOrientation = when (orientationMode) {
+            SettingsManager.MUSIC_VIDEO_ORIENTATION_SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            else -> if (landscape) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
         }
         controlsVisible = true
         activity.setLandscapeImmersive(landscape)
@@ -295,21 +333,22 @@ internal fun DetailMusicVideoScreen(
         }
     }
     val captionsAvailable = song.duration > 0L && duration > 0L && abs(song.duration - duration) <= 10_000L
-    LaunchedEffect(captionsAvailable) {
-        if (!captionsAvailable) captionsEnabled = false
-    }
+    val effectiveCaptionsEnabled = captionsEnabled && captionsAvailable
 
     Box(modifier = Modifier.fillMaxSize().background(ComposeColor.Black)) {
         if (inPictureInPictureMode) {
             VideoSurface(
                 player = player,
+                resizeMode = playbackVideoResizeMode,
+                videoAspectRatio = videoAspectRatio,
                 modifier = Modifier.fillMaxSize()
             )
-            if (captionsEnabled) {
+            if (effectiveCaptionsEnabled) {
                 MusicVideoCaptions(
                     lyrics = lyrics,
                     position = position,
                     videoAspectRatio = videoAspectRatio,
+                    fillVideoBounds = playbackVideoResizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT,
                     positionOffset = captionOffset,
                     style = captionStyle,
                     showTranslation = captionTranslationEnabled,
@@ -327,7 +366,8 @@ internal fun DetailMusicVideoScreen(
                 duration = duration,
                 lyrics = lyrics,
                 videoAspectRatio = videoAspectRatio,
-                captionsEnabled = captionsEnabled,
+                videoResizeMode = playbackVideoResizeMode,
+                captionsEnabled = effectiveCaptionsEnabled,
                 captionTranslationEnabled = captionTranslationEnabled,
                 captionsAvailable = captionsAvailable,
                 ktvLyricsEnabled = ktvLyricsEnabled,
@@ -347,11 +387,17 @@ internal fun DetailMusicVideoScreen(
                 },
                 onToggleKtvLyrics = {
                     ktvLyricsEnabled = !ktvLyricsEnabled
-                    if (ktvLyricsEnabled) captionsEnabled = false
+                    if (ktvLyricsEnabled) {
+                        captionsEnabled = false
+                        captionPreferences.edit().putBoolean(MUSIC_VIDEO_CAPTIONS_ENABLED, false).apply()
+                    }
                 },
                 onToggleAccompaniment = { accompanimentEnabled = !accompanimentEnabled },
                 onToggleLock = { controlsLocked = !controlsLocked },
-                onPortrait = { landscape = false },
+                onPortrait = {
+                    orientationMode = SettingsManager.MUSIC_VIDEO_ORIENTATION_PORTRAIT
+                    landscape = false
+                },
                 onCapture = { showCaptureActions = true },
                 onPictureInPicture = {
                     if (!activity.enterMusicVideoPictureInPicture(videoAspectRatio)) {
@@ -369,6 +415,8 @@ internal fun DetailMusicVideoScreen(
             PortraitMusicVideoLayout(
                 song = song,
                 player = player,
+                videoResizeMode = playbackVideoResizeMode,
+                videoAspectRatio = videoAspectRatio,
                 isPlaying = isPlaying,
                 position = position,
                 duration = duration,
@@ -376,7 +424,10 @@ internal fun DetailMusicVideoScreen(
                 onBack = { player.pause(); onBack() },
                 onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
                 onSeek = { player.seekTo(it) },
-                onLandscape = { landscape = true },
+                onLandscape = {
+                    orientationMode = SettingsManager.MUSIC_VIDEO_ORIENTATION_LANDSCAPE
+                    landscape = true
+                },
                 onShare = { MusicVideoLauncher.share(context, source, song.title) },
                 onControlsVisibleChange = { controlsVisible = it }
             )
@@ -386,9 +437,11 @@ internal fun DetailMusicVideoScreen(
                 enabled = captionsEnabled,
                 translationEnabled = captionTranslationEnabled,
                 syncOffsetMs = captionSyncOffsetMs,
+                videoResizeMode = videoResizeMode,
                 style = captionStyle,
                 onEnabledChange = { enabled ->
                     captionsEnabled = enabled
+                    captionPreferences.edit().putBoolean(MUSIC_VIDEO_CAPTIONS_ENABLED, enabled).apply()
                     if (enabled) ktvLyricsEnabled = false
                 },
                 onTranslationEnabledChange = { enabled ->
@@ -401,6 +454,12 @@ internal fun DetailMusicVideoScreen(
                     captionSyncOffsetMs = offsetMs.coerceIn(-60_000L, 60_000L)
                     captionPreferences.edit()
                         .putLong(source.captionSyncPreferenceKey(), captionSyncOffsetMs)
+                        .apply()
+                },
+                onVideoResizeModeChange = { resizeMode ->
+                    videoResizeMode = resizeMode.normalizedMusicVideoResizeMode()
+                    captionPreferences.edit()
+                        .putInt(MUSIC_VIDEO_RESIZE_MODE, videoResizeMode)
                         .apply()
                 },
                 onStyleChange = { style ->
@@ -465,6 +524,8 @@ internal fun DetailMusicVideoScreen(
 private fun PortraitMusicVideoLayout(
     song: Song,
     player: ExoPlayer,
+    videoResizeMode: Int,
+    videoAspectRatio: Float?,
     isPlaying: Boolean,
     position: Long,
     duration: Long,
@@ -479,6 +540,8 @@ private fun PortraitMusicVideoLayout(
     Box(modifier = Modifier.fillMaxSize()) {
         VideoSurface(
             player = player,
+            resizeMode = videoResizeMode,
+            videoAspectRatio = videoAspectRatio,
             modifier = Modifier.fillMaxSize()
         )
         // Keep the gesture surface behind the controls but above the video. This makes a tap on
@@ -499,15 +562,21 @@ private fun PortraitMusicVideoLayout(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                    .padding(horizontal = 12.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     VideoIconButton(MiuixIcons.Regular.Back, stringResource(R.string.common_back), onBack)
-                    VideoIconButton(MiuixIcons.Regular.Share, stringResource(R.string.common_share), onShare)
+                    IconButton(onClick = onShare) {
+                        com.ella.music.ui.player.QuickActionIcon(
+                            kind = com.ella.music.ui.player.PlayerQuickActionKind.Share,
+                            color = ComposeColor.White,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
                 }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     ArtistTitleBlock(song = song)
@@ -531,6 +600,7 @@ private fun PortraitMusicVideoLayout(
 private fun LandscapeMusicVideoLayout(
     song: Song,
     player: ExoPlayer,
+    videoResizeMode: Int,
     isPlaying: Boolean,
     position: Long,
     duration: Long,
@@ -570,6 +640,8 @@ private fun LandscapeMusicVideoLayout(
     Box(modifier = Modifier.fillMaxSize()) {
         VideoSurface(
             player = player,
+            resizeMode = videoResizeMode,
+            videoAspectRatio = videoAspectRatio,
             modifier = Modifier.fillMaxSize()
         )
         // Keep the whole view tappable; controls sit above this layer and retain their own actions.
@@ -596,6 +668,7 @@ private fun LandscapeMusicVideoLayout(
                 lyrics = lyrics,
                 position = position,
                 videoAspectRatio = videoAspectRatio,
+                fillVideoBounds = videoResizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT,
                 outlined = true,
                 alternateCurrentAndNext = true,
                 modifier = Modifier.fillMaxSize()
@@ -605,6 +678,7 @@ private fun LandscapeMusicVideoLayout(
                 lyrics = lyrics,
                 position = position,
                 videoAspectRatio = videoAspectRatio,
+                fillVideoBounds = videoResizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT,
                 positionOffset = captionOffset,
                 style = captionStyle,
                 showTranslation = captionTranslationEnabled,
@@ -646,8 +720,8 @@ private fun LandscapeMusicVideoLayout(
                     }
                     IconButton(onClick = onPortrait) {
                         Icon(
-                            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_fullscreen_exit),
-                            contentDescription = stringResource(R.string.player_music_video_landscape),
+                            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_music_video_landscape),
+                            contentDescription = stringResource(R.string.player_music_video_portrait),
                             tint = ComposeColor.White,
                             modifier = Modifier.size(25.dp)
                         )
@@ -1022,10 +1096,12 @@ private fun MusicVideoCaptionSettingsOverlay(
     enabled: Boolean,
     translationEnabled: Boolean,
     syncOffsetMs: Long,
+    videoResizeMode: Int,
     style: MusicVideoCaptionStyle,
     onEnabledChange: (Boolean) -> Unit,
     onTranslationEnabledChange: (Boolean) -> Unit,
     onSyncOffsetChange: (Long) -> Unit,
+    onVideoResizeModeChange: (Int) -> Unit,
     onStyleChange: (MusicVideoCaptionStyle) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1086,6 +1162,29 @@ private fun MusicVideoCaptionSettingsOverlay(
                 onClick = { onTranslationEnabledChange(!translationEnabled) },
                 selected = translationEnabled
             )
+
+            CaptionSettingsHeading(stringResource(R.string.music_video_video_ratio))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VideoTextButton(
+                    text = stringResource(R.string.music_video_video_ratio_fit),
+                    onClick = {
+                        onVideoResizeModeChange(AspectRatioFrameLayout.RESIZE_MODE_FIT)
+                    },
+                    selected = videoResizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                    modifier = Modifier.weight(1f)
+                )
+                VideoTextButton(
+                    text = stringResource(R.string.music_video_video_ratio_zoom),
+                    onClick = {
+                        onVideoResizeModeChange(AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
+                    },
+                    selected = videoResizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             CaptionSettingsHeading(stringResource(R.string.music_video_caption_sync))
             Row(
@@ -1264,19 +1363,58 @@ private fun CaptionColorChoices(
 }
 
 @Composable
-private fun VideoSurface(player: ExoPlayer, modifier: Modifier) {
-    AndroidView(
-        factory = { viewContext ->
-            PlayerView(viewContext).apply {
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                setShutterBackgroundColor(Color.BLACK)
-                this.player = player
+private fun VideoSurface(
+    player: ExoPlayer,
+    resizeMode: Int,
+    videoAspectRatio: Float?,
+    modifier: Modifier
+) {
+    var playbackAspectRatio by remember(player) { mutableStateOf(videoAspectRatio) }
+    DisposableEffect(player) {
+        fun apply(size: androidx.media3.common.VideoSize) {
+            size.toPlaybackAspectRatio()?.let { playbackAspectRatio = it }
+        }
+        apply(player.videoSize)
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                apply(videoSize)
             }
-        },
-        update = { it.player = player },
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    // SurfaceView inside AndroidView fills the view and ignores PlayerView resize modes.
+    VideoAspectFrame(
+        aspectRatio = playbackAspectRatio,
+        resizeMode = resizeMode,
         modifier = modifier
-    )
+    ) { frameModifier ->
+        AndroidView(
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    useController = false
+                    this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    setShutterBackgroundColor(Color.BLACK)
+                    configureEmbeddedSubtitles()
+                    this.player = player
+                }
+            },
+            update = {
+                it.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                it.configureEmbeddedSubtitles()
+                it.player = player
+            },
+            modifier = frameModifier
+        )
+    }
+}
+
+private fun PlayerView.configureEmbeddedSubtitles() {
+    subtitleView?.apply {
+        visibility = android.view.View.VISIBLE
+        setApplyEmbeddedStyles(true)
+        setApplyEmbeddedFontSizes(true)
+    }
 }
 
 @Composable
@@ -1402,6 +1540,7 @@ private fun MusicVideoCaptions(
     lyrics: List<LyricLine>,
     position: Long,
     videoAspectRatio: Float?,
+    fillVideoBounds: Boolean,
     positionOffset: Offset?,
     style: MusicVideoCaptionStyle,
     showTranslation: Boolean,
@@ -1415,9 +1554,10 @@ private fun MusicVideoCaptions(
     BoxWithConstraints(modifier = modifier) {
         val density = androidx.compose.ui.platform.LocalDensity.current
         val screenRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
-        // PlayerView uses FIT, so place captions in this same fitted box rather than its black bars.
+        // Match PlayerView: FIT keeps the subtitle inside the video frame, while ZOOM uses the
+        // whole surface because the video itself is cropped to fill it.
         val frameModifier = when {
-            videoAspectRatio == null -> Modifier.fillMaxSize()
+            fillVideoBounds || videoAspectRatio == null -> Modifier.fillMaxSize()
             videoAspectRatio >= screenRatio -> Modifier.fillMaxWidth().aspectRatio(videoAspectRatio)
             else -> Modifier.fillMaxHeight().aspectRatio(videoAspectRatio)
         }.align(Alignment.Center)
@@ -1608,7 +1748,14 @@ private fun Uri.captionSyncPreferenceKey(): String =
     "sync_${toString().hashCode().toUInt().toString(16)}"
 
 private const val MUSIC_VIDEO_CAPTION_PREFERENCES = "music_video_caption_preferences"
+private const val MUSIC_VIDEO_CAPTIONS_ENABLED = "captions_enabled"
 private const val MUSIC_VIDEO_CAPTION_TRANSLATION_ENABLED = "translation_enabled"
+private const val MUSIC_VIDEO_RESIZE_MODE = "video_resize_mode"
+
+private fun Int.normalizedMusicVideoResizeMode(): Int = when (this) {
+    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+}
 
 private val CAPTION_TEXT_COLORS = listOf(
     0xFFFFFFFF.toInt(),

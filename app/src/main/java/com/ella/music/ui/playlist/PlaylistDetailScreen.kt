@@ -79,6 +79,9 @@ fun PlaylistDetailScreen(
     val currentSong by playerViewModel.currentSong.collectAsState()
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
+    com.ella.music.ui.components.RememberPlaybackSourceScreen(
+        com.ella.music.data.CategoryResumeKeys.playlist(playlistId)
+    )
     val librarySongs by mainViewModel.songs.collectAsState()
     val libraryCacheLoaded by mainViewModel.libraryCacheLoaded.collectAsState()
     val ratingRevision by mainViewModel.ratingRevision.collectAsState()
@@ -391,7 +394,11 @@ fun PlaylistDetailScreen(
                         } else {
                             {
                                 if (displayedSongs.isNotEmpty()) {
-                                    playerViewModel.setPlaylist(displayedSongs.shuffled(), 0)
+                                    playerViewModel.setPlaylist(
+                                        displayedSongs.shuffled(),
+                                        0,
+                                        resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.playlist(playlistId)
+                                    )
                                     if (openPlayerOnPlay) onNavigateToPlayer()
                                 }
                             }
@@ -405,7 +412,11 @@ fun PlaylistDetailScreen(
                         sortLabel = com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending()),
                         onPlayAll = {
                             if (displayedSongs.isNotEmpty()) {
-                                playerViewModel.setPlaylist(displayedSongs, 0)
+                                playerViewModel.setPlaylist(
+                                    displayedSongs,
+                                    0,
+                                    resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.playlist(playlistId)
+                                )
                                 if (openPlayerOnPlay) onNavigateToPlayer()
                             }
                         },
@@ -462,6 +473,23 @@ fun PlaylistDetailScreen(
                     )
                 }
 
+                item {
+                    com.ella.music.ui.components.ContinuePlaybackRow(
+                        songs = displayedSongs,
+                        categoryKey = com.ella.music.data.CategoryResumeKeys.playlist(playlistId),
+                        playbackStats = playbackStats,
+                        currentSong = currentSong,
+                        onContinue = { index ->
+                            playerViewModel.setPlaylist(
+                                displayedSongs,
+                                index,
+                                resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.playlist(playlistId)
+                            )
+                            if (openPlayerOnPlay) onNavigateToPlayer()
+                        }
+                    )
+                }
+
             if (displayedSongs.isEmpty() && librarySongs.isEmpty() && !libraryCacheLoaded) {
                 item {
                     EllaCenteredLoadingIndicator(modifier = Modifier.fillParentMaxSize())
@@ -511,6 +539,7 @@ fun PlaylistDetailScreen(
                             albumArtUri = albumArtUri,
                             loadCoverArt = mainViewModel::getCoverArtBitmap,
                             loadAudioInfo = mainViewModel::getAudioInfo,
+                            loadSongTagInfo = mainViewModel::getSongTagInfo,
                             selectionMode = selection.selectionMode,
                             selected = song.playlistIdentityKey() in selection.selectedIds,
                             dragSelectedSongs = selectedSongsForDrag,
@@ -522,7 +551,11 @@ fun PlaylistDetailScreen(
                                 if (selection.selectionMode) {
                                     selection.toggleSelection(songKey)
                                 } else {
-                                    playerViewModel.setPlaylist(displayedSongs, index)
+                                    playerViewModel.setPlaylist(
+                                        displayedSongs,
+                                        index,
+                                        resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.playlist(playlistId)
+                                    )
                                     if (openPlayerOnPlay) onNavigateToPlayer()
                                 }
                             },

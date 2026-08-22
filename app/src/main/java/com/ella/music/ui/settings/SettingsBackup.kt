@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -308,7 +307,7 @@ fun BackupSettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberSettingsScrollState("settings_backup"))
                 .padding(horizontal = 12.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -349,6 +348,13 @@ fun BackupSettingsScreen(
                             }
                         )
                     }
+                    ArrowPreference(
+                        title = stringResource(R.string.settings_backup_restore_playback_title),
+                        summary = stringResource(R.string.settings_backup_restore_playback_summary),
+                        onClick = {
+                            playbackImportLauncher.launch(arrayOf("application/json", "text/json", "text/*"))
+                        }
+                    )
                 }
             }
 

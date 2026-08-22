@@ -46,8 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.ella.music.R
+import com.ella.music.data.CategoryResumeKeys
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.playlistIdentityKey
+import com.ella.music.data.playbackSourcesForSongs
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.MetadataCategoryItem
@@ -68,7 +70,6 @@ import com.ella.music.ui.components.SideIndexListEndPadding
 import com.ella.music.ui.components.SortDropdownMenu
 import com.ella.music.ui.components.directionalSortDropdownItems
 import com.ella.music.ui.components.ellaPageBackground
-import com.ella.music.ui.components.wallpaperContentOverlayColor
 import com.ella.music.ui.folder.toFolderSettingList
 import com.ella.music.ui.listmodel.SortDirection
 import com.ella.music.ui.settings.findComponentActivity
@@ -79,9 +80,11 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.AddFolder
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Play
+import top.yukonga.miuix.kmp.icon.extended.Forward
 import top.yukonga.miuix.kmp.icon.extended.Pin
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -177,6 +180,13 @@ fun MetadataCategoryScreen(
             .flatMap { categoryName -> mainViewModel.getSongsForMetadataCategory(type, categoryName).asSequence() }
             .distinctBy { it.playlistIdentityKey() }
             .toList()
+    fun selectedActionSongSources(): Map<String, String> =
+        playbackSourcesForSongs(
+            selection.selectedIds.map { categoryName ->
+                CategoryResumeKeys.metadata(type, categoryName) to
+                    mainViewModel.getSongsForMetadataCategory(type, categoryName)
+            }
+        )
     fun toggleSelectAllVisibleItems() {
         if (currentSelectionKeys.isEmpty()) return
         val visible = currentSelectionKeys.toSet()
@@ -221,15 +231,11 @@ fun MetadataCategoryScreen(
         LibrarySortUiState.updateMetadataCategorySortIndex(type, sortIndex)
     }
 
-    val overlayColor = wallpaperContentOverlayColor()
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
     ) {
-        if (overlayColor.alpha > 0f) {
-            Box(modifier = Modifier.fillMaxSize().background(overlayColor))
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -281,16 +287,14 @@ fun MetadataCategoryScreen(
                             if (selectedSongs.isEmpty()) {
                                 Toast.makeText(context, context.getString(R.string.library_select_songs_first), Toast.LENGTH_SHORT).show()
                             } else {
-                                playerViewModel.playNext(selectedSongs)
+                                playerViewModel.playNext(selectedSongs, selectedActionSongSources())
                                 Toast.makeText(context, context.getString(R.string.song_more_added_to_play_next), Toast.LENGTH_SHORT).show()
                                 selection.finishSelectionMode()
                             }
                         }) {
-                            Icon(
-                                imageVector = MiuixIcons.Regular.Play,
+                            com.ella.music.ui.components.PlayNextActionIcon(
                                 contentDescription = stringResource(R.string.song_more_play_next),
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
+                                tint = MiuixTheme.colorScheme.primary
                             )
                         }
                         IconButton(onClick = {
@@ -301,11 +305,9 @@ fun MetadataCategoryScreen(
                                 playlistPickerSongs = selectedSongs
                             }
                         }) {
-                            Icon(
-                                imageVector = MiuixIcons.Regular.Add,
+                            com.ella.music.ui.components.AddToPlaylistActionIcon(
                                 contentDescription = stringResource(R.string.song_more_add_to_playlist),
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
+                                tint = MiuixTheme.colorScheme.primary
                             )
                         }
                         if (type != "folder") {
@@ -471,7 +473,18 @@ fun MetadataCategoryScreen(
                             leadingContent = {
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && randomCategorySongs.isNotEmpty(),
-                                    onClick = { playerViewModel.setPlaylist(randomCategorySongs.shuffled(), 0) }
+                                    onClick = {
+                                        playerViewModel.setPlaylist(
+                                            randomCategorySongs.shuffled(),
+                                            0,
+                                            songSources = playbackSourcesForSongs(
+                                                displayedItems.map { item ->
+                                                    CategoryResumeKeys.metadata(type, item.name) to
+                                                        mainViewModel.getSongsForMetadataCategory(type, item.name)
+                                                }
+                                            )
+                                        )
+                                    }
                                 )
                             }
                         )

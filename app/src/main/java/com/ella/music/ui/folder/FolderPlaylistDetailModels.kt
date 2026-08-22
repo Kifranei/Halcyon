@@ -51,7 +51,7 @@ internal enum class FolderPlaylistFolderSortMode(@param:StringRes val labelRes: 
 }
 
 internal fun FolderPlaylistSongSortMode.isDescending(): Boolean = when (this) {
-    FolderPlaylistSongSortMode.Custom,
+    FolderPlaylistSongSortMode.CustomDesc,
     FolderPlaylistSongSortMode.TitleDesc,
     FolderPlaylistSongSortMode.FileNameDesc,
     FolderPlaylistSongSortMode.Duration,
@@ -80,15 +80,6 @@ internal data class FolderPlaylistFolderEntry(
     val dateModified: Long,
     val coverModel: Any?
 )
-
-internal enum class EditorFolderSort(@param:StringRes val labelRes: Int) {
-    ModifiedTime(R.string.playlist_song_sort_date_modified),
-    Name(R.string.playlist_sort_name),
-    SongCount(R.string.playlist_sort_song_count),
-    ModifiedTimeAsc(R.string.playlist_song_sort_date_modified),
-    NameDesc(R.string.playlist_sort_name),
-    SongCountAsc(R.string.playlist_sort_song_count)
-}
 
 internal fun List<Song>.sortedForFolderPlaylistDetail(
     mode: FolderPlaylistSongSortMode,
@@ -120,7 +111,7 @@ internal fun List<FolderPlaylistFolderEntry>.sortedForFolderPlaylistDetail(
     FolderPlaylistFolderSortMode.Custom -> applyFolderPlaylistFolderOrder(customOrderPaths)
         .ifEmpty { sortedBy { it.displayName.musicSortKey() } }
     FolderPlaylistFolderSortMode.Name -> sortedBy { it.displayName.musicSortKey() }
-    FolderPlaylistFolderSortMode.CustomDesc -> sortedByDescending { it.displayName.musicSortKey() }
+    FolderPlaylistFolderSortMode.CustomDesc -> applyFolderPlaylistFolderOrder(customOrderPaths).asReversed()
     FolderPlaylistFolderSortMode.NameDesc -> sortedByDescending { it.displayName.musicSortKey() }
     FolderPlaylistFolderSortMode.SongCount ->
         sortedWith(compareByDescending<FolderPlaylistFolderEntry> { it.songCount }.thenBy { it.displayName.musicSortKey() })

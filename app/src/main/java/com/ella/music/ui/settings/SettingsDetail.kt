@@ -1,16 +1,18 @@
 package com.ella.music.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +47,11 @@ enum class SettingsDetailMode {
     Integrations,
     Lyrics
 }
+
+internal fun shouldHandleHomeDisplayBackLocally(
+    showHomeDisplayPage: Boolean,
+    initialHomeDisplay: Boolean
+): Boolean = showHomeDisplayPage && !initialHomeDisplay
 
 @Composable
 fun SettingsDetailScreen(
@@ -110,12 +118,22 @@ fun SettingsDetailScreen(
         HomePreferenceItem("lx", "LX Music", stringResource(R.string.home_import_api_source)),
         HomePreferenceItem("webdav", "WebDAV", stringResource(R.string.home_connect_cloud_music))
     )
-    var showHomeDisplayPage by remember(initialHomeDisplay) { mutableStateOf(initialHomeDisplay) }
-    val contentScrollState = rememberScrollState()
-    LaunchedEffect(showHomeDisplayPage) {
-        contentScrollState.scrollTo(0)
-    }
     val effectiveMode = if (showOnlyLyrics) SettingsDetailMode.Lyrics else mode
+    var showHomeDisplayPage by remember(initialHomeDisplay) { mutableStateOf(initialHomeDisplay) }
+    // Keep both viewports alive while the nested page is open. They are still scoped to this
+    // navigation entry, so leaving the secondary settings page resets them on the next visit.
+    val detailScrollState = rememberSettingsScrollState("settings_detail_${effectiveMode.name}")
+    val homeDisplayScrollState = rememberSettingsScrollState("settings_home_display")
+    val contentScrollState = if (showHomeDisplayPage) homeDisplayScrollState else detailScrollState
+    LaunchedEffect(showHomeDisplayPage) {
+        if (showHomeDisplayPage) homeDisplayScrollState.scrollTo(0)
+    }
+
+    BackHandler(
+        enabled = shouldHandleHomeDisplayBackLocally(showHomeDisplayPage, initialHomeDisplay)
+    ) {
+        showHomeDisplayPage = false
+    }
 
     Column(
         modifier = Modifier
@@ -133,7 +151,15 @@ fun SettingsDetailScreen(
             },
             color = pageBackground,
             navigationIcon = {
-                IconButton(onClick = { if (showHomeDisplayPage && !initialHomeDisplay) showHomeDisplayPage = false else onBack() }) {
+                IconButton(
+                    onClick = {
+                        if (shouldHandleHomeDisplayBackLocally(showHomeDisplayPage, initialHomeDisplay)) {
+                            showHomeDisplayPage = false
+                        } else {
+                            onBack()
+                        }
+                    }
+                ) {
                     Icon(
                         imageVector = MiuixIcons.Regular.Back,
                         contentDescription = stringResource(R.string.common_back),
@@ -151,6 +177,45 @@ fun SettingsDetailScreen(
                 .padding(horizontal = 12.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
+
+            if (effectiveMode == SettingsDetailMode.AppearanceHome) {
+                // Keep the appearance controls composed while Home Display is open. Their
+                // DataStore collectors therefore keep their latest values and switches do not
+                // flash through defaults when the nested page closes (#473).
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (showHomeDisplayPage) Modifier.height(0.dp).clipToBounds() else Modifier)
+                ) {
+                    Column {
+                        SettingsAppearanceSection(
+                            highlightKey = highlightKey,
+                            onNavigateToBottomNavigationSettings = onNavigateToBottomNavigationSettings
+                        )
+                        SettingsCardGroup(highlight = highlightKey == "lyric_font") {
+                            ArrowPreference(
+                                title = stringResource(R.string.settings_font_settings),
+                                summary = listOf(
+                                    lyricWesternFontName.ifBlank { stringResource(R.string.settings_lyric_font_western_default) },
+                                    lyricCjkFontName.ifBlank { stringResource(R.string.settings_lyric_font_cjk_default) }
+                                ).joinToString(" / "),
+                                onClick = onNavigateToLyricFont
+                            )
+                        }
+                        SettingsHomeCustomizeSection(
+                            highlightKey = highlightKey,
+                            onOpenHomeDisplay = {
+                                showHomeDisplayPage = true
+                                scope.launch { homeDisplayScrollState.scrollTo(0) }
+                            }
+                        )
+                    }
+                }
+                if (!showHomeDisplayPage) {
+                    Spacer(modifier = Modifier.height(160.dp))
+                    return@Column
+                }
+            }
 
             if (showHomeDisplayPage) {
                 HomeDisplaySettingsPage(
@@ -217,24 +282,7 @@ fun SettingsDetailScreen(
 
             when (effectiveMode) {
                 SettingsDetailMode.AppearanceHome -> {
-                    SettingsAppearanceSection(
-                        highlightKey = highlightKey,
-                        onNavigateToBottomNavigationSettings = onNavigateToBottomNavigationSettings
-                    )
-                    SettingsCardGroup(highlight = highlightKey == "lyric_font") {
-                        ArrowPreference(
-                            title = stringResource(R.string.settings_font_settings),
-                            summary = listOf(
-                                lyricWesternFontName.ifBlank { stringResource(R.string.settings_lyric_font_western_default) },
-                                lyricCjkFontName.ifBlank { stringResource(R.string.settings_lyric_font_cjk_default) }
-                            ).joinToString(" / "),
-                            onClick = onNavigateToLyricFont
-                        )
-                    }
-                    SettingsHomeCustomizeSection(
-                        highlightKey = highlightKey,
-                        onOpenHomeDisplay = { showHomeDisplayPage = true }
-                    )
+                    // Composed above so it remains alive while Home Display is visible.
                 }
                 SettingsDetailMode.LibraryScanning -> {
                     SettingsLibrarySourceSection(

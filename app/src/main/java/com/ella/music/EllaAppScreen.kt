@@ -12,13 +12,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,10 +41,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -42,6 +55,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -52,28 +67,39 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import com.ella.music.data.BottomBarGlassEffect
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.repository.MusicScanSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import com.ella.music.ui.components.MiniPlayerLyricTiming
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.TagEditorEditTracker
 import com.ella.music.ui.components.updateEllaDynamicShortcuts
 import com.ella.music.ui.navigation.AppNavigation
 import com.ella.music.ui.navigation.EXTRA_SHORTCUT_ROUTE
+import com.ella.music.ui.navigation.LocalAppNavigator
 import com.ella.music.ui.navigation.Screen
 import com.ella.music.ui.navigation.EXTRA_SHORTCUT_ACTION
 import com.ella.music.ui.navigation.SHORTCUT_ACTION_PLAY
 import com.ella.music.ui.navigation.SHORTCUT_ACTION_SHUFFLE_ALL
 import com.ella.music.player.DesktopLyricService
 import com.ella.music.ui.player.PlayerScreen
+import com.ella.music.ui.search.LocalLibrarySearchDockState
+import com.ella.music.ui.search.rememberLibrarySearchDockState
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import top.yukonga.miuix.kmp.blur.layerBackdrop as layerMiuixBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -114,6 +140,7 @@ fun EllaApp(
                 appWallpaperUri = settingsManager.appWallpaperUri.first(),
                 appWallpaperOpacity = settingsManager.appWallpaperOpacity.first(),
                 appWallpaperDim = settingsManager.appWallpaperDim.first(),
+                appWallpaperContentOverlay = settingsManager.appWallpaperContentOverlay.first(),
                 startupPosterEnabled = settingsManager.startupPosterEnabled.first(),
                 startupPosterUri = settingsManager.startupPosterUri.first(),
                 startupPosterDurationMs = settingsManager.startupPosterDurationMs.first(),
@@ -131,6 +158,63 @@ fun EllaApp(
     var showPlayerOverlay by remember { mutableStateOf(false) }
     var playerDismissProgress by remember { mutableFloatStateOf(0f) }
     var playerOverlayOpenToken by remember { mutableIntStateOf(0) }
+    var snapPlayerOverlay by remember { mutableStateOf(false) }
+    suspend fun openPlaybackSource() {
+        val songKey = playerViewModel.currentSong.value?.playlistIdentityKey()
+        val source = com.ella.music.data.PlaybackSourceNavigation.resolvedSourceKey(songKey)
+            ?: playerViewModel.playbackSourceKey.value
+        val route = playbackSourceRoute(source) ?: return
+        val entry = navController.currentBackStackEntry
+        val alreadyThere = isAtPlaybackSourceRoute(
+            destinationRoute = entry?.destination?.route,
+            argument = { name -> entry?.arguments?.get(name) },
+            target = route
+        )
+        if (!alreadyThere) navController.navigate(route)
+        withTimeoutOrNull(1_200L) {
+            snapshotFlow { navController.currentBackStackEntry }.first { current ->
+                isAtPlaybackSourceRoute(
+                    destinationRoute = current?.destination?.route,
+                    argument = { name -> current?.arguments?.get(name) },
+                    target = route
+                )
+            }
+        }
+        snapPlayerOverlay = true
+        showPlayerOverlay = false
+        playerDismissProgress = 0f
+        delay(48L)
+        playerViewModel.requestLocateCurrentSong()
+        delay(360L)
+        playerViewModel.requestLocateCurrentSong()
+    }
+    LaunchedEffect(navController) {
+        com.ella.music.data.PlaybackSourceNavigation.requests.collect {
+            openPlaybackSource()
+        }
+    }
+    val currentRouteIdentity = navRouteIdentity(
+        destinationRoute = navBackStackEntry?.destination?.route,
+        argument = { name -> navBackStackEntry?.arguments?.get(name) }
+    )
+    var returnToPlayerRoute by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentRouteIdentity) {
+        val saved = returnToPlayerRoute ?: return@LaunchedEffect
+        if (currentRouteIdentity == saved) {
+            returnToPlayerRoute = null
+            playerDismissProgress = 0f
+            // Snap the resident overlay back instead of playing the open animation.
+            // Animating made returning from artist/album/lyrics feel like a close + reopen (#469).
+            snapPlayerOverlay = true
+            showPlayerOverlay = true
+        } else if (showPlayerOverlay) {
+            // Keep the player covering the previous page until the destination is on-screen,
+            // then drop it. Hiding first flashes Home under the overlay (#495).
+            snapPlayerOverlay = true
+            showPlayerOverlay = false
+            playerDismissProgress = 0f
+        }
+    }
     // Keep the player surface resident in the composition tree once it has been opened, and
     // drive open/close with a pure translationY slide instead of adding/removing the whole
     // (very heavy) PlayerScreen each time. This removes the first-composition cost that used
@@ -141,13 +225,23 @@ fun EllaApp(
     val playerOpenAnim = remember { Animatable(1f) }
     LaunchedEffect(showPlayerOverlay) {
         if (showPlayerOverlay) playerEverShown = true
-        playerOpenAnim.animateTo(
-            targetValue = if (showPlayerOverlay) 0f else 1f,
-            animationSpec = tween(
-                durationMillis = if (showPlayerOverlay) 320 else 260,
-                easing = if (showPlayerOverlay) FastOutSlowInEasing else LinearOutSlowInEasing
+        val target = if (showPlayerOverlay) 0f else 1f
+        if (snapPlayerOverlay) {
+            playerOpenAnim.snapTo(target)
+            snapPlayerOverlay = false
+        } else {
+            playerOpenAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(
+                    durationMillis = if (showPlayerOverlay) 240 else 200,
+                    easing = if (showPlayerOverlay) {
+                        CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                    } else {
+                        CubicBezierEasing(0.4f, 0f, 1f, 1f)
+                    }
+                )
             )
-        )
+        }
     }
     val isPlayerVisible = showPlayerOverlay || currentRoute == Screen.Player.route
     val showLyrics by playerViewModel.showLyrics.collectAsState()
@@ -246,6 +340,24 @@ fun EllaApp(
                     navController.navigate(Screen.Player.route) {
                         launchSingleTop = true
                     }
+                }
+            }
+        }
+
+        val handoffUri = currentProcessingIntent.value?.data
+            ?.takeIf { it.scheme == "halcyon" && it.host == "player" }
+        if (handoffUri != null) {
+            val handoffId = handoffUri.getQueryParameter("id")?.toLongOrNull()
+            val handoffPath = handoffUri.getQueryParameter("path")
+            val songs = mainViewModel.songs.first { it.isNotEmpty() }
+            val handoffSong = songs.firstOrNull { song ->
+                (handoffId != null && song.id == handoffId) ||
+                    (!handoffPath.isNullOrBlank() && song.path == handoffPath)
+            }
+            if (handoffSong != null) {
+                playerViewModel.playSong(handoffSong)
+                handoffUri.getQueryParameter("position")?.toLongOrNull()?.let { positionMs ->
+                    playerViewModel.seekTo(positionMs.coerceAtLeast(0L))
                 }
             }
         }
@@ -414,6 +526,9 @@ fun EllaApp(
     val appWallpaperUri by settingsManager.appWallpaperUri.collectAsState(initial = initialUiSettings.appWallpaperUri)
     val appWallpaperOpacity by settingsManager.appWallpaperOpacity.collectAsState(initial = initialUiSettings.appWallpaperOpacity)
     val appWallpaperDim by settingsManager.appWallpaperDim.collectAsState(initial = initialUiSettings.appWallpaperDim)
+    val appWallpaperContentOverlay by settingsManager.appWallpaperContentOverlay.collectAsState(
+        initial = initialUiSettings.appWallpaperContentOverlay
+    )
     val startupPosterEnabled by settingsManager.startupPosterEnabled.collectAsState(initial = initialUiSettings.startupPosterEnabled)
     val startupPosterUri by settingsManager.startupPosterUri.collectAsState(initial = initialUiSettings.startupPosterUri)
     val startupPosterDurationMs by settingsManager.startupPosterDurationMs.collectAsState(
@@ -486,10 +601,11 @@ fun EllaApp(
         if (!showMiniPlayer || !canCompactBottomDock) bottomDockMode = BottomDockMode.Expanded
     }
 
-    val dockScrollConnection = remember(showMiniPlayer, canCompactBottomDock) {
+    val inSearchDock = currentRoute.isSearchRoute()
+    val dockScrollConnection = remember(showMiniPlayer, canCompactBottomDock, inSearchDock) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (!showMiniPlayer || !canCompactBottomDock || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (inSearchDock || !showMiniPlayer || !canCompactBottomDock || source != NestedScrollSource.UserInput) return Offset.Zero
                 when {
                     available.y < -12f -> bottomDockMode = BottomDockMode.Compact
                     available.y > 16f -> bottomDockMode = BottomDockMode.Expanded
@@ -530,7 +646,6 @@ fun EllaApp(
     val contentModifier = Modifier
         .fillMaxSize()
         .then(if (wallpaperVisible) Modifier else Modifier.background(MiuixTheme.colorScheme.background))
-        .layerMiuixBackdrop(miuixBackdrop)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -557,6 +672,24 @@ fun EllaApp(
                 )
             }
         } else {
+            val librarySearchDockState = rememberLibrarySearchDockState()
+            CompositionLocalProvider(
+                LocalAppNavigator provides { route ->
+                    if (showPlayerOverlay) {
+                        returnToPlayerRoute = currentRouteIdentity
+                        snapPlayerOverlay = true
+                        showPlayerOverlay = false
+                        playerDismissProgress = 0f
+                    }
+                    navController.navigate(route)
+                },
+                LocalLibrarySearchDockState provides librarySearchDockState
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerMiuixBackdrop(miuixBackdrop)
+            ) {
             if (wallpaperVisible) {
                 val wallpaperDimAlpha = appWallpaperDim.coerceIn(0, 80) / 100f
                 val wallpaperWash = if (isDarkTheme) ComposeColor.Black else ComposeColor.White
@@ -587,11 +720,18 @@ fun EllaApp(
                             )
                     )
                 }
+                val contentOverlayAlpha = appWallpaperContentOverlay.coerceIn(0, 80) / 100f
+                val contentOverlayColor = if (isDarkTheme) {
+                    ComposeColor.Black.copy(alpha = (contentOverlayAlpha * 0.82f).coerceAtMost(0.70f))
+                } else {
+                    ComposeColor.White.copy(alpha = (contentOverlayAlpha * 0.95f).coerceAtMost(0.78f))
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(contentOverlayColor)
+                )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-            ) {
                 AppNavigation(
                     navController = navController,
                     mainViewModel = mainViewModel,
@@ -604,6 +744,7 @@ fun EllaApp(
                         showPlayerOverlay = true
                     }
                 )
+            }
                 FloatingBottomControls(
                     showMiniPlayer = showMiniPlayer,
                     showBottomBar = showBottomBar,
@@ -626,6 +767,7 @@ fun EllaApp(
                     canCompact = canCompactBottomDock,
                     backdrop = miuixBackdrop,
                     glassEffect = bottomBarGlassEffect,
+                    stabilizeOverWallpaper = false,
                     mainViewModel = mainViewModel,
                     playerViewModel = playerViewModel,
                     onNavigate = { route ->
@@ -646,18 +788,30 @@ fun EllaApp(
                         playerOverlayOpenToken++
                         showPlayerOverlay = true
                     },
+                    onNavigatePlaybackSource = {
+                        scope.launch { openPlaybackSource() }
+                    },
                     onExpand = {
                         bottomDockMode = BottomDockMode.Expanded
                     },
+                    onExitSearch = {
+                        if (!navController.popBackStack()) {
+                            navController.navigateBottomDockRoute(Screen.Home.route, currentRoute)
+                        }
+                    },
                     modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
                 )
-            }
             if (playerResident) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            translationY = playerOpenAnim.value * size.height
+                            val t = playerOpenAnim.value
+                            translationY = t * size.height
+                            val scale = 1f - 0.06f * t
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0.5f, 1f)
                         }
                 ) {
                 PlayerScreen(
@@ -666,31 +820,26 @@ fun EllaApp(
                     playerVisible = showPlayerOverlay,
                     onBack = {
                         playerViewModel.setShowLyrics(false)
+                        // The dismiss host already slid the player off-screen. Don't run a second
+                        // overlay close animation or the mini-player waits twice as long (#469).
+                        snapPlayerOverlay = playerDismissProgress > 0.85f
                         showPlayerOverlay = false
                         playerDismissProgress = 0f
                     },
                     onNavigateToAlbum = { albumId ->
-                        playerViewModel.setShowLyrics(false)
-                        showPlayerOverlay = false
-                        playerDismissProgress = 0f
+                        returnToPlayerRoute = currentRouteIdentity
                         navController.navigate(Screen.AlbumDetail.createRoute(albumId))
                     },
                     onNavigateToArtist = { artistName ->
-                        playerViewModel.setShowLyrics(false)
-                        showPlayerOverlay = false
-                        playerDismissProgress = 0f
+                        returnToPlayerRoute = currentRouteIdentity
                         navController.navigate(Screen.ArtistDetail.createRoute(artistName))
                     },
                     onNavigateToMetadataCategory = { type, name ->
-                        playerViewModel.setShowLyrics(false)
-                        showPlayerOverlay = false
-                        playerDismissProgress = 0f
+                        returnToPlayerRoute = currentRouteIdentity
                         navController.navigate(Screen.MetadataCategoryDetail.createRoute(type, name))
                     },
                     onNavigateToEqualizer = {
-                        playerViewModel.setShowLyrics(false)
-                        showPlayerOverlay = false
-                        playerDismissProgress = 0f
+                        returnToPlayerRoute = currentRouteIdentity
                         navController.navigate(Screen.Equalizer.createRoute())
                     },
                     onDismissProgressChange = { progress ->
@@ -799,7 +948,29 @@ fun EllaApp(
                     }
                 }
             )
+            }
         }
+    }
+}
+
+private fun playbackSourceRoute(key: String?): String? {
+    val source = key?.takeIf { it.isNotBlank() } ?: return null
+    return when {
+        source == com.ella.music.data.CategoryResumeKeys.DASHBOARD -> Screen.Home.route
+        source == com.ella.music.data.CategoryResumeKeys.HOME -> Screen.Library.route
+        source.startsWith("album:") -> source.substringAfter("album:").toLongOrNull()
+            ?.let(Screen.AlbumDetail::createRoute)
+        source.startsWith("playlist:") -> Screen.PlaylistDetail.createRoute(source.substringAfter("playlist:"))
+        source.startsWith("folderPlaylist:") ->
+            Screen.FolderPlaylistDetail.createRoute(source.substringAfter("folderPlaylist:"))
+        source == com.ella.music.data.CategoryResumeKeys.FOLDER_HIERARCHY -> Screen.Folder.createRoute()
+        source.startsWith("folder:") -> Screen.FolderDetail.createRoute(source.substringAfter("folder:"))
+        source.startsWith("artist:") -> Screen.ArtistDetail.createRoute(source.substringAfter("artist:"))
+        source.startsWith("category:") -> source.split(':', limit = 3).takeIf { it.size == 3 }
+            ?.let { parts -> Screen.MetadataCategoryDetail.createRoute(parts[1], parts[2]) }
+        source.startsWith("analysis:") -> source.split(':', limit = 3).takeIf { it.size == 3 }
+            ?.let { parts -> Screen.LibraryAnalysis.createBucketRoute(parts[1] == "quality", parts[2]) }
+        else -> null
     }
 }
 
@@ -815,6 +986,7 @@ private data class EllaInitialUiSettings(
     val appWallpaperUri: String,
     val appWallpaperOpacity: Int,
     val appWallpaperDim: Int,
+    val appWallpaperContentOverlay: Int,
     val startupPosterEnabled: Boolean,
     val startupPosterUri: String,
     val startupPosterDurationMs: Int,

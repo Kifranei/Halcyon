@@ -1,18 +1,21 @@
 package com.ella.music.ui.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -27,6 +30,39 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+internal object SettingsRememberedValues {
+    private val values = mutableMapOf<String, Any?>()
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T> read(key: String, fallback: T): T = (values[key] as? T) ?: fallback
+
+    fun <T> write(key: String, value: T) {
+        values[key] = value
+    }
+}
+
+@Composable
+internal fun <T> kotlinx.coroutines.flow.Flow<T>.collectCachedAsState(
+    key: String,
+    initial: T
+): androidx.compose.runtime.State<T> {
+    val state = collectAsState(initial = SettingsRememberedValues.read(key, initial))
+    SettingsRememberedValues.write(key, state.value)
+    return state
+}
+
+@Composable
+internal fun rememberSettingsScrollState(key: String): ScrollState {
+    // The navigation entry owns this saved state: opening a child preserves the viewport, while
+    // popping this page and entering it again creates a fresh state at the top (#161, #473).
+    return rememberSaveable(key, saver = ScrollState.Saver) { ScrollState(0) }
+}
+
+@Composable
+internal fun rememberSettingsLazyListState(key: String): LazyListState {
+    return rememberSaveable(key, saver = LazyListState.Saver) { LazyListState(0, 0) }
+}
 
 @Composable
 internal fun SettingsCardGroup(
@@ -81,7 +117,7 @@ internal fun SettingsFocusAnchor(
     LaunchedEffect(active) {
         if (active) bringIntoViewRequester.bringIntoView()
     }
-    Box(
+    Column(
         modifier = modifier.bringIntoViewRequester(bringIntoViewRequester)
     ) {
         content()

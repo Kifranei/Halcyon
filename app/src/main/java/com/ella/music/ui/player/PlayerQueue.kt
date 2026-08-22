@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +66,7 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.AddFolder
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Unlock
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -121,8 +122,12 @@ internal fun PlayerQueueMenu(
     onRandomizeQueue: () -> Unit,
     onAddQueueToPlaylist: () -> Unit,
     onClearQueue: () -> Unit,
+    onNavigateToPlaybackSource: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val playbackSourceKey by com.ella.music.data.PlaybackSourceNavigation.sourceKey.collectAsState()
+    val navigateToPlaybackSource = onNavigateToPlaybackSource
+        ?: playbackSourceKey?.let { { com.ella.music.data.PlaybackSourceNavigation.request() } }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var manualPlaylist by remember(playlist) { mutableStateOf(buildQueueEntries(playlist)) }
@@ -158,7 +163,7 @@ internal fun PlayerQueueMenu(
     Column(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 8.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier
@@ -168,7 +173,7 @@ internal fun PlayerQueueMenu(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .playerNoIndicationClick(onCyclePlaybackMode),
                 contentAlignment = Alignment.Center
@@ -193,7 +198,7 @@ internal fun PlayerQueueMenu(
             if (playlist.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .playerNoIndicationClick(onToggleQueueLock),
                     contentAlignment = Alignment.Center
@@ -208,13 +213,13 @@ internal fun PlayerQueueMenu(
                         } else {
                             MiuixTheme.colorScheme.onSurfaceVariantSummary
                         },
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
                 if (!queueLocked && playlist.size > 1) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(42.dp)
                             .clip(CircleShape)
                             .playerNoIndicationClick(onRandomizeQueue),
                         contentAlignment = Alignment.Center
@@ -223,27 +228,26 @@ internal fun PlayerQueueMenu(
                             painter = painterResource(id = R.drawable.ic_shuffle),
                             contentDescription = stringResource(R.string.player_randomize_queue),
                             tint = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .playerNoIndicationClick(onAddQueueToPlaylist),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = MiuixIcons.Regular.Add,
+                    com.ella.music.ui.components.AddToPlaylistActionIcon(
                         contentDescription = stringResource(R.string.player_add_to_playlist),
                         tint = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .playerNoIndicationClick {
                             if (currentIndex >= 0) {
@@ -256,13 +260,13 @@ internal fun PlayerQueueMenu(
                         painter = painterResource(id = R.drawable.ic_my_location),
                         contentDescription = stringResource(R.string.player_locate_current_song),
                         tint = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
                 if (!queueLocked) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(42.dp)
                             .clip(CircleShape)
                             .playerNoIndicationClick(onClearQueue),
                         contentAlignment = Alignment.Center
@@ -271,7 +275,7 @@ internal fun PlayerQueueMenu(
                             painter = painterResource(id = R.drawable.ic_delete),
                             contentDescription = stringResource(R.string.player_clear_queue),
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
@@ -390,6 +394,19 @@ internal fun PlayerQueueMenu(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            if (isCurrentSong && navigateToPlaybackSource != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.player_queue_source),
+                                    fontSize = 11.sp,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                        .playerNoIndicationClick(navigateToPlaybackSource)
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
                             if (!queueLocked) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Box(
@@ -416,7 +433,7 @@ internal fun PlayerQueueMenu(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(42.dp)
                                         .clip(CircleShape)
                                         .playerNoIndicationClick { onRemoveSong(index) },
                                     contentAlignment = Alignment.Center
@@ -485,7 +502,7 @@ private fun QueueAlbumArtView(
     val artworkState = rememberSongArtworkState(
         song = song,
         albumArtUri = albumArtUri,
-        loadCoverArt = { target -> repository.getCoverArtBitmap(target, 512, CoverUsage.ListThumbnail) },
+        loadCoverArt = { target -> repository.getCoverArtBitmap(target, 512, CoverUsage.Player) },
         usage = ArtworkUsage.ListThumbnail
     )
     val model = artworkState.model
@@ -522,6 +539,6 @@ private fun QueuePlaybackModeIcon(
         shuffleEnabled = shuffleEnabled,
         repeatMode = repeatMode,
         color = color,
-        modifier = Modifier.size(22.dp)
+        modifier = Modifier.size(30.dp)
     )
 }

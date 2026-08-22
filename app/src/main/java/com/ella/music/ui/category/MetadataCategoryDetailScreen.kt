@@ -83,9 +83,11 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.AddFolder
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Play
+import top.yukonga.miuix.kmp.icon.extended.Forward
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.Job
@@ -111,8 +113,12 @@ fun MetadataCategoryDetailScreen(
     val libraryAlbums by mainViewModel.albums.collectAsState()
     val playlists by mainViewModel.playlists.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
+    val playbackStats by mainViewModel.playbackStats.collectAsState()
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
+    com.ella.music.ui.components.RememberPlaybackSourceScreen(
+        com.ella.music.data.CategoryResumeKeys.metadata(type, name)
+    )
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val showPlayNextInLists by mainViewModel.settingsManager.showPlayNextInLists.collectAsState(initial = false)
     val songs by produceState(emptyList<Song>(), type, name, librarySongs) {
@@ -374,11 +380,9 @@ fun MetadataCategoryDetailScreen(
                                 selection.finishSelectionMode()
                             }
                         }) {
-                            Icon(
-                                imageVector = MiuixIcons.Regular.Play,
+                            com.ella.music.ui.components.PlayNextActionIcon(
                                 contentDescription = stringResource(R.string.song_more_play_next),
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
+                                tint = MiuixTheme.colorScheme.primary
                             )
                         }
                         IconButton(onClick = {
@@ -389,11 +393,9 @@ fun MetadataCategoryDetailScreen(
                                 playlistPickerSongs = selectedSongs
                             }
                         }) {
-                            Icon(
-                                imageVector = MiuixIcons.Regular.Add,
+                            com.ella.music.ui.components.AddToPlaylistActionIcon(
                                 contentDescription = stringResource(R.string.song_more_add_to_playlist),
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
+                                tint = MiuixTheme.colorScheme.primary
                             )
                         }
                         IconButton(onClick = {
@@ -684,7 +686,11 @@ fun MetadataCategoryDetailScreen(
                             ShuffleAllSummaryButton(
                                 visible = !selection.selectionMode && randomDetailSongs.isNotEmpty(),
                                 onClick = {
-                                    playerViewModel.setPlaylist(randomDetailSongs.shuffled(), 0)
+                                    playerViewModel.setPlaylist(
+                                        randomDetailSongs.shuffled(),
+                                        0,
+                                        resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.metadata(type, name)
+                                    )
                                     if (openPlayerOnPlay) onNavigateToPlayer()
                                 }
                             )
@@ -695,6 +701,24 @@ fun MetadataCategoryDetailScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                    }
+                }
+                if (selectedTab == MetadataDetailTab.Songs) {
+                    item {
+                        com.ella.music.ui.components.ContinuePlaybackRow(
+                            songs = sortedSongs,
+                            categoryKey = com.ella.music.data.CategoryResumeKeys.metadata(type, name),
+                            playbackStats = playbackStats,
+                            currentSong = currentSong,
+                            onContinue = { index ->
+                                playerViewModel.setPlaylist(
+                                    sortedSongs,
+                                    index,
+                                    resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.metadata(type, name)
+                                )
+                                if (openPlayerOnPlay) onNavigateToPlayer()
+                            }
+                        )
                     }
                 }
                 if (selectedTab == MetadataDetailTab.Albums) {
@@ -747,6 +771,7 @@ fun MetadataCategoryDetailScreen(
                             albumArtUri = albumArtUri,
                             loadCoverArt = mainViewModel::getCoverArtBitmap,
                             loadAudioInfo = mainViewModel::getAudioInfo,
+                            loadSongTagInfo = mainViewModel::getSongTagInfo,
                             showPlayNextInLists = showPlayNextInLists,
                             isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
                             loadSongRating = mainViewModel::getSongRating,
@@ -762,7 +787,11 @@ fun MetadataCategoryDetailScreen(
                                 if (selection.selectionMode) {
                                     selection.toggleSelection(song.id)
                                 } else {
-                                    playerViewModel.setPlaylist(sortedSongs, index)
+                                    playerViewModel.setPlaylist(
+                                        sortedSongs,
+                                        index,
+                                        resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.metadata(type, name)
+                                    )
                                     if (openPlayerOnPlay) onNavigateToPlayer()
                                 }
                             },

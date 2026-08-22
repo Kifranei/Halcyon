@@ -73,10 +73,10 @@ import com.ella.music.ui.components.TagEditorOptionKind
 import com.ella.music.ui.components.buildTagEditorOptions
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.ellaPageBackground
+import com.ella.music.ui.components.isAppWallpaperVisible
 import com.ella.music.ui.components.launchTagEditorOption
 import com.ella.music.ui.components.rememberLibrarySelectionState
 import com.ella.music.ui.components.rememberSongDeleteRequester
-import com.ella.music.ui.components.wallpaperContentOverlayColor
 import com.ella.music.ui.components.directionalSortDropdownItems
 import com.ella.music.ui.listmodel.SortDirection
 import com.ella.music.viewmodel.MainViewModel
@@ -92,6 +92,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.AddFolder
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
@@ -111,8 +112,12 @@ fun LibraryScreen(
     val songs by mainViewModel.songs.collectAsState()
     val playlists by mainViewModel.playlists.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
+    val playbackStats by mainViewModel.playbackStats.collectAsState()
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
+    com.ella.music.ui.components.RememberPlaybackSourceScreen(
+        com.ella.music.data.CategoryResumeKeys.HOME
+    )
     val libraryCacheLoaded by mainViewModel.libraryCacheLoaded.collectAsState()
     val isScanning by mainViewModel.isScanning.collectAsState()
     val scanProgress by mainViewModel.scanProgress.collectAsState()
@@ -122,9 +127,8 @@ fun LibraryScreen(
     val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val showPlayNextInLists by settingsManager.showPlayNextInLists.collectAsState(initial = false)
     val pageBackground = ellaPageBackground()
-    val contentOverlayColor = wallpaperContentOverlayColor()
-    val wallpaperVisible = contentOverlayColor.alpha > 0f
-    val libraryPageBackground = if (wallpaperVisible) contentOverlayColor else pageBackground
+    val wallpaperVisible = isAppWallpaperVisible()
+    val libraryPageBackground = pageBackground
     val searchBarColor = if (wallpaperVisible) {
         MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.74f)
     } else {
@@ -309,11 +313,9 @@ fun LibraryScreen(
                                 playlistPickerSongs = selectedSongs
                             }
                         }) {
-                            Icon(
-                                imageVector = MiuixIcons.Regular.Add,
+                            com.ella.music.ui.components.AddToPlaylistActionIcon(
                                 contentDescription = stringResource(R.string.category_playlist),
-                                tint = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
+                                tint = MiuixTheme.colorScheme.primary
                             )
                         }
                         IconButton(onClick = {
@@ -505,10 +507,17 @@ fun LibraryScreen(
                 }
             }
 
-            LaunchedEffect(locateCurrentSongRequest) {
-                if (locateCurrentSongRequest <= 0 || locateCurrentSongRequest == handledLocateRequest) return@LaunchedEffect
+            LaunchedEffect(locateCurrentSongRequest, currentSongIndex) {
+                if (!com.ella.music.ui.components.shouldHonorLocateCurrentSongRequest(
+                        locateCurrentSongRequest,
+                        handledLocateRequest,
+                        currentSongIndex
+                    )
+                ) {
+                    return@LaunchedEffect
+                }
                 handledLocateRequest = locateCurrentSongRequest
-                if (currentSongIndex >= 0) listState.animateScrollToItem(currentSongIndex)
+                listState.animateScrollToItem(currentSongIndex)
             }
 
             LaunchedEffect(scrollToTopRequest) {
@@ -540,13 +549,6 @@ fun LibraryScreen(
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
-                if (wallpaperVisible) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(contentOverlayColor)
-                    )
-                }
                 val showScrollIndicator = sortedSongs.size > 30 && !showFastIndexBar
                 // Keep a small inset so the more button sits near, but not under, the side index bar.
                 val listEndInset = when {
@@ -582,13 +584,32 @@ fun LibraryScreen(
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && sortedSongs.isNotEmpty(),
                                     onClick = {
-                                        playerViewModel.setPlaylist(sortedSongs.shuffled(), 0)
+                                        playerViewModel.setPlaylist(
+                                            sortedSongs.shuffled(),
+                                            0,
+                                            resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.HOME
+                                        )
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 )
                             }
                         )
                     }
+
+                    com.ella.music.ui.components.ContinuePlaybackRow(
+                        songs = sortedSongs,
+                        categoryKey = com.ella.music.data.CategoryResumeKeys.HOME,
+                        playbackStats = playbackStats,
+                        currentSong = currentSong,
+                        onContinue = { index ->
+                            playerViewModel.setPlaylist(
+                                sortedSongs,
+                                index,
+                                resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.HOME
+                            )
+                            if (openPlayerOnPlay) onNavigateToPlayer()
+                        }
+                    )
 
                     LazyColumn(
                         state = listState,
@@ -612,6 +633,7 @@ fun LibraryScreen(
                                 albumArtUri = albumArtUri,
                                 loadCoverArt = mainViewModel::getCoverArtBitmap,
                                 loadAudioInfo = mainViewModel::getAudioInfo,
+                                loadSongTagInfo = mainViewModel::getSongTagInfo,
                                 isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
                                 loadSongRating = mainViewModel::getSongRating,
                                 showPlayNextInLists = showPlayNextInLists,
@@ -629,7 +651,11 @@ fun LibraryScreen(
                                     if (selection.selectionMode) {
                                         selection.toggleSelection(song.id)
                                     } else {
-                                        playerViewModel.setPlaylist(sortedSongs, index)
+                                        playerViewModel.setPlaylist(
+                                            sortedSongs,
+                                            index,
+                                            resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.HOME
+                                        )
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 },
@@ -811,7 +837,7 @@ fun LibraryScreen(
             EllaMiuixBottomSheet(
                 show = true,
                 enableNestedScroll = false,
-                title = stringResource(R.string.player_song_details),
+                title = stringResource(R.string.player_song_info),
                 onDismissRequest = { songInfoSheetSong = null }
             ) {
                 SongInfoMenu(

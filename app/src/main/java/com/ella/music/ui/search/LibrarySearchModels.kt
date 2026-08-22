@@ -19,6 +19,7 @@ import java.util.LinkedHashMap
 internal enum class SearchFilter {
     All,
     Songs,
+    MusicVideos,
     Artists,
     Albums,
     Playlists,
@@ -35,6 +36,7 @@ internal enum class SearchFilter {
             return when (type?.trim()?.lowercase()) {
                 null, "", "all" -> All
                 "song", "songs" -> Songs
+                "mv", "musicvideo", "musicvideos" -> MusicVideos
                 "artist", "artists" -> Artists
                 "album", "albums" -> Albums
                 "playlist", "playlists" -> Playlists
@@ -53,7 +55,7 @@ internal enum class SearchFilter {
 }
 
 internal val SearchFilter.acceptsSongResults: Boolean
-    get() = this in listOf(SearchFilter.All, SearchFilter.Songs, SearchFilter.Lyrics)
+    get() = this in listOf(SearchFilter.All, SearchFilter.Songs, SearchFilter.MusicVideos, SearchFilter.Lyrics)
 
 internal val SearchFilter.supportsDuplicateFilter: Boolean
     get() = this in listOf(SearchFilter.All, SearchFilter.Songs)
@@ -62,12 +64,72 @@ internal val SearchFilter.supportsDuplicateFilter: Boolean
 internal data class LibrarySearchContentFilters(
     val noLyrics: Boolean = false,
     val ttmlLyrics: Boolean = false,
+    /** The parent MV filter means local MV OR online MV. */
+    val musicVideo: Boolean = false,
     val localMusicVideo: Boolean = false,
     val onlineMusicVideo: Boolean = false,
     val dynamicCover: Boolean = false
 ) {
     val hasActiveFilter: Boolean
-        get() = noLyrics || ttmlLyrics || localMusicVideo || onlineMusicVideo || dynamicCover
+        get() = noLyrics || ttmlLyrics || musicVideo || localMusicVideo || onlineMusicVideo || dynamicCover
+}
+
+internal data class LibrarySearchContentFlags(
+    val hasLyrics: Boolean,
+    val hasTtmlLyrics: Boolean,
+    val hasLocalMusicVideo: Boolean,
+    val hasOnlineMusicVideo: Boolean,
+    val hasDynamicCover: Boolean
+)
+
+internal fun LibrarySearchContentFlags.matches(filters: LibrarySearchContentFilters): Boolean {
+    if (!filters.hasActiveFilter) return true
+    if (filters.noLyrics && hasLyrics) return false
+    if (filters.ttmlLyrics && !hasTtmlLyrics) return false
+    val wantsMv = filters.musicVideo || filters.localMusicVideo || filters.onlineMusicVideo
+    if (wantsMv) {
+        val mvMatches = when {
+            filters.localMusicVideo && filters.onlineMusicVideo ->
+                hasLocalMusicVideo && hasOnlineMusicVideo
+            filters.localMusicVideo -> hasLocalMusicVideo
+            filters.onlineMusicVideo -> hasOnlineMusicVideo
+            else -> hasLocalMusicVideo || hasOnlineMusicVideo
+        }
+        if (!mvMatches) return false
+    }
+    if (filters.dynamicCover && !hasDynamicCover) return false
+    return true
+}
+
+internal fun librarySearchContentFingerprint(
+    songs: List<Song>,
+    musicVideoCustomFolders: List<String>,
+    dynamicCoverCustomFolders: List<String>
+): String {
+    var idHash = 1125899906842597L
+    var modifiedHash = 1469598103934665603L
+    var sizeSum = 0L
+    for (song in songs) {
+        idHash = 31L * idHash + song.id
+        modifiedHash = 1099511628211L * (modifiedHash xor song.dateModified)
+        sizeSum += song.fileSize
+    }
+    return "${songs.size}-$idHash-$modifiedHash-$sizeSum|${musicVideoCustomFolders.joinToString("\n")}|${dynamicCoverCustomFolders.joinToString("\n")}"
+}
+
+internal object LibrarySearchContentIndexCache {
+    @Volatile private var fingerprint: String? = null
+    @Volatile private var flags: Map<String, LibrarySearchContentFlags> = emptyMap()
+
+    fun get(key: String): Map<String, LibrarySearchContentFlags>? {
+        val snapshot = flags
+        return snapshot.takeIf { fingerprint == key && snapshot.isNotEmpty() }
+    }
+
+    fun put(key: String, value: Map<String, LibrarySearchContentFlags>) {
+        fingerprint = key
+        flags = value
+    }
 }
 
 /**

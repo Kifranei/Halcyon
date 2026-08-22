@@ -1,5 +1,7 @@
 package com.ella.music.ui.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +83,9 @@ internal fun AppleMusicLyricsView(
     val context = LocalContext.current
     val pronunciationBelow by remember(context) { SettingsManager.getInstance(context).lyricPronunciationBelow }
         .collectAsState(initial = false)
+    val sustainThresholdMs by remember(context) {
+        SettingsManager.getInstance(context).appleMusicLyricsSustainThresholdMs
+    }.collectAsState(initial = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS)
     if (lyrics.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             BasicText(
@@ -124,6 +130,7 @@ internal fun AppleMusicLyricsView(
                         defaultTextAlign = TextAlign.Center,
                         contentColor = contentColor,
                         wordLiftEnabled = false,
+                        sustainThresholdMs = sustainThresholdMs,
                         reserveExtraLyricSpace = false,
                         onClick = { onLineClick(line) },
                         onDoubleClick = onLineDoubleClick,
@@ -135,7 +142,20 @@ internal fun AppleMusicLyricsView(
         return
     }
 
-    val listState = rememberLazyListState()
+    val interludes = remember(lyrics) { lyrics.interludes() }
+    val initialActiveIndex = currentIndex.coerceIn(0, lyrics.lastIndex)
+    val initialActiveInterlude = interludes.firstOrNull { it.isActiveAt(currentPositionMs) }
+    val initialScrollTargetIndex = resolveAppleMusicLyricsScrollTargetIndex(
+        activeLyricIndex = initialActiveIndex,
+        activeInterlude = initialActiveInterlude,
+        interludes = interludes
+    )
+    // Start at the currently playing row. Waiting for the first post-layout effect while the
+    // state still points at item 0 makes the lyric page flash the beginning of the song first.
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollTargetIndex
+    )
+    val scrollSpring = remember { Animatable(0f) }
     val userDragging by listState.interactionSource.collectIsDraggedAsState()
     var trailingLineHeightPx by remember(lyrics) { mutableIntStateOf(0) }
     var hasPositionedScroll by remember(lyrics) { mutableStateOf(false) }
@@ -170,38 +190,53 @@ internal fun AppleMusicLyricsView(
             }
         }
     }
-    val interludes = remember(lyrics) { lyrics.interludes() }
     var smoothPositionMs by remember { mutableLongStateOf(renderPositionMs) }
-    LaunchedEffect(renderPositionMs, renderIsPlaying) {
-        // The player position is sampled less often than this frame-driven renderer. When a new
-        // sample arrives slightly behind the extrapolated display position, restarting from that
-        // sample makes the karaoke sheen visibly travel over the same glyph a second time. Keep
-        // minor playback regressions on the current frame clock; large jumps are real seeks.
-        val anchorPositionMs = if (
-            shouldIgnoreMinorPlaybackRegression(
-                currentUiPositionMs = smoothPositionMs,
-                nextPositionMs = renderPositionMs,
-                isPlaying = renderIsPlaying
-            )
-        ) {
-            smoothPositionMs
-        } else {
-            renderPositionMs
-        }
-        val anchorFrameNs = withFrameNanos { it }
-        smoothPositionMs = anchorPositionMs
-        while (renderIsPlaying) {
+    val latestRenderPositionMs by rememberUpdatedState(renderPositionMs)
+    val latestPlaying by rememberUpdatedState(renderIsPlaying)
+    // Keep one frame-clock loop for the lifetime of this lyric list. Keying it on the 10 Hz
+    // player sample (or word-lift) cancelled interpolation every tick and made the karaoke
+    // fill jump like a slideshow.
+    LaunchedEffect(lyrics) {
+        var lastFrameNs = 0L
+        while (true) {
             val frameNs = withFrameNanos { it }
-            smoothPositionMs = anchorPositionMs + ((frameNs - anchorFrameNs) / 1_000_000L)
+            val sampled = latestRenderPositionMs
+            val playing = latestPlaying
+            if (lastFrameNs == 0L) {
+                lastFrameNs = frameNs
+                smoothPositionMs = sampled
+                continue
+            }
+            val dtMs = (frameNs - lastFrameNs) / 1_000_000L
+            lastFrameNs = frameNs
+            smoothPositionMs = nextSmoothLyricPositionMs(
+                displayMs = smoothPositionMs,
+                sampledMs = sampled,
+                frameDeltaMs = dtMs,
+                playing = playing
+            )
         }
     }
     val activeInterlude = interludes.firstOrNull { it.isActiveAt(smoothPositionMs) }
     val activeIndex = renderCurrentIndex.coerceIn(0, lyrics.lastIndex)
-    val scrollTargetIndex = activeInterlude?.let { interlude ->
-        interlude.nextLineIndex + interludes.count { it.nextLineIndex < interlude.nextLineIndex }
-    } ?: activeIndex + interludes.count { it.nextLineIndex <= activeIndex }
-    LaunchedEffect(pageVisible, scrollTargetIndex, userDragging, deferAutoScroll, trailingLineHeightPx) {
-        if (!pageVisible || userDragging || deferAutoScroll) return@LaunchedEffect
+    val renderedScrollTargetIndex = resolveAppleMusicLyricsScrollTargetIndex(
+        activeLyricIndex = activeIndex,
+        activeInterlude = activeInterlude,
+        interludes = interludes
+    )
+    // Keep only the lightweight list position synchronized while this retained page is hidden.
+    // Karaoke rendering remains parked, but the page is ready on the correct row before it is
+    // brought on screen again.
+    val playbackActiveIndex = currentIndex.coerceIn(0, lyrics.lastIndex)
+    val playbackActiveInterlude = interludes.firstOrNull { it.isActiveAt(currentPositionMs) }
+    val playbackScrollTargetIndex = resolveAppleMusicLyricsScrollTargetIndex(
+        activeLyricIndex = playbackActiveIndex,
+        activeInterlude = playbackActiveInterlude,
+        interludes = interludes
+    )
+    val scrollTargetIndex = if (pageVisible) renderedScrollTargetIndex else playbackScrollTargetIndex
+    LaunchedEffect(pageVisible, scrollTargetIndex, userDragging, deferAutoScroll) {
+        if (userDragging || deferAutoScroll) return@LaunchedEffect
         // Do not issue the first scroll before LazyColumn has a viewport; that was making the
         // focus line land under the page header until the user manually scrolled.
         val viewportHeight = snapshotFlow {
@@ -213,25 +248,52 @@ internal fun AppleMusicLyricsView(
             // Initial positioning should not fly through the whole song when the player is
             // restored in the middle of a track.
             listState.scrollToItem(scrollTargetIndex, -desiredItemOffset.toInt())
+            scrollSpring.snapTo(0f)
             hasPositionedScroll = true
             return@LaunchedEffect
         }
 
-        // Measure the target row after it enters the viewport. Average-height prediction is
-        // especially inaccurate for TTML x-bg and LRC pronunciation rows, which made the mini
-        // lyric overshoot and then visibly correct itself backwards.
-        listState.animateScrollToItem(scrollTargetIndex, -desiredItemOffset.toInt())
-        val layoutInfo = listState.layoutInfo
-        val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == scrollTargetIndex }
-        if (targetItem != null) {
-            val exactItemOffset = resolveAppleMusicLyricsFocusOffset(
-                viewportHeightPx = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset,
-                focusOffsetRatio = focusOffsetRatio,
-                itemHeightPx = targetItem.size
-            )
-            val correction = targetItem.offset - exactItemOffset
-            if (abs(correction) > CONE_SCROLL_VISIBILITY_THRESHOLD_PX) {
-                listState.scroll { scrollBy(correction.toFloat()) }
+        if (!pageVisible) {
+            listState.scrollToItem(scrollTargetIndex, -desiredItemOffset.toInt())
+            scrollSpring.snapTo(0f)
+            return@LaunchedEffect
+        }
+
+        // ConePlayer does not restart a fixed-duration list animation for each lyric. It changes
+        // every row's spring target (damping 1.25, stiffness 200) and lets the retained velocity
+        // carry the content into place. Drive the LazyColumn with the same overdamped spring and
+        // correct the distance after variable-height rows have entered the viewport.
+        // Jumping with scrollToItem on every line change was the post-1.2.4 stutter.
+        repeat(CONE_SCROLL_CORRECTION_PASSES) {
+            val layoutInfo = listState.layoutInfo
+            val visibleItems = layoutInfo.visibleItemsInfo
+            if (visibleItems.isEmpty()) return@repeat
+            val targetItem = visibleItems.firstOrNull { it.index == scrollTargetIndex }
+            val distance = if (targetItem != null) {
+                targetItem.offset - desiredItemOffset
+            } else {
+                val firstItem = visibleItems.first()
+                val averageItemExtent = visibleItems.sumOf { it.size }.toFloat() / visibleItems.size +
+                    layoutInfo.mainAxisItemSpacing
+                firstItem.offset - desiredItemOffset +
+                    (scrollTargetIndex - firstItem.index) * averageItemExtent
+            }
+            if (abs(distance) <= CONE_SCROLL_VISIBILITY_THRESHOLD_PX) return@LaunchedEffect
+
+            val animationStart = scrollSpring.value
+            var appliedValue = animationStart
+            listState.scroll {
+                scrollSpring.animateTo(
+                    targetValue = animationStart + distance,
+                    animationSpec = spring(
+                        dampingRatio = CONE_SCROLL_DAMPING_RATIO,
+                        stiffness = CONE_SCROLL_STIFFNESS,
+                        visibilityThreshold = CONE_SCROLL_VISIBILITY_THRESHOLD_PX
+                    )
+                ) {
+                    val consumed = scrollBy(value - appliedValue)
+                    appliedValue += consumed
+                }
             }
         }
     }
@@ -297,6 +359,7 @@ internal fun AppleMusicLyricsView(
                         defaultTextAlign = defaultTextAlign,
                         contentColor = contentColor,
                         wordLiftEnabled = wordLiftEnabled,
+                        sustainThresholdMs = sustainThresholdMs,
                         reserveExtraLyricSpace = reserveExtraLyricSpace,
                         onClick = { onLineClick(line) },
                         onDoubleClick = onLineDoubleClick,
@@ -342,6 +405,34 @@ internal fun resolveAppleMusicLyricsFocusOffset(
     return preferredOffset.coerceIn(0, maximumOffset)
 }
 
+internal fun resolveAppleMusicLyricsScrollTargetIndex(
+    activeLyricIndex: Int,
+    activeInterlude: AppleMusicInterlude?,
+    interludes: List<AppleMusicInterlude>
+): Int = activeInterlude?.let { interlude ->
+    interlude.nextLineIndex + interludes.count { it.nextLineIndex < interlude.nextLineIndex }
+} ?: activeLyricIndex + interludes.count { it.nextLineIndex <= activeLyricIndex }
+
+internal fun nextSmoothLyricPositionMs(
+    displayMs: Long,
+    sampledMs: Long,
+    frameDeltaMs: Long,
+    playing: Boolean,
+    seekThresholdMs: Long = 1_500L,
+    backwardToleranceMs: Long = PLAYER_POSITION_BACKWARD_DRIFT_TOLERANCE_MS
+): Long {
+    if (!playing) return sampledMs
+    if (frameDeltaMs > seekThresholdMs) return sampledMs
+    val predicted = displayMs + frameDeltaMs.coerceAtLeast(0L)
+    val delta = sampledMs - predicted
+    return when {
+        abs(delta) > seekThresholdMs -> sampledMs
+        delta < 0L && -delta <= backwardToleranceMs -> predicted
+        delta > 80L -> predicted + (delta / 4L)
+        else -> predicted
+    }
+}
+
 private fun LyricLine.isDuetLine(): Boolean = agent.equals("v1", true) || agent.equals("v2", true)
 
 private fun LyricLine.isActiveAt(positionMs: Long): Boolean {
@@ -351,4 +442,7 @@ private fun LyricLine.isActiveAt(positionMs: Long): Boolean {
 
 private const val MANUAL_SCROLL_BLUR_RESUME_DELAY_MS = 3_000L
 private const val MANUAL_SCROLL_RECENTER_DELAY_MS = 2_000L
+private const val CONE_SCROLL_DAMPING_RATIO = 1.25f
+private const val CONE_SCROLL_STIFFNESS = 200f
 private const val CONE_SCROLL_VISIBILITY_THRESHOLD_PX = 0.75f
+private const val CONE_SCROLL_CORRECTION_PASSES = 2

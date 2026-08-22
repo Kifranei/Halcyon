@@ -3,7 +3,6 @@ package com.ella.music.ui.settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,80 +30,134 @@ internal fun SettingsAppearanceSection(
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
 
-    val themeMode by settingsManager.themeMode.collectAsState(initial = 0)
-    val appLanguage by settingsManager.appLanguage.collectAsState(initial = SettingsManager.APP_LANGUAGE_SYSTEM)
-    val appFontScalePercent by settingsManager.appFontScalePercent.collectAsState(
-        initial = SettingsManager.DEFAULT_APP_FONT_SCALE_PERCENT
+    val themeMode by settingsManager.themeMode.collectCachedAsState("themeMode", 0)
+    val appLanguage by settingsManager.appLanguage.collectCachedAsState("appLanguage", SettingsManager.APP_LANGUAGE_SYSTEM)
+    val appFontScalePercent by settingsManager.appFontScalePercent.collectCachedAsState(
+        "appFontScalePercent",
+        SettingsManager.DEFAULT_APP_FONT_SCALE_PERCENT
     )
-    val appDisplayScalePercent by settingsManager.appDisplayScalePercent.collectAsState(
-        initial = SettingsManager.DEFAULT_APP_DISPLAY_SCALE_PERCENT
+    val appDisplayScalePercent by settingsManager.appDisplayScalePercent.collectCachedAsState(
+        "appDisplayScalePercent",
+        SettingsManager.DEFAULT_APP_DISPLAY_SCALE_PERCENT
     )
-    val appIconStyle by settingsManager.appIconStyle.collectAsState(initial = SettingsManager.APP_ICON_STYLE_DEFAULT)
-    val widgetSafeLayout by settingsManager.widgetSafeLayout.collectAsState(initial = false)
-    val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectAsState(initial = BottomBarGlassEffect.LiquidGlass)
-    val systemBarsMode by settingsManager.systemBarsMode.collectAsState(
-        initial = SettingsManager.SYSTEM_BARS_MODE_SHOW_BOTH
+    val appIconStyle by settingsManager.appIconStyle.collectCachedAsState(
+        "appIconStyle",
+        SettingsManager.APP_ICON_STYLE_DEFAULT
     )
-    val systemBarsReserveSpace by settingsManager.systemBarsReserveSpace.collectAsState(
-        initial = SettingsManager.DEFAULT_SYSTEM_BARS_RESERVE_SPACE
+    val widgetSafeLayout by settingsManager.widgetSafeLayout.collectCachedAsState("widgetSafeLayout", false)
+    val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectCachedAsState(
+        "bottomBarGlassEffect",
+        BottomBarGlassEffect.LiquidGlass
     )
-    val startupPosterEnabled by settingsManager.startupPosterEnabled.collectAsState(initial = false)
-    val startupPosterUri by settingsManager.startupPosterUri.collectAsState(initial = "")
-    val startupPosterDurationMs by settingsManager.startupPosterDurationMs.collectAsState(
-        initial = SettingsManager.DEFAULT_STARTUP_POSTER_DURATION_MS
+    val systemBarsMode by settingsManager.systemBarsMode.collectCachedAsState(
+        "systemBarsMode",
+        SettingsManager.SYSTEM_BARS_MODE_SHOW_BOTH
     )
-    val appWallpaperEnabled by settingsManager.appWallpaperEnabled.collectAsState(initial = false)
-    val appWallpaperUri by settingsManager.appWallpaperUri.collectAsState(initial = "")
-    val appWallpaperOpacity by settingsManager.appWallpaperOpacity.collectAsState(initial = 100)
-    val appWallpaperDim by settingsManager.appWallpaperDim.collectAsState(initial = 30)
-    val appWallpaperContentOverlay by settingsManager.appWallpaperContentOverlay.collectAsState(initial = 24)
-    val playerBackgroundEnabled by settingsManager.playerBackgroundEnabled.collectAsState(initial = false)
-    val playerBackgroundUri by settingsManager.playerBackgroundUri.collectAsState(initial = "")
-    val playerBackgroundOpacity by settingsManager.playerBackgroundOpacity.collectAsState(initial = 100)
-    val playerBackgroundDim by settingsManager.playerBackgroundDim.collectAsState(initial = 26)
-    val beautifulLyricsBackground by settingsManager.playerBeautifulLyricsBackground.collectAsState(initial = false)
-    val playerDynamicFlowEnabled by settingsManager.playerDynamicFlowEnabled.collectAsState(
-        initial = SettingsManager.DEFAULT_PLAYER_DYNAMIC_FLOW_ENABLED
+    val systemBarsReserveSpace by settingsManager.systemBarsReserveSpace.collectCachedAsState(
+        "systemBarsReserveSpace",
+        SettingsManager.DEFAULT_SYSTEM_BARS_RESERVE_SPACE
     )
-    val beautifulLyricsSpeed by settingsManager.playerBeautifulLyricsSpeed.collectAsState(initial = 25)
-    val beautifulLyricsBlur by settingsManager.playerBeautifulLyricsBlur.collectAsState(initial = 32)
-    val beautifulLyricsBrightness by settingsManager.playerBeautifulLyricsBrightness.collectAsState(initial = 70)
-    val homeCardColor by settingsManager.homeCardColor.collectAsState(initial = "")
-    val homeCardOpacity by settingsManager.homeCardOpacity.collectAsState(initial = 58)
-    val dynamicCoverEnabled by settingsManager.dynamicCoverEnabled.collectAsState(initial = false)
-    val musicVideoSyncEnabled by settingsManager.musicVideoSyncEnabled.collectAsState(
-        initial = SettingsManager.DEFAULT_MUSIC_VIDEO_SYNC_ENABLED
+    val startupPosterEnabled by settingsManager.startupPosterEnabled.collectCachedAsState("startupPosterEnabled", false)
+    val startupPosterUri by settingsManager.startupPosterUri.collectCachedAsState("startupPosterUri", "")
+    val startupPosterDurationMs by settingsManager.startupPosterDurationMs.collectCachedAsState(
+        "startupPosterDurationMs",
+        SettingsManager.DEFAULT_STARTUP_POSTER_DURATION_MS
     )
-    val musicVideoCaptureSubtitles by settingsManager.musicVideoCaptureSubtitles.collectAsState(initial = false)
-    val dynamicCoverCustomFolders by settingsManager.dynamicCoverCustomFoldersRaw.collectAsState(initial = "")
-    val musicVideoCustomFolders by settingsManager.musicVideoCustomFoldersRaw.collectAsState(initial = "")
-    val hiResLogoEnabled by settingsManager.hiResLogoEnabled.collectAsState(initial = false)
-    val hiResLogoUri by settingsManager.hiResLogoUri.collectAsState(initial = "")
-    val playerImmersiveCover by settingsManager.playerImmersiveCover.collectAsState(initial = false)
-    val playerCoverContentColor by settingsManager.playerCoverContentColor.collectAsState(initial = false)
-    val transportButtonOutlines by settingsManager.transportButtonOutlines.collectAsState(
-        initial = SettingsManager.DEFAULT_TRANSPORT_BUTTON_OUTLINES
+    val appWallpaperEnabled by settingsManager.appWallpaperEnabled.collectCachedAsState("appWallpaperEnabled", false)
+    val appWallpaperUri by settingsManager.appWallpaperUri.collectCachedAsState("appWallpaperUri", "")
+    val appWallpaperOpacity by settingsManager.appWallpaperOpacity.collectCachedAsState("appWallpaperOpacity", 100)
+    val appWallpaperDim by settingsManager.appWallpaperDim.collectCachedAsState("appWallpaperDim", 30)
+    val appWallpaperContentOverlay by settingsManager.appWallpaperContentOverlay.collectCachedAsState(
+        "appWallpaperContentOverlay",
+        24
     )
-    val playerTapSeekEnabled by settingsManager.playerTapSeekEnabled.collectAsState(initial = true)
-    val playerShowTotalDuration by settingsManager.playerShowTotalDuration.collectAsState(
-        initial = SettingsManager.DEFAULT_PLAYER_SHOW_TOTAL_DURATION
+    val playerBackgroundEnabled by settingsManager.playerBackgroundEnabled.collectCachedAsState("playerBackgroundEnabled", false)
+    val playerBackgroundUri by settingsManager.playerBackgroundUri.collectCachedAsState("playerBackgroundUri", "")
+    val playerBackgroundOpacity by settingsManager.playerBackgroundOpacity.collectCachedAsState(
+        "playerBackgroundOpacity",
+        100
     )
-    val playerShowSongAnnotation by settingsManager.playerShowSongAnnotation.collectAsState(initial = true)
-    val playerCoverSwipeEnabled by settingsManager.playerCoverSwipeEnabled.collectAsState(initial = true)
-    val playerTitlePosition by settingsManager.playerTitlePosition.collectAsState(
-        initial = SettingsManager.PLAYER_TITLE_POSITION_BELOW_COVER
+    val playerBackgroundDim by settingsManager.playerBackgroundDim.collectCachedAsState("playerBackgroundDim", 26)
+    val beautifulLyricsBackground by settingsManager.playerBeautifulLyricsBackground.collectCachedAsState("beautifulLyricsBackground", false)
+    val playerDynamicFlowEnabled by settingsManager.playerDynamicFlowEnabled.collectCachedAsState(
+        "playerDynamicFlowEnabled",
+        SettingsManager.DEFAULT_PLAYER_DYNAMIC_FLOW_ENABLED
     )
-    val playerLandscapeStyle by settingsManager.playerLandscapeStyle.collectAsState(
-        initial = SettingsManager.DEFAULT_PLAYER_LANDSCAPE_STYLE
+    val beautifulLyricsSpeed by settingsManager.playerBeautifulLyricsSpeed.collectCachedAsState("beautifulLyricsSpeed", 25)
+    val beautifulLyricsBlur by settingsManager.playerBeautifulLyricsBlur.collectCachedAsState("beautifulLyricsBlur", 32)
+    val beautifulLyricsBrightness by settingsManager.playerBeautifulLyricsBrightness.collectCachedAsState(
+        "beautifulLyricsBrightness",
+        70
     )
-    val playlistSpecialEntriesVisible by settingsManager.playlistSpecialEntriesVisible.collectAsState(initial = false)
-    val showPlayNextInLists by settingsManager.showPlayNextInLists.collectAsState(initial = false)
-    val showRemoveFromPlaylistButton by settingsManager.showRemoveFromPlaylistButton.collectAsState(initial = true)
-    val excludeSearchResultsFromPlaylist by settingsManager.excludeSearchResultsFromPlaylist.collectAsState(initial = false)
-    val autoShowSearchKeyboard by settingsManager.autoShowSearchKeyboard.collectAsState(initial = true)
-    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = false)
-    val categoryGridColumns by settingsManager.categoryGridColumns.collectAsState(initial = 2)
-    val playerBgTheme by settingsManager.playerBackgroundTheme.collectAsState(initial = SettingsManager.PLAYER_BG_THEME_DARK)
+    val homeCardColor by settingsManager.homeCardColor.collectCachedAsState("homeCardColor", "")
+    val homeCardOpacity by settingsManager.homeCardOpacity.collectCachedAsState("homeCardOpacity", 58)
+    val dynamicCoverEnabled by settingsManager.dynamicCoverEnabled.collectCachedAsState("dynamicCoverEnabled", false)
+    val musicVideoSyncEnabled by settingsManager.musicVideoSyncEnabled.collectCachedAsState(
+        "musicVideoSyncEnabled",
+        SettingsManager.DEFAULT_MUSIC_VIDEO_SYNC_ENABLED
+    )
+    val musicVideoCaptureSubtitles by settingsManager.musicVideoCaptureSubtitles.collectCachedAsState("musicVideoCaptureSubtitles", false)
+    val musicVideoStretchEnabled by settingsManager.musicVideoStretchEnabled.collectCachedAsState(
+        "musicVideoStretchEnabled",
+        SettingsManager.DEFAULT_MUSIC_VIDEO_STRETCH_ENABLED
+    )
+    val musicVideoOrientation by settingsManager.musicVideoOrientation.collectCachedAsState(
+        "musicVideoOrientation",
+        SettingsManager.DEFAULT_MUSIC_VIDEO_ORIENTATION
+    )
+    val showLocalMusicVideoInLists by settingsManager.showLocalMusicVideoInLists.collectCachedAsState("showLocalMusicVideoInLists", true)
+    val showOnlineMusicVideoInLists by settingsManager.showOnlineMusicVideoInLists.collectCachedAsState("showOnlineMusicVideoInLists", true)
+    val dynamicCoverCustomFolders by settingsManager.dynamicCoverCustomFoldersRaw.collectCachedAsState(
+        "dynamicCoverCustomFolders",
+        ""
+    )
+    val musicVideoCustomFolders by settingsManager.musicVideoCustomFoldersRaw.collectCachedAsState(
+        "musicVideoCustomFolders",
+        ""
+    )
+    val hiResLogoEnabled by settingsManager.hiResLogoEnabled.collectCachedAsState("hiResLogoEnabled", false)
+    val hiResLogoUri by settingsManager.hiResLogoUri.collectCachedAsState("hiResLogoUri", "")
+    val playerImmersiveCover by settingsManager.playerImmersiveCover.collectCachedAsState("playerImmersiveCover", false)
+    val playerCoverContentColor by settingsManager.playerCoverContentColor.collectCachedAsState("playerCoverContentColor", false)
+    val transportButtonOutlines by settingsManager.transportButtonOutlines.collectCachedAsState(
+        "transportButtonOutlines",
+        SettingsManager.DEFAULT_TRANSPORT_BUTTON_OUTLINES
+    )
+    val playerTapSeekEnabled by settingsManager.playerTapSeekEnabled.collectCachedAsState("playerTapSeekEnabled", true)
+    val playerShowTotalDuration by settingsManager.playerShowTotalDuration.collectCachedAsState(
+        "playerShowTotalDuration",
+        SettingsManager.DEFAULT_PLAYER_SHOW_TOTAL_DURATION
+    )
+    val playerShowSongAnnotation by settingsManager.playerShowSongAnnotation.collectCachedAsState("playerShowSongAnnotation", true)
+    val playerCoverSwipeEnabled by settingsManager.playerCoverSwipeEnabled.collectCachedAsState("playerCoverSwipeEnabled", true)
+    val playerTitlePosition by settingsManager.playerTitlePosition.collectCachedAsState(
+        "playerTitlePosition",
+        SettingsManager.PLAYER_TITLE_POSITION_BELOW_COVER
+    )
+    val playerPageStyle by settingsManager.playerPageStyle.collectCachedAsState(
+        "playerPageStyle",
+        SettingsManager.DEFAULT_PLAYER_PAGE_STYLE
+    )
+    val playerLandscapeStyle by settingsManager.playerLandscapeStyle.collectCachedAsState(
+        "playerLandscapeStyle",
+        SettingsManager.DEFAULT_PLAYER_LANDSCAPE_STYLE
+    )
+    val playlistSpecialEntriesVisible by settingsManager.playlistSpecialEntriesVisible.collectCachedAsState("playlistSpecialEntriesVisible", false)
+    val showPlayNextInLists by settingsManager.showPlayNextInLists.collectCachedAsState("showPlayNextInLists", false)
+    val showRemoveFromPlaylistButton by settingsManager.showRemoveFromPlaylistButton.collectCachedAsState("showRemoveFromPlaylistButton", true)
+    val excludeSearchResultsFromPlaylist by settingsManager.excludeSearchResultsFromPlaylist.collectCachedAsState("excludeSearchResultsFromPlaylist", false)
+    val autoShowSearchKeyboard by settingsManager.autoShowSearchKeyboard.collectCachedAsState("autoShowSearchKeyboard", true)
+    val searchReopenBehavior by settingsManager.searchReopenBehavior.collectCachedAsState(
+        "searchReopenBehavior",
+        SettingsManager.DEFAULT_SEARCH_REOPEN_BEHAVIOR
+    )
+    val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectCachedAsState("openPlayerOnPlay", false)
+    val miniPlayerLongPressSource by settingsManager.miniPlayerLongPressSource.collectCachedAsState("miniPlayerLongPressSource", false)
+    val categoryGridColumns by settingsManager.categoryGridColumns.collectCachedAsState("categoryGridColumns", 2)
+    val playerBgTheme by settingsManager.playerBackgroundTheme.collectCachedAsState(
+        "playerBgTheme",
+        SettingsManager.PLAYER_BG_THEME_DARK
+    )
     val beautifulLyricsBackgroundLabels = listOf(
         stringResource(R.string.settings_beautiful_lyrics_background_static),
         stringResource(R.string.settings_beautiful_lyrics_background_dynamic)
@@ -121,6 +174,31 @@ internal fun SettingsAppearanceSection(
     val playerTitlePositionEntries = remember(playerTitlePositionLabels) {
         playerTitlePositionLabels.map { DropdownItem(title = it) }
     }
+    val searchReopenBehaviorLabels = listOf(
+        stringResource(R.string.settings_search_reopen_select),
+        stringResource(R.string.settings_search_reopen_clear),
+        stringResource(R.string.settings_search_reopen_keep)
+    )
+    val searchReopenBehaviorEntries = remember(searchReopenBehaviorLabels) {
+        searchReopenBehaviorLabels.map { DropdownItem(title = it) }
+    }
+    val selectedSearchReopenBehavior = SettingsManager.normalizeSearchReopenBehavior(searchReopenBehavior)
+        .coerceIn(searchReopenBehaviorLabels.indices)
+    val playerPageStyleOptions = listOf(
+        SettingsManager.PLAYER_PAGE_STYLE_HALCYON to
+            stringResource(R.string.settings_player_page_style_halcyon),
+        SettingsManager.PLAYER_PAGE_STYLE_APPLE_MUSIC to
+            stringResource(R.string.settings_player_page_style_apple_music),
+        SettingsManager.PLAYER_PAGE_STYLE_IMMERSIVE_LYRICS to
+            stringResource(R.string.settings_player_page_style_immersive_lyrics)
+    )
+    val selectedPlayerPageStyle = playerPageStyleOptions
+        .indexOfFirst { (style, _) -> style == playerPageStyle }
+        .takeIf { it >= 0 }
+        ?: 0
+    val playerPageStyleEntries = remember(playerPageStyleOptions) {
+        playerPageStyleOptions.map { (_, label) -> DropdownItem(title = label) }
+    }
     val playerLandscapeStyleOptions = listOf(
         SettingsManager.PLAYER_LANDSCAPE_STYLE_WIDE to
             stringResource(R.string.settings_player_landscape_style_wide),
@@ -135,6 +213,23 @@ internal fun SettingsAppearanceSection(
         ?: 0
     val playerLandscapeStyleEntries = remember(playerLandscapeStyleOptions) {
         playerLandscapeStyleOptions.map { (_, label) -> DropdownItem(title = label) }
+    }
+    val musicVideoOrientationOptions = listOf(
+        SettingsManager.MUSIC_VIDEO_ORIENTATION_SYSTEM to
+            stringResource(R.string.settings_music_video_orientation_system),
+        SettingsManager.MUSIC_VIDEO_ORIENTATION_VIDEO to
+            stringResource(R.string.settings_music_video_orientation_video),
+        SettingsManager.MUSIC_VIDEO_ORIENTATION_LANDSCAPE to
+            stringResource(R.string.settings_music_video_orientation_landscape),
+        SettingsManager.MUSIC_VIDEO_ORIENTATION_PORTRAIT to
+            stringResource(R.string.settings_music_video_orientation_portrait)
+    )
+    val selectedMusicVideoOrientation = musicVideoOrientationOptions
+        .indexOfFirst { (orientation, _) -> orientation == musicVideoOrientation }
+        .takeIf { it >= 0 }
+        ?: 1
+    val musicVideoOrientationEntries = remember(musicVideoOrientationOptions) {
+        musicVideoOrientationOptions.map { (_, label) -> DropdownItem(title = label) }
     }
     val systemBarsModeLabels = listOf(
         stringResource(R.string.settings_system_bars_show_both),
@@ -155,7 +250,7 @@ internal fun SettingsAppearanceSection(
     val selectedThemeMode = themeMode.coerceIn(themeLabels.indices)
     val themeEntries = remember(themeLabels) { themeLabels.map { DropdownItem(title = it) } }
 
-    val monetMode by settingsManager.monetColorMode.collectAsState(initial = 0)
+    val monetMode by settingsManager.monetColorMode.collectCachedAsState("monetMode", 0)
     val monetLabels = listOf(
         stringResource(R.string.settings_monet_off),
         stringResource(R.string.settings_monet_wallpaper),
@@ -622,6 +717,7 @@ internal fun SettingsAppearanceSection(
     SettingsCardGroup(
         highlight = isHighlighted(
             "auto_show_search_keyboard",
+            "search_reopen_behavior",
             "dynamic_cover",
             "player_show_total_duration",
             "player_tap_seek",
@@ -683,6 +779,20 @@ internal fun SettingsAppearanceSection(
                     }
                 )
             }
+            SettingsFocusAnchor(active = highlightKey == "search_reopen_behavior") {
+                WindowSpinnerPreference(
+                    title = stringResource(R.string.settings_search_reopen_behavior),
+                    summary = stringResource(
+                        R.string.settings_current_value,
+                        searchReopenBehaviorLabels[selectedSearchReopenBehavior]
+                    ),
+                    items = searchReopenBehaviorEntries,
+                    selectedIndex = selectedSearchReopenBehavior,
+                    onSelectedIndexChange = { index ->
+                        scope.launch { settingsManager.setSearchReopenBehavior(index) }
+                    }
+                )
+            }
             SwitchPreference(
                 title = stringResource(R.string.settings_playlist_special_entries),
                 summary = stringResource(R.string.settings_playlist_special_entries_summary),
@@ -715,6 +825,50 @@ internal fun SettingsAppearanceSection(
                 checked = musicVideoCaptureSubtitles,
                 onCheckedChange = {
                     scope.launch { settingsManager.setMusicVideoCaptureSubtitles(it) }
+                }
+            )
+            SwitchPreference(
+                title = stringResource(R.string.settings_mini_player_long_press_source),
+                summary = stringResource(R.string.settings_mini_player_long_press_source_summary),
+                checked = miniPlayerLongPressSource,
+                onCheckedChange = { scope.launch { settingsManager.setMiniPlayerLongPressSource(it) } }
+            )
+            SwitchPreference(
+                title = stringResource(R.string.settings_music_video_stretch),
+                summary = stringResource(R.string.settings_music_video_stretch_summary),
+                checked = musicVideoStretchEnabled,
+                onCheckedChange = {
+                    scope.launch { settingsManager.setMusicVideoStretchEnabled(it) }
+                }
+            )
+            WindowSpinnerPreference(
+                title = stringResource(R.string.settings_music_video_orientation),
+                summary = stringResource(
+                    R.string.settings_current_value,
+                    musicVideoOrientationOptions[selectedMusicVideoOrientation].second
+                ),
+                items = musicVideoOrientationEntries,
+                selectedIndex = selectedMusicVideoOrientation,
+                onSelectedIndexChange = { index ->
+                    musicVideoOrientationOptions.getOrNull(index)?.first?.let { orientation ->
+                        scope.launch { settingsManager.setMusicVideoOrientation(orientation) }
+                    }
+                }
+            )
+            SwitchPreference(
+                title = stringResource(R.string.settings_show_local_mv_in_lists),
+                summary = stringResource(R.string.settings_show_local_mv_in_lists_summary),
+                checked = showLocalMusicVideoInLists,
+                onCheckedChange = {
+                    scope.launch { settingsManager.setShowLocalMusicVideoInLists(it) }
+                }
+            )
+            SwitchPreference(
+                title = stringResource(R.string.settings_show_online_mv_in_lists),
+                summary = stringResource(R.string.settings_show_online_mv_in_lists_summary),
+                checked = showOnlineMusicVideoInLists,
+                onCheckedChange = {
+                    scope.launch { settingsManager.setShowOnlineMusicVideoInLists(it) }
                 }
             )
             ArrowPreference(
@@ -798,7 +952,7 @@ internal fun SettingsAppearanceSection(
         }
     }
 
-    SettingsCardGroup(highlight = isHighlighted("player_immersive", "player_landscape")) {
+    SettingsCardGroup(highlight = isHighlighted("player_immersive", "player_page", "player_landscape")) {
         Column {
             SettingsFocusAnchor(active = highlightKey == "player_immersive") {
                 SwitchPreference(
@@ -830,6 +984,22 @@ internal fun SettingsAppearanceSection(
                     scope.launch { settingsManager.setPlayerTitlePosition(index) }
                 }
             )
+            SettingsFocusAnchor(active = highlightKey == "player_page") {
+                WindowSpinnerPreference(
+                    title = stringResource(R.string.settings_player_page_style),
+                    summary = stringResource(
+                        R.string.settings_current_value,
+                        playerPageStyleOptions[selectedPlayerPageStyle].second
+                    ),
+                    items = playerPageStyleEntries,
+                    selectedIndex = selectedPlayerPageStyle,
+                    onSelectedIndexChange = { index ->
+                        playerPageStyleOptions.getOrNull(index)?.first?.let { style ->
+                            scope.launch { settingsManager.setPlayerPageStyle(style) }
+                        }
+                    }
+                )
+            }
             SettingsFocusAnchor(active = highlightKey == "player_landscape") {
                 WindowSpinnerPreference(
                     title = stringResource(R.string.settings_player_landscape_style),

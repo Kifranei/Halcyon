@@ -25,20 +25,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,8 +62,13 @@ import com.ella.music.ui.components.GlassPill
 import com.ella.music.ui.components.FloatingBottomBar
 import com.ella.music.ui.components.FloatingBottomBarItem
 import com.ella.music.ui.components.FloatingBottomBarMode
+import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.MiniPlayer
 import com.ella.music.ui.components.MiniPlayerLyricTiming
+import com.ella.music.ui.search.LibrarySearchDockState
+import com.ella.music.ui.search.LocalLibrarySearchDockState
+import com.ella.music.ui.search.searchDockReturnTabRoute
+import com.ella.music.ui.search.usesSearchBottomDock
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.simpleLuminance
 import com.ella.music.ui.navigation.Screen
@@ -111,9 +120,12 @@ internal fun FloatingBottomControls(
     onNavigate: (String) -> Unit,
     onNavigateSearch: () -> Unit,
     onNavigatePlayer: () -> Unit,
+    onNavigatePlaybackSource: () -> Unit,
     onExpand: () -> Unit,
+    onExitSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
-    useGlass: Boolean = true
+    useGlass: Boolean = true,
+    stabilizeOverWallpaper: Boolean = false
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var queueSheetExpanded by remember { mutableStateOf(false) }
@@ -126,10 +138,30 @@ internal fun FloatingBottomControls(
     val userPlaylists by mainViewModel.playlists.collectAsState()
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val ratingRevision by mainViewModel.ratingRevision.collectAsState()
+    val miniPlayerLongPressSource by SettingsManager.getInstance(context)
+        .miniPlayerLongPressSource.collectAsState(initial = false)
     val currentSongKey = currentSong?.playlistIdentityKey()
     val effectiveMode = if (showMiniPlayer && canCompact) bottomDockMode else BottomDockMode.Expanded
+    val searchDock = LocalLibrarySearchDockState.current
+    val inSearchDock = usesSearchBottomDock(currentRoute)
+    var lastTabRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentTabRoute, currentRoute) {
+        if (!currentRoute.isSearchRoute() && !currentTabRoute.isNullOrBlank() && !currentTabRoute.isSearchRoute()) {
+            lastTabRoute = currentTabRoute
+        }
+    }
+    val searchReturnTab = tabs.firstOrNull { tab ->
+        tab.route == searchDockReturnTabRoute(currentRoute, currentTabRoute, lastTabRoute)
+    }
+    val visualMode = when {
+        inSearchDock -> "search"
+        effectiveMode == BottomDockMode.Compact && currentSong != null -> "compact"
+        else -> "expanded"
+    }
+    val dockBackdrop = if (useGlass) backdrop else null
+    val dockLiquidGlass = useGlass
     AnimatedContent(
-        targetState = effectiveMode,
+        targetState = visualMode,
         transitionSpec = {
             fadeIn() + slideInVertically(initialOffsetY = { it / 3 }) togetherWith
                 fadeOut() + slideOutVertically(targetOffsetY = { it / 3 })
@@ -138,9 +170,40 @@ internal fun FloatingBottomControls(
         modifier = modifier
             .fillMaxWidth()
             .then(if (useGlass) Modifier.navigationBarsPadding() else Modifier)
-            .consumeBottomDockPassthrough(showMiniPlayer, showBottomBar, effectiveMode)
+            .then(if (inSearchDock) Modifier.imePadding() else Modifier)
+            .consumeBottomDockPassthrough(showMiniPlayer, showBottomBar, visualMode)
     ) { mode ->
-        if (mode == BottomDockMode.Compact && currentSong != null) {
+        if (mode == "search") {
+            SearchBottomDock(
+                showMiniPlayer = showMiniPlayer,
+                currentSong = currentSong,
+                isPlaying = isPlaying,
+                progress = if (duration > 0L) currentPosition.toFloat() / duration.toFloat() else 0f,
+                coverRotationEnabled = coverRotationEnabled,
+                lyricText = lyricText,
+                lyricTranslation = lyricTranslation,
+                lyricProgress = lyricProgress,
+                lyricPositionMs = lyricPositionMs,
+                lyricTiming = lyricTiming,
+                miniPlayerRightButton = miniPlayerRightButton,
+                swipeUpToOpenPlayer = miniPlayerSwipeToOpenPlayer,
+                albumArtUri = currentSong?.let { mainViewModel.getAlbumArtUri(it.albumId) },
+                loadCoverArt = mainViewModel::getMiniPlayerCoverArtBitmap,
+                backdrop = dockBackdrop,
+                glassEffect = glassEffect,
+                disableRefraction = stabilizeOverWallpaper,
+                liquidGlass = dockLiquidGlass,
+                searchDock = searchDock,
+                onOpenPlayer = onNavigatePlayer,
+                onPlayPause = { playerViewModel.togglePlayPause() },
+                onSkipNext = { playerViewModel.skipToNext() },
+                onSkipPrevious = { playerViewModel.skipToPrevious() },
+                onShowQueue = { queueSheetExpanded = true },
+                onLongClick = if (miniPlayerLongPressSource) onNavigatePlaybackSource else null,
+                onExitSearch = onExitSearch,
+                returnTab = searchReturnTab
+            )
+        } else if (mode == "compact" && currentSong != null) {
             CompactBottomDock(
                 song = currentSong,
                 isPlaying = isPlaying,
@@ -153,13 +216,15 @@ internal fun FloatingBottomControls(
                 coverRotationEnabled = coverRotationEnabled,
                 swipeUpToOpenPlayer = miniPlayerSwipeToOpenPlayer,
                 albumArtUri = mainViewModel.getAlbumArtUri(currentSong.albumId),
-                loadCoverArt = mainViewModel::getCoverArtBitmap,
-                backdrop = if (useGlass) backdrop else null,
+                loadCoverArt = mainViewModel::getMiniPlayerCoverArtBitmap,
+                backdrop = dockBackdrop,
                 glassEffect = glassEffect,
+                disableRefraction = stabilizeOverWallpaper,
                 currentTab = tabs.firstOrNull { it.route == currentTabRoute },
                 currentTabRoute = currentTabRoute,
                 isSearchSelected = currentRoute.isSearchRoute(),
                 onOpenPlayer = onNavigatePlayer,
+                onOpenPlaybackSource = if (miniPlayerLongPressSource) onNavigatePlaybackSource else null,
                 onPlayPause = { playerViewModel.togglePlayPause() },
                 onSkipNext = { playerViewModel.skipToNext() },
                 onNavigateSearch = onNavigateSearch,
@@ -182,10 +247,11 @@ internal fun FloatingBottomControls(
                                 lyricText = lyricText,
                                 lyricTranslation = lyricTranslation,
                                 albumArtUri = mainViewModel.getAlbumArtUri(song.albumId),
-                                loadCoverArt = mainViewModel::getCoverArtBitmap,
-                                backdrop = if (useGlass) backdrop else null,
-                                liquidGlass = useGlass,
+                                loadCoverArt = mainViewModel::getMiniPlayerCoverArtBitmap,
+                                backdrop = dockBackdrop,
+                                liquidGlass = dockLiquidGlass,
                                 glassEffect = glassEffect,
+                                disableRefraction = stabilizeOverWallpaper,
                                 showQueueButton = miniPlayerRightButton == SettingsManager.MINI_PLAYER_RIGHT_QUEUE,
                                 swipeUpToOpenPlayer = miniPlayerSwipeToOpenPlayer,
                                 onClick = onNavigatePlayer,
@@ -193,6 +259,7 @@ internal fun FloatingBottomControls(
                                 onSkipNext = { playerViewModel.skipToNext() },
                                 onSkipPrevious = { playerViewModel.skipToPrevious() },
                                 onShowQueue = { queueSheetExpanded = true },
+                                onLongClick = if (miniPlayerLongPressSource) onNavigatePlaybackSource else null,
                                 lyricProgress = lyricProgress,
                                 lyricPositionMs = lyricPositionMs,
                                 lyricTiming = lyricTiming,
@@ -221,16 +288,16 @@ internal fun FloatingBottomControls(
                                         val barMode = when (glassEffect) {
                                             BottomBarGlassEffect.LiquidGlass -> FloatingBottomBarMode.LiquidGlass
                                             BottomBarGlassEffect.Blur -> FloatingBottomBarMode.Blur
-                                            else -> FloatingBottomBarMode.None
                                         }
                                         FloatingBottomBar(
                                             selectedIndex = { selectedBottomTabIndex ?: 0 },
                                             onSelected = { index ->
                                                 tabs.getOrNull(index)?.let { onNavigate(it.route) }
                                             },
-                                            backdrop = backdrop ?: return@Box,
+                                            backdrop = dockBackdrop,
                                             tabsCount = tabs.size,
-                                            mode = barMode
+                                            mode = barMode,
+                                            disableRefraction = stabilizeOverWallpaper
                                         ) {
                                             tabs.forEachIndexed { index, tab ->
                                                 val selected = currentTabRoute == tab.route
@@ -266,6 +333,7 @@ internal fun FloatingBottomControls(
                                     onClick = onNavigateSearch,
                                     backdrop = backdrop,
                                     glassEffect = glassEffect,
+                                    disableRefraction = stabilizeOverWallpaper,
                                     modifier = Modifier.size(64.dp)
                                 )
                             }
@@ -308,6 +376,10 @@ internal fun FloatingBottomControls(
                 onClearQueue = {
                     queueSheetExpanded = false
                     playerViewModel.clearPlaylist()
+                },
+                onNavigateToPlaybackSource = {
+                    queueSheetExpanded = false
+                    onNavigatePlaybackSource()
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -366,6 +438,118 @@ internal fun FloatingBottomControls(
 }
 
 @Composable
+private fun SearchBottomDock(
+    showMiniPlayer: Boolean,
+    currentSong: Song?,
+    isPlaying: Boolean,
+    progress: Float,
+    coverRotationEnabled: Boolean,
+    lyricText: String?,
+    lyricTranslation: String?,
+    lyricProgress: Float,
+    lyricPositionMs: Long,
+    lyricTiming: MiniPlayerLyricTiming?,
+    miniPlayerRightButton: Int,
+    swipeUpToOpenPlayer: Boolean,
+    albumArtUri: Uri?,
+    loadCoverArt: ((Song) -> android.graphics.Bitmap?)?,
+    backdrop: top.yukonga.miuix.kmp.blur.Backdrop?,
+    glassEffect: BottomBarGlassEffect,
+    disableRefraction: Boolean,
+    liquidGlass: Boolean,
+    searchDock: LibrarySearchDockState?,
+    onOpenPlayer: () -> Unit,
+    onPlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onShowQueue: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    onExitSearch: () -> Unit,
+    returnTab: BottomDockTab?
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        AnimatedVisibility(
+            visible = showMiniPlayer && currentSong != null,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
+            currentSong?.let { song ->
+                MiniPlayer(
+                    song = song,
+                    isPlaying = isPlaying,
+                    progress = progress,
+                    coverRotationEnabled = coverRotationEnabled,
+                    lyricText = lyricText,
+                    lyricTranslation = lyricTranslation,
+                    albumArtUri = albumArtUri,
+                    loadCoverArt = loadCoverArt,
+                    backdrop = backdrop,
+                    liquidGlass = liquidGlass,
+                    glassEffect = glassEffect,
+                    disableRefraction = disableRefraction,
+                    showQueueButton = miniPlayerRightButton == SettingsManager.MINI_PLAYER_RIGHT_QUEUE,
+                    swipeUpToOpenPlayer = swipeUpToOpenPlayer,
+                    onClick = onOpenPlayer,
+                    onPlayPause = onPlayPause,
+                    onSkipNext = onSkipNext,
+                    onSkipPrevious = onSkipPrevious,
+                    onShowQueue = onShowQueue,
+                    onLongClick = onLongClick,
+                    lyricProgress = lyricProgress,
+                    lyricPositionMs = lyricPositionMs,
+                    lyricTiming = lyricTiming
+                )
+            }
+        }
+        if (showMiniPlayer && currentSong != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .height(64.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BottomDockActionPill(
+                icon = returnTab?.icon ?: MiuixIcons.Regular.Home,
+                label = returnTab?.label ?: stringResource(R.string.bottom_dock_tabs),
+                selected = false,
+                onClick = onExitSearch,
+                backdrop = backdrop,
+                glassEffect = glassEffect,
+                disableRefraction = disableRefraction,
+                modifier = Modifier.size(64.dp)
+            )
+            GlassPill(
+                backdrop = backdrop,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(64.dp),
+                shape = RoundedCornerShape(32.dp),
+                glassEffect = glassEffect,
+                disableRefraction = disableRefraction
+            ) {
+                EllaSearchBar(
+                    query = searchDock?.query.orEmpty(),
+                    onQueryChange = { value -> searchDock?.query = value },
+                    onSearch = { searchDock?.onSearch?.invoke() },
+                    placeholder = stringResource(R.string.library_search_dock_placeholder),
+                    autoFocus = searchDock?.autoFocus,
+                    autoSelectAll = searchDock?.selectAll == true,
+                    onAutoSelectAllConsumed = { searchDock?.selectAll = false },
+                    containerColor = ComposeColor.Transparent,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun CompactBottomDock(
     song: Song,
     isPlaying: Boolean,
@@ -385,10 +569,12 @@ private fun CompactBottomDock(
     currentTabRoute: String?,
     isSearchSelected: Boolean,
     onOpenPlayer: () -> Unit,
+    onOpenPlaybackSource: (() -> Unit)?,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onNavigateSearch: () -> Unit,
-    onExpand: () -> Unit
+    onExpand: () -> Unit,
+    disableRefraction: Boolean
 ) {
     val showCompactLyrics = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val isHomeSelected = currentTabRoute == Screen.Home.route
@@ -409,6 +595,7 @@ private fun CompactBottomDock(
             onClick = onExpand,
             backdrop = backdrop,
             glassEffect = glassEffect,
+            disableRefraction = disableRefraction,
             modifier = Modifier.size(64.dp)
         )
         CompactMiniPlayer(
@@ -425,7 +612,9 @@ private fun CompactBottomDock(
             loadCoverArt = loadCoverArt,
             backdrop = backdrop,
             glassEffect = glassEffect,
+            disableRefraction = disableRefraction,
             onClick = onOpenPlayer,
+            onLongClick = onOpenPlaybackSource,
             onPlayPause = onPlayPause,
             onSkipNext = onSkipNext,
             showSkipButton = false,
@@ -439,6 +628,7 @@ private fun CompactBottomDock(
             onClick = onNavigateSearch,
             backdrop = backdrop,
             glassEffect = glassEffect,
+            disableRefraction = disableRefraction,
             modifier = Modifier.size(64.dp)
         )
     }
@@ -467,12 +657,14 @@ private fun Modifier.consumeBottomDockPassthrough(vararg keys: Any?): Modifier =
 
 @Composable
 private fun BottomDockActionPill(
-    icon: ImageVector,
+    icon: ImageVector? = null,
+    painter: Painter? = null,
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     backdrop: top.yukonga.miuix.kmp.blur.Backdrop?,
     glassEffect: BottomBarGlassEffect,
+    disableRefraction: Boolean,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -502,7 +694,8 @@ private fun BottomDockActionPill(
         backdrop = backdrop,
         modifier = modifier.height(64.dp),
         shape = RoundedCornerShape(32.dp),
-        glassEffect = glassEffect
+        glassEffect = glassEffect,
+        disableRefraction = disableRefraction
     ) {
         Box(
             modifier = Modifier
@@ -523,12 +716,22 @@ private fun BottomDockActionPill(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.size(26.dp)
-            )
+            val iconTint = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
+            if (painter != null) {
+                Icon(
+                    painter = painter,
+                    contentDescription = label,
+                    tint = iconTint,
+                    modifier = Modifier.size(26.dp)
+                )
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = iconTint,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
         }
     }
 }

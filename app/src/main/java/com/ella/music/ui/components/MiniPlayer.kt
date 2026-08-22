@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -43,6 +45,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun MiniPlayer(
     song: Song,
     isPlaying: Boolean,
@@ -58,6 +61,7 @@ fun MiniPlayer(
     backdrop: Backdrop? = null,
     liquidGlass: Boolean = false,
     glassEffect: BottomBarGlassEffect = BottomBarGlassEffect.Blur,
+    disableRefraction: Boolean = false,
     showQueueButton: Boolean = false,
     swipeUpToOpenPlayer: Boolean = true,
     onClick: () -> Unit,
@@ -65,6 +69,7 @@ fun MiniPlayer(
     onSkipPrevious: () -> Unit = {},
     onSkipNext: () -> Unit = {},
     onShowQueue: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val coverState = rememberMiniPlayerCoverModel(song, albumArtUri, loadCoverArt)
@@ -127,10 +132,21 @@ fun MiniPlayer(
                     onDragCancel = { verticalDragAmount = 0f }
                 )
             }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick,
+                        onLongClick = onLongClick
+                    )
+                } else {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick
+                    )
+                }
             )
             .then(
                 if (glassBackdrop != null) {
@@ -151,14 +167,15 @@ fun MiniPlayer(
                                 applyBottomBarGlassEffect(
                                     glassEffect = glassEffect,
                                     blurRadius = 42f,
-                                    liquidBlurRadius = 12f
+                                    liquidBlurRadius = 12f,
+                                    disableRefraction = disableRefraction
                                 )
                             },
                             highlight = {
                                 Highlight.Default.copy(
                                     alpha = when (glassEffect) {
                                         BottomBarGlassEffect.Blur -> if (isLight) 0.26f else 0.16f
-                                        BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.18f else 0.10f
+                                        BottomBarGlassEffect.LiquidGlass -> if (isLight) 0.42f else 0.32f
                                     }
                                 )
                             },
@@ -167,7 +184,7 @@ fun MiniPlayer(
                             }
                         )
                         .liquidGlassDepthOverlay(
-                            enabled = false,
+                            enabled = glassEffect == BottomBarGlassEffect.LiquidGlass,
                             isLight = isLight
                         )
                 } else if (useGlassLayout) {
@@ -175,7 +192,7 @@ fun MiniPlayer(
                         .clip(shape)
                         .background(glassSurface, shape)
                         .liquidGlassDepthOverlay(
-                            enabled = false,
+                            enabled = glassEffect == BottomBarGlassEffect.LiquidGlass,
                             isLight = isLight
                         )
                 } else {
@@ -253,18 +270,19 @@ fun MiniPlayer(
         if (showQueueButton) {
             IconButton(
                 onClick = onShowQueue,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 PlayerQueueListIcon(
                     contentDescription = stringResource(R.string.player_queue_title),
                     color = MiuixTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(26.dp)
                 )
             }
         }
     }
 }
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun CompactMiniPlayer(
     song: Song,
     isPlaying: Boolean,
@@ -279,11 +297,13 @@ fun CompactMiniPlayer(
     loadCoverArt: ((Song) -> Bitmap?)? = null,
     backdrop: Backdrop? = null,
     glassEffect: BottomBarGlassEffect = BottomBarGlassEffect.Blur,
+    disableRefraction: Boolean = false,
     onClick: () -> Unit,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit = {},
     showSkipButton: Boolean = true,
     swipeUpToOpenPlayer: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val coverState = rememberMiniPlayerCoverModel(song, albumArtUri, loadCoverArt)
@@ -294,7 +314,8 @@ fun CompactMiniPlayer(
         backdrop = backdrop,
         modifier = modifier.height(64.dp),
         shape = RoundedCornerShape(32.dp),
-        glassEffect = glassEffect
+        glassEffect = glassEffect,
+        disableRefraction = disableRefraction
     ) {
         Row(
             modifier = Modifier
@@ -321,10 +342,16 @@ fun CompactMiniPlayer(
                             onDragCancel = { verticalDragAmount = 0f }
                         )
                     }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onClick
+                    .then(
+                        if (onLongClick != null) {
+                            Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                        } else {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onClick
+                            )
+                        }
                     ),
                 verticalAlignment = Alignment.CenterVertically
             ) {

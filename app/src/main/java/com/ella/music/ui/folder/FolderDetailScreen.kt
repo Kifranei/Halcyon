@@ -80,7 +80,6 @@ import com.ella.music.ui.components.rememberSongDeleteResultHandler
 import com.ella.music.ui.components.requestPinnedEllaShortcut
 import com.ella.music.ui.components.shareLocalSongs
 import com.ella.music.ui.components.toFastIndexSection
-import com.ella.music.ui.components.wallpaperContentOverlayColor
 import com.ella.music.ui.navigation.Screen
 import com.ella.music.ui.settings.findComponentActivity
 import com.ella.music.viewmodel.MainViewModel
@@ -93,9 +92,11 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.AddFolder
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Play
+import top.yukonga.miuix.kmp.icon.extended.Forward
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -116,8 +117,12 @@ fun FolderDetailScreen(
     val playlists by mainViewModel.playlists.collectAsState()
     val folderPlaylists by mainViewModel.settingsManager.folderPlaylists.collectAsState(initial = emptyList())
     val currentSong by playerViewModel.currentSong.collectAsState()
+    val playbackStats by mainViewModel.playbackStats.collectAsState()
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
+    com.ella.music.ui.components.RememberPlaybackSourceScreen(
+        com.ella.music.data.CategoryResumeKeys.folder(folderPath)
+    )
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val showPlayNextInLists by mainViewModel.settingsManager.showPlayNextInLists.collectAsState(initial = false)
     val scanExcludeFolders by mainViewModel.settingsManager.scanExcludeFolders.collectAsState(initial = "")
@@ -219,16 +224,11 @@ fun FolderDetailScreen(
     }
 
     val pageBackground = ellaPageBackground()
-    val overlayColor = wallpaperContentOverlayColor()
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
     ) {
-        if (overlayColor.alpha > 0f) {
-            Box(modifier = Modifier.fillMaxSize().background(overlayColor))
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -302,11 +302,9 @@ fun FolderDetailScreen(
                                 }
                         }
                     ) {
-                        Icon(
-                            imageVector = MiuixIcons.Regular.Play,
+                        com.ella.music.ui.components.PlayNextActionIcon(
                             contentDescription = stringResource(R.string.song_more_play_next),
-                            tint = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
+                            tint = MiuixTheme.colorScheme.primary
                         )
                     }
                     IconButton(
@@ -319,11 +317,9 @@ fun FolderDetailScreen(
                                 }
                         }
                     ) {
-                        Icon(
-                            imageVector = MiuixIcons.Regular.Add,
+                        com.ella.music.ui.components.AddToPlaylistActionIcon(
                             contentDescription = stringResource(R.string.player_add_to_playlist),
-                            tint = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
+                            tint = MiuixTheme.colorScheme.primary
                         )
                     }
                     IconButton(
@@ -545,6 +541,22 @@ fun FolderDetailScreen(
             val listEndInset = if (showFastIndex || showScrollIndicator) SideIndexListEndPadding else 0.dp
             Box(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
+                    if (!selection.selectionMode) {
+                        val folderLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                        val folderLifecycleState by folderLifecycleOwner.lifecycle.currentStateFlow.collectAsState()
+                        val trailPath = if (folderLifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                            FolderHierarchyTrail.visit(normalizedFolderPath)
+                        } else {
+                            folderBreadcrumbDisplayPath(normalizedFolderPath, FolderHierarchyTrail.deepestPath)
+                        }
+                        FolderBreadcrumbRow(
+                            crumbs = remember(trailPath, folderRootName) {
+                                trailPath.folderBreadcrumbs(folderRootName)
+                            },
+                            currentPath = normalizedFolderPath,
+                            onCrumbClick = onFolderClick
+                        )
+                    }
                     com.ella.music.ui.components.SortSummaryHeader(
                         text = if (searchQuery.isBlank()) {
                             stringResource(
@@ -564,10 +576,28 @@ fun FolderDetailScreen(
                             ShuffleAllSummaryButton(
                                 visible = !selection.selectionMode && sortedSongs.isNotEmpty(),
                                 onClick = {
-                                    playerViewModel.setPlaylist(sortedSongs.shuffled(), 0)
+                                    playerViewModel.setPlaylist(
+                                        sortedSongs.shuffled(),
+                                        0,
+                                        resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.folder(folderPath)
+                                    )
                                     if (openPlayerOnPlay) onNavigateToPlayer()
                                 }
                             )
+                        }
+                    )
+                    com.ella.music.ui.components.ContinuePlaybackRow(
+                        songs = sortedSongs,
+                        categoryKey = com.ella.music.data.CategoryResumeKeys.folder(folderPath),
+                        playbackStats = playbackStats,
+                        currentSong = currentSong,
+                        onContinue = { index ->
+                            playerViewModel.setPlaylist(
+                                sortedSongs,
+                                index,
+                                resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.folder(folderPath)
+                            )
+                            if (openPlayerOnPlay) onNavigateToPlayer()
                         }
                     )
                     LazyColumn(
@@ -601,6 +631,7 @@ fun FolderDetailScreen(
                                 albumArtUri = albumArtUri,
                                 loadCoverArt = mainViewModel::getCoverArtBitmap,
                                 loadAudioInfo = mainViewModel::getAudioInfo,
+                                loadSongTagInfo = mainViewModel::getSongTagInfo,
                                 showPlayNextInLists = showPlayNextInLists,
                                 isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
                                 loadSongRating = mainViewModel::getSongRating,
@@ -616,7 +647,11 @@ fun FolderDetailScreen(
                                     if (selection.selectionMode) {
                                         selection.toggleSelection(song.id)
                                     } else {
-                                        playerViewModel.setPlaylist(sortedSongs, index)
+                                        playerViewModel.setPlaylist(
+                                            sortedSongs,
+                                            index,
+                                            resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.folder(folderPath)
+                                        )
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 },
@@ -733,22 +768,30 @@ fun FolderDetailScreen(
         associateFolderPaths?.let { sourceFolders ->
             LinkToFolderPlaylistSheet(
                 show = true,
-                songs = emptyList(),
+                songs = songs,
+                selectedFolderCount = sourceFolders.size,
                 folderPlaylists = folderPlaylists,
                 onDismiss = { associateFolderPaths = null },
-                onLink = { target ->
+                onLink = { targets ->
                     scope.launch {
-                        mainViewModel.settingsManager.upsertFolderPlaylist(
-                            target.id,
-                            target.name,
-                            (target.folders + sourceFolders).distinctBy { it.lowercase() }
-                        )
+                        targets.forEach { target ->
+                            mainViewModel.settingsManager.upsertFolderPlaylist(
+                                target.id,
+                                target.name,
+                                (target.folders + sourceFolders).distinctBy { it.lowercase() }
+                            )
+                        }
                         Toast.makeText(
                             context,
-                            context.getString(R.string.folder_playlist_associate_done, target.name),
+                            if (targets.size == 1) context.getString(R.string.folder_playlist_associate_done, targets.first().name)
+                            else context.getString(R.string.folder_playlist_associate_multi_done, targets.size),
                             Toast.LENGTH_SHORT
                         ).show()
                     }
+                    associateFolderPaths = null
+                },
+                onCreatePlaylist = { name ->
+                    scope.launch { mainViewModel.settingsManager.upsertFolderPlaylist(null, name, sourceFolders) }
                     associateFolderPaths = null
                 }
             )

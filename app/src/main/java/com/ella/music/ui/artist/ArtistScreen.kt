@@ -44,7 +44,10 @@ import android.widget.Toast
 import androidx.compose.ui.res.stringResource
 import com.ella.music.R
 import com.ella.music.MusicVideoLauncher
+import com.ella.music.data.ArtistCoverKind
+import com.ella.music.data.CategoryResumeKeys
 import com.ella.music.data.LibraryAlbumAggregator
+import com.ella.music.data.playbackSourcesForSongs
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.playlistIdentityKey
@@ -72,7 +75,6 @@ import com.ella.music.ui.components.rememberLibrarySelectionState
 import com.ella.music.ui.components.rememberSongArtworkState
 import com.ella.music.ui.components.rememberSongDeleteRequester
 import com.ella.music.ui.components.toFastIndexSection
-import com.ella.music.ui.components.wallpaperContentOverlayColor
 import com.ella.music.ui.components.openVideoWithMediaInfo
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -83,8 +85,10 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.extended.AddFolder
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.extended.Forward
 import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
 import top.yukonga.miuix.kmp.icon.extended.Share
@@ -108,11 +112,16 @@ fun ArtistScreen(
     val albums by mainViewModel.albums.collectAsState()
     val playlists by mainViewModel.playlists.collectAsState()
     val currentSong by playerViewModel.currentSong.collectAsState()
+    val playbackStats by mainViewModel.playbackStats.collectAsState()
     val favoriteSongKeys by playerViewModel.favoriteSongKeys.collectAsState()
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
+    com.ella.music.ui.components.RememberPlaybackSourceScreen(
+        com.ella.music.data.CategoryResumeKeys.artist(artistName)
+    )
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val showPlayNextInLists by mainViewModel.settingsManager.showPlayNextInLists.collectAsState(initial = false)
     val showAlbumArtists by mainViewModel.settingsManager.showAlbumArtists.collectAsState(initial = true)
+    val showArtistIntroduction by mainViewModel.settingsManager.showArtistIntroduction.collectAsState(initial = true)
     val artistCoverFolderUri by mainViewModel.settingsManager.artistCoverFolderUri.collectAsState(initial = "")
     val dynamicCoverEnabled by mainViewModel.settingsManager.dynamicCoverEnabled.collectAsState(initial = false)
     val dynamicCoverCustomFolders by mainViewModel.settingsManager.dynamicCoverCustomFolders.collectAsState(initial = emptyList())
@@ -141,6 +150,7 @@ fun ArtistScreen(
     var musicVideoRevision by remember { mutableStateOf(0) }
     var pendingDeleteMusicVideos by remember { mutableStateOf<List<ArtistMusicVideo>>(emptyList()) }
     var musicVideoMenuTarget by remember { mutableStateOf<ArtistMusicVideo?>(null) }
+    var showIntroduction by rememberSaveable(artistName) { mutableStateOf(false) }
     var musicVideoInfoTarget by remember { mutableStateOf<ArtistMusicVideo?>(null) }
     val requestDeleteSongs = rememberSongDeleteRequester(mainViewModel)
 
@@ -268,12 +278,17 @@ fun ArtistScreen(
     val neteaseArtistUrl by produceState<String?>(initialValue = null, artistName, songs) {
         value = mainViewModel.getNeteaseArtistUrlForArtist(artistName)
     }
-    val tabs = remember(showReleaseAlbums, artistMusicVideos) {
+    val artistBioDownload by mainViewModel.settingsManager.artistBioDownload.collectAsState(
+        initial = com.ella.music.data.SettingsManager.DEFAULT_ARTIST_BIO_DOWNLOAD
+    )
+    val showBiographyTab = artistBioDownload != com.ella.music.data.SettingsManager.ARTIST_BIO_DOWNLOAD_NEVER
+    val tabs = remember(showReleaseAlbums, artistMusicVideos, showBiographyTab) {
         buildList {
             add(ArtistTab.Songs)
             add(ArtistTab.ParticipatedAlbums)
             if (showReleaseAlbums) add(ArtistTab.ReleaseAlbums)
-            if (artistMusicVideos.isNotEmpty() || artistMusicVideosLoading) add(ArtistTab.MusicVideos)
+            if (showBiographyTab) add(ArtistTab.Biography)
+            if (artistMusicVideos.isNotEmpty()) add(ArtistTab.MusicVideos)
         }
     }
     val selectedArtistTab = selectedTabTarget.takeIf { it in tabs } ?: ArtistTab.Songs
@@ -289,6 +304,7 @@ fun ArtistScreen(
         ArtistTab.Songs -> sortedArtistSongs.size
         ArtistTab.ParticipatedAlbums -> sortedParticipatedAlbums.size
         ArtistTab.ReleaseAlbums -> sortedReleaseAlbums.size
+        ArtistTab.Biography -> 0
         ArtistTab.MusicVideos -> sortedArtistMusicVideos.size
     }
     val showSongSideIndex = !selection.selectionMode &&
@@ -392,6 +408,7 @@ fun ArtistScreen(
             ArtistTab.Songs -> sortedArtistSongs
             ArtistTab.ParticipatedAlbums -> randomParticipatedAlbumSongs
             ArtistTab.ReleaseAlbums -> randomReleaseAlbumSongs
+            ArtistTab.Biography -> emptyList()
             ArtistTab.MusicVideos -> randomArtistMusicVideoSongs
         }
     }
@@ -406,6 +423,7 @@ fun ArtistScreen(
             ArtistTab.Songs -> sortedArtistSongs.map { it.id }
             ArtistTab.ParticipatedAlbums -> sortedParticipatedAlbums.map { it.id }
             ArtistTab.ReleaseAlbums -> sortedReleaseAlbums.map { it.id }
+            ArtistTab.Biography -> emptyList()
             ArtistTab.MusicVideos -> sortedArtistMusicVideos.map { it.song.id }
         }
     }
@@ -419,6 +437,7 @@ fun ArtistScreen(
             ArtistTab.ParticipatedAlbums -> sortedParticipatedAlbums.filter { it.id in selection.selectedIds }
             ArtistTab.ReleaseAlbums -> sortedReleaseAlbums.filter { it.id in selection.selectedIds }
             ArtistTab.Songs,
+            ArtistTab.Biography,
             ArtistTab.MusicVideos -> emptyList()
         }
         return when (selectedArtistTab) {
@@ -427,11 +446,36 @@ fun ArtistScreen(
             ArtistTab.ReleaseAlbums -> selectedAlbums
                 .flatMap { librarySongsByAlbumId[it.id].orEmpty() }
                 .distinctBy { it.playlistIdentityKey() }
+            ArtistTab.Biography,
             ArtistTab.MusicVideos -> emptyList()
         }
     }
     fun selectedActionMusicVideos(): List<ArtistMusicVideo> =
         sortedArtistMusicVideos.filter { it.song.id in selection.selectedIds }
+    fun selectedActionSongSources(): Map<String, String>? = when (selectedArtistTab) {
+        ArtistTab.ParticipatedAlbums,
+        ArtistTab.ReleaseAlbums -> playbackSourcesForSongs(
+            (if (selectedArtistTab == ArtistTab.ReleaseAlbums) sortedReleaseAlbums else sortedParticipatedAlbums)
+                .filter { it.id in selection.selectedIds }
+                .map { album ->
+                    CategoryResumeKeys.album(album.id) to librarySongsByAlbumId[album.id].orEmpty()
+                }
+        )
+        else -> null
+    }
+    fun artistTabSongSources(): Map<String, String>? = when (selectedArtistTab) {
+        ArtistTab.ParticipatedAlbums -> playbackSourcesForSongs(
+            sortedParticipatedAlbums.map { album ->
+                CategoryResumeKeys.album(album.id) to librarySongsByAlbumId[album.id].orEmpty()
+            }
+        )
+        ArtistTab.ReleaseAlbums -> playbackSourcesForSongs(
+            sortedReleaseAlbums.map { album ->
+                CategoryResumeKeys.album(album.id) to librarySongsByAlbumId[album.id].orEmpty()
+            }
+        )
+        else -> null
+    }
     val selectedSongsForDrag = remember(selectedArtistTab, sortedArtistSongs, selection.selectedIds) {
         if (selectedArtistTab == ArtistTab.Songs) {
             sortedArtistSongs.filter { it.id in selection.selectedIds }
@@ -445,6 +489,19 @@ fun ArtistScreen(
     }
     val rangeSelectionAvailable = remember(selection.selectedIds, selection.rangeAnchorId, selection.rangeTargetId, currentSelectionIndexById) {
         selection.isRangeSelectionAvailable(currentSelectionIndexById)
+    }
+
+    if (showIntroduction) {
+        ArtistIntroductionScreen(
+            artistName = artistName,
+            songs = artistSongs,
+            coverModel = customArtistCoverAssets
+                .firstOrNull { it.kind == ArtistCoverKind.Image }
+                ?.uri
+                ?: artistOriginalCoverModel,
+            onBack = { showIntroduction = false }
+        )
+        return
     }
 
     BackHandler(enabled = selection.selectionMode || searchExpanded) {
@@ -477,10 +534,6 @@ fun ArtistScreen(
             .fillMaxSize()
             .background(ellaPageBackground())
     ) {
-        val overlayColor = wallpaperContentOverlayColor()
-        if (overlayColor.alpha > 0f) {
-            Box(modifier = Modifier.fillMaxSize().background(overlayColor))
-        }
         // While the library is still loading (remote source / cold start) the songs list can be
         // momentarily empty; show a spinner instead of flashing the empty/"not found" content.
         val showLibraryLoading = artistSongs.isEmpty() && !libraryCacheLoaded
@@ -505,9 +558,21 @@ fun ArtistScreen(
                     } else {
                         participatedAlbums.distinctBy { it.id }.size
                     },
+                    onIntroductionClick = { showIntroduction = true },
+                    showIntroductionEntry = showArtistIntroduction,
                     onPlayAll = {
                         if (playableArtistTabSongs.isNotEmpty()) {
-                            playerViewModel.setPlaylist(playableArtistTabSongs, 0)
+                            val albumSources = artistTabSongSources()
+                            playerViewModel.setPlaylist(
+                                playableArtistTabSongs,
+                                0,
+                                resumeCategoryKey = if (albumSources == null) {
+                                    CategoryResumeKeys.artist(artistName)
+                                } else {
+                                    null
+                                },
+                                songSources = albumSources
+                            )
                             if (openPlayerOnPlay) onNavigateToPlayer()
                         }
                     }
@@ -550,10 +615,31 @@ fun ArtistScreen(
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && sortedArtistSongs.isNotEmpty(),
                                     onClick = {
-                                        playerViewModel.setPlaylist(sortedArtistSongs.shuffled(), 0)
+                                        playerViewModel.setPlaylist(
+                                            sortedArtistSongs.shuffled(),
+                                            0,
+                                            resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.artist(artistName)
+                                        )
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 )
+                            }
+                        )
+                    }
+
+                    item {
+                        com.ella.music.ui.components.ContinuePlaybackRow(
+                            songs = sortedArtistSongs,
+                            categoryKey = com.ella.music.data.CategoryResumeKeys.artist(artistName),
+                            playbackStats = playbackStats,
+                            currentSong = currentSong,
+                            onContinue = { index ->
+                                playerViewModel.setPlaylist(
+                                    sortedArtistSongs,
+                                    index,
+                                    resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.artist(artistName)
+                                )
+                                if (openPlayerOnPlay) onNavigateToPlayer()
                             }
                         )
                     }
@@ -579,6 +665,7 @@ fun ArtistScreen(
                             albumArtUri = albumArtUri,
                             loadCoverArt = mainViewModel::getCoverArtBitmap,
                             loadAudioInfo = mainViewModel::getAudioInfo,
+                            loadSongTagInfo = mainViewModel::getSongTagInfo,
                             isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
                             loadSongRating = mainViewModel::getSongRating,
                             showPlayNextInLists = showPlayNextInLists,
@@ -589,7 +676,11 @@ fun ArtistScreen(
                                 if (selection.selectionMode) {
                                     selection.toggleSelection(song.id)
                                 } else {
-                                    playerViewModel.setPlaylist(sortedArtistSongs, index)
+                                    playerViewModel.setPlaylist(
+                                        sortedArtistSongs,
+                                        index,
+                                        resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.artist(artistName)
+                                    )
                                     if (openPlayerOnPlay) onNavigateToPlayer()
                                 }
                             },
@@ -616,7 +707,11 @@ fun ArtistScreen(
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && randomParticipatedAlbumSongs.isNotEmpty(),
                                     onClick = {
-                                        playerViewModel.setPlaylist(randomParticipatedAlbumSongs.shuffled(), 0)
+                                        playerViewModel.setPlaylist(
+                                            randomParticipatedAlbumSongs.shuffled(),
+                                            0,
+                                            songSources = artistTabSongSources()
+                                        )
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 )
@@ -669,7 +764,11 @@ fun ArtistScreen(
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && randomReleaseAlbumSongs.isNotEmpty(),
                                     onClick = {
-                                        playerViewModel.setPlaylist(randomReleaseAlbumSongs.shuffled(), 0)
+                                        playerViewModel.setPlaylist(
+                                            randomReleaseAlbumSongs.shuffled(),
+                                            0,
+                                            songSources = artistTabSongSources()
+                                        )
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 )
@@ -757,6 +856,15 @@ fun ArtistScreen(
                         )
                     }
                 }
+
+                ArtistTab.Biography -> {
+                    item {
+                        ArtistBiographyPanel(
+                            artistName = artistName,
+                            downloadMode = artistBioDownload
+                        )
+                    }
+                }
             }
 
             if (selectedArtistTab != ArtistTab.Songs && (selectedArtistTab == ArtistTab.ParticipatedAlbums && participatedAlbums.isEmpty() || selectedArtistTab == ArtistTab.ReleaseAlbums && releaseAlbums.isEmpty())) {
@@ -829,35 +937,33 @@ fun ArtistScreen(
                             }
                         }
                     ) {
-                        Icon(
-                            imageVector = if (selectedArtistTab == ArtistTab.MusicVideos) {
-                                MiuixIcons.Regular.Share
-                            } else {
-                                MiuixIcons.Regular.Add
-                            },
-                            contentDescription = stringResource(
-                                if (selectedArtistTab == ArtistTab.MusicVideos) R.string.common_share
-                                else R.string.player_add_to_playlist
-                            ),
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        if (selectedArtistTab == ArtistTab.MusicVideos) {
+                            Icon(
+                                imageVector = MiuixIcons.Regular.Share,
+                                contentDescription = stringResource(R.string.common_share),
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        } else {
+                            com.ella.music.ui.components.AddToPlaylistActionIcon(
+                                contentDescription = stringResource(R.string.player_add_to_playlist),
+                                tint = Color.White
+                            )
+                        }
                     }
                     if (selectedArtistTab != ArtistTab.MusicVideos) {
                         IconButton(
                             onClick = {
                                 val selected = selectedActionSongs()
                                 if (selected.isNotEmpty()) {
-                                    playerViewModel.playNext(selected)
+                                    playerViewModel.playNext(selected, selectedActionSongSources())
                                     selection.finishSelectionMode()
                                 }
                             }
                         ) {
-                            Icon(
-                                imageVector = MiuixIcons.Regular.Play,
+                            com.ella.music.ui.components.PlayNextActionIcon(
                                 contentDescription = stringResource(R.string.song_more_play_next),
-                                tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                tint = Color.White
                             )
                         }
                     }
@@ -960,12 +1066,12 @@ fun ArtistScreen(
                                     descendingMode = ArtistMusicVideoSortMode.ReleaseDesc
                                 ),
                                 DirectionalSortModeField(
-                                    text = stringResource(R.string.artist_sort_duration),
+                                    text = stringResource(R.string.artist_music_video_sort_duration),
                                     ascendingMode = ArtistMusicVideoSortMode.DurationAsc,
                                     descendingMode = ArtistMusicVideoSortMode.DurationDesc
                                 ),
                                 DirectionalSortModeField(
-                                    text = stringResource(R.string.artist_sort_title),
+                                    text = stringResource(R.string.artist_music_video_sort_title),
                                     ascendingMode = ArtistMusicVideoSortMode.NameAsc,
                                     descendingMode = ArtistMusicVideoSortMode.NameDesc
                                 )
@@ -977,6 +1083,7 @@ fun ArtistScreen(
                             }
                         )
                     }
+                    ArtistTab.Biography -> emptyList()
                     ArtistTab.ParticipatedAlbums,
                     ArtistTab.ReleaseAlbums -> {
                     directionalSortModeDropdownItems(
@@ -1123,6 +1230,7 @@ fun ArtistScreen(
                 ArtistMusicVideoInfoSheet(
                     item = item,
                     onOpenMediaInfo = {
+                        musicVideoInfoTarget = null
                         openVideoWithMediaInfo(
                             context = context,
                             uri = item.source.uri,

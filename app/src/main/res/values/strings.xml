@@ -28,6 +28,11 @@
     <string name="duration_format" formatted="false">%02d:%02d</string>
     <string name="no_lyrics">暂无歌词</string>
     <string name="now_playing">正在播放</string>
+    <string name="continue_playback">继续播放：%1$s - %2$s</string>
+    <string name="continue_playback_title">继续播放</string>
+    <string name="continue_playback_song">%1$s - %2$s</string>
+    <string name="settings_continue_playback_row">显示“继续播放”功能条</string>
+    <string name="settings_continue_playback_row_summary">在音乐库及各详情页显示该分类最近播放的歌曲</string>
     <string name="play_all">播放全部</string>
     <string name="album_play_all">播放全部</string>
     <string name="album_sort_summary">%1$d 首歌曲 · %2$s · %3$s</string>
@@ -83,6 +88,7 @@
     <string name="common_remove">移除</string>
     <string name="common_save">保存</string>
     <string name="common_search">搜索</string>
+    <string name="bottom_dock_tabs">标签</string>
     <string name="common_open">打开</string>
     <string name="common_test">测试</string>
     <string name="common_sort">排序</string>
@@ -320,6 +326,8 @@
     <string name="settings_category_grid_columns_option_summary_default">适合多数屏幕</string>
     <string name="settings_show_album_artists">显示专辑艺术家</string>
     <string name="settings_show_album_artists_summary">开启后将专辑艺术家并入艺术家列表，并在艺术家页显示发行专辑标签页</string>
+    <string name="settings_show_artist_introduction">显示艺术家介绍</string>
+    <string name="settings_show_artist_introduction_summary">在艺术家详情页显示“介绍”入口</string>
     <string name="settings_artist_cover_folder">艺术家封面目录</string>
     <string name="settings_artist_cover_folder_summary">选择一个文件夹后，将递归检索其中的图片文件，并用“艺术家名称.jpg/png/webp”等文件名匹配对应艺术家封面；同时支持 mp4 等动态视频封面，以及“艺术家名_01、_02”形式的多张封面</string>
     <string name="settings_artist_cover_folder_selected">已选择艺术家封面目录</string>
@@ -340,6 +348,9 @@
     <string name="settings_open_player_on_play_summary">本地、WebDAV 和在线歌曲点播放后自动打开播放界面</string>
     <string name="settings_mini_player_swipe_to_open_player">迷你播放条上滑打开播放页</string>
     <string name="settings_mini_player_swipe_to_open_player_summary">关闭后滚动列表时不会误触打开播放页</string>
+    <string name="settings_mini_player_long_press_source">长按迷你播放条前往播放来源</string>
+    <string name="settings_mini_player_long_press_source_summary">长按时打开当前歌曲所属的歌单、专辑、文件夹或分类（默认关闭）</string>
+    <string name="player_queue_source">来源</string>
     <string name="settings_show_play_next_in_lists">列表中显示下一首播放</string>
     <string name="settings_show_play_next_in_lists_summary">在歌曲列表的时长左侧显示快捷按钮；关闭后仍可从歌曲菜单操作</string>
     <string name="settings_show_remove_from_playlist_button">显示“从歌单移除”按钮</string>
@@ -348,6 +359,11 @@
     <string name="settings_exclude_search_results_from_playlist_summary">开启后，从搜索结果点歌时只播放当前歌曲，不再把本次结果集写入当前播放列表</string>
     <string name="settings_auto_show_search_keyboard">点击搜索按钮自动弹出输入法</string>
     <string name="settings_auto_show_search_keyboard_summary">关闭后仅展开搜索栏，不再自动聚焦并弹出键盘</string>
+    <string name="settings_search_reopen_behavior">再次进入搜索</string>
+    <string name="settings_search_reopen_behavior_summary">再次打开搜索页时如何处理上次输入的内容</string>
+    <string name="settings_search_reopen_select">选择上次的搜索内容</string>
+    <string name="settings_search_reopen_clear">清空上次的搜索内容</string>
+    <string name="settings_search_reopen_keep">保留上次的搜索内容</string>
 
     <string name="share_song">分享歌曲</string>
     <string name="share_no_available_app">没有可用的分享应用</string>
@@ -392,6 +408,7 @@
     <string name="player_more_actions">更多操作</string>
     <string name="player_song_info">歌曲信息</string>
     <string name="player_lyrics_display">歌词显示</string>
+    <string name="player_accompaniment">伴奏</string>
     <string name="player_landscape_lyrics">横屏播放</string>
     <string name="player_edit_metadata">编辑元数据</string>
     <string name="player_lyric_timing">歌词打轴</string>
@@ -571,6 +588,7 @@
     <string name="folder_playlist_tab_folders">文件夹</string>
     <string name="folder_playlist_associate">关联到文件夹歌单</string>
     <string name="folder_playlist_associate_done">已关联到「%1$s」</string>
+    <string name="folder_playlist_associate_multi_done">已关联到 %1$d 个文件夹歌单</string>
     <string name="folder_playlist_hide">隐藏</string>
     <string name="folder_playlist_show">显示</string>
     <string name="folder_playlist_more_share">分享</string>
@@ -629,6 +647,16 @@
     <string name="webdav_cleartext_blocked">HTTP 明文连接被系统拦截，请重新安装后再试</string>
     <string name="webdav_network_failed">网络连接失败</string>
     <string name="analytics_audio_format_stats">音频格式统计</string>
+    <string name="analytics_audio_format_detail">音频格式</string>
+    <string name="analytics_audio_quality_detail">音频音质</string>
+    <string name="analytics_detail_summary">%1$d 首 · %2$s · %3$s · %4$s</string>
+    <string name="analytics_sort_size">文件大小</string>
+    <string name="analytics_sort_title">标题</string>
+    <string name="analytics_sort_file_name">文件名</string>
+    <string name="analytics_sort_added">添加时间</string>
+    <string name="analytics_sort_modified">修改时间</string>
+    <string name="analytics_sort_release">发行时间</string>
+    <string name="analytics_sort_duration">时长</string>
     <string name="analytics_audio_quality_stats">音频音质统计</string>
     <string name="analytics_loading_audio_formats">正在分析音频格式...</string>
     <string name="analytics_loading_audio_quality">正在分析音频参数...</string>
@@ -867,6 +895,8 @@
     <string name="settings_system_section">系统</string>
     <string name="settings_gapless_playback">无缝播放</string>
     <string name="settings_gapless_playback_summary">歌曲之间无间隙切换</string>
+    <string name="settings_karaoke_accompaniment">人声减弱 / 伴奏</string>
+    <string name="settings_karaoke_accompaniment_summary">实时减弱立体声里居中的人声，方便跟唱。不是 AI 分轨，切换立即生效</string>
     <string name="settings_crossfade">交叉淡入淡出</string>
     <string name="settings_crossfade_summary">在当前歌曲结束前淡出，同时淡入下一首；0 秒为关闭</string>
     <string name="settings_crossfade_summary_with_value">当前：%1$s；0 秒为关闭，可精确到 0.01 秒</string>
@@ -1077,7 +1107,7 @@
     <string name="song_more_metadata_album">专辑</string>
     <string name="song_more_metadata_album_artist">专辑艺术家</string>
     <string name="song_more_metadata_genre">流派</string>
-    <string name="song_more_metadata_year">年份</string>
+    <string name="song_more_metadata_year">发行时间</string>
     <string name="song_more_metadata_track_number">音轨号</string>
     <string name="song_more_metadata_composer">作曲家</string>
     <string name="song_more_metadata_arranger">编曲家</string>
@@ -1104,6 +1134,7 @@
     <string name="library_refresh">刷新音乐库</string>
     <string name="library_search_placeholder">搜索歌曲、专辑、歌手、标签或歌词</string>
     <string name="library_search_page_placeholder">搜索歌曲、专辑、歌手、标签或歌词</string>
+    <string name="library_search_dock_placeholder">搜索音乐</string>
     <string name="library_search_duplicates">重复歌曲</string>
     <string name="library_search_clear_history">清空历史</string>
     <string name="library_search_history">搜索历史</string>
@@ -1148,6 +1179,7 @@
     <string name="library_search_filter_ttml_lyrics">TTML歌词</string>
     <string name="library_search_filter_mv">MV</string>
     <string name="library_search_filter_local_mv">本地MV</string>
+    <string name="local_mv">本地 MV</string>
     <string name="library_search_filter_online_mv">在线MV</string>
     <string name="library_search_filter_dynamic_cover">动态封面</string>
     <string name="rating_filter_all">全部星级</string>
@@ -1229,6 +1261,13 @@
     <string name="settings_player_title_position">非沉浸播放页标题位置</string>
     <string name="settings_player_title_position_below_cover">封面下方</string>
     <string name="settings_player_title_position_above_cover">封面上方</string>
+    <string name="settings_player_page_style">播放页</string>
+    <string name="settings_player_page_style_summary">切换播放页布局</string>
+    <string name="settings_player_page_style_halcyon">Halcyon</string>
+    <string name="settings_player_page_style_apple_music">Apple Music</string>
+    <string name="settings_player_page_style_immersive_lyrics">沉浸歌词</string>
+    <string name="settings_player_lyrics_corner_actions">歌词页翻译 / 伴奏按钮</string>
+    <string name="settings_player_lyrics_corner_actions_summary">在非 Apple Music 播放页的歌词界面显示翻译和伴奏快捷按钮</string>
     <string name="settings_player_landscape_style">默认横屏播放样式</string>
     <string name="settings_player_landscape_style_summary">点击“横屏播放”时使用：%1$s</string>
     <string name="settings_player_landscape_style_wide">平板/大屏自适应播放页</string>
@@ -1327,6 +1366,10 @@
     <string name="settings_auto_scan_summary">启动时自动扫描音乐文件</string>
     <string name="settings_auto_scan_local_playlists">自动扫描本地歌单文件</string>
     <string name="settings_auto_scan_local_playlists_summary">启动后扫描设备中的 M3U / M3U8 文件，并合并到本地歌单</string>
+    <string name="settings_auto_scan_local_playlists_confirm_title">开启自动扫描歌单？</string>
+    <string name="settings_auto_scan_local_playlists_confirm_summary">开启后会在启动和曲库刷新时读取本地 M3U / M3U8 文件。确认开启？</string>
+    <string name="settings_filter_video_files">过滤视频文件</string>
+    <string name="settings_filter_video_files_summary">扫描曲库时排除带视频轨道的文件（默认开启）</string>
     <string name="settings_min_duration_filter">最短时长过滤</string>
     <string name="settings_min_duration_filter_summary">过滤短于 %1$d 秒的音频文件</string>
     <string name="settings_seconds_value">%1$d秒</string>
@@ -1361,6 +1404,7 @@
     <string name="settings_enable_xiaomi_super_island_lyric">小米超级岛歌词</string>
     <string name="settings_enable_xiaomi_super_island_lyric_summary">通过 HyperOS 超级岛显示歌词；需要 Shizuku 权限临时阻断小米服务框架网络后才能发送</string>
     <string name="settings_live_update_lyric_content">实时活动通知主歌词</string>
+    <string name="settings_xiaomi_super_island_lyric_content">超级岛通知主歌词</string>
     <string name="settings_live_update_lyric_original">原文</string>
     <string name="settings_live_update_lyric_translation">翻译</string>
     <string name="settings_live_update_lyric_pronunciation">注音</string>
@@ -1533,6 +1577,9 @@
     <string name="player_playback_mode_repeat_one">单曲循环</string>
     <string name="player_playback_mode_repeat_all">列表循环</string>
     <string name="player_playback_mode_in_order">顺序播放</string>
+    <string name="player_repeat_mode">A-B复读：记录 A</string>
+    <string name="player_ab_repeat_record_b">A-B复读：记录 B（A %1$s）</string>
+    <string name="player_ab_repeat_active">取消 A-B 复读（%1$s-%2$s）</string>
     <string name="player_locate_current_song">定位当前歌曲</string>
     <string name="player_clear_queue">清空播放列表</string>
     <string name="player_lock_queue">锁定播放列表</string>
@@ -1629,8 +1676,20 @@
     <string name="settings_music_video_folder_saved">已添加 MV 文件夹</string>
     <string name="settings_music_video_capture_subtitles">MV 截图包含字幕</string>
     <string name="settings_music_video_capture_subtitles_summary">在歌曲详情页有声 MV 的截图中叠加当前外挂字幕</string>
+    <string name="settings_music_video_stretch">允许拉伸 MV</string>
+    <string name="settings_music_video_stretch_summary">开启后视频会拉伸铺满屏幕；关闭后保持视频原始比例，避免画面和内置 KTV 字幕变形</string>
+    <string name="settings_music_video_orientation">有声 MV 屏幕方向</string>
+    <string name="settings_music_video_orientation_system">跟随系统</string>
+    <string name="settings_music_video_orientation_video">跟随视频方向</string>
+    <string name="settings_music_video_orientation_landscape">横屏</string>
+    <string name="settings_music_video_orientation_portrait">竖屏</string>
+    <string name="settings_show_local_mv_in_lists">列表中显示本地 MV 按钮</string>
+    <string name="settings_show_local_mv_in_lists_summary">歌曲存在本地 MV 时，在歌曲列表显示本地 MV 入口</string>
+    <string name="settings_show_online_mv_in_lists">列表中显示在线 MV 按钮</string>
+    <string name="settings_show_online_mv_in_lists_summary">歌曲有网易云 MV 信息时，在歌曲列表显示在线 MV 入口</string>
     <string name="player_detail_music_video">MV</string>
     <string name="player_music_video_landscape">横屏</string>
+    <string name="player_music_video_portrait">竖屏</string>
     <string name="player_landscape_hide_covers">隐藏无关封面</string>
     <string name="music_video_captions">字幕</string>
     <string name="music_video_picture_in_picture">画中画</string>
@@ -1640,6 +1699,9 @@
     <string name="music_video_caption_settings">字幕设置</string>
     <string name="music_video_caption_display">字幕显示</string>
     <string name="music_video_caption_translation">显示翻译</string>
+    <string name="music_video_video_ratio">MV画面比例</string>
+    <string name="music_video_video_ratio_fit">完整显示</string>
+    <string name="music_video_video_ratio_zoom">铺满裁切</string>
     <string name="music_video_caption_sync">同步</string>
     <string name="music_video_caption_sync_hint">输入毫秒数；正数后移，负数前移</string>
     <string name="music_video_caption_custom">自定义</string>
@@ -1722,7 +1784,7 @@
     <string name="song_more_add_position_end">加到末尾</string>
     <string name="song_more_play_next">下一首播放</string>
     <string name="song_more_view_spectrum">查看频谱</string>
-    <string name="song_more_view_song_info">查看歌曲信息</string>
+    <string name="song_more_view_song_info">歌曲信息</string>
     <string name="song_more_open_media_info">使用 MediaInfo 查看</string>
     <string name="song_more_artist_entry">艺术家：%1$s</string>
     <string name="song_more_album_entry">专辑：%1$s</string>
@@ -1736,7 +1798,8 @@
     <string name="song_more_raw_netease_key">原始 163 key</string>
     <string name="song_more_detail_album_artist">专辑艺术家</string>
     <string name="song_more_detail_genre">流派</string>
-    <string name="song_more_detail_year">年份</string>
+    <string name="song_more_detail_year">发行时间</string>
+    <string name="song_more_detail_directory">目录</string>
     <string name="song_more_netease_song_id">网易云歌曲 ID：%1$s</string>
     <string name="song_more_view_netease_info">点击查看网易云关联信息</string>
     <string name="song_more_detail_format">格式</string>
@@ -1781,6 +1844,17 @@
     <string name="artist_tab_songs">歌曲</string>
     <string name="artist_tab_participated_albums">参与专辑</string>
     <string name="artist_tab_release_albums">发行专辑</string>
+    <string name="artist_tab_biography">传记</string>
+    <string name="artist_biography_region">地区</string>
+    <string name="artist_biography_read_more">在 Last.fm 上阅读更多</string>
+    <string name="artist_biography_empty">暂无该艺术家的 Last.fm 传记</string>
+    <string name="artist_biography_unavailable">当前网络设置不允许下载艺术家传记</string>
+    <string name="artist_biography_failed">无法加载艺术家传记</string>
+    <string name="settings_artist_bio_download">自动下载艺术家传记</string>
+    <string name="settings_artist_bio_download_summary">从 Last.fm 读取传记并显示在艺术家页</string>
+    <string name="settings_artist_bio_download_always">总是</string>
+    <string name="settings_artist_bio_download_wifi">仅通过 Wi-Fi</string>
+    <string name="settings_artist_bio_download_never">从不</string>
     <string name="artist_song_count_sorted">%1$d 首歌曲 · %2$s</string>
     <string name="artist_participated_album_count_sorted">%1$d 个参与专辑 · %2$s</string>
     <string name="artist_release_album_count_sorted">%1$d 个发行专辑 · %2$s</string>
@@ -1811,9 +1885,11 @@
     <string name="artist_lyricist_page">作词家页</string>
     <string name="artist_netease_artist_page">网易云歌手页</string>
     <string name="artist_sort_title">歌曲名称</string>
+    <string name="artist_music_video_sort_title">名称</string>
     <string name="artist_sort_album_track">专辑曲序</string>
     <string name="artist_sort_file_name">文件名</string>
     <string name="artist_sort_duration">歌曲时长</string>
+    <string name="artist_music_video_sort_duration">时长</string>
     <string name="artist_sort_date_added">添加时间</string>
     <string name="artist_sort_date_added_asc">添加时间升序</string>
     <string name="artist_sort_date_modified">修改时间</string>
@@ -2119,6 +2195,8 @@
     <string name="settings_apple_music_lyrics_word_lift_summary">演唱时让当前单词轻微上浮；关闭后仍保留逐字羽化与长音发光</string>
     <string name="player_enable_lyrics_word_lift">开启歌词逐词上浮</string>
     <string name="player_disable_lyrics_word_lift">关闭歌词逐词上浮</string>
+    <string name="player_lyrics_sustain_threshold">拉长音触发阈值</string>
+    <string name="player_lyrics_sustain_threshold_value">%1$d 毫秒</string>
 
     <!-- Last.fm listening history -->
     <string name="settings_lastfm">Last.fm 听歌历史</string>
@@ -2173,6 +2251,17 @@
     <string name="album_introduction_saved_local">当前专辑目录不可写，已保存到应用内</string>
     <string name="album_introduction_cleared">专辑介绍已清除</string>
     <string name="album_introduction_save_failed">保存专辑介绍失败</string>
+    <string name="artist_introduction_entry">介绍</string>
+    <string name="artist_introduction_title">歌手介绍</string>
+    <string name="artist_introduction_edit">编辑歌手介绍</string>
+    <string name="artist_introduction_edit_action">编辑</string>
+    <string name="artist_introduction_section">%1$s简介</string>
+    <string name="artist_introduction_empty">暂无介绍。点击右上角“编辑”即可粘贴或输入歌手介绍。</string>
+    <string name="artist_introduction_editor_hint">输入或粘贴歌手介绍</string>
+    <string name="artist_introduction_saved_nfo">已保存到 artist.nfo</string>
+    <string name="artist_introduction_saved_local">当前歌手目录不可写，已保存到应用内</string>
+    <string name="artist_introduction_cleared">歌手介绍已清除</string>
+    <string name="artist_introduction_save_failed">保存歌手介绍失败</string>
     <string name="player_local_music_video">本地 MV</string>
     <string name="player_netease_music_video">网易云 MV</string>
     <string name="settings_xiaomi_super_island_custom">超级岛自定义设置</string>
@@ -2206,16 +2295,8 @@
     <string name="settings_xiaomi_super_island_button_layout">媒体按钮布局</string>
     <string name="settings_xiaomi_super_island_buttons_two">播放/暂停、下一首</string>
     <string name="settings_xiaomi_super_island_buttons_three">上一首、播放/暂停、下一首</string>
-    <string name="settings_xiaomi_super_island_click">点击超级岛</string>
-    <string name="settings_xiaomi_super_island_click_default">系统默认</string>
-    <string name="settings_xiaomi_super_island_click_player">打开播放页</string>
-    <string name="settings_xiaomi_super_island_click_app">打开应用</string>
-    <string name="settings_xiaomi_super_island_share">超级岛分享</string>
-    <string name="settings_xiaomi_super_island_share_summary">在展开的超级岛中提供当前歌词分享入口</string>
-    <string name="settings_xiaomi_super_island_share_format">分享文字格式</string>
-    <string name="settings_xiaomi_super_island_share_format_one">歌词换行：歌曲 by 歌手</string>
-    <string name="settings_xiaomi_super_island_share_format_two">歌词 -歌手，歌曲</string>
-    <string name="settings_xiaomi_super_island_share_format_three">歌词换行：歌手，歌曲</string>
+    <string name="settings_spectrum_hearusy">Hearusy Spectrum 1.5.0</string>
+    <string name="hearusy_open_failed">无法打开 Hearusy Spectrum</string>
     <string name="settings_xiaomi_super_island_xmsf_mode">XMSF 断网兼容模式</string>
     <string name="settings_xiaomi_super_island_xmsf_disabled">关闭</string>
     <string name="settings_xiaomi_super_island_xmsf_disabled_summary">直接发送通知，不使用 Shizuku</string>

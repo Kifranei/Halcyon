@@ -79,6 +79,7 @@ fun PlayerScreen(
     val coverSwipeEnabled = playerSettings.coverSwipeEnabled
     val lyricParserEngine = playerSettings.lyricParserEngine
     val playerTitlePosition = playerSettings.playerTitlePosition
+    val playerPageStyle = playerSettings.playerPageStyle
     val playerLandscapeStyle = playerSettings.playerLandscapeStyle
     val playerKeepScreenOn = playerSettings.playerKeepScreenOn
     val lyricSourceMode = playerSettings.lyricSourceMode
@@ -376,7 +377,8 @@ fun PlayerScreen(
         immersiveAlbumCover = immersiveAlbumCover,
         showLyrics = showLyrics,
         pagerState = playerPagerState,
-        onShowLyricsChange = playerViewModel::setShowLyrics
+        onShowLyricsChange = playerViewModel::setShowLyrics,
+        playerVisible = playerVisible
     )
 
     PlayerDismissMotionHost(
@@ -446,7 +448,14 @@ fun PlayerScreen(
                 immersiveAlbumCover = immersiveAlbumCover,
                 showLyrics = showLyrics,
                 pagerState = playerPagerState,
-                userScrollEnabled = !dismissingPlayer,
+                userScrollEnabled = !dismissingPlayer &&
+                    !(
+                        (
+                            playerPageStyle == SettingsManager.PLAYER_PAGE_STYLE_APPLE_MUSIC ||
+                                playerPageStyle == SettingsManager.PLAYER_PAGE_STYLE_IMMERSIVE_LYRICS
+                            ) &&
+                            playerPagerState.currentPage == PLAYER_PAGE_COVER
+                        ),
                 onShowImmersiveLyrics = { playerViewModel.setShowLyrics(true) },
                 onDismissImmersiveLyrics = { playerViewModel.setShowLyrics(false) },
                 onShowPagedLyrics = {
@@ -548,6 +557,7 @@ fun PlayerScreen(
                         playerShowTotalDuration = playerShowTotalDuration,
                         coverSwipeEnabled = coverSwipeEnabled,
                         playerTitlePosition = playerTitlePosition,
+                        playerPageStyle = playerPageStyle,
                         showPlayerKeepScreenOnAction = true,
                         playerKeepScreenOn = playerKeepScreenOn,
                         menuExpanded = uiState.menuExpanded,

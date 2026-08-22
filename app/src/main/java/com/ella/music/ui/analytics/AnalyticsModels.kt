@@ -12,6 +12,7 @@ import com.ella.music.data.model.Song
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.splitGenreNames
 import com.ella.music.viewmodel.MainViewModel
+import com.ella.music.ui.search.searchIdentityKey
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -29,7 +30,8 @@ internal data class LibraryAnalysis(
 internal data class AnalysisBucket(
     val label: String,
     val count: Int,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val songKeys: List<String> = emptyList()
 )
 
 internal data class SongWithInfo(
@@ -331,13 +333,16 @@ internal fun readCachedLibraryAnalysis(
     songs: List<Song>
 ): LibraryAnalysis? {
     if (songs.isEmpty()) return LibraryAnalysis(emptyList(), emptyList(), 0, 0L)
+    val cacheKey = songs.libraryAnalysisCacheKey()
+    LibraryAnalysisSessionCache.get(cacheKey)?.let { return it }
     return runCatching {
         val file = libraryAnalysisCacheFile(context)
         if (!file.exists()) return@runCatching null
         val root = JSONObject(file.readText())
-        if (root.optString("key") != songs.libraryAnalysisCacheKey()) return@runCatching null
+        if (root.optInt("version", 1) < 2) return@runCatching null
+        if (root.optString("key") != cacheKey) return@runCatching null
         root.optJSONObject("analysis")?.toLibraryAnalysis()
-    }.getOrNull()
+    }.getOrNull()?.also { LibraryAnalysisSessionCache.put(cacheKey, it) }
 }
 
 internal fun writeCachedLibraryAnalysis(
@@ -348,12 +353,13 @@ internal fun writeCachedLibraryAnalysis(
     runCatching {
         val file = libraryAnalysisCacheFile(context)
         val root = JSONObject()
-            .put("version", 1)
+            .put("version", 2)
             .put("key", songs.libraryAnalysisCacheKey())
             .put("updatedAt", System.currentTimeMillis())
             .put("analysis", analysis.toJson())
         file.parentFile?.mkdirs()
         file.writeText(root.toString())
+        LibraryAnalysisSessionCache.put(songs.libraryAnalysisCacheKey(), analysis)
     }
 }
 
@@ -370,7 +376,19 @@ internal fun prewarmLibraryAnalysisCache(
 private fun libraryAnalysisCacheFile(context: Context): File =
     File(context.applicationContext.filesDir, "library_analysis_cache.json")
 
-private fun List<Song>.libraryAnalysisCacheKey(): String {
+internal object LibraryAnalysisSessionCache {
+    @Volatile private var key: String? = null
+    @Volatile private var analysis: LibraryAnalysis? = null
+
+    fun get(cacheKey: String): LibraryAnalysis? = analysis.takeIf { key == cacheKey }
+
+    fun put(cacheKey: String, value: LibraryAnalysis) {
+        key = cacheKey
+        analysis = value
+    }
+}
+
+internal fun List<Song>.libraryAnalysisCacheKey(): String {
     var idHash = 1125899906842597L
     var modifiedHash = 1469598103934665603L
     var sizeSum = 0L
@@ -397,6 +415,7 @@ private fun List<AnalysisBucket>.toJson(): JSONArray =
                     .put("label", bucket.label)
                     .put("count", bucket.count)
                     .put("sizeBytes", bucket.sizeBytes)
+                    .put("songKeys", JSONArray(bucket.songKeys))
             )
         }
     }
@@ -416,9 +435,26 @@ private fun JSONArray?.toAnalysisBuckets(): List<AnalysisBucket> {
         AnalysisBucket(
             label = obj.optString("label"),
             count = obj.optInt("count", 0),
-            sizeBytes = obj.optLong("sizeBytes", 0L)
+            sizeBytes = obj.optLong("sizeBytes", 0L),
+            songKeys = obj.optJSONArray("songKeys").toStringList()
         )
     }.filter { it.label.isNotBlank() }
+}
+
+private fun JSONArray?.toStringList(): List<String> {
+    if (this == null) return emptyList()
+    return List(length()) { index -> optString(index) }.filter { it.isNotBlank() }
+}
+
+internal fun LibraryAnalysis.songsForBucket(
+    songs: List<Song>,
+    quality: Boolean,
+    label: String
+): List<Song> {
+    val keys = (if (quality) qualityBuckets else formatBuckets)
+        .firstOrNull { it.label == label }?.songKeys?.toSet().orEmpty()
+    if (keys.isEmpty()) return emptyList()
+    return songs.filter { it.searchIdentityKey() in keys }
 }
 
 internal fun List<SongWithInfo>.toBuckets(labelOf: (SongWithInfo) -> String): List<AnalysisBucket> {
@@ -427,7 +463,8 @@ internal fun List<SongWithInfo>.toBuckets(labelOf: (SongWithInfo) -> String): Li
             AnalysisBucket(
                 label = label,
                 count = rows.size,
-                sizeBytes = rows.sumOf { it.song.fileSize }
+                sizeBytes = rows.sumOf { it.song.fileSize },
+                songKeys = rows.map { it.song.searchIdentityKey() }
             )
         }
         .sortedByDescending { it.count }
@@ -585,3 +622,13 @@ internal val qualityPalette = listOf(
     Color(0xFF8E8E8E),
     Color(0xFFB0A08F)
 )
+
+internal fun qualityBucketColor(label: String): Color = when (label.uppercase()) {
+    "LQ" -> Color(0xFF17B55E)
+    "HQ" -> Color(0xFF2E6BFF)
+    "LOSSLESS" -> Color(0xFF9A3AC7)
+    "HI-RES" -> Color(0xFFFFA21A)
+    else -> qualityPalette[
+        qualityOrder.indexOf(label).takeIf { it >= 0 }?.rem(qualityPalette.size) ?: 6
+    ]
+}
