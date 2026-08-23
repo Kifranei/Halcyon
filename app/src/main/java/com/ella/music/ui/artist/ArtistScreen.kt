@@ -154,9 +154,12 @@ fun ArtistScreen(
     var musicVideoInfoTarget by remember { mutableStateOf<ArtistMusicVideo?>(null) }
     val requestDeleteSongs = rememberSongDeleteRequester(mainViewModel)
 
-    val artistSongs = remember(songs, artistName) {
-        mainViewModel.getSongsForArtist(artistName)
+    val artistSongsState by produceState<List<Song>?>(null, songs, artistName) {
+        value = withContext(Dispatchers.Default) {
+            mainViewModel.getSongsForArtist(artistName)
+        }
     }
+    val artistSongs = artistSongsState.orEmpty()
     val artistMusicVideoState by produceState(
         initialValue = emptyList<ArtistMusicVideo>() to true,
         artistSongs,
@@ -516,6 +519,10 @@ fun ArtistScreen(
 
     LaunchedEffect(selectedArtistTab) {
         if (selection.selectionMode) selection.finishSelectionMode()
+        if (selectedArtistTab == ArtistTab.Biography) {
+            searchExpanded = false
+            searchQuery = ""
+        }
     }
     LaunchedEffect(selection.selectionMode, currentSelectionIds) {
         if (!selection.selectionMode) return@LaunchedEffect
@@ -536,7 +543,11 @@ fun ArtistScreen(
     ) {
         // While the library is still loading (remote source / cold start) the songs list can be
         // momentarily empty; show a spinner instead of flashing the empty/"not found" content.
-        val showLibraryLoading = artistSongs.isEmpty() && !libraryCacheLoaded
+        val showLibraryLoading = com.ella.music.ui.components.showLibraryLoadingPlaceholder(
+            libraryCacheLoaded = libraryCacheLoaded,
+            contentResolved = artistSongsState != null,
+            isEmpty = artistSongs.isEmpty()
+        )
         if (showLibraryLoading) {
             EllaCenteredLoadingIndicator()
         } else {
@@ -615,8 +626,8 @@ fun ArtistScreen(
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && sortedArtistSongs.isNotEmpty(),
                                     onClick = {
-                                        playerViewModel.setPlaylist(
-                                            sortedArtistSongs.shuffled(),
+                                        playerViewModel.setShuffledPlaylist(
+                                            sortedArtistSongs,
                                             0,
                                             resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.artist(artistName)
                                         )
@@ -707,8 +718,8 @@ fun ArtistScreen(
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && randomParticipatedAlbumSongs.isNotEmpty(),
                                     onClick = {
-                                        playerViewModel.setPlaylist(
-                                            randomParticipatedAlbumSongs.shuffled(),
+                                        playerViewModel.setShuffledPlaylist(
+                                            randomParticipatedAlbumSongs,
                                             0,
                                             songSources = artistTabSongSources()
                                         )
@@ -764,8 +775,8 @@ fun ArtistScreen(
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && randomReleaseAlbumSongs.isNotEmpty(),
                                     onClick = {
-                                        playerViewModel.setPlaylist(
-                                            randomReleaseAlbumSongs.shuffled(),
+                                        playerViewModel.setShuffledPlaylist(
+                                            randomReleaseAlbumSongs,
                                             0,
                                             songSources = artistTabSongSources()
                                         )
@@ -824,7 +835,7 @@ fun ArtistScreen(
                                 ShuffleAllSummaryButton(
                                     visible = !selection.selectionMode && randomArtistMusicVideoSongs.isNotEmpty(),
                                     onClick = {
-                                        playerViewModel.setPlaylist(randomArtistMusicVideoSongs.shuffled(), 0)
+                                        playerViewModel.setShuffledPlaylist(randomArtistMusicVideoSongs, 0)
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 )
@@ -984,7 +995,7 @@ fun ArtistScreen(
                             modifier = Modifier.size(24.dp)
                         )
                     }
-                } else {
+                } else if (selectedArtistTab != ArtistTab.Biography) {
                     IconButton(onClick = {
                         selection.selectionMode = true
                         selection.selectedIds = emptySet()

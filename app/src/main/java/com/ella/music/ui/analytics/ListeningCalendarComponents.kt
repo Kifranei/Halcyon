@@ -29,12 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
+import com.ella.music.data.DOLBY_MARK
 import com.ella.music.data.PlaybackHistoryEntry
 import com.ella.music.data.PlaybackHistorySource
 import com.ella.music.data.audioQualitySummary
@@ -135,9 +137,7 @@ private fun ListeningCalendarDayCell(
 internal fun ListeningDayDetailSection(
     day: ListeningDayAggregate?,
     mainViewModel: MainViewModel,
-    playerViewModel: PlayerViewModel,
-    onSongMore: (Song) -> Unit,
-    onRemoveHistoryEntry: (PlaybackHistoryEntry) -> Unit
+    playerViewModel: PlayerViewModel
 ) {
     if (day == null || day.entries.isEmpty()) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -194,7 +194,7 @@ internal fun ListeningDayDetailSection(
                             active = false,
                             onClick = {
                                 if (playableSongs.isNotEmpty()) {
-                                    playerViewModel.setPlaylist(playableSongs.shuffled(), 0)
+                                    playerViewModel.setShuffledPlaylist(playableSongs, 0)
                                 }
                             }
                         )
@@ -218,7 +218,7 @@ internal fun ListeningDayDetailSection(
                 text = stringResource(
                     R.string.listening_calendar_total,
                     day.playCount,
-                    formatCalendarTotalDuration(day.totalDurationMs)
+                    formatCalendarTotalListenDuration(day.totalListenedMs)
                 ),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -230,19 +230,6 @@ internal fun ListeningDayDetailSection(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(top = 4.dp)
             )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            day.entries.forEachIndexed { index, entry ->
-                ListeningTimelineRow(
-                    entry = entry,
-                    isLast = index == day.entries.lastIndex,
-                    mainViewModel = mainViewModel,
-                    playerViewModel = playerViewModel,
-                    onSongMore = onSongMore,
-                    onRemoveHistoryEntry = onRemoveHistoryEntry
-                )
-            }
         }
     }
 }
@@ -308,13 +295,14 @@ private fun ListeningActionIconButton(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ListeningTimelineRow(
+internal fun ListeningTimelineRow(
     entry: ListeningTimelineEntry,
     isLast: Boolean,
     mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
     onSongMore: (Song) -> Unit,
-    onRemoveHistoryEntry: (PlaybackHistoryEntry) -> Unit
+    onRemoveHistoryEntry: (PlaybackHistoryEntry) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val song = entry.song
     val canPlaySong = remember(song) { song?.isPlayableCalendarSong() == true }
@@ -338,7 +326,7 @@ private fun ListeningTimelineRow(
     val axisLineColor = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.32f)
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(bottom = if (isLast) 0.dp else 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -430,12 +418,23 @@ private fun ListeningTimelineRow(
                                             .background(qualityTagColor(tag))
                                             .padding(horizontal = 5.dp, vertical = 2.dp)
                                     ) {
-                                        Text(
-                                            text = tag,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.Black
-                                        )
+                                        if (tag == DOLBY_MARK) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_dolby),
+                                                contentDescription = null,
+                                                tint = Color.Black,
+                                                modifier = Modifier
+                                                    .height(10.dp)
+                                                    .aspectRatio(85f / 52f)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = tag,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.Black
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -454,7 +453,7 @@ private fun ListeningTimelineRow(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                        text = formatTrackDuration(song?.duration ?: entry.entry.durationMs),
+                            text = formatHistoryListenDuration(entry.entry.listenedMs),
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
