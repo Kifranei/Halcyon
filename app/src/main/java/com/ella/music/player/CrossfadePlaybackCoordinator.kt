@@ -1,7 +1,6 @@
 package com.ella.music.player
 
 import android.content.Context
-import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -26,25 +25,28 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Performs an opt-in, two-player crossfade without changing the MediaSession's primary player.
+ * Performs an opt-in, two-player crossfade while keeping one stable MediaSession player identity.
  *
- * The session player remains responsible for the queue, notification, and lyrics. A silent
- * secondary player pre-buffers the next media item, fades it in while the primary finishes the
- * current item, then stays audible until the primary is ready at the same target position. Keeping
- * the feature off by default avoids a second decoder and extra network request for users who prefer
- * gapless playback.
+ * A silent standby player pre-buffers the next media item and fades it in while the active player
+ * finishes the current item. Once the fade completes, that already-running decoder is promoted as
+ * the active player; the implementation never seeks a second decoder to the same position or swaps
+ * AudioTracks at the ownership boundary. Keeping the feature off by default avoids a second decoder
+ * and extra network request for users who prefer gapless playback.
  */
 @UnstableApi
 internal class CrossfadePlaybackCoordinator(
     private val context: Context,
-    private val primary: ExoPlayer,
+    initialPrimary: ExoPlayer,
     private val dataSourceFactory: DataSource.Factory,
     audioAttributes: AudioAttributes,
-    private val primaryWaveformProbe: WaveformLevelAudioProcessor,
-    private val secondaryWaveformProbe: WaveformLevelAudioProcessor,
-    private val primaryGainProcessor: CrossfadeGainAudioProcessor,
-    private val secondaryGainProcessor: CrossfadeGainAudioProcessor,
+    initialPrimaryWaveformProbe: WaveformLevelAudioProcessor,
+    initialSecondaryWaveformProbe: WaveformLevelAudioProcessor,
+    initialPrimaryGainProcessor: CrossfadeGainAudioProcessor,
+    initialSecondaryGainProcessor: CrossfadeGainAudioProcessor,
     private val secondaryRenderersFactory: () -> EllaRenderersFactory,
+    private val onPrimaryPromoted: (ExoPlayer) -> Unit,
+    private val onIncomingAudible: (targetIndex: Int, positionMs: Long, playbackSpeed: Float) -> Unit,
+    private val onIncomingFinished: () -> Unit,
     private val scope: CoroutineScope
 ) {
     private var audioAttributes: AudioAttributes = audioAttributes
@@ -54,20 +56,25 @@ internal class CrossfadePlaybackCoordinator(
         val targetIndex: Int,
         val baseVolume: Float,
         var incomingAudibleStartMs: Long? = null,
-        var effectiveFadeDurationMs: Long = 0L
+        var effectiveFadeDurationMs: Long = 0L,
+        var presentationStarted: Boolean = false
     )
 
+    private var primary: ExoPlayer = initialPrimary
+    private var primaryWaveformProbe = initialPrimaryWaveformProbe
+    private var secondaryWaveformProbe = initialSecondaryWaveformProbe
+    private var primaryGainProcessor = initialPrimaryGainProcessor
+    private var secondaryGainProcessor = initialSecondaryGainProcessor
     private var crossfadeDurationMs = 0L
     private var crossfadeCurve = CrossfadeTransitionMath.CURVE_EQUAL_POWER
     private var secondary: ExoPlayer? = null
     private var preparedSourceMediaId: String? = null
     private var preparedTargetMediaId: String? = null
     private var transition: ActiveTransition? = null
-    private var handingOff = false
     private var handoffStarted = false
-    private var handoffStartedAtElapsedRealtime = 0L
 
     private var monitorJob: kotlinx.coroutines.Job? = null
+    private var standbyDrainJob: kotlinx.coroutines.Job? = null
 
     private val primaryListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -86,7 +93,7 @@ internal class CrossfadePlaybackCoordinator(
                     return
                 }
                 if (mediaItem?.mediaId == active.targetMediaId) {
-                    beginHandoff(active)
+                    promoteIncoming(active)
                 } else {
                     cancelTransition()
                 }
@@ -100,7 +107,7 @@ internal class CrossfadePlaybackCoordinator(
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
-            if (transition != null && !handingOff && reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+            if (transition != null && reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                 // A user seek or an externally requested queue jump must immediately win over an
                 // in-flight crossfade; leaving the secondary running would create a duplicate song.
                 cancelTransition()
@@ -145,11 +152,21 @@ internal class CrossfadePlaybackCoordinator(
         secondary?.setAudioAttributes(attributes, false)
     }
 
+    /** True while the pre-buffered player is carrying the audible transport. */
+    fun isIncomingAudible(): Boolean =
+        transition?.presentationStarted == true && secondary?.isPlaying == true
+
     fun release() {
         primary.removeListener(primaryListener)
         monitorJob?.cancel()
         monitorJob = null
+        standbyDrainJob?.cancel()
+        standbyDrainJob = null
+        val standby = secondary
         cancelTransition()
+        secondary = null
+        runCatching { standby?.release() }
+            .onFailure { Log.w(TAG, "Failed to release standby player", it) }
     }
 
     private fun update() {
@@ -178,8 +195,7 @@ internal class CrossfadePlaybackCoordinator(
             }
             auxiliary.playWhenReady = primary.playWhenReady
             if (current.mediaId == active.targetMediaId || handoffStarted) {
-                beginHandoff(active)
-                updateHandoff(active, auxiliary)
+                promoteIncoming(active)
                 return
             }
             if (!primary.playWhenReady) return
@@ -188,6 +204,7 @@ internal class CrossfadePlaybackCoordinator(
                 active.incomingAudibleStartMs = auxiliary.currentPosition
                 val remainingMs = (primary.duration - primary.currentPosition).coerceAtLeast(MIN_SMART_FADE_MS)
                 active.effectiveFadeDurationMs = minOf(fadeMs, remainingMs).coerceAtLeast(MIN_SMART_FADE_MS)
+                presentIncoming(active, auxiliary)
             }
             val audibleStartMs = active.incomingAudibleStartMs
             val timelineProgress = if (audibleStartMs == null) {
@@ -214,7 +231,7 @@ internal class CrossfadePlaybackCoordinator(
                 primary.playbackState == Player.STATE_ENDED ||
                 auxiliary.playbackState == Player.STATE_ENDED
             ) {
-                beginHandoff(active)
+                promoteIncoming(active)
             }
             return
         }
@@ -228,121 +245,142 @@ internal class CrossfadePlaybackCoordinator(
         val remainingMs = (primary.duration - primary.currentPosition).coerceAtLeast(0L)
 
         if (remainingMs <= fadeMs + PREPARE_LEAD_MS) {
-            prepareSecondary(current, target)
+            prepareSecondary(current, target, nextIndex)
         }
         val candidate = secondary
         if (
             remainingMs <= fadeMs &&
             candidate?.playbackState == Player.STATE_READY &&
+            candidate.currentMediaItem?.mediaId == target.mediaId &&
             preparedSourceMediaId == current.mediaId &&
             preparedTargetMediaId == target.mediaId
         ) {
             val baseVolume = primary.volume.coerceIn(0f, 1f)
             candidate.volume = baseVolume
             secondaryGainProcessor.gain = 0f
+            candidate.playbackParameters = primary.playbackParameters
             candidate.playWhenReady = true
-            transition = ActiveTransition(
+            val startedTransition = ActiveTransition(
                 sourceMediaId = current.mediaId,
                 targetMediaId = target.mediaId,
                 targetIndex = nextIndex,
                 baseVolume = baseVolume,
                 effectiveFadeDurationMs = fadeMs
             )
+            transition = startedTransition
             handoffStarted = false
-            handoffStartedAtElapsedRealtime = 0L
+            // Publish the exact queue target when its decoder starts, rather than waiting for a
+            // waveform threshold or the final ownership swap. This keeps cover/title/lyrics in
+            // lock-step with the incoming transport throughout the complete crossfade window.
+            presentIncoming(startedTransition, candidate)
         }
     }
 
-    private fun prepareSecondary(source: MediaItem, target: MediaItem) {
+    private fun prepareSecondary(source: MediaItem, target: MediaItem, targetIndex: Int) {
         if (preparedSourceMediaId == source.mediaId && preparedTargetMediaId == target.mediaId) return
         clearSecondary()
-        secondary = ExoPlayer.Builder(context, secondaryRenderersFactory())
+        val standby = secondary ?: ExoPlayer.Builder(context, secondaryRenderersFactory())
             .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
-            .also { player ->
-                player.volume = 0f
-                secondaryGainProcessor.gain = 0f
-                player.setMediaItem(target)
-                player.prepare()
-                player.playWhenReady = false
-            }
+            .also { secondary = it }
+        val queue = List(primary.mediaItemCount) { index -> primary.getMediaItemAt(index) }
+        standby.volume = 0f
+        secondaryGainProcessor.gain = 0f
+        standby.repeatMode = primary.repeatMode
+        standby.shuffleModeEnabled = primary.shuffleModeEnabled
+        standby.playbackParameters = primary.playbackParameters
+        standby.setMediaItems(queue, targetIndex, 0L)
+        standby.prepare()
+        standby.playWhenReady = false
         preparedSourceMediaId = source.mediaId
         preparedTargetMediaId = target.mediaId
     }
 
-    private fun beginHandoff(active: ActiveTransition) {
+    private fun promoteIncoming(active: ActiveTransition) {
         if (transition !== active || handoffStarted) return
-        val auxiliary = secondary ?: run {
+        val incoming = secondary ?: run {
             cancelTransition()
             return
         }
+        if (incoming.currentMediaItem?.mediaId != active.targetMediaId) {
+            abortTransition(
+                "incoming identity changed before promotion expected=${active.targetMediaId} " +
+                    "actual=${incoming.currentMediaItem?.mediaId}"
+            )
+            return
+        }
         handoffStarted = true
-        handoffStartedAtElapsedRealtime = SystemClock.elapsedRealtime()
+        presentIncoming(active, incoming)
         primaryGainProcessor.gain = 0f
-        primary.playWhenReady = auxiliary.playWhenReady
-        val targetPositionMs = auxiliary.currentPosition.coerceAtLeast(0L)
-        handingOff = true
-        try {
-            if (
-                primary.currentMediaItem?.mediaId != active.targetMediaId ||
-                CrossfadeTransitionMath.shouldResyncHandoff(
-                    primary.currentPosition - targetPositionMs
-                )
-            ) {
-                primary.seekTo(active.targetIndex, targetPositionMs)
-            }
-        } finally {
-            handingOff = false
-        }
-    }
+        secondaryGainProcessor.gain = 1f
 
-    private fun updateHandoff(active: ActiveTransition, auxiliary: ExoPlayer) {
-        if (
-            handoffStartedAtElapsedRealtime > 0L &&
-            SystemClock.elapsedRealtime() - handoffStartedAtElapsedRealtime >= HANDOFF_TIMEOUT_MS
-        ) {
-            abortTransition("handoff timed out")
-            return
-        }
-        if (
-            primary.currentMediaItem?.mediaId != active.targetMediaId ||
-            primary.playbackState != Player.STATE_READY
-        ) {
-            return
-        }
-        val driftMs = primary.currentPosition - auxiliary.currentPosition
-        if (CrossfadeTransitionMath.shouldResyncHandoff(driftMs)) {
-            handingOff = true
-            try {
-                primary.seekTo(active.targetIndex, auxiliary.currentPosition.coerceAtLeast(0L))
-            } finally {
-                handingOff = false
-            }
-            return
-        }
-        finishTransition(active)
-    }
+        val outgoing = primary
+        val outgoingProbe = primaryWaveformProbe
+        val outgoingGain = primaryGainProcessor
+        primary.removeListener(primaryListener)
+        primary = incoming
+        primaryWaveformProbe = secondaryWaveformProbe
+        primaryGainProcessor = secondaryGainProcessor
+        secondary = outgoing
+        secondaryWaveformProbe = outgoingProbe
+        secondaryGainProcessor = outgoingGain
+        primary.addListener(primaryListener)
 
-    private fun finishTransition(active: ActiveTransition) {
-        if (transition !== active) return
         transition = null
         handoffStarted = false
-        handoffStartedAtElapsedRealtime = 0L
+        preparedSourceMediaId = null
+        preparedTargetMediaId = null
         restorePrimaryGain()
-        clearSecondary()
+        onPrimaryPromoted(primary)
+
+        // The incoming AudioTrack remains the one users already hear. Retire the old, zero-gain
+        // output later and off the ownership boundary so AudioFlinger/vendor mixers never have to
+        // stop one track in the same instant another becomes authoritative.
+        standbyDrainJob?.cancel()
+        standbyDrainJob = scope.launch {
+            delay(PROMOTED_STANDBY_DRAIN_MS)
+            if (secondary === outgoing && transition == null) {
+                runCatching {
+                    outgoing.playWhenReady = false
+                    outgoing.stop()
+                    outgoing.clearMediaItems()
+                }.onFailure { Log.w(TAG, "Failed to quiesce promoted standby", it) }
+            }
+        }
+        Log.i(
+            TAG,
+            "Promoted incoming player without seek/restart mediaId=${active.targetMediaId} " +
+                "positionMs=${primary.currentPosition}"
+        )
     }
 
     private fun cancelTransition() {
+        val active = transition
         transition = null
         handoffStarted = false
-        handoffStartedAtElapsedRealtime = 0L
-        // Restore the PCM envelope first. Releasing a vendor decoder can throw, and must never
-        // strand the session at the handoff's temporary zero gain.
+        // Restore the PCM envelope before touching the silent standby transport.
         restorePrimaryGain()
         clearSecondary()
+        if (active != null) finishIncomingPresentation(active)
+    }
+
+    private fun presentIncoming(active: ActiveTransition, auxiliary: ExoPlayer) {
+        if (active.presentationStarted) return
+        active.presentationStarted = true
+        onIncomingAudible(
+            active.targetIndex,
+            auxiliary.currentPosition.coerceAtLeast(0L),
+            auxiliary.playbackParameters.speed
+        )
+    }
+
+    private fun finishIncomingPresentation(active: ActiveTransition) {
+        if (!active.presentationStarted) return
+        active.presentationStarted = false
+        onIncomingFinished()
     }
 
     private fun restorePrimaryGain() {
@@ -355,13 +393,17 @@ internal class CrossfadePlaybackCoordinator(
     }
 
     private fun clearSecondary() {
-        val playerToRelease = secondary
+        standbyDrainJob?.cancel()
+        standbyDrainJob = null
+        val standby = secondary
         secondaryGainProcessor.gain = 0f
-        secondary = null
         preparedSourceMediaId = null
         preparedTargetMediaId = null
-        runCatching { playerToRelease?.release() }
-            .onFailure { Log.w(TAG, "Failed to release secondary player", it) }
+        runCatching {
+            standby?.playWhenReady = false
+            standby?.stop()
+            standby?.clearMediaItems()
+        }.onFailure { Log.w(TAG, "Failed to reset standby player", it) }
     }
 
     private companion object {
@@ -370,7 +412,7 @@ internal class CrossfadePlaybackCoordinator(
         const val IDLE_TICK_MS = 250L
         const val ACTIVE_TICK_MS = 16L
         const val MIN_SMART_FADE_MS = 450L
-        const val HANDOFF_TIMEOUT_MS = 5_000L
+        const val PROMOTED_STANDBY_DRAIN_MS = 750L
         const val TAG = "CrossfadeCoordinator"
     }
 }
@@ -381,7 +423,6 @@ internal object CrossfadeTransitionMath {
     const val CURVE_SMOOTH = 2
     const val CURVE_FLAT = 3
 
-    private const val HANDOFF_RESYNC_THRESHOLD_MS = 120L
     private const val AUDIBLE_LEVEL = 0.0035f
     private const val QUIET_LEVEL = 0.0015f
 
@@ -430,8 +471,6 @@ internal object CrossfadeTransitionMath {
         )
     }
 
-    fun shouldResyncHandoff(positionDriftMs: Long): Boolean =
-        kotlin.math.abs(positionDriftMs) > HANDOFF_RESYNC_THRESHOLD_MS
 }
 
 /**
@@ -518,6 +557,7 @@ internal class WaveformLevelAudioProcessor : BaseAudioProcessor() {
         private set
 
     private var encoding: Int = C.ENCODING_INVALID
+    private var aliasCopyBuffer = ByteArray(0)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         encoding = inputAudioFormat.encoding
@@ -525,9 +565,26 @@ internal class WaveformLevelAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        level = level * 0.68f + measurePeak(inputBuffer, encoding) * 0.32f
-        val output = replaceOutputBuffer(inputBuffer.remaining())
-        output.put(inputBuffer).flip()
+        // BaseAudioProcessor is allowed to hand a processor back the same ByteBuffer instance
+        // that it returned previously. ByteBuffer.put(ByteBuffer) rejects that exact alias with
+        // "The source buffer is this buffer". It is especially easy to hit while an E-AC-3
+        // decoder is being prepared or flushed, which used to surface as a playback error and
+        // made the crossfade coordinator repeatedly restart the current song.
+        val input = inputBuffer.duplicate()
+        val byteCount = input.remaining()
+        level = level * 0.68f + measurePeak(input, encoding) * 0.32f
+        val output = replaceOutputBuffer(byteCount)
+        if (output === inputBuffer) {
+            if (aliasCopyBuffer.size < byteCount) {
+                aliasCopyBuffer = ByteArray(byteCount)
+            }
+            input.get(aliasCopyBuffer, 0, byteCount)
+            output.put(aliasCopyBuffer, 0, byteCount)
+        } else {
+            output.put(input)
+        }
+        inputBuffer.position(inputBuffer.limit())
+        output.flip()
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -538,6 +595,7 @@ internal class WaveformLevelAudioProcessor : BaseAudioProcessor() {
     override fun onReset() {
         level = 0f
         encoding = C.ENCODING_INVALID
+        aliasCopyBuffer = ByteArray(0)
     }
 
     private fun measurePeak(buffer: ByteBuffer, encoding: Int): Float {

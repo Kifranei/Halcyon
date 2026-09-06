@@ -31,13 +31,22 @@ import com.ella.music.data.webdav.WebDavClient
 import com.ella.music.data.webdav.WebDavConfig
 import com.ella.music.data.webdav.WebDavItem
 import com.ella.music.data.webdav.WebDavTestResult
+import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
+import com.ella.music.data.model.Song
+import com.ella.music.ui.components.AddToPlaylistSheet
+import com.ella.music.ui.components.CreatePlaylistAndAddSheet
+import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URI
+import java.util.concurrent.atomic.AtomicReference
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import com.ella.music.ui.components.EllaSmallTopAppBar
@@ -69,10 +78,18 @@ fun WebDavScreen(
     var webDavPassword by remember { mutableStateOf("") }
     var currentUrl by remember { mutableStateOf("") }
     var items by remember { mutableStateOf<List<WebDavItem>>(emptyList()) }
+    var searchQuery by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var testStatus by remember { mutableStateOf<String?>(null) }
     var loadedKey by remember { mutableStateOf("") }
+    var loadRequestId by remember { mutableStateOf(0) }
+    var loadJob by remember { mutableStateOf<Job?>(null) }
+    val batchPublishJob = remember { AtomicReference<Job?>(null) }
+    var folderMenuTarget by remember { mutableStateOf<WebDavItem?>(null) }
+    var playlistPickerSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var createPlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
+    val playlists by mainViewModel.playlists.collectAsState()
 
     fun logWebDavError(action: String, error: Throwable) {
         AppLogStore.error(
@@ -84,23 +101,77 @@ fun WebDavScreen(
         )
     }
 
+    fun activeWebDavConfig(): WebDavConfig = WebDavConfig(
+        url = webDavUrl.ifBlank { savedUrl },
+        username = webDavUser.ifBlank { savedUser },
+        password = webDavPassword.ifBlank { savedPassword }
+    )
+
     fun load(url: String, forceRefresh: Boolean = false) {
-        scope.launch {
-            val config = WebDavConfig(webDavUrl, webDavUser, webDavPassword)
-            loading = true
-            error = null
-            if (forceRefresh) WebDavClient.clearListCache()
-            runCatching {
-                withContext(Dispatchers.IO) { WebDavClient.list(config, url, forceRefresh = forceRefresh) }
-            }.onSuccess {
-                items = it
-            }.onFailure {
-                items = emptyList()
-                error = it.localizedMessage ?: context.getString(R.string.webdav_load_failed)
-                logWebDavError("Load failed", it)
+        loadJob?.cancel()
+        batchPublishJob.getAndSet(null)?.cancel()
+        val requestId = ++loadRequestId
+        val config = activeWebDavConfig()
+        loading = true
+        error = null
+        items = emptyList()
+        if (forceRefresh) WebDavClient.clearListCache()
+        loadJob = scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    WebDavClient.listBatched(
+                        config = config,
+                        url = url,
+                        forceRefresh = forceRefresh,
+                        onBatch = { batch ->
+                            // Only keep the newest cumulative snapshot.  A large directory can
+                            // produce many callbacks; launching one UI coroutine for every
+                            // callback left stale work alive after refresh/navigation and could
+                            // retrigger remote metadata prefetch repeatedly.
+                            val publish = scope.launch {
+                                if (requestId == loadRequestId) items = batch
+                            }
+                            batchPublishJob.getAndSet(publish)?.cancel()
+                        }
+                    )
+                }
+                if (requestId == loadRequestId) items = result
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (loadError: Throwable) {
+                if (requestId == loadRequestId) {
+                    items = emptyList()
+                    error = loadError.localizedMessage ?: context.getString(R.string.webdav_load_failed)
+                    logWebDavError("Load failed", loadError)
+                }
+            } finally {
+                if (requestId == loadRequestId) {
+                    loading = false
+                    loadJob = null
+                    batchPublishJob.getAndSet(null)?.cancel()
+                }
             }
-            loading = false
         }
+    }
+
+    suspend fun collectFolderSongs(folder: WebDavItem): List<Song> {
+        val config = activeWebDavConfig()
+        check(config.isConfigured) { context.getString(R.string.webdav_configure_first) }
+        val items = withContext(Dispatchers.IO) {
+            WebDavClient.listAudioRecursive(config, folder.url)
+        }
+        // A folder action must not resolve every song's tags before the playlist sheet can be
+        // shown.  That made a large WebDAV folder look like the action was ignored because each
+        // item performed a serial metadata request.  Persist the stable remote URLs immediately;
+        // the library/playback metadata hydrator will fill tags, covers and lyrics in background.
+        // Recursive listing also contains sidecar files (LRC/TTML, artwork, etc.). Only audio
+        // entries are valid playlist members.
+        return items
+            .asSequence()
+            .filterNot(WebDavItem::isDirectory)
+            .filter { WebDavClient.isAudioFile(it.name) }
+            .map(WebDavItem::toRemoteSong)
+            .toList()
     }
 
     fun goParent() {
@@ -108,6 +179,7 @@ fun WebDavScreen(
         val current = currentUrl.ifBlank { rootUrl }.trimEnd('/')
         val parent = parentWebDavUrl(current, rootUrl) ?: return
         currentUrl = parent
+        searchQuery = ""
         scope.launch { mainViewModel.settingsManager.setWebDavLastUrl(parent) }
         load(parent)
     }
@@ -119,6 +191,7 @@ fun WebDavScreen(
         if (savedUrl.isBlank()) {
             currentUrl = ""
             items = emptyList()
+            searchQuery = ""
             error = null
             return@LaunchedEffect
         }
@@ -130,8 +203,8 @@ fun WebDavScreen(
         load(startUrl)
     }
 
-    LaunchedEffect(currentUrl, items, savedUrl, savedUser, savedPassword) {
-        if (savedUrl.isBlank() || items.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(currentUrl, savedUrl, savedUser, savedPassword, loading) {
+        if (loading || savedUrl.isBlank() || items.isEmpty()) return@LaunchedEffect
         val songsToPrefetch = items
             .asSequence()
             .filterNot { it.isDirectory }
@@ -208,6 +281,7 @@ fun WebDavScreen(
                         mainViewModel.settingsManager.setWebDavConfig(webDavUrl, webDavUser, webDavPassword)
                     }
                     currentUrl = webDavUrl
+                    searchQuery = ""
                     showSettings = false
                     load(webDavUrl, forceRefresh = true)
                     Toast.makeText(context, R.string.webdav_config_saved, Toast.LENGTH_SHORT).show()
@@ -219,6 +293,7 @@ fun WebDavScreen(
                     webDavPassword = ""
                     currentUrl = ""
                     items = emptyList()
+                    searchQuery = ""
                     error = null
                     testStatus = null
                     showSettings = false
@@ -256,11 +331,14 @@ fun WebDavScreen(
                         loading = loading,
                         error = error,
                         onGoParent = ::goParent,
-                        items = items,
+                        remoteItems = items,
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = { searchQuery = it },
                         onRefresh = { load(currentUrl.ifBlank { webDavUrl }, forceRefresh = true) },
                         onItemClick = { item ->
                             if (item.isDirectory) {
                                 currentUrl = item.url
+                                searchQuery = ""
                                 scope.launch { mainViewModel.settingsManager.setWebDavLastUrl(item.url) }
                                 load(item.url)
                             } else {
@@ -278,6 +356,22 @@ fun WebDavScreen(
                                             context.getString(R.string.webdav_load_failed) + ": " + (it.localizedMessage ?: ""),
                                             Toast.LENGTH_LONG
                                         ).show()
+                                    }
+                                }
+                            }
+                        },
+                        onItemLongClick = { item ->
+                            if (item.isDirectory) {
+                                folderMenuTarget = item
+                            } else {
+                                scope.launch {
+                                    runCatching {
+                                        val resolvedSong = withContext(Dispatchers.IO) {
+                                            mainViewModel.resolveSongForPlayback(item.toRemoteSong())
+                                        }
+                                        playlistPickerSongs = listOf(resolvedSong)
+                                    }.onFailure {
+                                        logWebDavError("Collect remote item failed", it)
                                     }
                                 }
                             }
@@ -304,6 +398,139 @@ fun WebDavScreen(
                 }
             }
         }
+    }
+
+    folderMenuTarget?.let { folder ->
+        WebDavFolderActionSheet(
+            title = folder.name,
+            onDismiss = { folderMenuTarget = null },
+            onFavorite = {
+                val target = folder
+                folderMenuTarget = null
+                scope.launch {
+                    Toast.makeText(context, R.string.webdav_folder_collecting, Toast.LENGTH_SHORT).show()
+                    runCatching {
+                        val songs = collectFolderSongs(target)
+                        if (songs.isEmpty()) {
+                            Toast.makeText(context, R.string.webdav_folder_collect_empty, Toast.LENGTH_SHORT).show()
+                        } else {
+                            mainViewModel.addSongsToPlaylist(FAVORITES_PLAYLIST_ID, songs)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.webdav_folder_favorited, songs.size),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }.onFailure {
+                        logWebDavError("Favorite folder failed", it)
+                        Toast.makeText(context, it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onCreatePlaylist = {
+                val target = folder
+                folderMenuTarget = null
+                scope.launch {
+                    Toast.makeText(context, R.string.webdav_folder_collecting, Toast.LENGTH_SHORT).show()
+                    runCatching {
+                        val songs = collectFolderSongs(target)
+                        if (songs.isEmpty()) {
+                            Toast.makeText(context, R.string.webdav_folder_collect_empty, Toast.LENGTH_SHORT).show()
+                        } else {
+                            createPlaylistSongs = songs
+                        }
+                    }.onFailure {
+                        logWebDavError("Create playlist from folder failed", it)
+                        Toast.makeText(context, it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onAddToPlaylist = {
+                val target = folder
+                folderMenuTarget = null
+                scope.launch {
+                    Toast.makeText(context, R.string.webdav_folder_collecting, Toast.LENGTH_SHORT).show()
+                    runCatching {
+                        val songs = collectFolderSongs(target)
+                        if (songs.isEmpty()) {
+                            Toast.makeText(context, R.string.webdav_folder_collect_empty, Toast.LENGTH_SHORT).show()
+                        } else {
+                            playlistPickerSongs = songs
+                        }
+                    }.onFailure {
+                        logWebDavError("Add folder to playlist failed", it)
+                        Toast.makeText(context, it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onAddToQueue = {
+                val target = folder
+                folderMenuTarget = null
+                scope.launch {
+                    Toast.makeText(context, R.string.webdav_folder_collecting, Toast.LENGTH_SHORT).show()
+                    runCatching {
+                        val songs = collectFolderSongs(target)
+                        if (songs.isEmpty()) {
+                            Toast.makeText(context, R.string.webdav_folder_collect_empty, Toast.LENGTH_SHORT).show()
+                        } else {
+                            playerViewModel.addToPlaylist(songs)
+                            Toast.makeText(context, R.string.webdav_added_to_queue, Toast.LENGTH_SHORT).show()
+                        }
+                    }.onFailure {
+                        logWebDavError("Add folder to queue failed", it)
+                        Toast.makeText(context, it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        )
+    }
+
+    playlistPickerSongs?.let { songsToAdd ->
+        EllaMiuixBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = stringResource(R.string.song_more_add_to_playlist_title),
+            onDismissRequest = { playlistPickerSongs = null }
+        ) {
+            AddToPlaylistSheet(
+                playlists = playlists,
+                songsToAdd = songsToAdd,
+                songCount = songsToAdd.size,
+                onDismiss = { playlistPickerSongs = null },
+                onCreatePlaylist = {
+                    createPlaylistSongs = songsToAdd
+                    playlistPickerSongs = null
+                },
+                onPlaylistsConfirm = { selectedPlaylists, appendToEnd ->
+                    selectedPlaylists.forEach { playlist ->
+                        mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd, appendToEnd)
+                    }
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    playlistPickerSongs = null
+                }
+            )
+        }
+    }
+
+    createPlaylistSongs?.let { songsToAdd ->
+        CreatePlaylistAndAddSheet(
+            onDismiss = { createPlaylistSongs = null },
+            onCreate = { name ->
+                mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->
+                    mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd)
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.webdav_folder_playlist_created, name, songsToAdd.size),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    createPlaylistSongs = null
+                }
+            }
+        )
     }
 }
 

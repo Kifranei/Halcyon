@@ -8,8 +8,10 @@ import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaController
+import com.ella.music.data.isMediaStoreAlbumArtworkUri
 import com.ella.music.data.isUriAudioSource
 import com.ella.music.data.model.Song
+import com.ella.music.data.repository.mediaStoreAlbumArtUriString
 import java.io.File
 
 /**
@@ -21,6 +23,9 @@ internal data class ExternalSnapshotGuard(
     val mediaId: String?,
     val song: Song
 )
+
+internal fun queueEntryMediaId(songId: Long, sequence: Long): String =
+    "queue:$songId:$sequence"
 
 internal fun MediaController.matchesExternalSnapshot(guard: ExternalSnapshotGuard?): Boolean {
     guard ?: return true
@@ -38,6 +43,31 @@ internal fun List<Song>.windowedForController(index: Int): Pair<List<Song>, Int>
     val from = (index - LARGE_LIBRARY_SAFE_MODE_QUEUE_SIZE / 2)
         .coerceIn(0, size - LARGE_LIBRARY_SAFE_MODE_QUEUE_SIZE)
     return subList(from, from + LARGE_LIBRARY_SAFE_MODE_QUEUE_SIZE).toList() to (index - from)
+}
+
+/**
+ * Keeps the currently playing occurrence at the same queue entry when an item is moved while
+ * the MediaController is disconnected.  Identity lookup is not enough here because duplicate
+ * songs intentionally share the same path and metadata.
+ */
+internal fun adjustedQueueIndexAfterMove(
+    currentIndex: Int,
+    fromIndex: Int,
+    toIndex: Int,
+    queueSize: Int
+): Int {
+    if (
+        currentIndex !in 0 until queueSize ||
+        fromIndex !in 0 until queueSize ||
+        toIndex !in 0 until queueSize ||
+        fromIndex == toIndex
+    ) return currentIndex
+    return when {
+        currentIndex == fromIndex -> toIndex
+        fromIndex < toIndex && currentIndex in (fromIndex + 1)..toIndex -> currentIndex - 1
+        fromIndex > toIndex && currentIndex in toIndex until fromIndex -> currentIndex + 1
+        else -> currentIndex
+    }
 }
 
 internal fun buildPseudoShuffleSeed(sourceOrder: List<Song>, current: Song): Long {
@@ -60,12 +90,16 @@ internal fun Song.playbackUri(): Uri {
     return if (path.startsWith("/")) Uri.fromFile(File(path)) else path.toUri()
 }
 
-internal fun Song.artworkUriForMediaCenter(): Uri? {
-    coverUrl.takeIf { it.isNotBlank() }?.let { return it.toUri() }
-    if (albumId > 0L) {
-        return Uri.parse("content://media/external/audio/albumart/$albumId")
-    }
-    return null
+internal fun Song.artworkUriForMediaCenter(includeAlbumFallback: Boolean = true): Uri? {
+    return artworkUriStringForMediaCenter(includeAlbumFallback)?.toUri()
+}
+
+internal fun Song.artworkUriStringForMediaCenter(includeAlbumFallback: Boolean = true): String? {
+    coverUrl.takeIf {
+        it.isNotBlank() && !it.isMediaStoreAlbumArtworkUri()
+    }?.let { return it }
+    return mediaStoreAlbumArtUriString(albumId)
+        ?.takeIf { includeAlbumFallback }
 }
 
 internal fun MediaItem.matchesSong(song: Song): Boolean {

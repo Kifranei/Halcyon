@@ -38,7 +38,6 @@ internal data class PlayerScreenSettings(
     val playerDynamicFlowEnabled: Boolean = SettingsManager.DEFAULT_PLAYER_DYNAMIC_FLOW_ENABLED,
     val showSongAnnotation: Boolean = true,
     val coverSwipeEnabled: Boolean = true,
-    val lyricParserEngine: Int = SettingsManager.LYRIC_PARSER_ENGINE_ELLA,
     val playerTitlePosition: Int = SettingsManager.PLAYER_TITLE_POSITION_BELOW_COVER,
     val playerPageStyle: Int = SettingsManager.DEFAULT_PLAYER_PAGE_STYLE,
     val playerLandscapeStyle: Int = SettingsManager.DEFAULT_PLAYER_LANDSCAPE_STYLE,
@@ -54,7 +53,8 @@ internal data class PlayerScreenSettings(
     val appleMusicLyricsWordLift: Boolean = true,
     val lyricPerspectiveEffect: Boolean = false,
     val lyricPerspectiveYAngle: Int = 25,
-    val playerLyricTextAlign: Int = SettingsManager.PLAYER_LYRIC_ALIGN_LEFT
+    val playerLyricTextAlign: Int = SettingsManager.PLAYER_LYRIC_ALIGN_LEFT,
+    val lyricPageVerticalAlignment: Int = SettingsManager.DEFAULT_LYRIC_PAGE_VERTICAL_ALIGNMENT
 )
 
 private data class PlayerSettingsGroupA(
@@ -92,7 +92,6 @@ private data class PlayerSettingsGroupB(
     val playerDynamicFlowEnabled: Boolean,
     val showSongAnnotation: Boolean,
     val coverSwipeEnabled: Boolean,
-    val lyricParserEngine: Int,
     val playerTitlePosition: Int,
     val playerPageStyle: Int,
     val playerLandscapeStyle: Int,
@@ -119,7 +118,6 @@ private data class PlayerSettingsGroupBExtra(
     val playerDynamicFlowEnabled: Boolean,
     val showSongAnnotation: Boolean,
     val coverSwipeEnabled: Boolean,
-    val lyricParserEngine: Int,
     val playerTitlePosition: Int,
     val playerPageStyle: Int,
     val playerLandscapeStyle: Int,
@@ -133,7 +131,6 @@ private data class PlayerSettingsGroupBFlagsPart1(
     val playerDynamicFlowEnabled: Boolean,
     val showSongAnnotation: Boolean,
     val coverSwipeEnabled: Boolean,
-    val lyricParserEngine: Int
 )
 
 private data class PlayerSettingsGroupBFlags(
@@ -141,7 +138,6 @@ private data class PlayerSettingsGroupBFlags(
     val playerDynamicFlowEnabled: Boolean,
     val showSongAnnotation: Boolean,
     val coverSwipeEnabled: Boolean,
-    val lyricParserEngine: Int,
     val playerTitlePosition: Int,
     val playerPageStyle: Int,
     val playerLandscapeStyle: Int,
@@ -166,7 +162,8 @@ private data class PlayerSettingsGroupD(
     val appleMusicLyricsWordLift: Boolean,
     val lyricPerspectiveEffect: Boolean,
     val lyricPerspectiveYAngle: Int,
-    val playerLyricTextAlign: Int
+    val playerLyricTextAlign: Int,
+    val lyricPageVerticalAlignment: Int
 )
 
 @Composable
@@ -224,15 +221,13 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
             settingsManager.playerBeautifulLyricsBackground,
             settingsManager.playerDynamicFlowEnabled,
             settingsManager.playerShowSongAnnotation,
-            settingsManager.playerCoverSwipeEnabled,
-            settingsManager.lyricParserEngine
-        ) { beautifulLyrics, dynamicFlowEnabled, showAnnotation, coverSwipe, parserEngine ->
+            settingsManager.playerCoverSwipeEnabled
+        ) { beautifulLyrics, dynamicFlowEnabled, showAnnotation, coverSwipe ->
             PlayerSettingsGroupBFlagsPart1(
                 beautifulLyrics,
                 dynamicFlowEnabled,
                 showAnnotation,
-                coverSwipe,
-                parserEngine
+                coverSwipe
             )
         }
         val groupBFlags = combine(
@@ -247,7 +242,6 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerDynamicFlowEnabled = part1.playerDynamicFlowEnabled,
                 showSongAnnotation = part1.showSongAnnotation,
                 coverSwipeEnabled = part1.coverSwipeEnabled,
-                lyricParserEngine = part1.lyricParserEngine,
                 playerTitlePosition = titlePosition,
                 playerPageStyle = pageStyle,
                 playerLandscapeStyle = landscapeStyle,
@@ -266,7 +260,6 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerDynamicFlowEnabled = flags.playerDynamicFlowEnabled,
                 showSongAnnotation = flags.showSongAnnotation,
                 coverSwipeEnabled = flags.coverSwipeEnabled,
-                lyricParserEngine = flags.lyricParserEngine,
                 playerTitlePosition = flags.playerTitlePosition,
                 playerPageStyle = flags.playerPageStyle,
                 playerLandscapeStyle = flags.playerLandscapeStyle,
@@ -287,7 +280,6 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerDynamicFlowEnabled = extra.playerDynamicFlowEnabled,
                 showSongAnnotation = extra.showSongAnnotation,
                 coverSwipeEnabled = extra.coverSwipeEnabled,
-                lyricParserEngine = extra.lyricParserEngine,
                 playerTitlePosition = extra.playerTitlePosition,
                 playerPageStyle = extra.playerPageStyle,
                 playerLandscapeStyle = extra.playerLandscapeStyle,
@@ -305,7 +297,7 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
         ) { shareInfo, metadataId, timingId, customMinutes, stopAfterCurrent ->
             PlayerSettingsGroupC(shareInfo, metadataId, timingId, customMinutes, stopAfterCurrent)
         }
-        val groupD = combine(
+        val groupDBase = combine(
             settingsManager.lyricPageKeepScreenOn,
             settingsManager.appleMusicLyricsWordLift,
             settingsManager.lyricPerspectiveEffect,
@@ -313,12 +305,16 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
             settingsManager.playerLyricTextAlign
         ) { keepScreenOn, wordLiftEnabled, perspective, perspectiveYAngle, lyricTextAlign ->
             PlayerSettingsGroupD(
-                keepScreenOn,
-                wordLiftEnabled,
-                perspective,
-                perspectiveYAngle,
-                lyricTextAlign
+                lyricPageKeepScreenOn = keepScreenOn,
+                appleMusicLyricsWordLift = wordLiftEnabled,
+                lyricPerspectiveEffect = perspective,
+                lyricPerspectiveYAngle = perspectiveYAngle,
+                playerLyricTextAlign = lyricTextAlign,
+                lyricPageVerticalAlignment = SettingsManager.DEFAULT_LYRIC_PAGE_VERTICAL_ALIGNMENT
             )
+        }
+        val groupD = combine(groupDBase, settingsManager.lyricPageVerticalAlignment) { base, verticalAlignment ->
+            base.copy(lyricPageVerticalAlignment = verticalAlignment)
         }
         combine(groupA, groupB, groupC, groupD) { a, b, c, d ->
             PlayerScreenSettings(
@@ -341,7 +337,6 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 playerDynamicFlowEnabled = b.playerDynamicFlowEnabled,
                 showSongAnnotation = b.showSongAnnotation,
                 coverSwipeEnabled = b.coverSwipeEnabled,
-                lyricParserEngine = b.lyricParserEngine,
                 playerTitlePosition = b.playerTitlePosition,
                 playerPageStyle = b.playerPageStyle,
                 playerLandscapeStyle = b.playerLandscapeStyle,
@@ -357,7 +352,8 @@ internal fun rememberPlayerScreenSettings(settingsManager: SettingsManager): Pla
                 appleMusicLyricsWordLift = d.appleMusicLyricsWordLift,
                 lyricPerspectiveEffect = d.lyricPerspectiveEffect,
                 lyricPerspectiveYAngle = d.lyricPerspectiveYAngle,
-                playerLyricTextAlign = d.playerLyricTextAlign
+                playerLyricTextAlign = d.playerLyricTextAlign,
+                lyricPageVerticalAlignment = d.lyricPageVerticalAlignment
             )
         }
     }

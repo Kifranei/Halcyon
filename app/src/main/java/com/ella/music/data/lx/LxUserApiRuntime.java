@@ -10,7 +10,9 @@ import com.whl.quickjs.wrapper.QuickJSContext;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
@@ -21,20 +23,29 @@ import java.security.spec.X509EncodedKeySpec;
 import java.net.URLDecoder;
 import java.util.Comparator;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import okhttp3.Call;
+import okhttp3.Callback;
 import okhttp3.FormBody;
 import okhttp3.MediaType;
+import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
+import okhttp3.Response;
 
 public final class LxUserApiRuntime implements AutoCloseable {
     private static final String TAG = "LxUserApiRuntime";
@@ -50,6 +61,8 @@ public final class LxUserApiRuntime implements AutoCloseable {
     private String lastError;
     private final PriorityQueue<PendingTimeout> pendingTimeouts =
             new PriorityQueue<>(Comparator.comparingLong(timeout -> timeout.runAtMs));
+    private final ConcurrentHashMap<String, Call> activeRequests = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<Runnable> pendingJsActions = new ConcurrentLinkedQueue<>();
 
     public LxUserApiRuntime(Context context, OkHttpClient client) {
         this.context = context.getApplicationContext();
@@ -93,7 +106,7 @@ public final class LxUserApiRuntime implements AutoCloseable {
                 script
         );
         jsContext.evaluate(script);
-        waitFor(() -> initInfo != null, 8_000L);
+        waitFor(() -> initInfo != null, 20_000L);
         if (initInfo == null) {
             throw new IllegalStateException(lastError != null ? lastError : "源未调用 lx.send(EVENT_NAMES.inited)");
         }
@@ -124,10 +137,10 @@ public final class LxUserApiRuntime implements AutoCloseable {
                         .put("action", "musicUrl")
                         .put("info", new JSONObject()
                                 .put("type", quality)
-                                .put("musicInfo", buildMusicInfo(item.getSong(), item.getSource(), item.getSongmid(), quality))));
+                                .put("musicInfo", buildMusicInfo(item, quality))));
 
         callJs("request", request.toString());
-        waitFor(() -> requestResponse != null || lastError != null, 25_000L);
+        waitFor(() -> requestResponse != null || lastError != null, 40_000L);
         if (requestResponse == null) {
             throw new IllegalStateException(lastError != null ? lastError : "源没有返回播放地址");
         }
@@ -136,26 +149,105 @@ public final class LxUserApiRuntime implements AutoCloseable {
         }
         JSONObject result = requestResponse.optJSONObject("result");
         JSONObject data = result == null ? null : result.optJSONObject("data");
-        String url = data == null ? "" : data.optString("url");
+        String url = "";
+        if (data != null) {
+            url = data.optString("url");
+        }
+        if (url.isEmpty() && result != null) {
+            url = result.optString("url");
+            if (url.isEmpty() && result.opt("data") instanceof String) {
+                url = result.optString("data");
+            }
+        }
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             throw new IllegalStateException("源返回的播放地址无效");
         }
         return url;
     }
 
-    private JSONObject buildMusicInfo(Song song, String source, String songmid, String quality) throws Exception {
+    public String requestLyric(LxOnlineSong item, String script, String sourceName) throws Exception {
+        JSONObject info = load(script, sourceName, sourceName, "");
+        JSONObject sources = info == null ? null : info.optJSONObject("sources");
+        JSONObject source = sources == null ? null : sources.optJSONObject(item.getSource());
+        if (source == null) {
+            throw new IllegalStateException("当前源不支持 " + item.getSource());
+        }
+        if (!contains(source.optJSONArray("actions"), "lyric")) {
+            throw new IllegalStateException("当前源不支持歌词");
+        }
+        String quality = bestQuality(source.optJSONArray("qualitys"), item.getQuality());
+        requestResponse = null;
+        lastError = null;
+
+        JSONObject request = new JSONObject()
+                .put("requestKey", "ella_" + System.nanoTime())
+                .put("data", new JSONObject()
+                        .put("source", item.getSource())
+                        .put("action", "lyric")
+                        .put("info", new JSONObject()
+                                .put("type", quality)
+                                .put("musicInfo", buildMusicInfo(item, quality))));
+
+        callJs("request", request.toString());
+        waitFor(() -> requestResponse != null || lastError != null, 40_000L);
+        if (requestResponse == null) {
+            throw new IllegalStateException(lastError != null ? lastError : "源没有返回歌词");
+        }
+        if (!requestResponse.optBoolean("status")) {
+            throw new IllegalStateException(requestResponse.optString("errorMessage", "源歌词解析失败"));
+        }
+        JSONObject result = requestResponse.optJSONObject("result");
+        JSONObject data = result == null ? null : result.optJSONObject("data");
+        String lyric = data == null ? "" : data.optString("lyric");
+        String translation = data == null ? "" : data.optString("tlyric");
+        if (lyric.isEmpty() && data != null) {
+            lyric = data.optString("lrc");
+        }
+        if (lyric.isEmpty()) {
+            throw new IllegalStateException("源没有返回歌词");
+        }
+        if (translation != null && !translation.isEmpty()) {
+            return lyric + "\n" + translation;
+        }
+        return lyric;
+    }
+
+    private JSONObject buildMusicInfo(LxOnlineSong item, String quality) throws Exception {
+        Song song = item.getSong();
+        String source = item.getSource();
+        String songmid = item.getSongmid();
+        Map<String, String> sourceMetadata = item.getSourceMetadata();
+        List<LxOnlineQuality> availableQualities = item.getQualities();
+        JSONArray qualitys = new JSONArray();
+        JSONObject qualityMap = new JSONObject();
+        if (availableQualities.isEmpty()) {
+            availableQualities = java.util.Collections.singletonList(new LxOnlineQuality(quality, ""));
+        }
+        for (LxOnlineQuality availableQuality : availableQualities) {
+            JSONObject qualityInfo = new JSONObject()
+                    .put("type", availableQuality.getType())
+                    .put("size", JSONObject.NULL);
+            JSONObject qualityMapInfo = new JSONObject().put("size", JSONObject.NULL);
+            if (!availableQuality.getHash().isEmpty()) {
+                qualityInfo.put("hash", availableQuality.getHash());
+                qualityMapInfo.put("hash", availableQuality.getHash());
+            }
+            qualitys.put(qualityInfo);
+            qualityMap.put(availableQuality.getType(), qualityMapInfo);
+        }
+
+        String metadataSongId = source.equals("mg")
+                ? sourceMetadata.getOrDefault("copyrightId", songmid)
+                : songmid;
         String interval = formatDuration(song.getDuration());
-        JSONObject qualityInfo = new JSONObject().put("type", quality).put("size", JSONObject.NULL);
-        JSONArray qualitys = new JSONArray().put(qualityInfo);
-        JSONObject qualityMap = new JSONObject().put(quality, new JSONObject().put("size", JSONObject.NULL));
         JSONObject meta = new JSONObject()
-                .put("songId", songmid)
+                .put("songId", metadataSongId)
                 .put("albumName", song.getAlbum())
                 .put("picUrl", song.getCoverUrl().isEmpty() ? JSONObject.NULL : song.getCoverUrl())
                 .put("qualitys", qualitys)
                 .put("_qualitys", qualityMap);
 
-        return new JSONObject()
+        JSONObject musicInfo = new JSONObject()
                 .put("id", source + "_" + songmid)
                 .put("name", song.getTitle())
                 .put("singer", song.getArtist())
@@ -167,6 +259,14 @@ public final class LxUserApiRuntime implements AutoCloseable {
                 .put("_types", qualityMap)
                 .put("typeUrl", new JSONObject())
                 .put("meta", meta);
+
+        for (Map.Entry<String, String> entry : sourceMetadata.entrySet()) {
+            if (entry.getValue() == null || entry.getValue().isEmpty()) continue;
+            musicInfo.put(entry.getKey(), entry.getValue());
+            meta.put(entry.getKey(), entry.getValue());
+        }
+
+        return musicInfo;
     }
 
     private String formatDuration(long durationMs) {
@@ -194,10 +294,12 @@ public final class LxUserApiRuntime implements AutoCloseable {
         });
         jsContext.getGlobalObject().setProperty("__lx_native_call__utils_str2b64", args ->
                 Base64.encodeToString(String.valueOf(args[0]).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+        jsContext.getGlobalObject().setProperty("__lx_native_call__utils_buf2b64", args ->
+                safeString(() -> byteArrayToBase64(String.valueOf(args[0]))));
         jsContext.getGlobalObject().setProperty("__lx_native_call__utils_b642buf", args -> {
             byte[] bytes = Base64.decode(String.valueOf(args[0]), Base64.NO_WRAP);
             JSONArray array = new JSONArray();
-            for (byte b : bytes) array.put((int) b);
+            for (byte b : bytes) array.put(b & 0xff);
             return array.toString();
         });
         jsContext.getGlobalObject().setProperty("__lx_native_call__utils_str2md5", args ->
@@ -221,7 +323,9 @@ public final class LxUserApiRuntime implements AutoCloseable {
                     requestResponse = new JSONObject(data);
                     break;
                 case "showUpdateAlert":
+                    break;
                 case "cancelRequest":
+                    cancelScriptRequest(data);
                     break;
                 default:
                     Log.d(TAG, "Unknown script action: " + action);
@@ -252,66 +356,144 @@ public final class LxUserApiRuntime implements AutoCloseable {
         if (headerValue(headers, "User-Agent").isEmpty()) {
             builder.header("User-Agent", USER_AGENT);
         }
+        if (headerValue(headers, "Accept").isEmpty()) {
+            builder.header("Accept", "*/*");
+        }
 
         String method = options.optString("method", "get").toUpperCase(Locale.US);
         RequestBody body = buildRequestBody(options);
         if ("GET".equals(method)) builder.get();
         else builder.method(method, body != null ? body : RequestBody.create(new byte[0]));
 
-        JSONObject responseData = new JSONObject().put("requestKey", requestKey);
-        try (okhttp3.Response response = client.newCall(builder.build()).execute()) {
-            JSONObject headersJson = new JSONObject();
-            for (String name : response.headers().names()) {
-                headersJson.put(name, response.header(name));
+        final JSONObject requestOptions = options;
+        final Call call = client.newCall(builder.build());
+        long timeoutMs = options.optLong("timeout", 0L);
+        if (timeoutMs > 0L) {
+            call.timeout().timeout(Math.min(timeoutMs, 60_000L), TimeUnit.MILLISECONDS);
+        }
+        activeRequests.put(requestKey, call);
+        call.enqueue(new Callback() {
+            @Override
+            public void onFailure(Call failedCall, IOException error) {
+                activeRequests.remove(requestKey, failedCall);
+                enqueueHttpResponse(requestKey, null, requestOptions, error);
             }
-            Object bodyValue = response.body() == null ? "" : response.body().string();
-            if (!options.optBoolean("binary")) {
-                String bodyString = String.valueOf(bodyValue);
-                try {
-                    bodyValue = bodyString.startsWith("[") ? new JSONArray(bodyString) : new JSONObject(bodyString);
-                } catch (Exception ignored) {
-                    bodyValue = bodyString;
+
+            @Override
+            public void onResponse(Call completedCall, Response response) {
+                activeRequests.remove(requestKey, completedCall);
+                try (Response closeableResponse = response) {
+                    enqueueHttpResponse(requestKey, closeableResponse, requestOptions, null);
+                } catch (Exception error) {
+                    enqueueHttpResponse(requestKey, null, requestOptions, error);
                 }
             }
-            responseData
-                    .put("error", JSONObject.NULL)
-                    .put("response", new JSONObject()
-                            .put("statusCode", response.code())
-                            .put("statusMessage", response.message())
-                            .put("headers", headersJson)
-                            .put("body", bodyValue));
-        } catch (Exception e) {
-            responseData.put("error", e.getMessage()).put("response", JSONObject.NULL);
+        });
+    }
+
+    /**
+     * OkHttp callbacks run off the QuickJS owner thread. Queue the result and let waitFor pump it
+     * on that owner thread; entering QuickJS recursively from the native request callback breaks
+     * promise-heavy and encrypted LX sources.
+     */
+    private void enqueueHttpResponse(
+            String requestKey,
+            Response response,
+            JSONObject options,
+            Exception error
+    ) {
+        try {
+            JSONObject responseData = new JSONObject().put("requestKey", requestKey);
+            if (error != null || response == null) {
+                String message = error == null ? "Request failed" : error.getMessage();
+                responseData.put("error", message == null ? error.getClass().getSimpleName() : message)
+                        .put("response", JSONObject.NULL);
+            } else {
+                JSONObject headersJson = new JSONObject();
+                for (String name : response.headers().names()) {
+                    headersJson.put(name, response.header(name));
+                }
+                Object bodyValue;
+                if (options.optBoolean("binary")) {
+                    byte[] bytes = response.body() == null ? new byte[0] : response.body().bytes();
+                    JSONArray array = new JSONArray();
+                    for (byte value : bytes) array.put(value & 0xff);
+                    bodyValue = array;
+                } else {
+                    String bodyString = response.body() == null ? "" : response.body().string();
+                    bodyValue = parseJsonBodyOrString(bodyString);
+                }
+                responseData
+                        .put("error", JSONObject.NULL)
+                        .put("response", new JSONObject()
+                                .put("statusCode", response.code())
+                                .put("statusMessage", response.message())
+                                .put("headers", headersJson)
+                                .put("url", response.request().url().toString())
+                                .put("ok", response.isSuccessful())
+                                .put("body", bodyValue));
+            }
+            final String payload = responseData.toString();
+            pendingJsActions.add(() -> callJs("response", payload));
+        } catch (Exception buildError) {
+            final String message = buildError.getMessage();
+            pendingJsActions.add(() -> lastError = message == null ? "Failed to decode source response" : message);
         }
-        callJs("response", responseData.toString());
+    }
+
+    private Object parseJsonBodyOrString(String body) {
+        String trimmed = body.trim();
+        if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return body;
+        try {
+            return new JSONTokener(trimmed).nextValue();
+        } catch (Exception ignored) {
+            return body;
+        }
+    }
+
+    private void cancelScriptRequest(String rawData) {
+        String requestKey = rawData;
+        try {
+            Object parsed = new JSONTokener(rawData).nextValue();
+            requestKey = String.valueOf(parsed);
+        } catch (Exception ignored) {
+            // Older preload variants sent the key as a raw string.
+        }
+        Call call = activeRequests.remove(requestKey);
+        if (call != null) call.cancel();
     }
 
     private RequestBody buildRequestBody(JSONObject options) {
-        if (options.has("form")) {
+        Object body = options.opt("body");
+        if (body != null && body != JSONObject.NULL) {
+            String contentType = headerValue(options.optJSONObject("headers"), "Content-Type");
+            if (contentType.isEmpty()) contentType = "application/json";
+            return RequestBody.create(body.toString(), MediaType.parse(contentType));
+        }
+        if (options.optJSONObject("form") != null) {
             JSONObject form = options.optJSONObject("form");
             FormBody.Builder builder = new FormBody.Builder();
-            if (form != null) {
-                Iterator<String> keys = form.keys();
-                while (keys.hasNext()) {
-                    String key = keys.next();
-                    builder.add(key, form.optString(key));
-                }
+            Iterator<String> keys = form.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                builder.add(key, form.optString(key));
             }
             return builder.build();
         }
-        if (options.has("body")) {
-            Object body = options.opt("body");
-            if (body == null || body == JSONObject.NULL) return null;
-            String contentType = headerValue(options.optJSONObject("headers"), "Content-Type");
-            if (contentType.isEmpty()) contentType = "application/json";
-            return RequestBody.create(String.valueOf(body), MediaType.parse(contentType));
-        }
         if (options.has("formData")) {
-            Object body = options.opt("formData");
-            if (body == null || body == JSONObject.NULL) return null;
-            String contentType = headerValue(options.optJSONObject("headers"), "Content-Type");
-            if (contentType.isEmpty()) contentType = "multipart/form-data";
-            return RequestBody.create(String.valueOf(body), MediaType.parse(contentType));
+            Object formData = options.opt("formData");
+            if (formData == null || formData == JSONObject.NULL) return null;
+            if (formData instanceof JSONObject) {
+                MultipartBody.Builder multipart = new MultipartBody.Builder().setType(MultipartBody.FORM);
+                JSONObject fields = (JSONObject) formData;
+                Iterator<String> keys = fields.keys();
+                while (keys.hasNext()) {
+                    String field = keys.next();
+                    multipart.addFormDataPart(field, fields.optString(field));
+                }
+                return multipart.build();
+            }
+            return RequestBody.create(formData.toString(), MediaType.parse("multipart/form-data"));
         }
         return null;
     }
@@ -333,18 +515,30 @@ public final class LxUserApiRuntime implements AutoCloseable {
     private void waitFor(BooleanSupplier condition, long timeoutMs) throws Exception {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) {
-            if (!runNextDueTimeout(deadline)) {
+            boolean didWork = runNextJsAction();
+            didWork = runNextDueTimeout() || didWork;
+            if (didWork) {
+                try {
+                    jsContext.evaluate("void 0");
+                } catch (Exception ignored) {
+                    // Flushing microtasks is best-effort.
+                }
+            } else {
                 Thread.sleep(Math.min(8L, Math.max(1L, deadline - System.currentTimeMillis())));
             }
         }
     }
 
-    private boolean runNextDueTimeout(long deadline) throws Exception {
+    private boolean runNextJsAction() {
+        Runnable action = pendingJsActions.poll();
+        if (action == null) return false;
+        action.run();
+        return true;
+    }
+
+    private boolean runNextDueTimeout() throws Exception {
         PendingTimeout timeout = pendingTimeouts.peek();
         if (timeout == null) return false;
-        long now = System.currentTimeMillis();
-        long waitMs = Math.min(timeout.runAtMs, deadline) - now;
-        if (waitMs > 0L) Thread.sleep(waitMs);
         if (System.currentTimeMillis() < timeout.runAtMs) return false;
         pendingTimeouts.poll();
         callJs("__set_timeout__", timeout.id);
@@ -384,6 +578,15 @@ public final class LxUserApiRuntime implements AutoCloseable {
         return builder.toString();
     }
 
+    private String byteArrayToBase64(String json) throws Exception {
+        JSONArray values = new JSONArray(json);
+        byte[] bytes = new byte[values.length()];
+        for (int index = 0; index < values.length(); index++) {
+            bytes[index] = (byte) values.getInt(index);
+        }
+        return Base64.encodeToString(bytes, Base64.NO_WRAP);
+    }
+
     private interface ThrowingStringSupplier {
         String get() throws Exception;
     }
@@ -400,7 +603,10 @@ public final class LxUserApiRuntime implements AutoCloseable {
     private String aesEncrypt(String dataB64, String keyB64, String ivB64, String transformation) throws Exception {
         byte[] data = Base64.decode(dataB64, Base64.NO_WRAP);
         byte[] keyBytes = Base64.decode(keyB64, Base64.NO_WRAP);
-        Cipher cipher = Cipher.getInstance(transformation.replace("PKCS7Padding", "PKCS5Padding"));
+        String normalizedTransformation = "AES".equals(transformation)
+                ? "AES/ECB/NoPadding"
+                : transformation.replace("PKCS7Padding", "PKCS5Padding");
+        Cipher cipher = Cipher.getInstance(normalizedTransformation);
         SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
         if (transformation.contains("/CBC/")) {
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, new IvParameterSpec(Base64.decode(ivB64, Base64.NO_WRAP)));
@@ -420,6 +626,9 @@ public final class LxUserApiRuntime implements AutoCloseable {
 
     @Override
     public void close() {
+        for (Call call : activeRequests.values()) call.cancel();
+        activeRequests.clear();
+        pendingJsActions.clear();
         pendingTimeouts.clear();
         if (jsContext != null) {
             jsContext.destroy();

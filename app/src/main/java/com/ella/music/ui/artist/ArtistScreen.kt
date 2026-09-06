@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,6 +52,7 @@ import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.ConfirmDangerDialog
+import com.ella.music.ui.components.CoverPreviewDialog
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.FastIndexBar
@@ -151,6 +151,7 @@ fun ArtistScreen(
     var pendingDeleteMusicVideos by remember { mutableStateOf<List<ArtistMusicVideo>>(emptyList()) }
     var musicVideoMenuTarget by remember { mutableStateOf<ArtistMusicVideo?>(null) }
     var showIntroduction by rememberSaveable(artistName) { mutableStateOf(false) }
+    var artistCoverPreviewVisible by remember(artistName) { mutableStateOf(false) }
     var musicVideoInfoTarget by remember { mutableStateOf<ArtistMusicVideo?>(null) }
     val requestDeleteSongs = rememberSongDeleteRequester(mainViewModel)
 
@@ -185,13 +186,9 @@ fun ArtistScreen(
     val artistMusicVideos = artistMusicVideoState.first
     val artistMusicVideosLoading = artistMusicVideoState.second
     val artistQuery = searchQuery.trim()
-    DisposableEffect(artistMusicVideos) {
-        onDispose {
-            artistMusicVideos.mapNotNull(ArtistMusicVideo::preview).forEach { preview ->
-                if (!preview.isRecycled) preview.recycle()
-            }
-        }
-    }
+    // Music-video previews are backed by DynamicCoverPreviewCache and may be shared with the
+    // player page. The cache owns their lifetime; recycling them from this screen would leave
+    // another Compose surface drawing a recycled bitmap.
     val filteredArtistSongs = remember(artistSongs, artistQuery) {
         if (artistQuery.isBlank()) {
             artistSongs
@@ -364,7 +361,7 @@ fun ArtistScreen(
     val artistCoverState = rememberSongArtworkState(
         song = representativeCoverSong,
         albumArtUri = artistCoverUri,
-        loadCoverArt = mainViewModel::getAlbumCoverArtBitmap,
+        loadCoverArt = mainViewModel::getArtistCoverArtBitmap,
         usage = ArtworkUsage.ArtistImage,
         showDefaultWhenMissing = false
     )
@@ -372,10 +369,13 @@ fun ArtistScreen(
     // source changes here so that the header is no longer capped at the list thumbnail size.
     val artistOriginalCoverModel by produceState<Any?>(
         initialValue = artistCoverState.model,
-        representativeCoverSong?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") }
+        representativeCoverSong?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") },
+        // The embedded artwork lookup is asynchronous. Include the resolved model in the key so
+        // a header that started empty is retried when the artist cover state finishes loading.
+        artistCoverState.model
     ) {
         value = withContext(Dispatchers.IO) {
-            representativeCoverSong?.let(mainViewModel::getOriginalCoverModel) ?: artistCoverState.model
+            representativeCoverSong?.let(mainViewModel::getArtistCoverModel) ?: artistCoverState.model
         }
     }
     val customArtistCoverAssets = rememberArtistCoverAssets(
@@ -383,6 +383,26 @@ fun ArtistScreen(
         folderLocation = artistCoverFolderUri,
         mainViewModel = mainViewModel
     )
+    val artistDownloadedCover = rememberArtistCoverResolution(
+        artistName = artistName,
+        representativeSong = representativeCoverSong,
+        folderLocation = artistCoverFolderUri,
+        mainViewModel = mainViewModel,
+        includeLibraryArtwork = false
+    )
+    val artistHeaderCoverModel = artistDownloadedCover.model ?: artistOriginalCoverModel
+    var artistPreviewModel by remember(artistHeaderCoverModel) {
+        mutableStateOf<Any?>(artistHeaderCoverModel)
+    }
+    val artistPreviewTitle = run {
+        val sourceRes = artistDownloadedCover.downloadSource
+            ?.let { com.ella.music.data.ArtistImageRepository.sourceLabelRes(it) }
+        if (sourceRes != null && artistDownloadedCover.model != null) {
+            "$artistName (${stringResource(sourceRes)})"
+        } else {
+            artistName
+        }
+    }
     val artistCoverCarousel by mainViewModel.settingsManager.artistCoverCarousel.collectAsState(initial = true)
     val librarySongsByAlbumId = remember(songs) {
         songs.groupBy { it.albumIdentityId() }
@@ -501,7 +521,7 @@ fun ArtistScreen(
             coverModel = customArtistCoverAssets
                 .firstOrNull { it.kind == ArtistCoverKind.Image }
                 ?.uri
-                ?: artistOriginalCoverModel,
+                ?: artistHeaderCoverModel,
             onBack = { showIntroduction = false }
         )
         return
@@ -559,7 +579,7 @@ fun ArtistScreen(
             item {
                 ArtistHeader(
                     artistName = artistName,
-                    fallbackCoverModel = artistOriginalCoverModel,
+                    fallbackCoverModel = artistHeaderCoverModel,
                     customCoverAssets = customArtistCoverAssets,
                     dynamicCoverEnabled = dynamicCoverEnabled,
                     carousel = artistCoverCarousel,
@@ -571,6 +591,10 @@ fun ArtistScreen(
                     },
                     onIntroductionClick = { showIntroduction = true },
                     showIntroductionEntry = showArtistIntroduction,
+                    onPreviewCover = { model ->
+                        artistPreviewModel = model ?: artistHeaderCoverModel
+                        if (artistPreviewModel != null) artistCoverPreviewVisible = true
+                    },
                     onPlayAll = {
                         if (playableArtistTabSongs.isNotEmpty()) {
                             val albumSources = artistTabSongSources()
@@ -1280,5 +1304,16 @@ fun ArtistScreen(
                 }
             }
         )
+
+        if (artistCoverPreviewVisible) {
+            artistPreviewModel?.let { model ->
+                CoverPreviewDialog(
+                    model = model,
+                    title = artistPreviewTitle,
+                    saveName = artistName,
+                    onDismiss = { artistCoverPreviewVisible = false }
+                )
+            }
+        }
     }
 }

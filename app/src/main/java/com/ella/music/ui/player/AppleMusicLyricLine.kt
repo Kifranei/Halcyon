@@ -9,10 +9,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -23,14 +26,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -44,6 +53,18 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlinx.coroutines.launch
+
+/** Gap between the original lyric and stacked romanization / translation. */
+internal val AppleMusicLyricSecondaryRowSpacing = 5.dp
+
+internal fun appleMusicLyricStackedSecondaryPadding(aboveOriginal: Boolean) =
+    if (aboveOriginal) {
+        PaddingValues(bottom = AppleMusicLyricSecondaryRowSpacing)
+    } else {
+        PaddingValues(top = AppleMusicLyricSecondaryRowSpacing)
+    }
 
 /** Shared single-line surface used by the system desktop-lyrics overlay. */
 @Composable
@@ -62,12 +83,17 @@ internal fun AppleMusicSingleLyricLine(
     lyricTextAlign: Int,
     contentColor: Color,
     wordLiftEnabled: Boolean,
+    sustainGlowScale: Float = 1f,
+    wordLiftScale: Float = 1f,
     singleLine: Boolean,
     inlineStaticSecondaryText: String = "",
     inlineStaticSecondaryWords: List<LyricWord> = emptyList(),
     mergeInlineSecondary: Boolean = false,
     statusBarMarquee: Boolean = false,
+    followWordFocus: Boolean = false,
     secondaryAlpha: Float = 0.74f,
+    interactive: Boolean = true,
+    showBackgroundText: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -103,12 +129,17 @@ internal fun AppleMusicSingleLyricLine(
         contentColor = contentColor,
         wordLiftEnabled = wordLiftEnabled,
         sustainThresholdMs = sustainThresholdMs,
+        sustainGlowScale = sustainGlowScale,
+        wordLiftScale = wordLiftScale,
         singleLine = singleLine,
         inlineStaticSecondaryText = inlineStaticSecondaryText,
         inlineStaticSecondaryWords = inlineStaticSecondaryWords,
         mergeInlineSecondary = mergeInlineSecondary,
         statusBarMarquee = statusBarMarquee,
+        followWordFocus = followWordFocus,
         secondaryAlpha = secondaryAlpha,
+        showBackgroundText = showBackgroundText,
+        interactive = interactive,
         onClick = {},
         onDoubleClick = {},
         onLongClick = {},
@@ -140,18 +171,36 @@ internal fun AppleMusicLyricLine(
     contentColor: Color,
     wordLiftEnabled: Boolean,
     sustainThresholdMs: Int = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS,
+    sustainGlowScale: Float = 1f,
+    wordLiftScale: Float = 1f,
     singleLine: Boolean = false,
     inlineStaticSecondaryText: String = "",
     inlineStaticSecondaryWords: List<LyricWord> = emptyList(),
     mergeInlineSecondary: Boolean = false,
     statusBarMarquee: Boolean = false,
+    followWordFocus: Boolean = false,
     secondaryAlpha: Float = 0.74f,
     reserveExtraLyricSpace: Boolean = false,
+    interactive: Boolean = true,
+    showBackgroundText: Boolean = true,
     onClick: () -> Unit,
-    onDoubleClick: () -> Unit,
+    onDoubleClick: (() -> Unit)?,
     onLongClick: () -> Unit,
+    onWordClick: ((Long) -> Unit)? = null,
+    onTapFraction: ((Float) -> Unit)? = null,
+    touchFeedbackEnabled: Boolean = false,
+    showPrimaryText: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    // A mini player is a primary-vocal surface. Do not leave a blank row behind when the source
+    // contains an accompaniment-only x-bg line that has intentionally been hidden.
+    if (!showBackgroundText && line.text.isBlank() &&
+        line.translation.isNullOrBlank() && line.pronunciation.isNullOrBlank()
+    ) return
+    // A presentation policy may intentionally hide the primary row (for example, the previous
+    // line in a top-aligned translated preview). Avoid measuring an empty placeholder when that
+    // source line has no secondary text to show.
+    if (!showPrimaryText && line.translation.isNullOrBlank() && line.pronunciation.isNullOrBlank()) return
     val textAlign = line.duetTextAlign(defaultTextAlign)
     val scale by animateFloatAsState(
         targetValue = if (active) 1f else 0.91f,
@@ -203,6 +252,9 @@ internal fun AppleMusicLyricLine(
             .then(
                 if (
                     nonCurrentLineBlurEnabled && nonCurrentLineBlurPercent > 0 &&
+                    // Preserve the feathered focus gradient for every non-current row. The
+                    // distance-dependent blur is part of the lyric visual hierarchy, not merely
+                    // a decoration for the nearest pair.
                     !userScrolling && !active && abs(distance) >= 2
                 ) {
                     Modifier.blur(
@@ -212,13 +264,28 @@ internal fun AppleMusicLyricLine(
                     Modifier
                 }
             )
-            .pointerInput(line) {
-                detectTapGestures(
-                    onTap = { onClick() },
-                    onDoubleTap = { onDoubleClick() },
-                    onLongPress = { onLongClick() }
-                )
-            }
+            .then(
+                if (interactive) {
+                    Modifier.appleMusicTouchRipple(
+                        key = line,
+                        color = contentColor,
+                        feedbackEnabled = touchFeedbackEnabled,
+                        onTap = { offset, width ->
+                            val fractionHandler = onTapFraction
+                            if (fractionHandler == null) {
+                                onClick()
+                            } else {
+                                fractionHandler((offset.x / width.coerceAtLeast(1f)).coerceIn(0f, 1f))
+                            }
+                        },
+                        onDragFraction = onTapFraction,
+                        onDoubleTap = onDoubleClick,
+                        onLongPress = onLongClick
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 2.dp),
         horizontalAlignment = when (textAlign) {
             TextAlign.End -> Alignment.End
@@ -232,16 +299,37 @@ internal fun AppleMusicLyricLine(
         val showPronunciationAbove = showPronunciation && pronunciation.isNotBlank() && !pronunciationBelow && !inlineRuby
         val showPronunciationBelow = showPronunciation && pronunciation.isNotBlank() && pronunciationBelow && !inlineRuby
         if (showPronunciationAbove) {
-            BasicText(text = pronunciation, style = secondaryStyle, modifier = Modifier.fillMaxWidth())
+            BasicText(
+                text = pronunciation,
+                style = secondaryStyle,
+                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                softWrap = !singleLine,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = true))
+                    .then(if (singleLine) Modifier.basicMarquee() else Modifier)
+            )
         }
         val primaryText = line.text.ifBlank { line.backgroundText.orEmpty().ifBlank { "♪" } }
+        val primaryWords = if (inlineRuby && line.isTtml && line.words.isEmpty() && primaryText.isNotBlank()) {
+            listOf(
+                LyricWord(
+                    text = primaryText,
+                    startMs = line.timeMs,
+                    endMs = line.endMs ?: line.backgroundEndMs ?: (line.timeMs + 4_000L)
+                )
+            )
+        } else {
+            line.words
+        }
         val hasInlineSecondary = singleLine && inlineStaticSecondaryText.isNotBlank()
-        if (hasInlineSecondary && mergeInlineSecondary) {
+        if (showPrimaryText && hasInlineSecondary && mergeInlineSecondary) {
             // "Merge secondary into primary" is a presentation mode, not an end-of-line effect:
             // it must stay inline from the first word for both word-timed and line-timed lyrics.
             StatusBarMergedTimedLyricRow(
                 primaryText = primaryText,
-                primaryWords = line.words,
+                primaryWords = primaryWords,
                 secondaryText = inlineStaticSecondaryText,
                 positionMs = currentPositionMs,
                 active = active,
@@ -249,10 +337,11 @@ internal fun AppleMusicLyricLine(
                 contentColor = contentColor,
                 secondaryAlpha = secondaryAlpha,
                 wordLiftEnabled = wordLiftEnabled,
+                wordLiftScale = wordLiftScale,
                 sustainThresholdMs = sustainThresholdMs,
                 textAlign = textAlign
             )
-        } else if (hasInlineSecondary) {
+        } else if (showPrimaryText && hasInlineSecondary) {
             StatusBarSeparatedTimedLyricLines(
                 primaryText = primaryText,
                 primaryWords = line.words,
@@ -265,23 +354,31 @@ internal fun AppleMusicLyricLine(
                 contentColor = contentColor,
                 wordLiftEnabled = wordLiftEnabled,
                 sustainThresholdMs = sustainThresholdMs,
-                statusBarMarquee = statusBarMarquee
+                wordLiftScale = wordLiftScale,
+                statusBarMarquee = statusBarMarquee,
+                followWordFocus = followWordFocus
             )
-        } else {
+        } else if (showPrimaryText) {
             TimedLyricText(
                 text = primaryText,
-                words = line.words,
+                words = primaryWords,
                 positionMs = currentPositionMs,
                 active = active,
                 style = primaryStyle,
                 contentColor = contentColor,
                 wordLiftEnabled = wordLiftEnabled,
                 sustainThresholdMs = sustainThresholdMs,
+                wordLiftScale = wordLiftScale,
+                sustainGlowScale = sustainGlowScale,
                 singleLine = singleLine,
                 statusBarMarquee = statusBarMarquee,
+                followWordFocus = followWordFocus,
                 pronunciation = if (inlineRuby) pronunciation else "",
                 pronunciationWords = if (inlineRuby) line.pronunciationWords else emptyList(),
                 rubyStyle = if (inlineRuby) secondaryStyle else null,
+                rubyBelow = inlineRuby && pronunciationBelow,
+                splitRubyByCharacter = line.isTtml && inlineRuby,
+                onWordClick = onWordClick,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -289,17 +386,31 @@ internal fun AppleMusicLyricLine(
             BasicText(
                 text = pronunciation,
                 style = secondaryStyle,
-                modifier = Modifier.fillMaxWidth().padding(top = 5.dp)
+                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                softWrap = !singleLine,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = false))
+                    .then(if (singleLine) Modifier.basicMarquee() else Modifier)
             )
         }
         line.translation?.takeIf { showTranslation && it.isNotBlank() }?.let { translation ->
             BasicText(
                 text = translation,
                 style = secondaryStyle,
-                modifier = Modifier.fillMaxWidth().padding(top = 5.dp)
+                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                softWrap = !singleLine,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = false))
+                    .then(if (singleLine) Modifier.basicMarquee() else Modifier)
             )
         }
-        line.backgroundText?.trim()?.takeIf { it.isNotBlank() && line.text.isNotBlank() }?.let { background ->
+        line.backgroundText?.trim()?.takeIf {
+            showBackgroundText && it.isNotBlank() && line.text.isNotBlank()
+        }?.let { background ->
             val backgroundActive = line.isBackgroundActiveAt(currentPositionMs)
             val backgroundAlpha by animateFloatAsState(
                 targetValue = if (backgroundActive) 1f else 0f,
@@ -321,6 +432,8 @@ internal fun AppleMusicLyricLine(
                         contentColor = contentColor,
                         wordLiftEnabled = wordLiftEnabled,
                         sustainThresholdMs = sustainThresholdMs,
+                        wordLiftScale = wordLiftScale,
+                        sustainGlowScale = sustainGlowScale,
                         singleLine = singleLine,
                         modifier = Modifier.fillMaxWidth().padding(top = 7.dp)
                     )
@@ -374,6 +487,96 @@ internal fun AppleMusicLyricLine(
 }
 
 @Composable
+internal fun Modifier.appleMusicTouchRipple(
+    key: Any?,
+    color: Color,
+    feedbackEnabled: Boolean,
+    onTap: (Offset, Float) -> Unit,
+    onDragFraction: ((Float) -> Unit)? = null,
+    onDoubleTap: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null
+): Modifier {
+    val progress = remember(key, feedbackEnabled) { androidx.compose.animation.core.Animatable(1f) }
+    var origin by remember(key, feedbackEnabled) { androidx.compose.runtime.mutableStateOf(Offset.Zero) }
+    val scope = rememberCoroutineScope()
+    return drawWithContent {
+        val animatedProgress = progress.value
+        if (feedbackEnabled && animatedProgress < 1f) {
+            val radius = hypot(
+                maxOf(origin.x, size.width - origin.x),
+                maxOf(origin.y, size.height - origin.y)
+            ) * animatedProgress
+            clipRect {
+                drawCircle(
+                    color = color.copy(alpha = 0.16f * (1f - animatedProgress)),
+                    radius = radius,
+                    center = origin
+                )
+            }
+        }
+        drawContent()
+    }.pointerInput(key, feedbackEnabled, onTap, onDragFraction, onDoubleTap, onLongPress) {
+        if (onDragFraction == null) {
+            detectTapGestures(
+                onPress = { offset ->
+                    if (feedbackEnabled) {
+                        origin = offset
+                        scope.launch {
+                            progress.stop()
+                            progress.snapTo(0f)
+                            progress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                    tryAwaitRelease()
+                },
+                onTap = { offset -> onTap(offset, size.width.toFloat()) },
+                onDoubleTap = onDoubleTap?.let { callback -> { callback() } },
+                onLongPress = onLongPress?.let { callback -> { callback() } }
+            )
+            return@pointerInput
+        }
+        val fractionHandler = onDragFraction
+        val touchSlop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            if (feedbackEnabled) {
+                origin = down.position
+                scope.launch {
+                    progress.stop()
+                    progress.snapTo(0f)
+                    progress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
+            var dragging = false
+            val width = size.width.toFloat().coerceAtLeast(1f)
+            fun emitFraction(x: Float) {
+                fractionHandler((x / width).coerceIn(0f, 1f))
+            }
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (!dragging) onTap(change.position, width)
+                    break
+                }
+                val dx = change.position.x - down.position.x
+                if (!dragging && abs(dx) >= touchSlop) dragging = true
+                if (dragging) {
+                    emitFraction(change.position.x)
+                    change.consume()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatusBarSeparatedTimedLyricLines(
     primaryText: String,
     primaryWords: List<LyricWord>,
@@ -385,8 +588,10 @@ private fun StatusBarSeparatedTimedLyricLines(
     secondaryStyle: TextStyle,
     contentColor: Color,
     wordLiftEnabled: Boolean,
+    wordLiftScale: Float,
     sustainThresholdMs: Int,
-    statusBarMarquee: Boolean
+    statusBarMarquee: Boolean,
+    followWordFocus: Boolean
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         TimedLyricText(
@@ -397,9 +602,11 @@ private fun StatusBarSeparatedTimedLyricLines(
             style = primaryStyle,
             contentColor = contentColor,
             wordLiftEnabled = wordLiftEnabled,
+            wordLiftScale = wordLiftScale,
             sustainThresholdMs = sustainThresholdMs,
             singleLine = true,
             statusBarMarquee = statusBarMarquee,
+            followWordFocus = followWordFocus,
             modifier = Modifier.fillMaxWidth()
         )
         TimedLyricText(
@@ -410,6 +617,7 @@ private fun StatusBarSeparatedTimedLyricLines(
             style = secondaryStyle,
             contentColor = contentColor,
             wordLiftEnabled = wordLiftEnabled,
+            wordLiftScale = wordLiftScale,
             sustainThresholdMs = sustainThresholdMs,
             singleLine = true,
             statusBarMarquee = statusBarMarquee,
@@ -431,6 +639,7 @@ private fun StatusBarMergedTimedLyricRow(
     contentColor: Color,
     secondaryAlpha: Float,
     wordLiftEnabled: Boolean,
+    wordLiftScale: Float,
     sustainThresholdMs: Int,
     textAlign: TextAlign
 ) {
@@ -448,7 +657,8 @@ private fun StatusBarMergedTimedLyricRow(
     )
     val secondaryLiftPx = with(LocalDensity.current) {
         if (wordLiftEnabled) {
-            maxOf(primaryStyle.fontSize.toPx() * 0.06f, 5f) * animatedSecondaryLiftProgress
+            maxOf(primaryStyle.fontSize.toPx() * 0.06f, 5f) *
+                animatedSecondaryLiftProgress * wordLiftScale.coerceIn(0f, 1f)
         } else {
             0f
         }
@@ -484,6 +694,7 @@ private fun StatusBarMergedTimedLyricRow(
                 style = primaryStyle,
                 contentColor = contentColor,
                 wordLiftEnabled = wordLiftEnabled,
+                wordLiftScale = wordLiftScale,
                 sustainThresholdMs = sustainThresholdMs,
                 singleLine = true,
                 modifier = Modifier.wrapContentWidth(unbounded = true)

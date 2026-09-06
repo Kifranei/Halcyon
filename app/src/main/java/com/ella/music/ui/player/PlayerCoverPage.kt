@@ -2,6 +2,7 @@ package com.ella.music.ui.player
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -55,8 +57,12 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -68,11 +74,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.ui.components.CoverPreviewDialog
+import com.ella.music.ui.components.EllaMiuixDialog
+import com.ella.music.ui.components.EllaMiuixDialogActions
 import com.ella.music.ui.components.PlayerQueueListIcon
 import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.playlistIdentityKey
+import com.ella.music.data.SettingsManager
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.data.remote.RemoteMusicProvider
 import com.ella.music.data.remote.RemoteMusicSourceConfig
@@ -81,6 +90,19 @@ import com.ella.music.viewmodel.AbRepeatState
 import com.ella.music.viewmodel.PlayerViewModel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+
+/**
+ * Keeps player controls visually clear of the bottom edge even when an OEM reports no gesture
+ * inset while its gesture handle is still visible. The system inset is retained when available;
+ * the fixed 8dp clearance is the stable fallback for hidden/zero-inset navigation bars.
+ */
+internal val PlayerBottomClearanceFallback = 8.dp
+
+@Composable
+private fun PlayerBottomClearance() {
+    Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+    Spacer(modifier = Modifier.height(PlayerBottomClearanceFallback))
+}
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
@@ -129,7 +151,6 @@ internal fun CoverPlayerPage(
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
     lyricSourceMode: Int,
-    lyricParserEngine: Int,
     lyricLayoutProfile: PlayerLyricLayoutProfile,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily? = fontFamily,
@@ -142,16 +163,19 @@ internal fun CoverPlayerPage(
     lyricPerspectiveEffect: Boolean,
     lyricPerspectiveYAngle: Int,
     lyricTextAlign: Int,
+    lyricPageVerticalAlignment: Int,
     playerTapSeekEnabled: Boolean,
     playerShowTotalDuration: Boolean,
     coverSwipeEnabled: Boolean,
     playerTitlePosition: Int,
     playerPageStyle: Int,
+    defaultAppleMusicShowLyrics: Boolean = false,
     showPlayerKeepScreenOnAction: Boolean,
     playerKeepScreenOn: Boolean,
     menuExpanded: Boolean,
     queueExpanded: Boolean,
     playlist: List<Song>,
+    currentQueueIndexHint: Int = -1,
     favoriteSongKeys: Set<String> = emptySet(),
     loadSongRating: (Song) -> Int = { 0 },
     ratingRevision: Int = 0,
@@ -191,7 +215,6 @@ internal fun CoverPlayerPage(
     onLyricPerspectiveYAngle: (Int) -> Unit,
     onLyricSourceMode: (Int) -> Unit,
     onLyricFormatPreference: (Boolean) -> Unit,
-    onLyricParserEngine: (Int) -> Unit,
     onLyricFontScale: (Float) -> Unit,
     onLyricSecondaryFontScale: (Float) -> Unit,
     onLyricPrimaryTextSize: (Float) -> Unit,
@@ -242,19 +265,43 @@ internal fun CoverPlayerPage(
 ) {
     val playWhenReady by playerViewModel.playWhenReady.collectAsState()
     val isActuallyPaused = !isPlaying && !playWhenReady
+    // The transport glyph must reflect the player's actual transport state. playWhenReady only
+    // describes the request/intent to play and remains true while buffering or after a stale
+    // controller snapshot, which can make the icon disagree with the sound.
+    val visualIsPlaying = isPlaying
     val staticCoverPreviewModel by produceState<Any?>(
-        initialValue = resolveCoverPreviewModel(song, embeddedCover),
-        song?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") }
+        initialValue = embeddedCover ?: resolveCoverPreviewModel(song, null),
+        song?.let {
+            listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize, it.coverUrl).joinToString("|")
+        },
+        embeddedCover
     ) {
-        value = withContext(Dispatchers.IO) {
+        value = embeddedCover ?: withContext(Dispatchers.IO) {
             song?.let(playerViewModel::getOriginalCoverModel)
-                ?: resolveCoverPreviewModel(song, embeddedCover)
+                ?: resolveCoverPreviewModel(song, null)
         }
     }
-    val resolvedStaticCoverPreviewModel = staticCoverPreviewModel
+    // The bitmap extracted from the local file always wins over a stale Media3/MediaStore URI
+    // that may have been present in the first composition of the page.
+    val resolvedStaticCoverPreviewModel = embeddedCover ?: staticCoverPreviewModel
     // Keep an opened preview as a snapshot.  Changing tracks must update the player behind the
     // dialog, not dismiss or replace the artwork the user is currently inspecting.
     var previewCover by remember { mutableStateOf<PlayerCoverPreview?>(null) }
+    val coverLongPressPreviewEnabled by playerViewModel.settingsManager.playerCoverLongPressPreviewEnabled
+        .collectAsState(initial = true)
+    val musicVideoFullscreenButtonEnabled by playerViewModel.settingsManager.musicVideoFullscreenButtonEnabled
+        .collectAsState(initial = SettingsManager.DEFAULT_MUSIC_VIDEO_FULLSCREEN_BUTTON_ENABLED)
+    val musicVideoLongPressInfoEnabled by playerViewModel.settingsManager.musicVideoLongPressInfoEnabled
+        .collectAsState(initial = SettingsManager.DEFAULT_MUSIC_VIDEO_LONG_PRESS_INFO_ENABLED)
+    val musicVideoLongPressImmersiveLyricsEnabled by playerViewModel.settingsManager.musicVideoLongPressImmersiveLyricsEnabled
+        .collectAsState(initial = SettingsManager.DEFAULT_MUSIC_VIDEO_LONG_PRESS_IMMERSIVE_LYRICS_ENABLED)
+    val playerAlbumCoverCornerRadius by playerViewModel.settingsManager.playerAlbumCoverCornerRadius
+        .collectAsState(initial = SettingsManager.DEFAULT_PLAYER_ALBUM_COVER_CORNER_RADIUS_DP)
+    val playerMusicVideoCornerRadius by playerViewModel.settingsManager.playerMusicVideoCornerRadius
+        .collectAsState(initial = SettingsManager.DEFAULT_PLAYER_MUSIC_VIDEO_CORNER_RADIUS_DP)
+    var showMusicVideoInfo by remember { mutableStateOf(false) }
+    val immersiveLyricSwipeEnabled by playerViewModel.settingsManager.playerImmersiveLyricSwipe
+        .collectAsState(initial = false)
     val bluetoothDeviceName = rememberBluetoothOutputName()
     val queueLocked by playerViewModel.queueLocked.collectAsState()
     val navidromeConfig by playerViewModel.settingsManager.navidromeConfig.collectAsState(
@@ -317,7 +364,18 @@ internal fun CoverPlayerPage(
         }
     }
     val displayedDynamicCover = resolvedDynamicCover?.takeIf { it.playbackOwnerKey == dynamicCoverSongKey }
-    val portraitDynamicCover = (if (musicVideoVisible) resolvedMusicVideo else displayedDynamicCover)
+    // Do not let an async lookup from the previous song feed the current page. This is
+    // especially important for the resident player, where the composable stays alive across
+    // queue changes.
+    val displayedMusicVideo = resolvedMusicVideo?.takeIf { it.playbackOwnerKey == dynamicCoverSongKey }
+    val onMusicVideoInfoLongPress: (() -> Unit)? = if (
+        musicVideoVisible && displayedMusicVideo != null && musicVideoLongPressInfoEnabled
+    ) {
+        { showMusicVideoInfo = true }
+    } else {
+        null
+    }
+    val portraitDynamicCover = (if (musicVideoVisible) displayedMusicVideo else displayedDynamicCover)
         ?.aspectRatio?.let { it < 0.92f } == true
     val skipCoverSwipeModifier = rememberCoverSwipeModifier(
         swipeEnabled = coverSwipeEnabled,
@@ -325,7 +383,16 @@ internal fun CoverPlayerPage(
         onSwipeNext = onNext
     )
     val coverSwipeModifier = skipCoverSwipeModifier
-    var appleMusicShowLyrics by remember { mutableStateOf(false) }
+    val immersiveLyricSwipeModifier = rememberCoverSwipeModifier(
+        swipeEnabled = immersiveLyricSwipeEnabled,
+        onSwipePrevious = onSwipePrevious,
+        onSwipeNext = onNext,
+        dismissEnabled = false
+    )
+    val defaultAppleMusicLyrics = defaultAppleMusicShowLyrics &&
+        com.ella.music.data.SettingsManager.normalizePlayerPageStyle(playerPageStyle) ==
+        com.ella.music.data.SettingsManager.PLAYER_PAGE_STYLE_APPLE_MUSIC
+    var appleMusicShowLyrics by remember(defaultAppleMusicLyrics) { mutableStateOf(defaultAppleMusicLyrics) }
     var appleMusicChromeVisible by remember { mutableStateOf(true) }
     var appleMusicChromeGeneration by remember { mutableIntStateOf(0) }
     fun revealAppleMusicChrome() {
@@ -337,8 +404,19 @@ internal fun CoverPlayerPage(
         delay(2_000)
         appleMusicChromeVisible = false
     }
+    BackHandler(
+        enabled = shouldInterceptAppleMusicLyricsBack(
+            showLyrics = appleMusicShowLyrics,
+            playerPageStyle = playerPageStyle,
+            preserveLyricsOnBack = defaultAppleMusicLyrics
+        )
+    ) {
+        appleMusicShowLyrics = false
+        revealAppleMusicChrome()
+    }
 
     BoxWithConstraints(modifier = modifier) {
+        val rootPlayerWidth = maxWidth
         val useWidePlayer = maxWidth > maxHeight && maxWidth >= 700.dp
         val isSmallWindow = maxWidth < 300.dp || (maxWidth < 420.dp && maxHeight < 560.dp)
         // Tall-but-narrow or short floating windows: the lyric preview overflows and the bottom
@@ -406,25 +484,36 @@ internal fun CoverPlayerPage(
                     }
                     .clip(coverShape)
                     .then(
-                        if (resolvedStaticCoverPreviewModel != null) {
-                            Modifier.combinedClickable(
-                                onClick = {},
-                                onLongClick = {
-                                    previewCover = PlayerCoverPreview(
-                                        model = resolvedStaticCoverPreviewModel,
-                                        title = song?.coverPreviewDisplayTitle().orEmpty(),
-                                        saveName = song?.coverPreviewSaveName().orEmpty()
-                                    )
-                                }
-                            )
-                        } else {
-                            Modifier
+                        when {
+                            // In silent MV mode the video owns the long press. Keeping the
+                            // album-cover preview gesture here used to make the suggested MV
+                            // immersive-lyrics shortcut impossible to reach.
+                            musicVideoVisible && displayedMusicVideo != null &&
+                                musicVideoLongPressImmersiveLyricsEnabled -> {
+                                Modifier.combinedClickable(
+                                    onClick = {},
+                                    onLongClick = onOpenMusicVideoLandscape
+                                )
+                            }
+                            coverLongPressPreviewEnabled && resolvedStaticCoverPreviewModel != null -> {
+                                Modifier.combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        previewCover = PlayerCoverPreview(
+                                            model = resolvedStaticCoverPreviewModel,
+                                            title = song?.coverPreviewDisplayTitle().orEmpty(),
+                                            saveName = song?.coverPreviewSaveName().orEmpty()
+                                        )
+                                    }
+                                )
+                            }
+                            else -> Modifier
                         }
                     )
                     .then(swipeModifier),
                 contentAlignment = Alignment.Center
             ) {
-                val musicVideoSource = resolvedMusicVideo
+                val musicVideoSource = displayedMusicVideo
                 val dynamicCoverSource = displayedDynamicCover
                 val hideArtworkBehindMusicVideo =
                     selectedPlayerPageStyle ==
@@ -471,7 +560,7 @@ internal fun CoverPlayerPage(
                     )
                 }
                 if (showOverlayBadges && musicVideoSource != null) {
-                    if (musicVideoVisible) {
+                    if (musicVideoVisible && musicVideoFullscreenButtonEnabled) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -504,6 +593,7 @@ internal fun CoverPlayerPage(
                             text = stringResource(R.string.player_detail_music_video),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            fontFamily = fontFamily,
                             color = pagePalette.onBackground.copy(alpha = 0.94f)
                         )
                     }
@@ -557,6 +647,7 @@ internal fun CoverPlayerPage(
                         show = queueExpanded,
                         playlist = playlist,
                         currentSongKey = song?.playlistIdentityKey(),
+                        currentQueueIndexHint = currentQueueIndexHint,
                         shuffleEnabled = shuffleEnabled,
                         repeatMode = repeatMode,
                         queueLocked = queueLocked,
@@ -615,7 +706,8 @@ internal fun CoverPlayerPage(
                         showArtistWithAnnotation = true,
                         contentColor = pagePalette.onBackground,
                         fontFamily = fontFamily,
-                        onArtistClick = onArtist,
+                         onArtistClick = onArtist,
+                         onTitleLongClick = onSongInfo,
                         titleMarqueeEnabled = true,
                         artistMarqueeEnabled = true,
                         modifier = Modifier
@@ -645,11 +737,12 @@ internal fun CoverPlayerPage(
                     allowTapSeek = playerTapSeekEnabled,
                     showTotalDuration = playerShowTotalDuration,
                     onSeek = onSeek,
-                    fontFamily = fontFamily
+                    fontFamily = fontFamily,
+                    onInfoLongPress = onMusicVideoInfoLongPress
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 LandscapeTransportControls(
-                    isPlaying = isPlaying,
+                    isPlaying = visualIsPlaying,
                     shuffleEnabled = shuffleEnabled,
                     repeatMode = repeatMode,
                     palette = pagePalette,
@@ -664,7 +757,7 @@ internal fun CoverPlayerPage(
                 )
                 Spacer(modifier = Modifier.height(if (compactWindow) 4.dp else 8.dp))
                 AppleMusicFooterActions(height = if (compactWindow) 68.dp else 88.dp)
-                Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                PlayerBottomClearance()
             }
         }
 
@@ -764,11 +857,12 @@ internal fun CoverPlayerPage(
                                 revealAppleMusicChrome()
                                 onSeek(it)
                             },
-                            fontFamily = fontFamily
+                            fontFamily = fontFamily,
+                            onInfoLongPress = onMusicVideoInfoLongPress
                         )
                         Spacer(modifier = Modifier.height(if (compactWindow) 8.dp else 12.dp))
                         LandscapeTransportControls(
-                            isPlaying = isPlaying,
+                            isPlaying = visualIsPlaying,
                             shuffleEnabled = shuffleEnabled,
                             repeatMode = repeatMode,
                             palette = pagePalette,
@@ -796,7 +890,7 @@ internal fun CoverPlayerPage(
                         AppleMusicFooterActions(height = if (compactWindow) 56.dp else 64.dp)
                     }
                 }
-                Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                PlayerBottomClearance()
             }
             LyricsPlayerMenuSheet(
                 show = lyricMenuExpanded,
@@ -808,7 +902,6 @@ internal fun CoverPlayerPage(
                 lyricFormatAvailability = lyricFormatAvailability,
                 preferTtmlLyrics = preferTtmlLyrics,
                 lyricSourceMode = lyricSourceMode,
-                lyricParserEngine = lyricParserEngine,
                 layoutProfile = lyricLayoutProfile,
                 fontScale = fontScale,
                 secondaryFontScale = secondaryFontScale,
@@ -836,10 +929,6 @@ internal fun CoverPlayerPage(
                 onLyricFormatPreference = { preferTtml ->
                     lyricMenuExpanded = false
                     onLyricFormatPreference(preferTtml)
-                },
-                onLyricParserEngine = { engine ->
-                    lyricMenuExpanded = false
-                    onLyricParserEngine(engine)
                 },
                 onFontScale = onLyricFontScale,
                 onSecondaryFontScale = onLyricSecondaryFontScale,
@@ -897,11 +986,9 @@ internal fun CoverPlayerPage(
                 maxWidth,
                 maxHeight * if (compactWindow) 0.42f else 0.50f
             )
-            val lyricsSurface = pagePalette.bottom
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(lyricsSurface)
             ) {
                 Box(
                     modifier = Modifier
@@ -912,75 +999,80 @@ internal fun CoverPlayerPage(
                         cornerRadius = 0.dp,
                         showOverlayBadges = false,
                         swipeModifier = skipCoverSwipeModifier,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.00f to Color.Transparent,
-                                    0.48f to Color.Transparent,
-                                    0.72f to lyricsSurface.copy(alpha = 0.45f),
-                                    1.00f to lyricsSurface
-                                )
-                            )
-                    )
-                    CompositionLocalProvider(LocalPlayerContentColor provides Color.White) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(start = 24.dp, end = 16.dp, bottom = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PlayerSongMetaText(
-                                song = song,
-                                annotation = annotation,
-                                titleFontSize = 22.sp,
-                                artistFontSize = 15.sp,
-                                artistAlpha = 0.72f,
-                                showArtistWithAnnotation = true,
-                                contentColor = Color.White,
-                                fontFamily = fontFamily,
-                                onArtistClick = onArtist,
-                                titleMarqueeEnabled = true,
-                                artistMarqueeEnabled = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .widthIn(min = 0.dp)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color.White.copy(alpha = 0.20f))
-                                    .playerNoIndicationClick(onPlayPause),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CenteredPlayPauseGlyph(
-                                    isPlaying = isPlaying,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.00f to Color.White,
+                                            0.78f to Color.White,
+                                            1.00f to Color.Transparent
+                                        )
+                                    ),
+                                    blendMode = BlendMode.DstIn
                                 )
                             }
-                            PlayerHeaderAction(
-                                kind = PlayerHeaderActionKind.Favorite,
-                                selected = isFavorite,
-                                onClick = onToggleFavorite
-                            )
-                            PlayerHeaderAction(
-                                kind = PlayerHeaderActionKind.More,
-                                onClick = onToggleMenu
+                    )
+                }
+                CompositionLocalProvider(LocalPlayerContentColor provides pagePalette.onBackground) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayerSongMetaText(
+                            song = song,
+                            annotation = annotation,
+                            titleFontSize = 22.sp,
+                            artistFontSize = 15.sp,
+                            artistAlpha = 0.72f,
+                            showArtistWithAnnotation = true,
+                            contentColor = pagePalette.onBackground,
+                            fontFamily = fontFamily,
+                             onArtistClick = onArtist,
+                             onTitleLongClick = onSongInfo,
+                            titleMarqueeEnabled = true,
+                            artistMarqueeEnabled = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(min = 0.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(pagePalette.onBackground.copy(alpha = 0.20f))
+                                .playerNoIndicationClick(onPlayPause),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CenteredPlayPauseGlyph(
+                                isPlaying = visualIsPlaying,
+                                tint = pagePalette.onBackground,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
+                        PlayerHeaderAction(
+                            kind = PlayerHeaderActionKind.Favorite,
+                            selected = isFavorite,
+                            onClick = onToggleFavorite
+                        )
+                        PlayerHeaderAction(
+                            kind = PlayerHeaderActionKind.More,
+                            onClick = onToggleMenu
+                        )
                     }
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(lyricsSurface)
+                        .then(immersiveLyricSwipeModifier)
                         .padding(horizontal = 24.dp)
                 ) {
                     AppleMusicLyricsView(
@@ -1003,7 +1095,7 @@ internal fun CoverPlayerPage(
                         contentColor = pagePalette.onBackground,
                         wordLiftEnabled = appleMusicWordLiftEnabled,
                         onLineClick = onLyricLineClick,
-                        onLineDoubleClick = onShowLyrics,
+                        onLineDoubleClick = onPlayPause,
                         onLineLongClick = onLyricLineLongClick,
                         topContentPadding = 8.dp,
                         bottomContentPadding = if (compactWindow) 56.dp else 72.dp,
@@ -1011,8 +1103,22 @@ internal fun CoverPlayerPage(
                         focusOffsetRatio = 0.12f,
                         modifier = Modifier.fillMaxSize()
                     )
+                    if (!compactWindow) {
+                        AudioVisualizer(
+                            enabled = visualizerEnabled,
+                            audioSessionId = audioSessionId,
+                            isPlaying = isPlaying,
+                            positionMs = currentPosition,
+                            opacity = visualizerOpacity,
+                            accent = pagePalette.accent.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .requiredWidth(rootPlayerWidth)
+                                .height(30.dp)
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                PlayerBottomClearance()
             }
         }
 
@@ -1078,7 +1184,8 @@ internal fun CoverPlayerPage(
                                 showArtistWithAnnotation = true,
                                 contentColor = pagePalette.onBackground,
                                 fontFamily = fontFamily,
-                                onArtistClick = onArtist,
+                                 onArtistClick = onArtist,
+                                 onTitleLongClick = onSongInfo,
                                 titleMarqueeEnabled = true,
                                 artistMarqueeEnabled = true,
                                 modifier = Modifier
@@ -1107,11 +1214,12 @@ internal fun CoverPlayerPage(
                             allowTapSeek = playerTapSeekEnabled,
                             showTotalDuration = playerShowTotalDuration,
                             onSeek = onSeek,
-                            fontFamily = fontFamily
+                            fontFamily = fontFamily,
+                            onInfoLongPress = onMusicVideoInfoLongPress
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         LandscapeTransportControls(
-                            isPlaying = isPlaying,
+                            isPlaying = visualIsPlaying,
                             shuffleEnabled = shuffleEnabled,
                             repeatMode = repeatMode,
                             palette = pagePalette,
@@ -1221,7 +1329,7 @@ internal fun CoverPlayerPage(
                 paletteBitmap = paletteBitmap,
                 annotation = annotation,
                 dynamicCoverSource = displayedDynamicCover,
-                isPlaying = isPlaying,
+                isPlaying = visualIsPlaying,
                 currentPosition = currentPosition,
                 duration = duration,
                 shuffleEnabled = shuffleEnabled,
@@ -1255,9 +1363,13 @@ internal fun CoverPlayerPage(
                 lyricTextAlign = lyricTextAlign,
                 showTotalDuration = playerShowTotalDuration,
                 playerTapSeekEnabled = playerTapSeekEnabled,
+                playerTitlePosition = playerTitlePosition,
                 coverSwipeEnabled = coverSwipeEnabled,
+                coverLongPressPreviewEnabled = coverLongPressPreviewEnabled &&
+                    resolvedStaticCoverPreviewModel != null,
                 queueExpanded = queueExpanded,
                 playlist = playlist,
+                currentQueueIndexHint = currentQueueIndexHint,
                 queueLocked = queueLocked,
                 favoriteSongKeys = favoriteSongKeys,
                 loadSongRating = loadSongRating,
@@ -1279,6 +1391,15 @@ internal fun CoverPlayerPage(
                 onCyclePlaybackMode = onCyclePlaybackMode,
                 onPrevious = onPrevious,
                 onSwipePrevious = onSwipePrevious,
+                onPreviewCover = {
+                    resolvedStaticCoverPreviewModel?.let { model ->
+                        previewCover = PlayerCoverPreview(
+                            model = model,
+                            title = song?.coverPreviewDisplayTitle().orEmpty(),
+                            saveName = song?.coverPreviewSaveName().orEmpty()
+                        )
+                    }
+                },
                 onPlayPause = onPlayPause,
                 onNext = onNext,
                 onQueueSongClick = onQueueSongClick,
@@ -1287,9 +1408,10 @@ internal fun CoverPlayerPage(
                 onRandomizeQueue = playerViewModel::randomizePlaylistOrder,
                 onAddQueueToPlaylist = onAddQueueToPlaylist,
                 onClearQueue = onClearQueue,
-                onLineClick = onShowLyrics,
-                onArtist = onArtist,
-                drawBackground = drawBackground,
+                 onLineClick = onShowLyrics,
+                 onArtist = onArtist,
+                 onSongInfo = onSongInfo,
+                 drawBackground = drawBackground,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -1301,10 +1423,10 @@ internal fun CoverPlayerPage(
                     ImmersiveLyricsPlayerPage()
                 }
                 else -> {
-            val immersiveCoverHeight = minOf(
-                maxWidth,
-                maxHeight * if (annotation.isNotBlank()) 0.42f else 0.47f
-            )
+            // A static immersive cover is always a screen-width square. Metadata annotations
+            // belong to the section below and must never squeeze the artwork into a shorter Fit
+            // container, which exposes the black backing at both sides of a square cover.
+            val immersiveCoverHeight = maxWidth
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -1325,29 +1447,55 @@ internal fun CoverPlayerPage(
                             .graphicsLayer {
                                 shape = immersiveCoverShape
                                 clip = true
+                                // The artwork fades into the one full-screen flow canvas behind
+                                // both the cover and lyric pages. Offscreen compositing is required
+                                // for the destination-in mask to affect only this artwork layer.
+                                compositingStrategy = CompositingStrategy.Offscreen
                             }
                             .clip(immersiveCoverShape)
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.00f to Color.White,
+                                            0.70f to Color.White,
+                                            0.88f to Color.White.copy(alpha = 0.62f),
+                                            1.00f to Color.Transparent
+                                        )
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
                             .then(
-                                if (resolvedStaticCoverPreviewModel != null) {
-                                    Modifier.combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            previewCover = PlayerCoverPreview(
-                                                model = resolvedStaticCoverPreviewModel,
-                                                title = song?.coverPreviewDisplayTitle().orEmpty(),
-                                                saveName = song?.coverPreviewSaveName().orEmpty()
-                                            )
-                                        }
-                                    )
-                                } else {
-                                    Modifier
+                                when {
+                                    musicVideoVisible && displayedMusicVideo != null &&
+                                        musicVideoLongPressImmersiveLyricsEnabled -> {
+                                        Modifier.combinedClickable(
+                                            onClick = {},
+                                            onLongClick = onOpenMusicVideoLandscape
+                                        )
+                                    }
+                                    coverLongPressPreviewEnabled && resolvedStaticCoverPreviewModel != null -> {
+                                        Modifier.combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                previewCover = PlayerCoverPreview(
+                                                    model = resolvedStaticCoverPreviewModel,
+                                                    title = song?.coverPreviewDisplayTitle().orEmpty(),
+                                                    saveName = song?.coverPreviewSaveName().orEmpty()
+                                                )
+                                            }
+                                        )
+                                    }
+                                    else -> Modifier
                                 }
                             )
                             .then(coverSwipeModifier),
                         contentAlignment = Alignment.Center
                     ) {
                         // Keep MV silent and on the audio clock while its surface is hidden.
-                        if (videoPlaybackActive && musicVideoVisible) resolvedMusicVideo?.let { source ->
+                        if (videoPlaybackActive && musicVideoVisible) displayedMusicVideo?.let { source ->
                             DynamicCoverVideo(
                                 source = source,
                                 isPlaying = isPlaying && videoPlaybackActive,
@@ -1378,7 +1526,7 @@ internal fun CoverPlayerPage(
                                     androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
                             )
-                        } else if (!musicVideoVisible || resolvedMusicVideo == null) {
+                        } else if (!musicVideoVisible || displayedMusicVideo == null) {
                             FullBleedCover(
                                 song = song,
                                 embeddedCover = embeddedCover,
@@ -1408,24 +1556,6 @@ internal fun CoverPlayerPage(
                                 )
                             )
                         )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                // Fade the full-bleed artwork into the content surface before the
-                                // layout switches from the cover box to the detail column.
-                                .height(280.dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color.Transparent,
-                                            0.40f to pagePalette.middle.copy(alpha = 0.30f),
-                                            0.72f to pagePalette.middle.copy(alpha = 0.82f),
-                                            1.0f to pagePalette.middle
-                                        )
-                                    )
-                                )
-                        )
                     }
                     Column(
                         modifier = Modifier
@@ -1437,10 +1567,15 @@ internal fun CoverPlayerPage(
                                     Modifier.weight(1f)
                                 }
                             )
-                            .background(playerContentSurfaceBrush(pagePalette, flowEffectMode))
+                            // The root PlayerScreen owns one full-screen flow renderer. Keeping
+                            // this surface transparent makes the mini-lyric area the exact lower
+                            // crop of the canvas that remains visible on the immersive lyric page.
                             .padding(horizontal = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        val useFlexibleMiniLyricsViewport = !portraitDynamicCover && !compactWindow
+                        val hasMiniLyricsViewport = effectiveMiniLyricLine != null ||
+                            (lyrics.isEmpty() && !lyricsLoading)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1456,7 +1591,8 @@ internal fun CoverPlayerPage(
                                 showArtistWithAnnotation = true,
                                 contentColor = pagePalette.onBackground,
                                 fontFamily = fontFamily,
-                                onArtistClick = onArtist,
+                                 onArtistClick = onArtist,
+                                 onTitleLongClick = onSongInfo,
                                 modifier = Modifier
                                     .weight(1f)
                                     .widthIn(max = 230.dp)
@@ -1483,20 +1619,37 @@ internal fun CoverPlayerPage(
                                 fontFamily = fontFamily,
                                 translationFontFamily = translationFontFamily,
                                 fontWeight = fontWeight,
-                                fontScale = fontScale,
-                                secondaryFontScale = secondaryFontScale,
-                                lyricTextAlign = lyricTextAlign,
                                 compact = compactWindow,
+                                legacyWindow = true,
                                 contentColor = pagePalette.onBackground,
                                 wordLiftEnabled = appleMusicWordLiftEnabled,
                                 onLineClick = { onShowLyrics() },
+                                onLineDoubleClick = onPlayPause,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(
-                                        if (compactWindow) {
-                                            miniLyricsCompactHeight()
+                                    .then(immersiveLyricSwipeModifier)
+                                    .then(
+                                        if (useFlexibleMiniLyricsViewport) {
+                                            // Consume the former spacer above the progress block.
+                                            // The fixed progress/transport/footer area below is
+                                            // therefore unchanged with or without visualization.
+                                            Modifier.weight(1f)
                                         } else {
-                                            miniLyricsPreviewHeight()
+                                            Modifier.height(
+                                                if (compactWindow) {
+                                                    miniLyricsCompactHeight(
+                                                        effectiveMiniLyricLine,
+                                                        showTranslation,
+                                                        showPronunciation
+                                                    )
+                                                } else {
+                                                    miniLyricsPreviewHeight(
+                                                        effectiveMiniLyricLine,
+                                                        showTranslation,
+                                                        showPronunciation
+                                                    )
+                                                }
+                                            )
                                         }
                                     )
                             )
@@ -1508,13 +1661,20 @@ internal fun CoverPlayerPage(
                                 onClick = onShowLyrics,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(if (compactWindow) 40.dp else 150.dp)
+                                    .then(immersiveLyricSwipeModifier)
+                                    .then(
+                                        if (useFlexibleMiniLyricsViewport) {
+                                            Modifier.weight(1f)
+                                        } else {
+                                            Modifier.height(if (compactWindow) 40.dp else 150.dp)
+                                        }
+                                    )
                             )
                         }
 
                         if (portraitDynamicCover) {
                             Spacer(modifier = Modifier.height(10.dp))
-                        } else {
+                        } else if (!hasMiniLyricsViewport || !useFlexibleMiniLyricsViewport) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                         PlayerProgressBlock(
@@ -1528,16 +1688,18 @@ internal fun CoverPlayerPage(
                             allowTapSeek = playerTapSeekEnabled,
                             showTotalDuration = playerShowTotalDuration,
                             onSeek = onSeek,
-                            fontFamily = fontFamily
+                            fontFamily = fontFamily,
+                            onInfoLongPress = onMusicVideoInfoLongPress
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         PlayerTransportControls(
-                            isPlaying = isPlaying,
+                            isPlaying = visualIsPlaying,
                             shuffleEnabled = shuffleEnabled,
                             repeatMode = repeatMode,
                             palette = pagePalette,
                             queueExpanded = queueExpanded,
                             playlist = playlist,
+                            currentQueueIndexHint = currentQueueIndexHint,
                             favoriteSongKeys = favoriteSongKeys,
                             loadSongRating = loadSongRating,
                             ratingRevision = ratingRevision,
@@ -1567,13 +1729,11 @@ internal fun CoverPlayerPage(
                                 opacity = visualizerOpacity,
                                 accent = pagePalette.accent.copy(alpha = 0.88f),
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .requiredWidth(rootPlayerWidth)
                                     .height(30.dp)
                             )
                         }
-                        Spacer(
-                            modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars)
-                        )
+                        PlayerBottomClearance()
                     }
                 } else {
                     Column(
@@ -1584,6 +1744,12 @@ internal fun CoverPlayerPage(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Spacer(modifier = Modifier.height(22.dp))
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                         if (titleAboveCover) {
                             PlayerCoverTitleRow(
                                 song = song,
@@ -1593,13 +1759,27 @@ internal fun CoverPlayerPage(
                                 isFavorite = isFavorite,
                                 onArtist = onArtist,
                                 onToggleFavorite = onToggleFavorite,
+                                onSongInfo = onSongInfo,
                                 modifier = Modifier
                                     .width(nonImmersiveCoverSize)
                                     .align(Alignment.CenterHorizontally)
                             )
                             Spacer(modifier = Modifier.height(14.dp))
                         }
-                        val coverShape = RoundedCornerShape(14.dp)
+                        // The configurable radii apply only to the default Halcyon, non-
+                        // immersive cover page. Alternate layouts keep their authored shapes.
+                        val albumCoverCornerRadius = playerAlbumCoverCornerRadius.dp
+                        val musicVideoCornerRadius = playerMusicVideoCornerRadius.dp
+                        // The parent clip must follow the visible surface as well; otherwise an
+                        // album radius of 0 would silently cap a separately configured MV radius
+                        // (and vice versa) before DynamicCoverVideo gets a chance to clip itself.
+                        val coverShape = RoundedCornerShape(
+                            if (musicVideoVisible && displayedMusicVideo != null) {
+                                musicVideoCornerRadius
+                            } else {
+                                albumCoverCornerRadius
+                            }
+                        )
                         Box(
                             modifier = Modifier
                                 .size(nonImmersiveCoverSize)
@@ -1609,26 +1789,34 @@ internal fun CoverPlayerPage(
                                 }
                                 .clip(coverShape)
                                 .then(
-                                    if (resolvedStaticCoverPreviewModel != null) {
-                                        Modifier.combinedClickable(
-                                            onClick = {},
-                                            onLongClick = {
-                                                previewCover = PlayerCoverPreview(
-                                                    model = resolvedStaticCoverPreviewModel,
-                                                    title = song?.coverPreviewDisplayTitle().orEmpty(),
-                                                    saveName = song?.coverPreviewSaveName().orEmpty()
-                                                )
-                                            }
-                                        )
-                                    } else {
-                                        Modifier
+                                    when {
+                                        musicVideoVisible && displayedMusicVideo != null &&
+                                            musicVideoLongPressImmersiveLyricsEnabled -> {
+                                            Modifier.combinedClickable(
+                                                onClick = {},
+                                                onLongClick = onOpenMusicVideoLandscape
+                                            )
+                                        }
+                                        coverLongPressPreviewEnabled && resolvedStaticCoverPreviewModel != null -> {
+                                            Modifier.combinedClickable(
+                                                onClick = {},
+                                                onLongClick = {
+                                                    previewCover = PlayerCoverPreview(
+                                                        model = resolvedStaticCoverPreviewModel,
+                                                        title = song?.coverPreviewDisplayTitle().orEmpty(),
+                                                        saveName = song?.coverPreviewSaveName().orEmpty()
+                                                    )
+                                                }
+                                            )
+                                        }
+                                        else -> Modifier
                                     }
                                 )
                                 .then(coverSwipeModifier),
                             contentAlignment = Alignment.Center
                         ) {
                             // Keep MV silent and synchronized behind the current cover.
-                            if (videoPlaybackActive && musicVideoVisible) resolvedMusicVideo?.let { source ->
+                            if (videoPlaybackActive && musicVideoVisible) displayedMusicVideo?.let { source ->
                                 DynamicCoverVideo(
                                     source = source,
                                     isPlaying = isPlaying && videoPlaybackActive,
@@ -1638,7 +1826,7 @@ internal fun CoverPlayerPage(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer { alpha = if (musicVideoVisible) 1f else 0.001f },
-                                    cornerRadiusDp = 14f
+                                    cornerRadiusDp = musicVideoCornerRadius.value
                                 )
                             }
                             if (videoPlaybackActive && !musicVideoVisible && displayedDynamicCover != null) {
@@ -1647,7 +1835,7 @@ internal fun CoverPlayerPage(
                                     isPlaying = isPlaying && videoPlaybackActive,
                                     onPlaybackError = { onDynamicCoverFailed(displayedDynamicCover.failureKey) },
                                     modifier = Modifier.fillMaxSize(),
-                                    cornerRadiusDp = 14f
+                                    cornerRadiusDp = albumCoverCornerRadius.value
                                 )
                                 if (showHiResLogo) {
                                     HiResLogoBadge(
@@ -1657,12 +1845,12 @@ internal fun CoverPlayerPage(
                                             .padding(10.dp)
                                     )
                                 }
-                            } else if (!musicVideoVisible || resolvedMusicVideo == null) {
+                            } else if (!musicVideoVisible || displayedMusicVideo == null) {
                                 AlbumArtView(
                                     song = song,
                                     embeddedCover = embeddedCover,
                                     coverModel = resolvedStaticCoverPreviewModel,
-                                    cornerRadius = 14.dp,
+                                    cornerRadius = albumCoverCornerRadius,
                                     showHiResLogo = showHiResLogo,
                                     hiResLogoUri = hiResLogoUri,
                                     modifier = Modifier.fillMaxSize()
@@ -1675,8 +1863,8 @@ internal fun CoverPlayerPage(
                                         .padding(10.dp)
                                 )
                             }
-                            if (resolvedMusicVideo != null) {
-                                if (musicVideoVisible) {
+                            if (displayedMusicVideo != null) {
+                                if (musicVideoVisible && musicVideoFullscreenButtonEnabled) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
@@ -1709,10 +1897,20 @@ internal fun CoverPlayerPage(
                                         text = stringResource(R.string.player_detail_music_video),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = fontFamily,
                                         color = pagePalette.onBackground.copy(alpha = 0.94f)
                                     )
                                 }
                             }
+                        }
+                        val hasMiniLyricBlock = effectiveMiniLyricLine != null ||
+                            (lyrics.isEmpty() && !lyricsLoading)
+                        // Extra room stays above the title/preview pair so the 8.dp lyric
+                        // margins stay equal. The footer below this column is measured first,
+                        // so the play button keeps the same nav-inset + 8.dp clearance as
+                        // immersive instead of floating up or getting clipped.
+                        if (hasMiniLyricBlock) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                         if (!titleAboveCover) {
                             Spacer(modifier = Modifier.height(8.dp))
@@ -1724,6 +1922,7 @@ internal fun CoverPlayerPage(
                                 isFavorite = isFavorite,
                                 onArtist = onArtist,
                                 onToggleFavorite = onToggleFavorite,
+                                onSongInfo = onSongInfo,
                                 modifier = Modifier
                                     .width(nonImmersiveCoverSize)
                                     .align(Alignment.CenterHorizontally)
@@ -1743,24 +1942,40 @@ internal fun CoverPlayerPage(
                                 fontFamily = fontFamily,
                                 translationFontFamily = translationFontFamily,
                                 fontWeight = fontWeight,
-                                fontScale = fontScale,
-                                secondaryFontScale = secondaryFontScale,
-                                lyricTextAlign = lyricTextAlign,
                                 compact = compactNonImmersiveLyrics,
+                                // Keep non-immersive previews on the same retained LazyColumn
+                                // window as immersive mode. The bounded neighbor list changes its
+                                // keys on every line and therefore loses the elastic scroll.
+                                legacyWindow = true,
                                 contentColor = pagePalette.onBackground,
                                 wordLiftEnabled = appleMusicWordLiftEnabled,
                                 onLineClick = { onShowLyrics() },
+                                onLineDoubleClick = onPlayPause,
                                 modifier = Modifier
                                     .width(nonImmersiveCoverSize)
                                     .align(Alignment.CenterHorizontally)
                                     .height(
                                         if (compactNonImmersiveLyrics) {
-                                            miniLyricsCompactHeight()
+                                            miniLyricsCompactHeight(
+                                                effectiveMiniLyricLine,
+                                                showTranslation,
+                                                showPronunciation
+                                            )
                                         } else {
-                                            miniLyricsPreviewHeight(compact = true)
+                                            miniLyricsPreviewHeight(
+                                                effectiveMiniLyricLine,
+                                                showTranslation,
+                                                showPronunciation,
+                                                // Keep the non-immersive preview height from 1.2.7.
+                                                compact = true
+                                            )
                                         }
                                     )
                             )
+                            // Keep the mini-lyric viewport's outer margins symmetrical. The
+                            // lyric renderer owns its internal line spacing; this spacer is only
+                            // the gap from the last lyric line to the action bar.
+                            Spacer(modifier = Modifier.height(8.dp))
                         } else if (lyrics.isEmpty() && !lyricsLoading) {
                             Spacer(modifier = Modifier.height(8.dp))
                             MiniNoLyricsPreview(
@@ -1772,14 +1987,15 @@ internal fun CoverPlayerPage(
                                     .align(Alignment.CenterHorizontally)
                                     .height(if (compactNonImmersiveLyrics) 40.dp else 150.dp)
                             )
+                            Spacer(modifier = Modifier.height(8.dp))
                         } else {
                             Spacer(modifier = Modifier.height(12.dp))
                         }
 
-                        // 1.2.2 composition: the lyric preview hugs the title and the flexible
-                        // room sits between it and the fixed action/transport area below, which
-                        // therefore can never be compressed by the content above.
-                        Spacer(modifier = Modifier.weight(1f))
+                        if (!hasMiniLyricBlock) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        }
                         PlayerQuickActionRow(
                             onSongInfo = onSongInfo,
                             onShareSong = onShareSong,
@@ -1800,16 +2016,18 @@ internal fun CoverPlayerPage(
                             allowTapSeek = playerTapSeekEnabled,
                             showTotalDuration = playerShowTotalDuration,
                             onSeek = onSeek,
-                            fontFamily = fontFamily
+                            fontFamily = fontFamily,
+                            onInfoLongPress = onMusicVideoInfoLongPress
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         PlayerTransportControls(
-                            isPlaying = isPlaying,
+                            isPlaying = visualIsPlaying,
                             shuffleEnabled = shuffleEnabled,
                             repeatMode = repeatMode,
                             palette = pagePalette,
                             queueExpanded = queueExpanded,
                             playlist = playlist,
+                            currentQueueIndexHint = currentQueueIndexHint,
                             favoriteSongKeys = favoriteSongKeys,
                             loadSongRating = loadSongRating,
                             ratingRevision = ratingRevision,
@@ -1831,9 +2049,7 @@ internal fun CoverPlayerPage(
                             modifier = Modifier.requiredHeight(92.dp)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        Spacer(
-                            modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars)
-                        )
+                        PlayerBottomClearance()
                     }
                 }
             }
@@ -1844,11 +2060,12 @@ internal fun CoverPlayerPage(
         PlayerCoverActionSheet(
             show = menuExpanded,
             song = song,
+            embeddedCover = embeddedCover,
             showLyricsDisplayEntry = true,
             playbackSpeed = playbackSpeed,
             playbackPitch = playbackPitch,
             visualizerEnabled = visualizerEnabled,
-            visualizerAvailable = immersiveAlbumCover,
+            visualizerAvailable = true,
             visualizerOpacity = visualizerOpacityPercent,
             lyricOffsetMs = lyricOffsetMs,
             showPronunciation = showPronunciation,
@@ -1857,7 +2074,6 @@ internal fun CoverPlayerPage(
             lyricFormatAvailability = lyricFormatAvailability,
             preferTtmlLyrics = preferTtmlLyrics,
             lyricSourceMode = lyricSourceMode,
-            lyricParserEngine = lyricParserEngine,
             lyricLayoutProfile = lyricLayoutProfile,
             lyricFontScale = fontScale,
             lyricSecondaryFontScale = secondaryFontScale,
@@ -1910,7 +2126,6 @@ internal fun CoverPlayerPage(
             onLyricPerspectiveYAngle = onLyricPerspectiveYAngle,
             onLyricSourceMode = onLyricSourceMode,
             onLyricFormatPreference = onLyricFormatPreference,
-            onLyricParserEngine = onLyricParserEngine,
             onLyricFontScale = onLyricFontScale,
             onLyricSecondaryFontScale = onLyricSecondaryFontScale,
             onLyricPrimaryTextSize = onLyricPrimaryTextSize,
@@ -1930,6 +2145,13 @@ internal fun CoverPlayerPage(
             },
             initialPage = actionMenuInitialPage
         )
+        if (showMusicVideoInfo && displayedMusicVideo != null) {
+            MusicVideoInfoDialog(
+                source = displayedMusicVideo,
+                title = song?.title.orEmpty(),
+                onDismiss = { showMusicVideoInfo = false }
+            )
+        }
         previewCover?.let { cover ->
             CoverPreviewDialog(
                 model = cover.model,
@@ -1940,6 +2162,15 @@ internal fun CoverPlayerPage(
         }
     }
 }
+
+internal fun shouldInterceptAppleMusicLyricsBack(
+    showLyrics: Boolean,
+    playerPageStyle: Int,
+    preserveLyricsOnBack: Boolean
+): Boolean = showLyrics &&
+    !preserveLyricsOnBack &&
+    com.ella.music.data.SettingsManager.normalizePlayerPageStyle(playerPageStyle) ==
+    com.ella.music.data.SettingsManager.PLAYER_PAGE_STYLE_APPLE_MUSIC
 
 private data class PlayerCoverPreview(
     val model: Any,
@@ -1958,7 +2189,7 @@ private fun Song.coverPreviewSaveName(): String =
         .joinToString(" - ")
 
 @Composable
-private fun PlayerCoverTitleRow(
+internal fun PlayerCoverTitleRow(
     song: Song?,
     annotation: String,
     palette: PlayerPalette,
@@ -1966,6 +2197,8 @@ private fun PlayerCoverTitleRow(
     isFavorite: Boolean,
     onArtist: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleMenu: (() -> Unit)? = null,
+    onSongInfo: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -1982,6 +2215,7 @@ private fun PlayerCoverTitleRow(
             contentColor = palette.onBackground,
             fontFamily = fontFamily,
             onArtistClick = onArtist,
+            onTitleLongClick = onSongInfo,
             modifier = Modifier.weight(1f)
         )
         Spacer(modifier = Modifier.width(18.dp))
@@ -1990,6 +2224,12 @@ private fun PlayerCoverTitleRow(
             selected = isFavorite,
             onClick = onToggleFavorite
         )
+        onToggleMenu?.let { onClick ->
+            PlayerHeaderAction(
+                kind = PlayerHeaderActionKind.More,
+                onClick = onClick
+            )
+        }
     }
 }
 
@@ -1997,9 +2237,10 @@ private fun PlayerCoverTitleRow(
 private fun rememberCoverSwipeModifier(
     swipeEnabled: Boolean,
     onSwipePrevious: () -> Unit,
-    onSwipeNext: () -> Unit
+    onSwipeNext: () -> Unit,
+    dismissEnabled: Boolean = true
 ): Modifier {
-    val dismissHandle = LocalPlayerCoverDismiss.current
+    val dismissHandle = LocalPlayerCoverDismiss.current.takeIf { dismissEnabled }
     return Modifier.playerCoverGestures(
         swipeEnabled = swipeEnabled,
         onSwipePrevious = onSwipePrevious,

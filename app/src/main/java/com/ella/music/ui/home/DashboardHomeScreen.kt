@@ -33,11 +33,12 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.FolderPlaylist
 import com.ella.music.data.model.playlistIdentityKey
-import com.ella.music.data.shouldUseHomeSourceForRecentSong
+import com.ella.music.data.artistNamesForSong
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.tagIdentityKey
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import com.ella.music.ui.components.ellaPageBackground
+import com.ella.music.ui.components.isAppWallpaperVisible
 import com.ella.music.ui.navigation.Screen
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -75,7 +76,6 @@ fun HomeScreen(
     val albums by mainViewModel.albums.collectAsState()
     val playlists by mainViewModel.playlists.collectAsState()
     val playbackHistory by mainViewModel.recentPlaybackHistory.collectAsState()
-    val playbackQueue by playerViewModel.playlist.collectAsState()
     com.ella.music.ui.components.RememberPlaybackSourceScreen(CategoryResumeKeys.DASHBOARD)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -111,6 +111,7 @@ fun HomeScreen(
     val openPlayerOnPlay by settingsManager.openPlayerOnPlay.collectAsState(initial = initialSettings.openPlayerOnPlay)
     val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = initialSettings.showAlbumArtists)
     val tagIgnoreCase by settingsManager.tagIgnoreCase.collectAsState(initial = initialSettings.tagIgnoreCase)
+    val parseFeaturedArtists by settingsManager.parseFeaturedArtists.collectAsState(initial = false)
     val homeFeatureWallpaperUri by settingsManager.homeFeatureWallpaperUri.collectAsState(
         initial = initialSettings.homeFeatureWallpaperUri
     )
@@ -134,18 +135,18 @@ fun HomeScreen(
     var aiPlaylistLoading by remember { mutableStateOf(false) }
     val pageBackground = ellaPageBackground()
     val cardText = if (isDark) Color.White else Color(0xFF15151A)
-    val wallpaperVisible = appWallpaperEnabled && appWallpaperUri.isNotBlank()
+    val wallpaperVisible = isAppWallpaperVisible()
     val baseHomeCardColor = homeCardColorRaw.parseHomeCardColorOrNull()
         ?: MiuixTheme.colorScheme.surfaceContainer
     val homeTileCardColor = baseHomeCardColor.copy(alpha = homeCardOpacity.coerceIn(20, 100) / 100f)
     val homeTileGradientStartColor = homeTileGradientStartColorRaw.parseHomeCardColorOrNull()
     val customTileColors = remember(homeTileColorsRaw) { homeTileColorsRaw.parseHomeTileColors() }
     fun tileColor(id: String, fallback: Color): Color = customTileColors[id] ?: fallback
-    val artistCount = remember(songs, showAlbumArtists, tagIgnoreCase) {
+    val artistCount = remember(songs, showAlbumArtists, tagIgnoreCase, parseFeaturedArtists) {
         songs
             .flatMap {
-                if (showAlbumArtists) splitArtistNames(it.artist) + splitArtistNames(it.albumArtist)
-                else splitArtistNames(it.artist)
+                if (showAlbumArtists) artistNamesForSong(it, parseFeaturedArtists) + splitArtistNames(it.albumArtist)
+                else artistNamesForSong(it, parseFeaturedArtists)
             }
             .distinctBy { it.tagIdentityKey() }
             .size
@@ -368,18 +369,7 @@ fun HomeScreen(
                                     mainViewModel = mainViewModel,
                                     cardText = cardText,
                                     onClick = {
-                                        val queueKeys = playbackQueue.map { it.playlistIdentityKey() }
-                                        val recentKeys = recentSongs.map { it.playlistIdentityKey() }
-                                        val songKey = song.playlistIdentityKey()
-                                        if (shouldUseHomeSourceForRecentSong(queueKeys, recentKeys, songKey)) {
-                                            playerViewModel.setPlaylist(
-                                                listOf(song),
-                                                0,
-                                                resumeCategoryKey = CategoryResumeKeys.DASHBOARD
-                                            )
-                                        } else {
-                                            playerViewModel.playSong(song)
-                                        }
+                                        playerViewModel.playSongUncategorized(song)
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 )

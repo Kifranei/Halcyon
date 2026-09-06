@@ -31,10 +31,51 @@ internal data class LastFmWikiRegion(
     val countryNameRes: Int
 )
 
+internal enum class ArtistBioMenuSource(val id: String, val iconRes: Int) {
+    Wikipedia("wikipedia", com.ella.music.R.drawable.ic_source_wikipedia),
+    LastFm("lastfm", com.ella.music.R.drawable.ic_source_lastfm),
+    Netease("netease", com.ella.music.R.drawable.ic_source_netease)
+}
+
+/** Compact, font-independent labels used by the biography source picker. */
+internal val ArtistBioMenuSource.shortLabel: String
+    get() = when (this) {
+        ArtistBioMenuSource.Netease -> "N"
+        ArtistBioMenuSource.LastFm -> "L"
+        ArtistBioMenuSource.Wikipedia -> "W"
+    }
+
+internal fun normalizeArtistBioSource(value: String?): ArtistBioMenuSource =
+    ArtistBioMenuSource.entries.firstOrNull { it.id.equals(value?.trim(), ignoreCase = true) }
+        ?: ArtistBioMenuSource.Wikipedia
+
+internal fun artistBioSourcesForLanguage(code: String): List<ArtistBioMenuSource> = when (
+    code.trim().lowercase(Locale.ROOT)
+) {
+    "zh", "zh-cn" -> listOf(
+        ArtistBioMenuSource.Wikipedia,
+        ArtistBioMenuSource.LastFm,
+        ArtistBioMenuSource.Netease
+    )
+    else -> listOf(ArtistBioMenuSource.Wikipedia, ArtistBioMenuSource.LastFm)
+}
+
+internal val ARTIST_BIO_LANGUAGES: List<LastFmWikiRegion> = listOf(
+    LastFmWikiRegion("zh", com.ella.music.R.string.artist_biography_lang_zh_cn),
+    LastFmWikiRegion("zh-hk", com.ella.music.R.string.artist_biography_lang_zh_hk),
+    LastFmWikiRegion("zh-tw", com.ella.music.R.string.artist_biography_lang_zh_tw),
+    LastFmWikiRegion("en", com.ella.music.R.string.artist_biography_lang_en),
+    LastFmWikiRegion("ja", com.ella.music.R.string.artist_biography_lang_ja),
+    LastFmWikiRegion("ko", com.ella.music.R.string.artist_biography_lang_ko)
+)
+
 internal val LAST_FM_WIKI_REGIONS: List<LastFmWikiRegion> = listOf(
     LastFmWikiRegion("en", com.ella.music.R.string.artist_biography_country_us),
     LastFmWikiRegion("zh", com.ella.music.R.string.artist_biography_country_cn),
+    LastFmWikiRegion("zh-hk", com.ella.music.R.string.artist_biography_lang_zh_hk),
+    LastFmWikiRegion("zh-tw", com.ella.music.R.string.artist_biography_lang_zh_tw),
     LastFmWikiRegion("ja", com.ella.music.R.string.artist_biography_country_jp),
+    LastFmWikiRegion("ko", com.ella.music.R.string.artist_biography_lang_ko),
     LastFmWikiRegion("de", com.ella.music.R.string.artist_biography_country_de),
     LastFmWikiRegion("es", com.ella.music.R.string.artist_biography_country_es),
     LastFmWikiRegion("fr", com.ella.music.R.string.artist_biography_country_fr),
@@ -59,17 +100,26 @@ internal enum class ArtistWikiSource {
 internal fun artistWikiSourceOrder(
     regionCode: String,
     hasApiKey: Boolean,
-    vpnActive: Boolean = false
+    preferred: ArtistBioMenuSource? = null
 ): List<ArtistWikiSource> {
     val region = normalizeLastFmWikiRegion(regionCode)
-    return buildList {
-        if (hasApiKey) add(ArtistWikiSource.LastFmApi)
-        // NetEase is the mainland-reachable Chinese provider. It must not win for every selected
-        // region, otherwise changing the region just reloads the same Chinese biography (#505).
-        if (region == "zh" && !vpnActive) add(ArtistWikiSource.Netease)
-        add(ArtistWikiSource.LastFmHtml)
-        add(ArtistWikiSource.WikipediaSelected)
-        if (region != DEFAULT_LAST_FM_WIKI_REGION) add(ArtistWikiSource.WikipediaEnglish)
+    return when (preferred) {
+        ArtistBioMenuSource.LastFm -> buildList {
+            if (hasApiKey) add(ArtistWikiSource.LastFmApi)
+            add(ArtistWikiSource.LastFmHtml)
+        }
+        ArtistBioMenuSource.Netease -> listOf(ArtistWikiSource.Netease)
+        ArtistBioMenuSource.Wikipedia -> buildList {
+            add(ArtistWikiSource.WikipediaSelected)
+            if (region != DEFAULT_LAST_FM_WIKI_REGION) add(ArtistWikiSource.WikipediaEnglish)
+        }
+        null -> buildList {
+            // Keep the legacy overload Last.fm-only. Provider selection is explicit in the UI;
+            // a failed/unreachable provider must not silently replace the requested biography
+            // with NetEase or Wikipedia (#586).
+            if (hasApiKey) add(ArtistWikiSource.LastFmApi)
+            add(ArtistWikiSource.LastFmHtml)
+        }
     }
 }
 
@@ -77,6 +127,24 @@ internal fun normalizeLastFmWikiRegion(code: String?): String {
     val normalized = code?.trim()?.lowercase(Locale.ROOT).orEmpty()
     return LAST_FM_WIKI_REGIONS.firstOrNull { it.code == normalized }?.code
         ?: DEFAULT_LAST_FM_WIKI_REGION
+}
+
+/** Maps the existing Last.fm language choice to Spotify's ISO 3166-1 market parameter. */
+internal fun spotifyMarketForLastFmRegion(regionCode: String): String = when (
+    normalizeLastFmWikiRegion(regionCode)
+) {
+    "zh" -> "CN"
+    "ja" -> "JP"
+    "de" -> "DE"
+    "es" -> "ES"
+    "fr" -> "FR"
+    "it" -> "IT"
+    "pl" -> "PL"
+    "pt" -> "PT"
+    "ru" -> "RU"
+    "sv" -> "SE"
+    "tr" -> "TR"
+    else -> "US"
 }
 
 internal fun lastFmWikiHostPrefix(regionCode: String): String {
@@ -152,7 +220,9 @@ internal fun htmlToPlainWikiText(html: String): String {
 
 internal fun parseLastFmArtistGetInfoJson(
     raw: String,
-    regionCode: String = DEFAULT_LAST_FM_WIKI_REGION
+    regionCode: String = DEFAULT_LAST_FM_WIKI_REGION,
+    requestedArtistName: String? = null,
+    ignoreCase: Boolean = true
 ): LastFmArtistWiki? {
     val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
     if (root.has("error")) return null
@@ -162,6 +232,9 @@ internal fun parseLastFmArtistGetInfoJson(
     val text = htmlToPlainWikiText(content)
     if (text.isBlank()) return null
     val name = artist.optString("name").ifBlank { "unknown" }
+    if (!requestedArtistName.isNullOrBlank() &&
+        !name.trim().equals(requestedArtistName.trim(), ignoreCase = ignoreCase)
+    ) return null
     val artistUrl = artist.optString("url").ifBlank { lastFmArtistPageUrl(name, regionCode) }
     return LastFmArtistWiki(
         text = text,
@@ -171,16 +244,73 @@ internal fun parseLastFmArtistGetInfoJson(
     )
 }
 
-internal fun wikipediaLanguage(regionCode: String): String =
-    normalizeLastFmWikiRegion(regionCode)
+/** Extracts the largest usable artist image from Last.fm's artist.getinfo response. */
+internal fun parseLastFmArtistImageUrl(
+    raw: String,
+    requestedArtistName: String? = null,
+    ignoreCase: Boolean = true
+): String? {
+    val root = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+    if (root.containsKey("error")) return null
+    val artist = root["artist"]?.jsonObject ?: return null
+    val returnedName = artist["name"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+    if (!requestedArtistName.isNullOrBlank() &&
+        !returnedName.equals(requestedArtistName.trim(), ignoreCase = ignoreCase)
+    ) return null
+    val images = runCatching { artist["image"]?.jsonArray }.getOrNull() ?: return null
+    val preferredSizes = listOf("mega", "extralarge", "large", "medium", "small")
+    preferredSizes.forEach { preferredSize ->
+        for (index in images.indices) {
+            val image = runCatching { images[index].jsonObject }.getOrNull() ?: continue
+            val size = image["size"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (size.equals(preferredSize, ignoreCase = true)) {
+                image["#text"]?.jsonPrimitive?.contentOrNull
+                    ?.trim()
+                    ?.takeIf(::isUsableArtistImageUrl)
+                    ?.let { return it }
+            }
+        }
+    }
+    for (index in images.indices.reversed()) {
+        runCatching { images[index].jsonObject }
+            .getOrNull()
+            ?.get("#text")
+            ?.jsonPrimitive
+            ?.contentOrNull
+            ?.trim()
+            ?.takeIf(::isUsableArtistImageUrl)
+            ?.let { return it }
+    }
+    return null
+}
 
-internal fun parseWikipediaSearchTitle(raw: String): String? {
-    val search = runCatching { JSONObject(raw) }.getOrNull()
-        ?.optJSONObject("query")
-        ?.optJSONArray("search")
-        ?: return null
-    if (search.length() == 0) return null
-    return search.optJSONObject(0)?.optString("title")?.takeIf { it.isNotBlank() }
+internal fun wikipediaLanguage(regionCode: String): String = when (regionCode.trim().lowercase(Locale.ROOT)) {
+    "zh", "zh-cn", "zh-hk", "zh-tw" -> "zh"
+    "ko" -> "ko"
+    else -> normalizeLastFmWikiRegion(regionCode)
+}
+
+internal fun wikipediaVariant(regionCode: String): String? = when (regionCode.trim().lowercase(Locale.ROOT)) {
+    "zh", "zh-cn" -> "zh-cn"
+    "zh-hk" -> "zh-hk"
+    "zh-tw" -> "zh-tw"
+    else -> null
+}
+
+internal fun parseWikipediaSearchTitle(raw: String, artistName: String): String? {
+    val search = runCatching {
+        Json.parseToJsonElement(raw).jsonObject["query"]?.jsonObject
+            ?.get("search")?.jsonArray
+    }.getOrNull() ?: return null
+    val requested = artistName.trim()
+    val titles = buildList {
+        search.forEach { element ->
+            runCatching { element.jsonObject["title"]?.jsonPrimitive?.contentOrNull }
+                .getOrNull()?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
+        }
+    }
+    return titles.firstOrNull { it == requested }
+        ?: titles.firstOrNull { it.equals(requested, ignoreCase = true) }
 }
 
 internal fun parseWikipediaExtract(raw: String): Pair<String, String>? {
@@ -216,8 +346,32 @@ internal fun parseNeteaseArtistId(raw: String, artistName: String): String? {
     }
     findArtistId(ignoreCase = false)?.let { return it }
     findArtistId(ignoreCase = true)?.let { return it }
-    return artists.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
-        ?.takeIf { it > 0L }?.toString()
+    return null
+}
+
+internal fun parseNeteaseArtistImageUrl(raw: String, artistName: String): String? {
+    val artists = runCatching {
+        Json.parseToJsonElement(raw).jsonObject["result"]?.jsonObject
+            ?.get("artists")?.jsonArray
+    }.getOrNull() ?: return null
+    val requested = artistName.trim()
+    val candidates = buildList {
+        artists.forEach { element ->
+            val artist = runCatching { element.jsonObject }.getOrNull() ?: return@forEach
+            val name = artist["name"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            if (name == requested || name.equals(requested, ignoreCase = true)) add(artist)
+        }
+    }.sortedWith(compareBy { artist ->
+        val name = artist["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (name == requested) 0 else 1
+    })
+    return candidates.asSequence()
+        .flatMap { artist ->
+            sequenceOf("picUrl", "img1v1Url", "coverUrl").mapNotNull { key ->
+                artist[key]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf(::isUsableArtistImageUrl)
+            }
+        }
+        .firstOrNull()
 }
 
 internal fun parseNeteaseArtistBiography(raw: String): String {
@@ -294,7 +448,7 @@ internal suspend fun fetchLastFmArtistWiki(
     artistName: String,
     regionCode: String,
     apiKey: String? = null,
-    vpnActive: Boolean = false
+    preferredSource: ArtistBioMenuSource? = null
 ): LastFmArtistWiki = withContext(Dispatchers.IO) {
     val region = normalizeLastFmWikiRegion(regionCode)
     val client = wikiHttpClient()
@@ -303,7 +457,7 @@ internal suspend fun fetchLastFmArtistWiki(
     for (source in artistWikiSourceOrder(
         region,
         hasApiKey = !apiKey.isNullOrBlank(),
-        vpnActive = vpnActive
+        preferred = preferredSource
     )) {
         val result = runCatching {
             when (source) {
@@ -327,6 +481,57 @@ internal suspend fun fetchLastFmArtistWiki(
         wikiUrl = lastFmArtistWikiUrl(artistName, region),
         source = ArtistWikiSource.LastFmHtml
     )
+}
+
+/**
+ * Reads an artist image without requiring the Last.fm account session. An API key is used when
+ * configured; the public artist page remains a useful fallback for installations without one.
+ */
+internal suspend fun fetchLastFmArtistImage(
+    artistName: String,
+    apiKey: String? = null,
+    regionCode: String = DEFAULT_LAST_FM_WIKI_REGION
+): String? = withContext(Dispatchers.IO) {
+    if (artistName.isBlank()) return@withContext null
+    val client = wikiHttpClient()
+    if (!apiKey.isNullOrBlank()) {
+        val apiUrl = LAST_FM_API_ROOT.toHttpUrl().newBuilder()
+            .addQueryParameter("method", "artist.getinfo")
+            .addQueryParameter("artist", artistName)
+            .addQueryParameter("api_key", apiKey)
+            .addQueryParameter("lang", lastFmApiLanguage(regionCode))
+            .addQueryParameter("autocorrect", "1")
+            .addQueryParameter("format", "json")
+            .build()
+            .toString()
+        runCatching {
+            val raw = client.executeText(apiUrl)
+            parseLastFmArtistImageUrl(raw, requestedArtistName = artistName, ignoreCase = false)
+                ?: parseLastFmArtistImageUrl(raw, requestedArtistName = artistName, ignoreCase = true)
+        }.getOrNull()?.let { return@withContext it }
+    }
+    runCatching {
+        val html = client.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+            .executeText(lastFmArtistPageUrl(artistName, regionCode))
+        parseArtistOpenGraphImageUrl(html)
+    }.getOrNull()
+}
+
+internal suspend fun fetchNeteaseArtistImage(artistName: String): String? = withContext(Dispatchers.IO) {
+    if (artistName.isBlank()) return@withContext null
+    val searchUrl = "https://music.163.com/api/search/get/web".toHttpUrl().newBuilder()
+        .addQueryParameter("s", artistName)
+        .addQueryParameter("type", "100")
+        .addQueryParameter("offset", "0")
+        .addQueryParameter("limit", "5")
+        .build()
+        .toString()
+    runCatching {
+        parseNeteaseArtistImageUrl(wikiHttpClient().executeNeteaseText(searchUrl), artistName)
+    }.getOrNull()
 }
 
 private fun fetchNeteaseArtistWiki(
@@ -368,17 +573,23 @@ private fun fetchLastFmArtistWikiFromApi(
     apiKey: String,
     client: OkHttpClient
 ): LastFmArtistWiki {
-    val url = LAST_FM_API_ROOT.toHttpUrl().newBuilder()
-        .addQueryParameter("method", "artist.getinfo")
-        .addQueryParameter("artist", artistName)
-        .addQueryParameter("api_key", apiKey)
-        .addQueryParameter("lang", region)
-        .addQueryParameter("autocorrect", "1")
-        .addQueryParameter("format", "json")
-        .build()
-    val raw = client.executeText(url.toString())
-    return parseLastFmArtistGetInfoJson(raw, region)
-        ?: error("Last.fm artist.getInfo returned no biography")
+    for ((autocorrect, ignoreCase) in listOf("0" to false, "1" to true)) {
+        val url = LAST_FM_API_ROOT.toHttpUrl().newBuilder()
+            .addQueryParameter("method", "artist.getinfo")
+            .addQueryParameter("artist", artistName)
+            .addQueryParameter("api_key", apiKey)
+            .addQueryParameter("lang", region)
+            .addQueryParameter("autocorrect", autocorrect)
+            .addQueryParameter("format", "json")
+            .build()
+        parseLastFmArtistGetInfoJson(
+            raw = client.executeText(url.toString()),
+            regionCode = region,
+            requestedArtistName = artistName,
+            ignoreCase = ignoreCase
+        )?.let { return it }
+    }
+    error("Last.fm artist.getInfo returned no matching biography")
 }
 
 private fun fetchLastFmArtistWikiFromHtml(
@@ -386,7 +597,8 @@ private fun fetchLastFmArtistWikiFromHtml(
     region: String,
     client: OkHttpClient
 ): LastFmArtistWiki {
-    // www.last.fm is often blocked in mainland China; fail fast so Wikipedia can take over.
+    // Keep the selected provider explicit. A blocked Last.fm endpoint should not silently switch
+    // the biography to another provider.
     val htmlClient = client.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
@@ -410,17 +622,19 @@ private fun fetchWikipediaArtistWiki(
     client: OkHttpClient
 ): LastFmArtistWiki? {
     val language = wikipediaLanguage(regionCode)
+    val variant = wikipediaVariant(regionCode)
     val apiRoot = "https://$language.wikipedia.org/w/api.php"
     val searchUrl = apiRoot.toHttpUrl().newBuilder()
         .addQueryParameter("action", "query")
         .addQueryParameter("list", "search")
         .addQueryParameter("srsearch", artistName)
-        .addQueryParameter("srlimit", "1")
+        .addQueryParameter("srlimit", "10")
         .addQueryParameter("format", "json")
         .addQueryParameter("utf8", "1")
+        .apply { variant?.let { addQueryParameter("variant", it) } }
         .build()
         .toString()
-    val title = parseWikipediaSearchTitle(client.executeText(searchUrl)) ?: artistName
+    val title = parseWikipediaSearchTitle(client.executeText(searchUrl), artistName) ?: artistName
     val extractUrl = apiRoot.toHttpUrl().newBuilder()
         .addQueryParameter("action", "query")
         .addQueryParameter("prop", "extracts")
@@ -430,11 +644,17 @@ private fun fetchWikipediaArtistWiki(
         .addQueryParameter("titles", title)
         .addQueryParameter("format", "json")
         .addQueryParameter("utf8", "1")
+        .apply { variant?.let { addQueryParameter("variant", it) } }
         .build()
         .toString()
     val (extract, pageTitle) = parseWikipediaExtract(client.executeText(extractUrl)) ?: return null
     val page = pageTitle.ifBlank { title }
-    val pageUrl = "https://$language.wikipedia.org/wiki/${page.replace(" ", "_")}"
+    val encodedPage = page.replace(" ", "_")
+    val pageUrl = if (variant != null && language == "zh") {
+        "https://zh.wikipedia.org/$variant/$encodedPage"
+    } else {
+        "https://$language.wikipedia.org/wiki/$encodedPage"
+    }
     return LastFmArtistWiki(
         text = extract,
         artistUrl = pageUrl,
@@ -472,8 +692,50 @@ private fun OkHttpClient.executeNeteaseText(url: String): String {
     }
 }
 
+private fun parseArtistOpenGraphImageUrl(html: String): String? {
+    val patterns = listOf(
+        Regex("""(?is)<meta[^>]+property=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)[\"'][^>]*>"""),
+        Regex("""(?is)<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+property=[\"']og:image[\"'][^>]*>""")
+    )
+    return patterns.asSequence()
+        .mapNotNull { pattern -> pattern.find(html)?.groupValues?.getOrNull(1)?.trim() }
+        .firstOrNull(::isUsableArtistImageUrl)
+}
+
+internal fun isUsableArtistImageUrl(url: String): Boolean {
+    if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
+        return false
+    }
+    val normalized = url.lowercase(Locale.ROOT)
+    return PLACEHOLDER_ARTIST_IMAGE_MARKERS.none { marker -> normalized.contains(marker) }
+}
+
+private val PLACEHOLDER_ARTIST_IMAGE_MARKERS = listOf(
+    "2a96cbd8b46e442fc41c2b86b821562f", // Last.fm empty star
+    "4128a6af4f3f309acc450ee652117ac4",
+    "c6f59c1e5e7240a4c0d427abd71f3dbb",
+    "5639395138885805", // NetEase default avatar
+    "109951162844139717",
+    "default_avatar",
+    "/default/",
+    "no-image",
+    "noimage"
+)
+
+internal fun lastFmApiLanguage(regionCode: String): String {
+    val region = normalizeLastFmWikiRegion(regionCode)
+    return when {
+        region.startsWith("zh") -> "zh"
+        region == "ko" -> "en"
+        else -> region
+    }
+}
+
 internal fun lastFmAcceptLanguage(regionCode: String): String = when (normalizeLastFmWikiRegion(regionCode)) {
     "en" -> "en-US,en;q=0.9"
+    "zh-hk" -> "zh-HK,zh;q=0.9"
+    "zh-tw" -> "zh-TW,zh;q=0.9"
+    "ko" -> "ko-KR,ko;q=0.9"
     "de" -> "de-DE,de;q=0.9"
     "es" -> "es-ES,es;q=0.9"
     "fr" -> "fr-FR,fr;q=0.9"

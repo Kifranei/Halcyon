@@ -54,7 +54,7 @@ internal fun AppleMusicLyricsView(
     currentPositionMs: Long,
     isPlaying: Boolean,
     isPaused: Boolean = !isPlaying,
-    brightenAllLinesWhenPaused: Boolean = true,
+    brightenAllLinesWhenPaused: Boolean? = null,
     pageVisible: Boolean = true,
     showTranslation: Boolean,
     showPronunciation: Boolean,
@@ -69,15 +69,20 @@ internal fun AppleMusicLyricsView(
     contentColor: Color,
     wordLiftEnabled: Boolean = true,
     onLineClick: (LyricLine) -> Unit,
-    onLineDoubleClick: () -> Unit,
+    onLineDoubleClick: (() -> Unit)? = null,
     onLineLongClick: (LyricLine) -> Unit,
     topContentPadding: Dp = 72.dp,
     bottomContentPadding: Dp = 132.dp,
     lineSpacing: Dp = 25.dp,
     focusOffsetRatio: Float = 0.24f,
+    focusOffsetNudgeDp: Dp = 0.dp,
     nonCurrentLineBlurEnabled: Boolean = true,
     userScrollEnabled: Boolean = true,
     reserveExtraLyricSpace: Boolean = false,
+    singleLine: Boolean = false,
+    followWordFocus: Boolean = false,
+    showBackgroundText: Boolean = true,
+    linePresentation: ((Int, LyricLine) -> MiniLyricLinePresentation?)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -89,6 +94,19 @@ internal fun AppleMusicLyricsView(
     val nonCurrentLineBlurPercent by remember(context) {
         SettingsManager.getInstance(context).lyricNonCurrentBlurPercent
     }.collectAsState(initial = 40)
+    val wordSeekEnabled by remember(context) {
+        SettingsManager.getInstance(context).lyricWordSeekEnabled
+    }.collectAsState(initial = false)
+    val effectiveLineDoubleClick = onLineDoubleClick.takeIf {
+        lyricLineDoubleTapEnabled(wordSeekEnabled)
+    }
+    val touchFeedbackEnabled by remember(context) {
+        SettingsManager.getInstance(context).lyricTouchFeedbackEnabled
+    }.collectAsState(initial = false)
+    val pauseCurrentOnly by remember(context) {
+        SettingsManager.getInstance(context).lyricPauseCurrentOnly
+    }.collectAsState(initial = true)
+    val revealAllLinesWhilePaused = brightenAllLinesWhenPaused ?: !pauseCurrentOnly
     if (lyrics.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             BasicText(
@@ -111,7 +129,8 @@ internal fun AppleMusicLyricsView(
                 verticalArrangement = Arrangement.spacedBy(lineSpacing),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                lyrics.forEach { line ->
+                lyrics.forEachIndexed { index, line ->
+                    val presentation = linePresentation?.invoke(index, line)
                     AppleMusicLyricLine(
                         line = line,
                         active = true,
@@ -120,8 +139,8 @@ internal fun AppleMusicLyricsView(
                         userScrolling = true,
                         nonCurrentLineBlurEnabled = false,
                         currentPositionMs = Long.MIN_VALUE,
-                        showTranslation = showTranslation,
-                        showPronunciation = showPronunciation,
+                        showTranslation = presentation?.showTranslation ?: showTranslation,
+                        showPronunciation = presentation?.showPronunciation ?: showPronunciation,
                         pronunciationBelow = pronunciationBelow,
                         fontFamily = fontFamily,
                         translationFontFamily = translationFontFamily,
@@ -135,9 +154,18 @@ internal fun AppleMusicLyricsView(
                         wordLiftEnabled = false,
                         sustainThresholdMs = sustainThresholdMs,
                         reserveExtraLyricSpace = false,
+                        singleLine = singleLine,
+                        followWordFocus = followWordFocus,
+                        showBackgroundText = presentation?.showBackgroundText ?: showBackgroundText,
+                        showPrimaryText = presentation?.showPrimaryText ?: true,
                         onClick = { onLineClick(line) },
-                        onDoubleClick = onLineDoubleClick,
-                        onLongClick = { onLineLongClick(line) }
+                        onDoubleClick = effectiveLineDoubleClick,
+                        onLongClick = { onLineLongClick(line) },
+                        onWordClick = if (wordSeekEnabled && !line.isOpeningMetadata) {
+                            { positionMs -> onLineClick(line.copy(timeMs = positionMs)) }
+                        } else null,
+                        onTapFraction = line.openingSeekHandler(onLineClick),
+                        touchFeedbackEnabled = touchFeedbackEnabled
                     )
                 }
             }
@@ -205,7 +233,14 @@ internal fun AppleMusicLyricsView(
     // Keep one frame-clock loop for the lifetime of this lyric list. Keying it on the 10 Hz
     // player sample (or word-lift) cancelled interpolation every tick and made the karaoke
     // fill jump like a slideshow.
-    LaunchedEffect(lyrics) {
+    LaunchedEffect(lyrics, pageVisible, renderIsPlaying) {
+        // A retained/paused lyrics page must not keep a frame-clock coroutine alive. Snap to the
+        // latest sample so reopening starts from the correct line, then let the active playing
+        // page resume the smooth karaoke clock below.
+        if (!pageVisible || !renderIsPlaying) {
+            smoothPositionMs = latestRenderPositionMs
+            return@LaunchedEffect
+        }
         var lastFrameNs = 0L
         while (true) {
             val frameNs = withFrameNanos { it }
@@ -244,14 +279,17 @@ internal fun AppleMusicLyricsView(
         interludes = interludes
     )
     val scrollTargetIndex = if (pageVisible) renderedScrollTargetIndex else playbackScrollTargetIndex
-    LaunchedEffect(pageVisible, scrollTargetIndex, userDragging, deferAutoScroll) {
+    val focusOffsetNudgePx = with(LocalDensity.current) { focusOffsetNudgeDp.toPx() }
+    LaunchedEffect(pageVisible, scrollTargetIndex, userDragging, deferAutoScroll, focusOffsetNudgePx) {
         if (userDragging || deferAutoScroll) return@LaunchedEffect
         // Do not issue the first scroll before LazyColumn has a viewport; that was making the
         // focus line land under the page header until the user manually scrolled.
         val viewportHeight = snapshotFlow {
             listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset
         }.filter { it > 0 }.first()
-        val desiredItemOffset = viewportHeight * focusOffsetRatio
+        val desiredItemOffset = (
+            viewportHeight * focusOffsetRatio - focusOffsetNudgePx
+        ).coerceAtLeast(0f)
 
         if (!hasPositionedScroll) {
             // Initial positioning should not fly through the whole song when the player is
@@ -289,11 +327,16 @@ internal fun AppleMusicLyricsView(
             }
             if (abs(distance) <= CONE_SCROLL_VISIBILITY_THRESHOLD_PX) return@LaunchedEffect
 
-            val animationStart = scrollSpring.value
-            var appliedValue = animationStart
+            // A line change can cancel the preceding spring while it still carries position and
+            // velocity. Reusing that stale Animatable state makes the list travel past the new
+            // row and then visibly pull the entire lyric block backwards. Keep the spring motion,
+            // but restart each measured correction from zero so only the current distance is
+            // applied to LazyColumn.
+            scrollSpring.snapTo(0f)
+            var appliedValue = 0f
             listState.scroll {
                 scrollSpring.animateTo(
-                    targetValue = animationStart + distance,
+                    targetValue = distance,
                     animationSpec = spring(
                         dampingRatio = CONE_SCROLL_DAMPING_RATIO,
                         stiffness = CONE_SCROLL_STIFFNESS,
@@ -314,18 +357,33 @@ internal fun AppleMusicLyricsView(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val trailingLineHeight = with(LocalDensity.current) { trailingLineHeightPx.toDp() }
-        // The regular fixed bottom inset is too short for the final line to reach the same
-        // focus offset as every other line. Reserve the remaining viewport after that line so
-        // the final lyric can still scroll to the focus position rather than pinning to the bottom.
-        val trailingFocusPadding = resolveAppleMusicLyricsTrailingPadding(
+        // The first lyric has no preceding rows that LazyColumn can scroll through. Reserve its
+        // focus offset as actual leading content so 00:00 lyrics land at the same visual anchor
+        // instead of sticking to the top edge of compact/immersive lyric viewports.
+        val leadingFocusPadding = resolveAppleMusicLyricsLeadingPadding(
             viewportHeight = maxHeight,
             focusOffsetRatio = focusOffsetRatio,
-            trailingLineHeight = trailingLineHeight,
-            minimumBottomPadding = bottomContentPadding
+            focusOffsetNudge = focusOffsetNudgeDp,
+            minimumTopPadding = topContentPadding
         )
+        // The mini preview is a bounded, non-scrollable line window. Adding enough trailing
+        // padding to scroll the final row to the normal focus offset leaves a large blank tail
+        // under the lyrics (and pushes the waveform/action area down). Only the full, scrollable
+        // lyrics page needs that final-row affordance.
+        val trailingFocusPadding = if (userScrollEnabled) {
+            resolveAppleMusicLyricsTrailingPadding(
+                viewportHeight = maxHeight,
+                focusOffsetRatio = focusOffsetRatio,
+                focusOffsetNudge = focusOffsetNudgeDp,
+                trailingLineHeight = trailingLineHeight,
+                minimumBottomPadding = bottomContentPadding
+            )
+        } else {
+            bottomContentPadding
+        }
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = topContentPadding, bottom = trailingFocusPadding),
+            contentPadding = PaddingValues(top = leadingFocusPadding, bottom = trailingFocusPadding),
             verticalArrangement = Arrangement.spacedBy(lineSpacing),
             userScrollEnabled = userScrollEnabled,
             modifier = Modifier.fillMaxSize()
@@ -338,17 +396,22 @@ internal fun AppleMusicLyricsView(
                             positionMs = smoothPositionMs,
                             contentColor = contentColor,
                             textAlign = lyrics[if (interlude.nextLineIndex == 0) 0 else interlude.nextLineIndex - 1]
-                                .duetTextAlign(defaultTextAlign)
+                                .duetTextAlign(defaultTextAlign),
+                            touchFeedbackEnabled = touchFeedbackEnabled,
+                            onSeek = { positionMs ->
+                                onLineClick(LyricLine(timeMs = positionMs, text = ""))
+                            }
                         )
                     }
                 }
                 item(key = "${line.timeMs}-$index") {
                     val duetActive = line.isDuetLine() && line.isActiveAt(smoothPositionMs)
                     val lineIsActive = activeInterlude == null && (index == activeIndex || duetActive)
+                    val presentation = linePresentation?.invoke(index, line)
                     AppleMusicLyricLine(
                         line = line,
                         active = lineIsActive,
-                        paused = isPaused && brightenAllLinesWhenPaused,
+                        paused = isPaused && revealAllLinesWhilePaused,
                         distance = (index - activeIndex).coerceIn(-4, 4),
                         userScrolling = userDragging || keepLinesSharp,
                         nonCurrentLineBlurEnabled = nonCurrentLineBlurEnabled && renderIsPlaying,
@@ -356,8 +419,8 @@ internal fun AppleMusicLyricsView(
                         // Do not invalidate every retained LazyColumn row for every playback tick.
                         // Only the active (or simultaneous duet) line needs a changing karaoke position.
                         currentPositionMs = if (lineIsActive) smoothPositionMs else Long.MIN_VALUE,
-                        showTranslation = showTranslation,
-                        showPronunciation = showPronunciation,
+                        showTranslation = presentation?.showTranslation ?: showTranslation,
+                        showPronunciation = presentation?.showPronunciation ?: showPronunciation,
                         pronunciationBelow = pronunciationBelow,
                         fontFamily = fontFamily,
                         translationFontFamily = translationFontFamily,
@@ -371,9 +434,18 @@ internal fun AppleMusicLyricsView(
                         wordLiftEnabled = wordLiftEnabled,
                         sustainThresholdMs = sustainThresholdMs,
                         reserveExtraLyricSpace = reserveExtraLyricSpace,
+                        singleLine = singleLine,
+                        followWordFocus = followWordFocus,
+                        showBackgroundText = presentation?.showBackgroundText ?: showBackgroundText,
+                        showPrimaryText = presentation?.showPrimaryText ?: true,
                         onClick = { onLineClick(line) },
-                        onDoubleClick = onLineDoubleClick,
+                        onDoubleClick = effectiveLineDoubleClick,
                         onLongClick = { onLineLongClick(line) },
+                        onWordClick = if (wordSeekEnabled && !line.isOpeningMetadata) {
+                            { positionMs -> onLineClick(line.copy(timeMs = positionMs)) }
+                        } else null,
+                        onTapFraction = line.openingSeekHandler(onLineClick),
+                        touchFeedbackEnabled = touchFeedbackEnabled,
                         modifier = if (index == lyrics.lastIndex) {
                             Modifier.onSizeChanged { trailingLineHeightPx = it.height }
                         } else {
@@ -386,6 +458,34 @@ internal fun AppleMusicLyricsView(
     }
 }
 
+internal fun lyricLineDoubleTapEnabled(wordSeekEnabled: Boolean): Boolean = !wordSeekEnabled
+
+private fun LyricLine.openingSeekHandler(
+    onLineClick: (LyricLine) -> Unit
+): ((Float) -> Unit)? {
+    if (resolveOpeningLyricSeekPosition(this, 0f) == null) return null
+    return { fraction ->
+        resolveOpeningLyricSeekPosition(this, fraction)?.let { positionMs ->
+            onLineClick(copy(timeMs = positionMs))
+        }
+    }
+}
+
+internal fun resolveOpeningLyricSeekPosition(line: LyricLine, fraction: Float): Long? {
+    val endMs = line.endMs?.takeIf { line.isOpeningMetadata && it > line.timeMs } ?: return null
+    return line.timeMs + ((endMs - line.timeMs) * fraction.coerceIn(0f, 1f)).toLong()
+}
+
+internal fun resolveAppleMusicLyricsLeadingPadding(
+    viewportHeight: Dp,
+    focusOffsetRatio: Float,
+    minimumTopPadding: Dp,
+    focusOffsetNudge: Dp = 0.dp
+): Dp = maxOf(
+    minimumTopPadding,
+    (viewportHeight * focusOffsetRatio.coerceIn(0f, 1f) - focusOffsetNudge).coerceAtLeast(0.dp)
+)
+
 /**
  * Leaves enough scrollable space after the final lyric for its top edge to reach the same
  * focus offset used by the rest of the list.  A fixed bottom inset only works for short
@@ -396,11 +496,12 @@ internal fun resolveAppleMusicLyricsTrailingPadding(
     viewportHeight: Dp,
     focusOffsetRatio: Float,
     trailingLineHeight: Dp,
-    minimumBottomPadding: Dp
+    minimumBottomPadding: Dp,
+    focusOffsetNudge: Dp = 0.dp
 ): Dp {
     val clampedFocusRatio = focusOffsetRatio.coerceIn(0f, 1f)
     val requiredPadding = (
-        viewportHeight * (1f - clampedFocusRatio) - trailingLineHeight
+        viewportHeight * (1f - clampedFocusRatio) + focusOffsetNudge - trailingLineHeight
     ).coerceAtLeast(0.dp)
     return maxOf(minimumBottomPadding, requiredPadding)
 }

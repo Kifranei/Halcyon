@@ -16,7 +16,15 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
-val appVersionName = "1.2.7"
+val appVersionName = "1.2.8"
+val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+val configuredAbis = providers.gradleProperty("ellaAbi")
+    .orNull
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.ifEmpty { null }
+    ?: supportedAbis
 
 fun variantChannelMarker(variantName: String): String =
     when (variantName.lowercase(Locale.US)) {
@@ -51,6 +59,8 @@ abstract class CopyRenamedApksTask : DefaultTask() {
         val targetDir = outputDir.get().asFile
         targetDir.mkdirs()
 
+        // Keep this list local: Gradle task types declared in a Kotlin build script must not
+        // capture script-instance properties, otherwise Gradle cannot instantiate the task.
         val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
         val marker = channelMarker.get()
         val variant = variantName.get()
@@ -115,7 +125,7 @@ android {
         applicationId = "com.ella.music"
         minSdk = 29
         targetSdk = 37
-        versionCode = 35
+        versionCode = 36
         versionName = appVersionName
         externalNativeBuild {
             cmake {
@@ -128,17 +138,12 @@ android {
 
     splits {
         abi {
-            val abiIncludes = providers.gradleProperty("ellaAbi")
-                .orNull
-                ?.split(",")
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?: listOf("arm64-v8a")
-
             isEnable = true
             reset()
-            include(*abiIncludes.toTypedArray())
-            isUniversalApk = false
+            include(*configuredAbis.toTypedArray())
+            // A normal build produces four ABI-specific APKs plus one universal APK. Keep
+            // single-ABI overrides lean for CI/local iteration (for example -PellaAbi=arm64-v8a).
+            isUniversalApk = configuredAbis.toSet().containsAll(supportedAbis)
         }
     }
 
@@ -193,6 +198,8 @@ android {
     }
 
     buildFeatures {
+        // The Shizuku user service uses a small app-local Binder interface.
+        aidl = true
         compose = true
         buildConfig = true
         prefab = true
@@ -210,6 +217,11 @@ android {
             useLegacyPackaging = true
             // FFmpegKit and the app's native audio path both use the shared C++ runtime.
             pickFirsts += setOf("**/libc++_shared.so")
+            // ffmpeg-kit-full ships a second NEON-tuned library set for armeabi-v7a. Its
+            // NativeLoader already catches a failed NEON load and falls back to the generic
+            // libraries, so omitting this optional set saves roughly 12 MiB from the v7a and
+            // universal APKs while keeping ARMv7 devices supported (without NEON acceleration).
+            excludes += setOf("**/armeabi-v7a/*_neon.so")
         }
     }
 }

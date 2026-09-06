@@ -25,7 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
+import com.ella.music.ui.components.LocalSettingsCloseAction
 import com.ella.music.ui.effect.BgEffectBackground
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button
@@ -43,6 +44,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -77,6 +79,9 @@ fun SettingsWizardScreen(
     )
     val selectedPlayerPageStyle = playerPageStyleOptions.indexOfFirst { it.first == playerPageStyle }
         .takeIf { it >= 0 } ?: 0
+    val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val heroColor = MiuixTheme.colorScheme.onBackground
+    val closeSettings = LocalSettingsCloseAction.current
 
     fun completeWizard() {
         scope.launch { settingsManager.setSetupWizardCompleted(true) }
@@ -87,7 +92,7 @@ fun SettingsWizardScreen(
         dynamicBackground = true,
         modifier = Modifier.fillMaxSize(),
         effectBackground = true,
-        isDarkTheme = true
+        isDarkTheme = isDark
     ) {
         Column(
             modifier = Modifier
@@ -103,19 +108,37 @@ fun SettingsWizardScreen(
                     Icon(
                         imageVector = MiuixIcons.Regular.Back,
                         contentDescription = stringResource(R.string.common_back),
-                        tint = Color.White,
+                        tint = heroColor,
                         modifier = Modifier.size(24.dp)
                     )
                 }
                 Text(
                     text = stringResource(R.string.settings_setup_wizard_skip),
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = heroColor.copy(alpha = 0.88f),
                     fontSize = 15.sp,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .clickable { completeWizard() }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(
+                            start = 12.dp,
+                            top = 10.dp,
+                            end = if (closeSettings != null) 52.dp else 12.dp,
+                            bottom = 10.dp
+                        )
                 )
+                closeSettings?.let { close ->
+                    IconButton(
+                        onClick = close,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    ) {
+                        Icon(
+                            imageVector = MiuixIcons.Regular.Close,
+                            contentDescription = stringResource(R.string.common_close),
+                            tint = heroColor,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
             }
             Column(
                 modifier = Modifier
@@ -128,12 +151,12 @@ fun SettingsWizardScreen(
                     text = stringResource(R.string.settings_setup_wizard),
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = heroColor
                 )
                 Text(
                     text = stringResource(R.string.settings_setup_wizard_step, step + 1, lastStep + 1),
                     fontSize = 14.sp,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = heroColor.copy(alpha = 0.72f),
                     modifier = Modifier.padding(top = 8.dp, bottom = 20.dp)
                 )
             when (step) {
@@ -162,10 +185,7 @@ fun SettingsWizardScreen(
                         Column {
                             WindowSpinnerPreference(
                                 title = stringResource(R.string.settings_player_page_style),
-                                summary = stringResource(
-                                    R.string.settings_current_value,
-                                    playerPageStyleOptions[selectedPlayerPageStyle].second
-                                ),
+                                summary = stringResource(R.string.settings_player_page_style_summary),
                                 items = playerPageStyleOptions.map { DropdownItem(title = it.second) },
                                 selectedIndex = selectedPlayerPageStyle,
                                 onSelectedIndexChange = { index ->

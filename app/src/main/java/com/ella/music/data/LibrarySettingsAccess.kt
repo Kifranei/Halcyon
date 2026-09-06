@@ -16,12 +16,18 @@ import com.ella.music.data.SettingsManager.Companion.DEFAULT_GENRE_SEPARATORS
 import com.ella.music.data.SettingsManager.Companion.KEY_ADD_TO_PLAYLIST_APPEND_TO_END
 import com.ella.music.data.SettingsManager.Companion.KEY_ARTIST_PROTECTED_NAMES
 import com.ella.music.data.SettingsManager.Companion.KEY_ARTIST_SEPARATORS
+import com.ella.music.data.SettingsManager.Companion.KEY_PARSE_FEATURED_ARTISTS
 import com.ella.music.data.SettingsManager.Companion.KEY_AUTO_SCAN
 import com.ella.music.data.SettingsManager.Companion.KEY_AUTO_SCAN_LOCAL_PLAYLISTS
 import com.ella.music.data.SettingsManager.Companion.KEY_AUTO_SHOW_SEARCH_KEYBOARD
 import com.ella.music.data.SettingsManager.Companion.KEY_SEARCH_REOPEN_BEHAVIOR
 import com.ella.music.data.SettingsManager.Companion.DEFAULT_SEARCH_REOPEN_BEHAVIOR
 import com.ella.music.data.SettingsManager.Companion.KEY_CATEGORY_GRID_COLUMNS
+import com.ella.music.data.SettingsManager.Companion.KEY_LIBRARY_SONG_GRID
+import com.ella.music.data.SettingsManager.Companion.KEY_LIBRARY_SONG_GRID_COLUMNS_PHONE
+import com.ella.music.data.SettingsManager.Companion.KEY_LIBRARY_SONG_GRID_COLUMNS_TABLET
+import com.ella.music.data.SettingsManager.Companion.KEY_LIBRARY_SONG_TITLE_MARQUEE
+import com.ella.music.data.SettingsManager.Companion.KEY_LIBRARY_SONG_LAYOUT
 import com.ella.music.data.SettingsManager.Companion.KEY_COVER_EXPORT_FOLDER_URI
 import com.ella.music.data.SettingsManager.Companion.KEY_EXCLUDE_SEARCH_RESULTS_FROM_PLAYLIST
 import com.ella.music.data.SettingsManager.Companion.KEY_SEARCH_CLICK_PLAYBACK_MODE
@@ -42,6 +48,7 @@ import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_TIMING_EDITOR_ID
 import com.ella.music.data.SettingsManager.Companion.KEY_METADATA_EDITOR_ID
 import com.ella.music.data.SettingsManager.Companion.KEY_SPECTRUM_VIEWER_ID
 import com.ella.music.data.SettingsManager.Companion.KEY_MIN_DURATION
+import com.ella.music.data.SettingsManager.Companion.KEY_ALL_FILES_ACCESS_PROMPT_HANDLED
 import com.ella.music.data.SettingsManager.Companion.KEY_NOTIFICATION_PERMISSION_PROMPT_HANDLED
 import com.ella.music.data.SettingsManager.Companion.KEY_PLAY_NEXT_MODE
 import com.ella.music.data.SettingsManager.Companion.KEY_PLAYLIST_CUSTOM_ORDER
@@ -54,7 +61,15 @@ import com.ella.music.data.SettingsManager.Companion.KEY_SHOW_ALBUM_ARTISTS
 import com.ella.music.data.SettingsManager.Companion.KEY_SHOW_ARTIST_INTRODUCTION
 import com.ella.music.data.SettingsManager.Companion.KEY_ARTIST_BIO_DOWNLOAD
 import com.ella.music.data.SettingsManager.Companion.KEY_ARTIST_BIO_LASTFM_LANG
+import com.ella.music.data.SettingsManager.Companion.KEY_ARTIST_BIO_SOURCE
+import com.ella.music.data.SettingsManager.Companion.KEY_ARTIST_IMAGE_DOWNLOAD
+import com.ella.music.data.SettingsManager.Companion.KEY_ARTIST_IMAGE_SOURCES
+import com.ella.music.data.SettingsManager.Companion.KEY_ARTIST_IMAGE_REGION
+import com.ella.music.data.SettingsManager.Companion.KEY_SPOTIFY_CLIENT_ID
+import com.ella.music.data.SettingsManager.Companion.KEY_SPOTIFY_CLIENT_SECRET
 import com.ella.music.data.SettingsManager.Companion.DEFAULT_ARTIST_BIO_DOWNLOAD
+import com.ella.music.data.SettingsManager.Companion.DEFAULT_ARTIST_IMAGE_DOWNLOAD
+import com.ella.music.data.SettingsManager.Companion.DEFAULT_ARTIST_IMAGE_SOURCES
 import com.ella.music.data.lastfm.DEFAULT_LAST_FM_WIKI_REGION
 import com.ella.music.data.lastfm.normalizeLastFmWikiRegion
 import com.ella.music.data.SettingsManager.Companion.KEY_SHOW_LOCAL_MV_IN_LISTS
@@ -103,6 +118,12 @@ interface LibrarySettingsAccess {
     val showArtistIntroduction: Flow<Boolean>
     val artistBioDownload: Flow<Int>
     val artistBioLastFmLang: Flow<String>
+    val artistBioSource: Flow<String>
+    val artistImageDownload: Flow<Int>
+    val artistImageSourceOrder: Flow<List<String>>
+    val artistImageRegion: Flow<String>
+    val spotifyClientId: Flow<String>
+    val spotifyClientSecret: Flow<String>
     val metadataEditorId: Flow<String>
     val lyricTimingEditorId: Flow<String>
     val spectrumViewerId: Flow<String>
@@ -121,8 +142,10 @@ interface LibrarySettingsAccess {
     val setupWizardCompleted: Flow<Boolean>
     val localPlaylistScanPromptHandled: Flow<Boolean>
     val notificationPermissionPromptHandled: Flow<Boolean>
+    val allFilesAccessPromptHandled: Flow<Boolean>
     val artistSeparators: Flow<String>
     val artistProtectedNames: Flow<String>
+    val parseFeaturedArtists: Flow<Boolean>
     val genreSeparators: Flow<String>
     val genreProtectedNames: Flow<String>
     val tagIgnoreCase: Flow<Boolean>
@@ -130,6 +153,11 @@ interface LibrarySettingsAccess {
     val folderPlaylistCustomOrder: Flow<List<String>>
     val addToPlaylistAppendToEnd: Flow<Boolean>
     val categoryGridColumns: Flow<Int>
+    val librarySongGridColumnsPhone: Flow<Int>
+    val librarySongGridColumnsTablet: Flow<Int>
+    val librarySongGrid: Flow<Boolean>
+    val librarySongLayout: Flow<Int>
+    val librarySongTitleMarquee: Flow<Boolean>
     val folderPlaylists: Flow<List<FolderPlaylist>>
     suspend fun setAutoScan(enabled: Boolean)
     suspend fun setAutoScanLocalPlaylists(enabled: Boolean)
@@ -151,6 +179,12 @@ interface LibrarySettingsAccess {
     suspend fun setShowArtistIntroduction(enabled: Boolean)
     suspend fun setArtistBioDownload(mode: Int)
     suspend fun setArtistBioLastFmLang(lang: String)
+    suspend fun setArtistBioSource(source: String)
+    suspend fun setArtistImageDownload(mode: Int)
+    suspend fun setArtistImageSourceOrder(sources: List<String>)
+    suspend fun setArtistImageRegion(region: String)
+    suspend fun setSpotifyClientId(value: String)
+    suspend fun setSpotifyClientSecret(value: String)
     suspend fun setMetadataEditorId(id: String)
     suspend fun setLyricTimingEditorId(id: String)
     suspend fun setSpectrumViewerId(id: String)
@@ -164,6 +198,11 @@ interface LibrarySettingsAccess {
     suspend fun pinKeysInOrder(namespace: String, keys: List<String>)
     suspend fun setAddToPlaylistAppendToEnd(appendToEnd: Boolean)
     suspend fun setCategoryGridColumns(columns: Int)
+    suspend fun setLibrarySongGridColumnsPhone(columns: Int)
+    suspend fun setLibrarySongGridColumnsTablet(columns: Int)
+    suspend fun setLibrarySongGrid(enabled: Boolean)
+    suspend fun setLibrarySongLayout(layout: Int)
+    suspend fun setLibrarySongTitleMarquee(enabled: Boolean)
     suspend fun upsertFolderPlaylist(
         playlistId: String?,
         name: String,
@@ -183,8 +222,10 @@ interface LibrarySettingsAccess {
     suspend fun setSetupWizardCompleted(completed: Boolean)
     suspend fun setLocalPlaylistScanPromptHandled(handled: Boolean)
     suspend fun setNotificationPermissionPromptHandled(handled: Boolean)
+    suspend fun setAllFilesAccessPromptHandled(handled: Boolean)
     suspend fun setArtistSeparators(separators: String)
     suspend fun setArtistProtectedNames(names: String)
+    suspend fun setParseFeaturedArtists(enabled: Boolean)
     suspend fun setGenreSeparators(separators: String)
     suspend fun setGenreProtectedNames(names: String)
     suspend fun setTagIgnoreCase(enabled: Boolean)
@@ -252,6 +293,37 @@ internal class LibrarySettingsAccessImpl(private val context: Context) : Library
         context.dataStore.data.map {
             normalizeLastFmWikiRegion(it[KEY_ARTIST_BIO_LASTFM_LANG] ?: DEFAULT_LAST_FM_WIKI_REGION)
         }
+    override val artistBioSource: Flow<String> =
+        context.dataStore.data.map {
+            com.ella.music.data.lastfm.normalizeArtistBioSource(it[KEY_ARTIST_BIO_SOURCE]).id
+        }
+    override val artistImageRegion: Flow<String> =
+        context.dataStore.data.map {
+            normalizeLastFmWikiRegion(it[KEY_ARTIST_IMAGE_REGION] ?: DEFAULT_LAST_FM_WIKI_REGION)
+        }
+    override val artistImageDownload: Flow<Int> =
+        context.dataStore.data.map {
+            SettingsManager.normalizeArtistImageDownload(
+                it[KEY_ARTIST_IMAGE_DOWNLOAD] ?: DEFAULT_ARTIST_IMAGE_DOWNLOAD
+            )
+        }
+      override val artistImageSourceOrder: Flow<List<String>> =
+          context.dataStore.data.map {
+            val raw = it[KEY_ARTIST_IMAGE_SOURCES]
+            val stored = raw
+                .orEmpty()
+                .lineSequence()
+                .toList()
+            val normalized = SettingsManager.normalizeArtistImageSources(stored)
+            if (raw == null) {
+                DEFAULT_ARTIST_IMAGE_SOURCES
+            } else {
+                normalized
+            }
+        }
+    override val spotifyClientId: Flow<String> = context.dataStore.data.map { it[KEY_SPOTIFY_CLIENT_ID].orEmpty() }
+    override val spotifyClientSecret: Flow<String> =
+        context.dataStore.data.map { it[KEY_SPOTIFY_CLIENT_SECRET].orEmpty() }
     override val metadataEditorId: Flow<String> =
         context.dataStore.data.map { it[KEY_METADATA_EDITOR_ID] ?: "" }
     override val lyricTimingEditorId: Flow<String> =
@@ -292,10 +364,15 @@ internal class LibrarySettingsAccessImpl(private val context: Context) : Library
         context.dataStore.data.map { it[KEY_LOCAL_PLAYLIST_SCAN_PROMPT_HANDLED] ?: false }
     override val notificationPermissionPromptHandled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_NOTIFICATION_PERMISSION_PROMPT_HANDLED] ?: false }
+    override val allFilesAccessPromptHandled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_ALL_FILES_ACCESS_PROMPT_HANDLED] ?: false }
     override val artistSeparators: Flow<String> = context.dataStore.data.map {
         it[KEY_ARTIST_SEPARATORS] ?: DEFAULT_ARTIST_SEPARATORS
     }
     override val artistProtectedNames: Flow<String> = context.dataStore.data.map { it[KEY_ARTIST_PROTECTED_NAMES] ?: "" }
+    override val parseFeaturedArtists: Flow<Boolean> = context.dataStore.data.map {
+        it[KEY_PARSE_FEATURED_ARTISTS] ?: false
+    }
     override val genreSeparators: Flow<String> = context.dataStore.data.map {
         it[KEY_GENRE_SEPARATORS] ?: DEFAULT_GENRE_SEPARATORS
     }
@@ -328,6 +405,25 @@ internal class LibrarySettingsAccessImpl(private val context: Context) : Library
             (it[KEY_CATEGORY_GRID_COLUMNS] ?: 2).coerceIn(1, 4)
         }
     }
+    override val librarySongGridColumnsPhone: Flow<Int> = context.dataStore.data.map {
+        (it[KEY_LIBRARY_SONG_GRID_COLUMNS_PHONE] ?: 2).coerceIn(1, 4)
+    }
+    override val librarySongGridColumnsTablet: Flow<Int> = context.dataStore.data.map {
+        (it[KEY_LIBRARY_SONG_GRID_COLUMNS_TABLET] ?: 5).coerceIn(3, 8)
+    }
+    override val librarySongGrid: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_LIBRARY_SONG_GRID] ?: false }
+    override val librarySongTitleMarquee: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_LIBRARY_SONG_TITLE_MARQUEE] ?: true }
+
+    override val librarySongLayout: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[KEY_LIBRARY_SONG_LAYOUT]
+            ?: if (prefs[KEY_LIBRARY_SONG_GRID] == true) {
+                SettingsManager.LIBRARY_LAYOUT_GRID
+            } else {
+                SettingsManager.LIBRARY_LAYOUT_LIST
+            }
+    }.map { it.coerceIn(SettingsManager.LIBRARY_LAYOUT_LIST, SettingsManager.LIBRARY_LAYOUT_GRID) }
 
     override val folderPlaylists: Flow<List<FolderPlaylist>> =
         context.dataStore.data.map { it[KEY_FOLDER_PLAYLISTS].orEmpty().toFolderPlaylists() }
@@ -371,7 +467,6 @@ internal class LibrarySettingsAccessImpl(private val context: Context) : Library
     override suspend fun setExcludeSearchResultsFromPlaylist(enabled: Boolean) {
         context.dataStore.edit { it[KEY_EXCLUDE_SEARCH_RESULTS_FROM_PLAYLIST] = enabled }
     }
-
     override suspend fun setSearchClickPlaybackMode(mode: Int) {
         context.dataStore.edit {
             it[KEY_SEARCH_CLICK_PLAYBACK_MODE] = SettingsManager.normalizeSearchClickPlaybackMode(mode)
@@ -419,6 +514,45 @@ internal class LibrarySettingsAccessImpl(private val context: Context) : Library
     override suspend fun setArtistBioLastFmLang(lang: String) {
         context.dataStore.edit {
             it[KEY_ARTIST_BIO_LASTFM_LANG] = normalizeLastFmWikiRegion(lang)
+        }
+    }
+
+    override suspend fun setArtistBioSource(source: String) {
+        context.dataStore.edit {
+            it[KEY_ARTIST_BIO_SOURCE] = com.ella.music.data.lastfm.normalizeArtistBioSource(source).id
+        }
+    }
+
+    override suspend fun setArtistImageDownload(mode: Int) {
+        context.dataStore.edit {
+            it[KEY_ARTIST_IMAGE_DOWNLOAD] = SettingsManager.normalizeArtistImageDownload(mode)
+        }
+    }
+
+    override suspend fun setArtistImageRegion(region: String) {
+        context.dataStore.edit {
+            it[KEY_ARTIST_IMAGE_REGION] = normalizeLastFmWikiRegion(region)
+        }
+    }
+
+    override suspend fun setArtistImageSourceOrder(sources: List<String>) {
+        context.dataStore.edit {
+            it[KEY_ARTIST_IMAGE_SOURCES] = SettingsManager.normalizeArtistImageSources(sources)
+                .joinToString(separator = "\n")
+        }
+    }
+
+    override suspend fun setSpotifyClientId(value: String) {
+        context.dataStore.edit {
+            val normalized = value.trim()
+            if (normalized.isBlank()) it.remove(KEY_SPOTIFY_CLIENT_ID) else it[KEY_SPOTIFY_CLIENT_ID] = normalized
+        }
+    }
+
+    override suspend fun setSpotifyClientSecret(value: String) {
+        context.dataStore.edit {
+            val normalized = value.trim()
+            if (normalized.isBlank()) it.remove(KEY_SPOTIFY_CLIENT_SECRET) else it[KEY_SPOTIFY_CLIENT_SECRET] = normalized
         }
     }
 
@@ -567,6 +701,40 @@ internal class LibrarySettingsAccessImpl(private val context: Context) : Library
         context.dataStore.edit { it[KEY_CATEGORY_GRID_COLUMNS] = columns.coerceIn(if (tablet) 5 else 1, if (tablet) 8 else 4) }
     }
 
+    override suspend fun setLibrarySongGridColumnsPhone(columns: Int) {
+        context.dataStore.edit { it[KEY_LIBRARY_SONG_GRID_COLUMNS_PHONE] = columns.coerceIn(1, 4) }
+    }
+
+    override suspend fun setLibrarySongGridColumnsTablet(columns: Int) {
+        context.dataStore.edit { it[KEY_LIBRARY_SONG_GRID_COLUMNS_TABLET] = columns.coerceIn(3, 8) }
+    }
+
+    override suspend fun setLibrarySongGrid(enabled: Boolean) {
+        context.dataStore.edit {
+            it[KEY_LIBRARY_SONG_GRID] = enabled
+            it[KEY_LIBRARY_SONG_LAYOUT] = if (enabled) {
+                SettingsManager.LIBRARY_LAYOUT_GRID
+            } else {
+                SettingsManager.LIBRARY_LAYOUT_LIST
+            }
+        }
+    }
+
+    override suspend fun setLibrarySongTitleMarquee(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_LIBRARY_SONG_TITLE_MARQUEE] = enabled }
+    }
+
+    override suspend fun setLibrarySongLayout(layout: Int) {
+        val resolved = layout.coerceIn(
+            SettingsManager.LIBRARY_LAYOUT_LIST,
+            SettingsManager.LIBRARY_LAYOUT_GRID
+        )
+        context.dataStore.edit {
+            it[KEY_LIBRARY_SONG_LAYOUT] = resolved
+            it[KEY_LIBRARY_SONG_GRID] = resolved == SettingsManager.LIBRARY_LAYOUT_GRID
+        }
+    }
+
     override suspend fun upsertFolderPlaylist(
         playlistId: String?,
         name: String,
@@ -694,12 +862,20 @@ internal class LibrarySettingsAccessImpl(private val context: Context) : Library
         context.dataStore.edit { it[KEY_NOTIFICATION_PERMISSION_PROMPT_HANDLED] = handled }
     }
 
+    override suspend fun setAllFilesAccessPromptHandled(handled: Boolean) {
+        context.dataStore.edit { it[KEY_ALL_FILES_ACCESS_PROMPT_HANDLED] = handled }
+    }
+
     override suspend fun setArtistSeparators(separators: String) {
         context.dataStore.edit { it[KEY_ARTIST_SEPARATORS] = separators.trim() }
     }
 
     override suspend fun setArtistProtectedNames(names: String) {
         context.dataStore.edit { it[KEY_ARTIST_PROTECTED_NAMES] = names.trim() }
+    }
+
+    override suspend fun setParseFeaturedArtists(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_PARSE_FEATURED_ARTISTS] = enabled }
     }
 
     override suspend fun setGenreSeparators(separators: String) {

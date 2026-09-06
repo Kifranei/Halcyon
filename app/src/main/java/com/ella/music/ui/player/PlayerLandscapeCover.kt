@@ -1,8 +1,9 @@
 package com.ella.music.ui.player
 
-import android.net.Uri
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,6 +65,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 internal fun LandscapeCoverPlayerPage(
     song: Song?,
     embeddedCover: Bitmap?,
@@ -97,9 +100,12 @@ internal fun LandscapeCoverPlayerPage(
     lyricTextAlign: Int,
     showTotalDuration: Boolean,
     playerTapSeekEnabled: Boolean,
+    playerTitlePosition: Int,
     coverSwipeEnabled: Boolean,
+    coverLongPressPreviewEnabled: Boolean,
     queueExpanded: Boolean,
     playlist: List<Song>,
+    currentQueueIndexHint: Int = -1,
     queueLocked: Boolean,
     favoriteSongKeys: Set<String> = emptySet(),
     loadSongRating: (Song) -> Int = { 0 },
@@ -127,6 +133,7 @@ internal fun LandscapeCoverPlayerPage(
     onCyclePlaybackMode: () -> Unit,
     onPrevious: () -> Unit,
     onSwipePrevious: () -> Unit,
+    onPreviewCover: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onQueueSongClick: (Int) -> Unit,
@@ -137,6 +144,7 @@ internal fun LandscapeCoverPlayerPage(
     onClearQueue: () -> Unit,
     onLineClick: () -> Unit,
     onArtist: () -> Unit,
+    onSongInfo: (() -> Unit)? = null,
     onDismiss: () -> Unit = {},
     drawBackground: Boolean = true,
     modifier: Modifier = Modifier
@@ -164,16 +172,6 @@ internal fun LandscapeCoverPlayerPage(
     val showHiResLogo = hiResLogoEnabled && audioInfo?.isHiResLogoTrack() == true
     val leftPaneWeight = if (showLyricsPane && ultraWideLandscape) 0.34f else 0.38f
     val rightPaneWeight = if (ultraWideLandscape) 0.66f else 0.62f
-    val headerTitleFontSize = if (showLyricsPane) {
-        if (ultraWideLandscape) 18.sp else 20.sp
-    } else {
-        if (ultraWideLandscape) 20.sp else 24.sp
-    }
-    val headerArtistFontSize = if (showLyricsPane) {
-        if (ultraWideLandscape) 11.sp else 12.sp
-    } else {
-        if (ultraWideLandscape) 13.sp else 16.sp
-    }
     val coverWidthFraction = when {
         ultraWideLandscape && showLyricsPane -> 0.72f
         ultraWideLandscape -> 0.70f
@@ -189,6 +187,8 @@ internal fun LandscapeCoverPlayerPage(
     val lyricPrimaryTextSize = primaryTextSizeSp
     val lyricSecondaryTextSize = secondaryTextSizeSp
     val lyricTopPadding = if (ultraWideLandscape) 0.dp else 8.dp
+    val titleAboveCover = playerTitlePosition ==
+        com.ella.music.data.SettingsManager.PLAYER_TITLE_POSITION_ABOVE_COVER
     val foregroundDynamicCoverSource = dynamicCoverSource?.takeUnless { it.preferLandscapeBackground }
 
     if (compactPhoneLandscape) {
@@ -294,9 +294,10 @@ internal fun LandscapeCoverPlayerPage(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = if (ultraWideLandscape) 24.dp else 32.dp)
                 .padding(
-                    horizontal = if (ultraWideLandscape) 24.dp else 32.dp,
-                    vertical = if (ultraWideLandscape) 14.dp else 22.dp
+                    top = if (ultraWideLandscape) 6.dp else 22.dp,
+                    bottom = if (ultraWideLandscape) 14.dp else 22.dp
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (showLyricsPane) Arrangement.Start else Arrangement.Center
@@ -310,56 +311,23 @@ internal fun LandscapeCoverPlayerPage(
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (showLyricsPane) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PlayerSongMetaText(
-                            song = song,
-                            annotation = annotation,
-                            titleFontSize = headerTitleFontSize,
-                            artistFontSize = headerArtistFontSize,
-                            artistAlpha = 0.56f,
-                            showArtistWithAnnotation = true,
-                            contentColor = palette.onBackground,
-                            fontFamily = fontFamily,
-                            onArtistClick = onArtist,
-                            modifier = Modifier.weight(1f)
-                        )
-                        PlayerHeaderAction(
-                            kind = PlayerHeaderActionKind.Favorite,
-                            selected = isFavorite,
-                            onClick = onToggleFavorite
-                        )
-                        PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = onToggleMenu)
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PlayerSongMetaText(
-                            song = song,
-                            annotation = annotation,
-                            titleFontSize = headerTitleFontSize,
-                            artistFontSize = headerArtistFontSize,
-                            artistAlpha = 0.62f,
-                            showArtistWithAnnotation = true,
-                            contentColor = palette.onBackground,
-                            fontFamily = fontFamily,
-                            onArtistClick = onArtist,
-                            modifier = Modifier.weight(1f)
-                        )
-                        PlayerHeaderAction(
-                            kind = PlayerHeaderActionKind.Favorite,
-                            selected = isFavorite,
-                            onClick = onToggleFavorite
-                        )
-                        PlayerHeaderAction(kind = PlayerHeaderActionKind.More, onClick = onToggleMenu)
-                    }
+                if (titleAboveCover) {
+                    PlayerCoverTitleRow(
+                        song = song,
+                        annotation = annotation,
+                        palette = palette,
+                        fontFamily = fontFamily,
+                        isFavorite = isFavorite,
+                        onArtist = onArtist,
+                        onToggleFavorite = onToggleFavorite,
+                        onToggleMenu = onToggleMenu,
+                        onSongInfo = onSongInfo,
+                        modifier = Modifier
+                            .fillMaxWidth(coverWidthFraction)
+                            .widthIn(max = coverMaxSize)
+                    )
+                    Spacer(modifier = Modifier.height(if (ultraWideLandscape) 14.dp else 16.dp))
                 }
-                Spacer(modifier = Modifier.height(if (ultraWideLandscape) 14.dp else 22.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -372,6 +340,14 @@ internal fun LandscapeCoverPlayerPage(
                             .widthIn(max = coverMaxSize)
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(14.dp))
+                            .then(
+                                if (coverLongPressPreviewEnabled) {
+                                    Modifier.combinedClickable(
+                                        onClick = {},
+                                        onLongClick = onPreviewCover
+                                    )
+                                } else Modifier
+                            )
                             .then(
                                 Modifier.playerCoverGestures(
                                     swipeEnabled = coverSwipeEnabled,
@@ -409,7 +385,24 @@ internal fun LandscapeCoverPlayerPage(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(if (ultraWideLandscape) 8.dp else 12.dp))
+                if (!titleAboveCover) {
+                    Spacer(modifier = Modifier.height(if (ultraWideLandscape) 14.dp else 16.dp))
+                    PlayerCoverTitleRow(
+                        song = song,
+                        annotation = annotation,
+                        palette = palette,
+                        fontFamily = fontFamily,
+                        isFavorite = isFavorite,
+                        onArtist = onArtist,
+                        onToggleFavorite = onToggleFavorite,
+                        onToggleMenu = onToggleMenu,
+                        onSongInfo = onSongInfo,
+                        modifier = Modifier
+                            .fillMaxWidth(coverWidthFraction)
+                            .widthIn(max = coverMaxSize)
+                    )
+                }
+                Spacer(modifier = Modifier.height(if (ultraWideLandscape) 6.dp else 10.dp))
                 PlayerProgressBlock(
                     currentPosition = currentPosition,
                     duration = duration,
@@ -419,9 +412,10 @@ internal fun LandscapeCoverPlayerPage(
                     palette = palette,
                     allowTapSeek = playerTapSeekEnabled,
                     showTotalDuration = showTotalDuration,
-                    onSeek = onSeek
+                    onSeek = onSeek,
+                    fontFamily = fontFamily
                 )
-                Spacer(modifier = Modifier.height(if (ultraWideLandscape) 0.dp else 4.dp))
+                Spacer(modifier = Modifier.height(if (ultraWideLandscape) 6.dp else 10.dp))
                 PlayerTransportControls(
                     isPlaying = isPlaying,
                     shuffleEnabled = shuffleEnabled,
@@ -430,6 +424,7 @@ internal fun LandscapeCoverPlayerPage(
                     queueExpanded = queueExpanded,
                     playlist = playlist,
                     currentSongKey = song?.playlistIdentityKey(),
+                    currentQueueIndexHint = currentQueueIndexHint,
                     queueLocked = queueLocked,
                     favoriteSongKeys = favoriteSongKeys,
                     loadSongRating = loadSongRating,
@@ -457,6 +452,7 @@ internal fun LandscapeCoverPlayerPage(
                         .weight(rightPaneWeight)
                         .widthIn(max = if (ultraWideLandscape) 940.dp else 840.dp)
                         .padding(start = 0.dp)
+                        .clipToBounds()
                         .playerLyricPerspective(
                             enabled = lyricPerspectiveEffect,
                             angle = lyricPerspectiveYAngle,
@@ -482,15 +478,15 @@ internal fun LandscapeCoverPlayerPage(
                                 contentColor = palette.onBackground,
                                 wordLiftEnabled = appleMusicWordLiftEnabled,
                                 onLineClick = onLyricLineClick,
-                                onLineDoubleClick = {},
+                                onLineDoubleClick = onPlayPause,
                                 onLineLongClick = onLyricLineLongClick,
                                 topContentPadding = lyricTopPadding,
                                 bottomContentPadding = if (ultraWideLandscape) 32.dp else 44.dp,
                                 lineSpacing = if (ultraWideLandscape) 18.dp else 21.dp,
                                 focusOffsetRatio = if (ultraWideLandscape) 0.20f else 0.22f,
-                                // A custom wallpaper is a busy background; blurring far lines makes
-                                // them unreadable, so keep all lines sharp when one is set.
-                                nonCurrentLineBlurEnabled = customBackgroundUri.isBlank() && !lyricPerspectiveEffect,
+                                // Perspective already supplies its own depth cue. A custom player
+                                // background must not disable the user's non-current-line blur.
+                                nonCurrentLineBlurEnabled = !lyricPerspectiveEffect,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .fillMaxHeight()
@@ -671,12 +667,14 @@ private fun CompactPhoneLandscapeCoverPlayerPage(
                         Text(
                             text = formatTime(currentPosition),
                             fontSize = 12.sp,
+                            fontFamily = fontFamily,
                             color = palette.onBackground.copy(alpha = if (previewProgress == null) 0.76f else 0.48f)
                         )
                         previewProgress?.let { progress ->
                             Text(
                                 text = formatTime((duration * progress).toLong()),
                                 fontSize = 12.sp,
+                                fontFamily = fontFamily,
                                 color = palette.onBackground.copy(alpha = 0.84f),
                                 modifier = Modifier.padding(start = 4.dp)
                             )
@@ -685,6 +683,7 @@ private fun CompactPhoneLandscapeCoverPlayerPage(
                     Text(
                         text = formatTime(duration.coerceAtLeast(0L)),
                         fontSize = 12.sp,
+                        fontFamily = fontFamily,
                         color = palette.onBackground.copy(alpha = 0.76f)
                     )
                 }
@@ -756,6 +755,7 @@ private fun CompactPhoneLandscapeCoverPlayerPage(
                         // The compact landscape title/playback row only needs a short lane;
                         // a 118dp gap made the lyric panel look detached from it.
                         .padding(top = 82.dp, bottom = 24.dp)
+                        .clipToBounds()
                         .playerLyricPerspective(
                             enabled = lyricPerspectiveEffect,
                             angle = lyricPerspectiveYAngle,
@@ -781,13 +781,13 @@ private fun CompactPhoneLandscapeCoverPlayerPage(
                                 contentColor = palette.onBackground,
                                 wordLiftEnabled = appleMusicWordLiftEnabled,
                                 onLineClick = onLyricLineClick,
-                                onLineDoubleClick = {},
+                                onLineDoubleClick = onPlayPause,
                                 onLineLongClick = onLyricLineLongClick,
                                 topContentPadding = 0.dp,
                                 bottomContentPadding = 28.dp,
                                 lineSpacing = 18.dp,
                                 focusOffsetRatio = 0.18f,
-                                nonCurrentLineBlurEnabled = customBackgroundUri.isBlank() && !lyricPerspectiveEffect,
+                                nonCurrentLineBlurEnabled = !lyricPerspectiveEffect,
                                 modifier = Modifier.fillMaxSize()
                         )
                     } else if (!lyricsLoading) {
@@ -833,11 +833,7 @@ private fun PhoneLandscapeCoverImage(
     hiResLogoUri: String,
     modifier: Modifier = Modifier
 ) {
-    val coverModel = embeddedCover
-        ?: song?.coverUrl?.takeIf { it.isNotBlank() }
-        ?: song?.albumId
-            ?.takeIf { it > 0L }
-            ?.let { Uri.parse("content://media/external/audio/albumart/$it") }
+    val coverModel = resolveCoverPreviewModel(song, embeddedCover)
 
     Box(
         modifier = modifier.background(MiuixTheme.colorScheme.surfaceContainer),

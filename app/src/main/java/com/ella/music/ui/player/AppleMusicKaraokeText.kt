@@ -1,22 +1,36 @@
 package com.ella.music.ui.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -42,9 +56,10 @@ private fun Char.isAppleMusicKana(): Boolean {
 internal fun appleMusicKaraokeLiftPx(
     wordLiftEnabled: Boolean,
     textSizePx: Float,
-    progress: Float
+    progress: Float,
+    wordLiftScale: Float = 1f
 ): Float = if (wordLiftEnabled) {
-    maxOf(textSizePx * 0.06f, 5f) * progress
+    maxOf(textSizePx * 0.06f, 5f) * progress * wordLiftScale.coerceIn(0f, 1f)
 } else {
     0f
 }
@@ -58,20 +73,31 @@ internal fun TimedLyricText(
     style: TextStyle,
     contentColor: Color,
     wordLiftEnabled: Boolean,
+    wordLiftScale: Float = 1f,
     sustainThresholdMs: Int = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS,
+    sustainGlowScale: Float = 1f,
     singleLine: Boolean = false,
     statusBarMarquee: Boolean = false,
+    followWordFocus: Boolean = false,
     pronunciation: String = "",
     pronunciationWords: List<LyricWord> = emptyList(),
+    rubyBelow: Boolean = false,
+    splitRubyByCharacter: Boolean = false,
     rubyStyle: TextStyle? = null,
+    onWordClick: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     // TTML may encode the blank before a word as part of that word. Move it to the prior
     // karaoke unit before wrapping so every v1 line, including wrapped continuations, starts
     // at the same left edge. Right-aligned v2 rows are visually tolerant of this, but v1 is not.
     // wordLiftEnabled controls per-word vertical lift only; timed karaoke fill still renders.
-    val timedWords = remember(text, words, sustainThresholdMs) {
-        words.moveLeadingSpacesToPreviousWord().toAppleMusicRenderWords(text, sustainThresholdMs)
+    val sourceWords = remember(text, words, splitRubyByCharacter) {
+        words.moveLeadingSpacesToPreviousWord().let { source ->
+            if (splitRubyByCharacter) source.splitForAppleMusicRuby() else source
+        }
+    }
+    val timedWords = remember(text, sourceWords, sustainThresholdMs) {
+        sourceWords.toAppleMusicRenderWords(text, sustainThresholdMs)
     }
     val rubies = remember(timedWords, pronunciation, pronunciationWords) {
         rubiesForTimedWords(
@@ -108,18 +134,33 @@ internal fun TimedLyricText(
                 baseStyle = style,
                 contentColor = contentColor,
                 wordLiftEnabled = wordLiftEnabled,
+                wordLiftScale = wordLiftScale,
+                sustainGlowScale = sustainGlowScale,
                 ruby = rubies.getOrNull(index).orEmpty(),
-                rubyStyle = rubyStyle
+                rubyStyle = rubyStyle,
+                rubyBelow = rubyBelow,
+                onWordClick = onWordClick
             )
         }
     }
     if (singleLine) {
-        Row(
-            modifier = modifier.then(if (statusBarMarquee) Modifier.basicMarquee() else Modifier),
-            horizontalArrangement = horizontalArrangement,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            content()
+        if (followWordFocus) {
+            AppleMusicFocusedTimedRow(
+                timedWords = timedWords,
+                positionMs = positionMs,
+                active = active,
+                horizontalArrangement = horizontalArrangement,
+                modifier = modifier,
+                content = content
+            )
+        } else {
+            Row(
+                modifier = modifier.then(if (statusBarMarquee) Modifier.basicMarquee() else Modifier),
+                horizontalArrangement = horizontalArrangement,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                content()
+            }
         }
     } else {
         // FlowRow measures each visual row independently. With centered/right-aligned lyrics it
@@ -129,6 +170,56 @@ internal fun TimedLyricText(
         AppleMusicTimedWordRows(
             textAlign = style.textAlign,
             modifier = modifier
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * Scroll a long single-line lyric to the currently sung word. Unlike basicMarquee this has a
+ * stable end position: the first word stays at the leading edge until focus reaches it, and the
+ * last word stays visible after the line finishes instead of restarting from the beginning.
+ */
+@Composable
+private fun AppleMusicFocusedTimedRow(
+    timedWords: List<AppleMusicRenderWord>,
+    positionMs: Long,
+    active: Boolean,
+    horizontalArrangement: Arrangement.Horizontal,
+    modifier: Modifier,
+    content: @Composable () -> Unit
+) {
+    BoxWithConstraints(modifier = modifier.clipToBounds()) {
+        val viewportWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+        var contentWidthPx by remember(timedWords) { mutableIntStateOf(0) }
+        val focusIndex = if (!active || timedWords.isEmpty()) {
+            0
+        } else {
+            timedWords.indexOfLast { positionMs >= it.word.startMs }
+                .coerceIn(0, timedWords.lastIndex)
+        }
+        val focusFraction = if (timedWords.size <= 1) {
+            0f
+        } else {
+            focusIndex.toFloat() / (timedWords.lastIndex).coerceAtLeast(1)
+        }
+        val targetOffset = ((contentWidthPx - viewportWidthPx).coerceAtLeast(0f) * focusFraction)
+        val animatedOffset = remember { Animatable(0f) }
+        LaunchedEffect(targetOffset) {
+            animatedOffset.animateTo(
+                targetValue = targetOffset,
+                animationSpec = tween(durationMillis = 180)
+            )
+        }
+        Row(
+            modifier = Modifier
+                .width(IntrinsicSize.Max)
+                .wrapContentWidth(unbounded = true)
+                .onSizeChanged { contentWidthPx = it.width }
+                .graphicsLayer { translationX = -animatedOffset.value },
+            horizontalArrangement = horizontalArrangement,
+            verticalAlignment = Alignment.Bottom
         ) {
             content()
         }
@@ -203,9 +294,13 @@ private fun AppleMusicKaraokeWord(
     baseStyle: TextStyle,
     contentColor: Color,
     wordLiftEnabled: Boolean,
+    wordLiftScale: Float = 1f,
+    sustainGlowScale: Float = 1f,
     ruby: String = "",
-    rubyStyle: TextStyle? = null
- ) {
+    rubyStyle: TextStyle? = null,
+    rubyBelow: Boolean = false,
+    onWordClick: ((Long) -> Unit)? = null
+) {
     val word = renderWord.word
     val progress = if (active) ((positionMs - word.startMs).toFloat() / (word.endMs - word.startMs).coerceAtLeast(1L))
         .coerceIn(0f, 1f)
@@ -213,21 +308,19 @@ private fun AppleMusicKaraokeWord(
     val bright = contentColor.copy(alpha = baseStyle.color.alpha)
     val dim = contentColor.copy(alpha = baseStyle.color.alpha * 0.36f)
     val sustainGlow = renderWord.sustainGlowAlpha(positionMs, active)
+    val visibleSustainGlow = sustainGlow * sustainGlowScale.coerceIn(0f, 1f)
     val sustainDurationMs = renderWord.sustainDurationMs
     val textSizePx = with(LocalDensity.current) { baseStyle.fontSize.toPx() }
     // The reference renderer moves each word independently by 6% of the text size (at least
     // 5 px), then adds only a 3% bottom-anchored scale during the held-note phase. Keeping the
     // transform on the word rather than the whole line is what creates the floating vocal feel.
-    val liftPx = appleMusicKaraokeLiftPx(wordLiftEnabled, textSizePx, progress)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.graphicsLayer {
-            translationY = -liftPx
-            // Keep the glyph box stable during a held note. Pulsing scale changes are perceived
-            // as character jitter on the desktop overlay, especially with long TTML spans.
-            transformOrigin = TransformOrigin(0.5f, 1f)
-        }
-    ) {
+    val liftPx = appleMusicKaraokeLiftPx(
+        wordLiftEnabled = wordLiftEnabled,
+        textSizePx = textSizePx,
+        progress = progress,
+        wordLiftScale = wordLiftScale
+    )
+    val rubyContent: @Composable () -> Unit = {
         if (ruby.isNotBlank() && rubyStyle != null) {
             BasicText(
                 text = ruby,
@@ -236,53 +329,76 @@ private fun AppleMusicKaraokeWord(
                 overflow = TextOverflow.Clip
             )
         }
-    Box {
-        if (sustainGlow > 0f) {
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .then(
+                if (onWordClick != null) {
+                    Modifier.pointerInput(word.startMs, onWordClick) {
+                        detectTapGestures(onTap = { onWordClick(word.startMs) })
+                    }
+                } else Modifier
+            )
+            .graphicsLayer {
+                translationY = -liftPx
+                // Keep the glyph box stable during a held note. Pulsing scale changes are perceived
+                // as character jitter on the desktop overlay, especially with long TTML spans.
+                transformOrigin = TransformOrigin(0.5f, 1f)
+            }
+    ) {
+        if (!rubyBelow) rubyContent()
+        Box {
+        if (visibleSustainGlow > 0f) {
             val durationScale = ((sustainDurationMs - 600L).coerceAtLeast(0L) / 2_400f)
                 .coerceIn(0f, 1f)
-            val haloAlpha = (0.12f + durationScale * 0.16f) * sustainGlow * baseStyle.color.alpha
+            val haloAlpha = (0.12f + durationScale * 0.16f) * visibleSustainGlow * baseStyle.color.alpha
             BasicText(
                 text = word.text,
                 style = baseStyle.copy(
                     color = contentColor.copy(alpha = haloAlpha),
                     shadow = Shadow(
-                        color = contentColor.copy(alpha = (0.72f + durationScale * 0.20f) * sustainGlow),
+                        color = contentColor.copy(alpha = (0.72f + durationScale * 0.20f) * visibleSustainGlow),
                         offset = Offset.Zero,
-                        blurRadius = (14f + durationScale * 12f) * sustainGlow
+                        blurRadius = (14f + durationScale * 12f) * visibleSustainGlow
                     )
                 )
             )
         }
-        val glowShadow = sustainGlow.takeIf { it > 0f }?.let { glowAlpha ->
+        val glowShadow = visibleSustainGlow.takeIf { it > 0f }?.let { glowAlpha ->
             Shadow(
                 color = contentColor.copy(alpha = baseStyle.color.alpha * glowAlpha),
                 offset = Offset.Zero,
                 blurRadius = 10f * glowAlpha
             )
         }
+        val dimStyle = remember(baseStyle, dim) { baseStyle.copy(color = dim) }
+        val brightStyle = remember(baseStyle, bright, glowShadow) {
+            baseStyle.copy(color = bright, shadow = glowShadow)
+        }
         when {
-            progress <= 0f -> BasicText(text = word.text, style = baseStyle.copy(color = dim))
+            progress <= 0f -> BasicText(text = word.text, style = dimStyle)
             progress >= 1f -> BasicText(
                 text = word.text,
-                style = baseStyle.copy(color = bright, shadow = glowShadow)
+                style = brightStyle
             )
             else -> {
-                BasicText(text = word.text, style = baseStyle.copy(color = dim))
-                val featherStart = (progress - 0.15f).coerceAtLeast(0f)
+                BasicText(text = word.text, style = dimStyle)
+                // Use a real alpha gradient for the karaoke edge. A hard clip makes the sweep
+                // disappear on devices where BasicText is rendered through a cached paragraph;
+                // the brush keeps the soft feathered/逐字扫过效果 visible while preserving the
+                // dim text underneath.
                 BasicText(
                     text = word.text,
                     style = baseStyle.copy(
                         brush = Brush.horizontalGradient(
                             colorStops = arrayOf(
                                 0f to bright,
-                                featherStart to bright,
+                                (progress - 0.15f).coerceAtLeast(0f) to bright,
                                 progress to Color.Transparent,
                                 1f to Color.Transparent
                             )
                         ),
-                        // The glow belongs to the primary karaoke layer, matching ConePlayer's
-                        // TextPaint shadow. Attaching it to the narrow sheen made the halo look
-                        // like a hard edge and disappear at the start of a held note.
                         shadow = glowShadow
                     )
                 )
@@ -292,11 +408,11 @@ private fun AppleMusicKaraokeWord(
                 // A second moving highlight on every short syllable can be perceived as two
                 // independent karaoke progress bars. Reserve the material sheen for an actual
                 // held note; ordinary syllables now have one unambiguous feathered edge.
-                if (sustainGlow > 0.05f) {
+                if (visibleSustainGlow > 0.05f) {
                     val sheenStart = (progress - 0.20f).coerceAtLeast(0f)
                     val sheenPeak = (progress - 0.055f).coerceIn(sheenStart, progress)
                     val sheenEnd = (progress + 0.045f).coerceAtMost(1f)
-                    val sheenAlpha = (0.20f + sustainGlow * 0.42f) * baseStyle.color.alpha
+                    val sheenAlpha = (0.20f + visibleSustainGlow * 0.42f) * baseStyle.color.alpha
                     BasicText(
                         text = word.text,
                         style = baseStyle.copy(
@@ -314,8 +430,9 @@ private fun AppleMusicKaraokeWord(
                 }
             }
         }
+        if (rubyBelow) rubyContent()
     }
-    }
+}
 }
 
 internal fun rubiesForTimedWords(
@@ -656,4 +773,43 @@ internal fun List<LyricWord>.moveLeadingSpacesToPreviousWord(): List<LyricWord> 
         if (visibleText.isNotEmpty()) result += word.copy(text = visibleText)
     }
     return result
+}
+
+/**
+ * TTML ruby often arrives as one timed span for a whole Japanese phrase. Split that span into
+ * character-sized timed units before attaching ruby text so the reading can sit below its own
+ * character instead of becoming one second line under the whole phrase.
+ */
+internal fun List<LyricWord>.splitForAppleMusicRuby(): List<LyricWord> {
+    if (isEmpty()) return this
+    return flatMap { word ->
+        val pieces = mutableListOf<StringBuilder>()
+        word.text.forEach { character ->
+            if (character.isWhitespace() && pieces.isNotEmpty()) {
+                pieces.last().append(character)
+            } else {
+                pieces += StringBuilder().append(character)
+            }
+        }
+        val hasMultipleCjkCharacters = pieces.size > 1 &&
+            pieces.any { piece -> piece.any { it.isAppleMusicCjkCharacter() } }
+        val duration = word.endMs - word.startMs
+        if (!hasMultipleCjkCharacters || duration < pieces.size.toLong()) {
+            listOf(word)
+        } else {
+            pieces.mapIndexed { index, piece ->
+                val start = word.startMs + duration * index / pieces.size
+                val end = if (index == pieces.lastIndex) {
+                    word.endMs
+                } else {
+                    word.startMs + duration * (index + 1) / pieces.size
+                }
+                LyricWord(
+                    text = piece.toString(),
+                    startMs = start,
+                    endMs = end.coerceAtLeast(start + 1L)
+                )
+            }
+        }
+    }
 }

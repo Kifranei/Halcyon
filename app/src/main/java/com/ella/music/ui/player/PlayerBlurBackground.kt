@@ -2,7 +2,6 @@ package com.ella.music.ui.player
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import android.net.Uri
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -131,10 +130,7 @@ internal fun BeautifulLyricsDynamicBackground(
     val activeDrift = rememberSharedFlowProgress(
         durationMillis = durationMs,
         animate = animate,
-        fallback = 0.42f,
-        // Output is heavily blurred, so ~15 fps drift is indistinguishable from full refresh rate
-        // while roughly halving the per-frame full-screen blur cost.
-        frameIntervalMs = 64L
+        fallback = 0.42f
     )
     val pulse = if (isPlaying) {
         0.5f + 0.5f * kotlin.math.sin(positionMs / 760.0).toFloat()
@@ -344,10 +340,7 @@ internal fun PlayerBlurBackground(
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val uri = if ((song?.albumId ?: 0L) > 0) {
-        Uri.parse("content://media/external/audio/albumart/${song?.albumId}")
-    } else null
-    val coverModel = embeddedCover ?: song?.coverUrl?.takeIf { it.isNotBlank() } ?: uri
+    val coverModel = resolveCoverPreviewModel(song, embeddedCover)
     val movingScale = 2.90f
     val movingOffset = 0f
     // On a light player theme, wash the blurred cover toward white (dark lyrics on top) instead of

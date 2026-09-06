@@ -3,9 +3,16 @@ package com.ella.music.ui.home
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.GridView
 import android.widget.Toast
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +20,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,16 +41,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
@@ -53,9 +70,10 @@ import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.EllaSearchBar
+import com.ella.music.ui.components.LibrarySelectionState
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
-import com.ella.music.ui.components.ArtistPickerSheet
+import com.ella.music.ui.components.ArtistPickerContent
 import com.ella.music.ui.components.DoubleTapScrollOverlay
 import com.ella.music.ui.components.DirectionalSortField
 import com.ella.music.ui.components.EllaSmallTopAppBar
@@ -64,6 +82,11 @@ import com.ella.music.ui.components.LazyListScrollIndicator
 import com.ella.music.ui.components.RestoreListScrollAfterSearch
 import com.ella.music.ui.components.SideIndexListEndPadding
 import com.ella.music.ui.components.SongItem
+import com.ella.music.ui.components.SafeCoverImage
+import com.ella.music.ui.components.DefaultAlbumCover
+import com.ella.music.ui.components.SelectionCheck
+import com.ella.music.ui.components.ArtworkUsage
+import com.ella.music.ui.components.rememberSongArtworkState
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.SongSelectionActionRow
 import com.ella.music.ui.components.ShuffleAllSummaryButton
@@ -97,6 +120,7 @@ import top.yukonga.miuix.kmp.icon.extended.AddFolder
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.SelectAll
+import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.Job
 
@@ -131,6 +155,24 @@ fun LibraryScreen(
     val searchClickPlaybackMode by settingsManager.searchClickPlaybackMode.collectAsState(
         initial = SettingsManager.DEFAULT_SEARCH_CLICK_PLAYBACK_MODE
     )
+    val librarySongLayout by settingsManager.librarySongLayout.collectAsState(
+        initial = SettingsManager.LIBRARY_LAYOUT_LIST
+    )
+    val librarySongGridColumnsPhone by settingsManager.librarySongGridColumnsPhone.collectAsState(initial = 2)
+    val librarySongGridColumnsTablet by settingsManager.librarySongGridColumnsTablet.collectAsState(initial = 5)
+    val librarySongRatingDisplayMode by settingsManager.songRatingDisplayMode.collectAsState(
+        initial = SettingsManager.SONG_RATING_DISPLAY_STAR_NUMBER
+    )
+    val librarySongTitleMarqueeEnabled by settingsManager.librarySongTitleMarquee.collectAsState(initial = true)
+    val libraryConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
+    val libraryIsTablet = libraryConfiguration.smallestScreenWidthDp >= 600
+    val librarySongGridColumns = if (libraryIsTablet) {
+        librarySongGridColumnsTablet
+    } else {
+        librarySongGridColumnsPhone
+    }
+    val librarySongGrid = librarySongLayout == SettingsManager.LIBRARY_LAYOUT_GRID
+    val librarySongMultiRow = librarySongLayout == SettingsManager.LIBRARY_LAYOUT_MULTI_ROW
     val pageBackground = ellaPageBackground()
     val wallpaperVisible = isAppWallpaperVisible()
     val libraryPageBackground = pageBackground
@@ -488,8 +530,41 @@ fun LibraryScreen(
                 )
             }
         } else {
-            val listState = rememberSaveable(saver = androidx.compose.foundation.lazy.LazyListState.Saver) {
+            // Two interchangeable list states: the settled list renders through one of them while
+            // the other is pre-positioned as the pinch transition target, so a committed pinch
+            // can swap their roles without any visible scroll jump.
+            val listStateA = rememberSaveable(saver = androidx.compose.foundation.lazy.LazyListState.Saver) {
                 androidx.compose.foundation.lazy.LazyListState()
+            }
+            val listStateB = rememberSaveable(saver = androidx.compose.foundation.lazy.LazyListState.Saver) {
+                androidx.compose.foundation.lazy.LazyListState()
+            }
+            var settledListStateUsesA by rememberSaveable { mutableStateOf(true) }
+            val listState = if (settledListStateUsesA) listStateA else listStateB
+            val pinchTargetListState = if (settledListStateUsesA) listStateB else listStateA
+            val libraryLandscape = libraryConfiguration.orientation ==
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            var pendingLayoutAnchor by remember { mutableStateOf<LibraryLayoutAnchor?>(null) }
+            val libraryPinch = remember { LibraryPinchState(librarySongLayout) }
+            val settledLayout = libraryPinch.currentLayout
+            var pinchTargetReady by remember { mutableStateOf(false) }
+
+            fun switchLibraryLayout(nextLayout: Int) {
+                if (nextLayout == librarySongLayout || sortedSongs.isEmpty()) return
+                pendingLayoutAnchor = LibraryLayoutAnchor(
+                    songIndex = libraryLayoutAnchorSongIndex(
+                        firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                        columns = libraryLayoutColumnCount(
+                            multiRow = librarySongMultiRow,
+                            grid = librarySongGrid,
+                            landscape = libraryLandscape,
+                            gridColumns = librarySongGridColumns
+                        )
+                    ).coerceIn(0, sortedSongs.lastIndex),
+                    targetLayout = nextLayout
+                )
+                libraryPinch.onExternalLayout(nextLayout)
+                scope.launch { settingsManager.setLibrarySongLayout(nextLayout) }
             }
             RestoreListScrollAfterSearch(
                 searchExpanded = searchExpanded,
@@ -503,12 +578,31 @@ fun LibraryScreen(
                 currentSongKey ?: return@remember -1
                 sortedSongs.indexOfFirst { it.playlistIdentityKey() == currentSongKey }
             }
-            val showLocateCurrentSongButton by remember(currentSongIndex, selection.selectionMode) {
+            val currentVisibleItemIndex = if ((librarySongGrid || librarySongMultiRow) && currentSongIndex >= 0) {
+                currentSongIndex / libraryLayoutColumnCount(
+                    multiRow = librarySongMultiRow,
+                    grid = librarySongGrid,
+                    landscape = libraryLandscape,
+                    gridColumns = librarySongGridColumns
+                )
+            } else {
+                currentSongIndex
+            }
+            val showLocateCurrentSongButton by remember(
+                currentVisibleItemIndex,
+                selection.selectionMode,
+                librarySongGrid,
+                librarySongMultiRow,
+                librarySongGridColumns,
+                libraryLandscape
+            ) {
                 derivedStateOf {
-                    if (selection.selectionMode || currentSongIndex < 0) return@derivedStateOf false
-                    val visibleIndexes = listState.layoutInfo.visibleItemsInfo.map { it.index }
-                    if (visibleIndexes.isEmpty()) return@derivedStateOf false
-                    visibleIndexes.none { kotlin.math.abs(it - currentSongIndex) <= 2 }
+                    if (selection.selectionMode || currentVisibleItemIndex < 0) return@derivedStateOf false
+                    val visibleItems = listState.layoutInfo.visibleItemsInfo
+                    val firstVisible = visibleItems.firstOrNull()?.index
+                        ?: return@derivedStateOf false
+                    val lastVisible = visibleItems.lastOrNull()?.index ?: firstVisible
+                    currentVisibleItemIndex !in (firstVisible - 2)..(lastVisible + 2)
                 }
             }
 
@@ -522,18 +616,105 @@ fun LibraryScreen(
                     return@LaunchedEffect
                 }
                 handledLocateRequest = locateCurrentSongRequest
-                listState.animateScrollToItem(currentSongIndex)
+                listState.animateScrollToItem(currentVisibleItemIndex)
             }
 
             LaunchedEffect(scrollToTopRequest) {
                 if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
             }
 
+            LaunchedEffect(librarySongLayout, pendingLayoutAnchor, sortedSongs.size) {
+                val anchor = pendingLayoutAnchor ?: return@LaunchedEffect
+                if (anchor.targetLayout != librarySongLayout || sortedSongs.isEmpty()) {
+                    return@LaunchedEffect
+                }
+                val columns = libraryLayoutColumnCount(
+                    multiRow = librarySongMultiRow,
+                    grid = librarySongGrid,
+                    landscape = libraryLandscape,
+                    gridColumns = librarySongGridColumns
+                )
+                val lastItemIndex = if (columns > 1) {
+                    (sortedSongs.lastIndex / columns).coerceAtLeast(0)
+                } else {
+                    sortedSongs.lastIndex
+                }
+                listState.scrollToItem(
+                    libraryLayoutItemIndexForSong(
+                        songIndex = anchor.songIndex,
+                        columns = columns
+                    ).coerceIn(0, lastItemIndex)
+                )
+                pendingLayoutAnchor = null
+            }
+
+            LaunchedEffect(librarySongLayout) {
+                libraryPinch.onExternalLayout(librarySongLayout)
+            }
+
+            // Pre-position the transition-target list to the song anchoring the settled list's
+            // first visible row so the cross-fade starts from the same on-screen song.
+            LaunchedEffect(libraryPinch.isTransitioning) {
+                if (libraryPinch.isTransitioning && sortedSongs.isNotEmpty()) {
+                    val sourceColumns = libraryLayoutColumnCount(
+                        multiRow = libraryPinch.sourceLayout == SettingsManager.LIBRARY_LAYOUT_MULTI_ROW,
+                        grid = libraryPinch.sourceLayout == SettingsManager.LIBRARY_LAYOUT_GRID,
+                        landscape = libraryLandscape,
+                        gridColumns = librarySongGridColumns
+                    )
+                    val targetColumns = libraryLayoutColumnCount(
+                        multiRow = libraryPinch.targetLayout == SettingsManager.LIBRARY_LAYOUT_MULTI_ROW,
+                        grid = libraryPinch.targetLayout == SettingsManager.LIBRARY_LAYOUT_GRID,
+                        landscape = libraryLandscape,
+                        gridColumns = librarySongGridColumns
+                    )
+                    val songIndex = libraryLayoutAnchorSongIndex(
+                        firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                        columns = sourceColumns
+                    ).coerceIn(0, sortedSongs.lastIndex)
+                    val lastTargetItemIndex = if (targetColumns > 1) {
+                        sortedSongs.lastIndex / targetColumns
+                    } else {
+                        sortedSongs.lastIndex
+                    }
+                    pinchTargetListState.scrollToItem(
+                        libraryLayoutItemIndexForSong(songIndex, targetColumns)
+                            .coerceIn(0, lastTargetItemIndex)
+                    )
+                    pinchTargetReady = true
+                } else if (!libraryPinch.isTransitioning) {
+                    pinchTargetReady = false
+                }
+            }
+
             // Compute the per-song index letter once and reuse it for both the bar labels and the
             // scroll targets. Building this inline on every recomposition was O(n) main-thread work
             // that scaled badly for large libraries (1k–10k+ songs).
             val showFastIndexBar = sortMode.sortField() in setOf(HomeSortField.Title, HomeSortField.FileName) && sortedSongs.size > 30
-            val fastIndexData = remember(showFastIndexBar, sortedSongs, sortKeysBySongId) {
+            // Use the layout that is actually rendering the settled list. During a pinch or an
+            // external layout toggle the persisted preference can briefly lead/lag the list state;
+            // deriving row targets from it would send a two-column list a one-column item index.
+            val fastIndexUsesGrid = settledLayout == SettingsManager.LIBRARY_LAYOUT_GRID
+            val fastIndexUsesMultiRow = settledLayout == SettingsManager.LIBRARY_LAYOUT_MULTI_ROW
+            val fastIndexColumnCount = libraryLayoutColumnCount(
+                multiRow = fastIndexUsesMultiRow,
+                grid = fastIndexUsesGrid,
+                landscape = libraryLandscape,
+                gridColumns = librarySongGridColumns
+            )
+            // The target is a LazyColumn row in multi-row/grid layouts rather than a song index.
+            // Include every layout dimension in the memoization keys; otherwise switching from
+            // the detailed list to the two-column layout keeps the old per-song targets and the
+            // side index appears to stop responding (or jumps to an unrelated row).
+            val fastIndexData = remember(
+                showFastIndexBar,
+                sortedSongs,
+                sortKeysBySongId,
+                sortMode,
+                settledLayout,
+                libraryLandscape,
+                librarySongGridColumns
+            ) {
                 if (!showFastIndexBar) {
                     FastIndexData.Empty
                 } else {
@@ -544,7 +725,14 @@ fun LibraryScreen(
                         } else {
                             sortKeysBySongId[song.id]
                         }
-                        targets.putIfAbsent(song.indexLetter(indexKey), index)
+                        targets.putIfAbsent(
+                            song.indexLetter(indexKey),
+                            if (fastIndexUsesGrid || fastIndexUsesMultiRow) {
+                                index / fastIndexColumnCount
+                            } else {
+                                index
+                            }
+                        )
                     }
                     FastIndexData(
                         letters = targets.keys.toList(),
@@ -597,6 +785,42 @@ fun LibraryScreen(
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }
                                 )
+                            },
+                            trailingContent = {
+                                IconButton(
+                                    onClick = {
+                                        val nextLayout = when (librarySongLayout) {
+                                            SettingsManager.LIBRARY_LAYOUT_LIST ->
+                                                SettingsManager.LIBRARY_LAYOUT_MULTI_ROW
+                                            SettingsManager.LIBRARY_LAYOUT_MULTI_ROW ->
+                                                SettingsManager.LIBRARY_LAYOUT_GRID
+                                            else -> SettingsManager.LIBRARY_LAYOUT_LIST
+                                        }
+                                        switchLibraryLayout(nextLayout)
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = when (librarySongLayout) {
+                                            SettingsManager.LIBRARY_LAYOUT_GRID ->
+                                                Icons.AutoMirrored.Rounded.ViewList
+                                            SettingsManager.LIBRARY_LAYOUT_MULTI_ROW ->
+                                                Icons.Rounded.GridView
+                                            else -> Icons.AutoMirrored.Rounded.ViewList
+                                        },
+                                        contentDescription = stringResource(
+                                            when (librarySongLayout) {
+                                                SettingsManager.LIBRARY_LAYOUT_GRID ->
+                                                    R.string.library_layout_list
+                                                SettingsManager.LIBRARY_LAYOUT_MULTI_ROW ->
+                                                    R.string.library_layout_grid
+                                                else -> R.string.library_layout_multi_row
+                                            }
+                                        ),
+                                        tint = MiuixTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
                             }
                         )
                     }
@@ -616,72 +840,133 @@ fun LibraryScreen(
                         }
                     )
 
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(end = listEndInset, bottom = 160.dp)
-                    ) {
-                        itemsIndexed(
-                            items = sortedSongs,
-                            key = { _, song -> song.playlistIdentityKey() }
-                        ) { index, song ->
-                            val selected = song.id in selection.selectedIds
-                            val albumArtUri = remember(listCoversEnabled, song.albumId) {
-                                song.albumId
-                                    .takeIf { listCoversEnabled && it > 0L }
-                                    ?.let(mainViewModel::getAlbumArtUri)
-                            }
+                    // Shared interaction handlers reused by every library layout below.
+                    val onLibrarySongClick: (Int) -> Unit = { index ->
+                        val playback = searchPlaybackSelection(
+                            resultSongs = sortedSongs,
+                            selectedIndex = index,
+                            excludeResultsFromPlaylist =
+                                searchQuery.isNotBlank() && excludeSearchResultsFromPlaylist,
+                            playbackMode = if (searchQuery.isNotBlank()) {
+                                searchClickPlaybackMode
+                            } else {
+                                SettingsManager.SEARCH_CLICK_REPLACE
+                            },
+                            currentQueue = playerViewModel.playlist.value,
+                            currentSong = currentSong
+                        )
+                        playerViewModel.setPlaylist(
+                            playback.songs,
+                            playback.startIndex,
+                            resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.HOME
+                        )
+                        if (openPlayerOnPlay) onNavigateToPlayer()
+                    }
+                    val onLibrarySongLongClick: (Song) -> Unit = { song ->
+                        selection.selectionMode = true
+                        if (song.id !in selection.selectedIds) {
+                            selection.selectedIds = selection.selectedIds + song.id
+                            selection.updateRangeAnchorsForManualSelection(song.id, selectedNow = true)
+                        }
+                    }
+                    val onLibrarySongPlayNext: (Song) -> Unit = { song ->
+                        playerViewModel.playNext(song)
+                        Toast.makeText(context, context.getString(R.string.song_more_added_to_play_next), Toast.LENGTH_SHORT).show()
+                    }
+                    val onLibrarySongMore: (Song) -> Unit = { song ->
+                        actionSong = song
+                    }
 
-                            SongItem(
-                                song = song,
-                                titleOverride = sortMode.songDisplaySpec().displayTitleFor(song),
-                                isCurrent = song.playlistIdentityKey() == currentSongKey,
-                                albumArtUri = albumArtUri,
-                                loadCoverArt = mainViewModel::getCoverArtBitmap,
-                                loadAudioInfo = mainViewModel::getAudioInfo,
-                                loadSongTagInfo = mainViewModel::getSongTagInfo,
-                                isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
-                                loadSongRating = mainViewModel::getSongRating,
+                    // Pinch transition visuals: the settled list keeps rendering the source
+                    // layout while it fades out, and the target layout cross-fades in on top
+                    // with a slight counter-scale, mirroring RawS-Music's power list.
+                    val pinchTransitionActive = libraryPinch.isTransitioning
+                    val pinchProgress = libraryPinch.transitionProgress.coerceIn(0f, 1f)
+                    val pinchZoomIn = libraryPinch.isZoomInTransition
+                    val pinchOverpullScale = libraryPinch.transitionScaleFactor
+                    val pinchSourceAlpha = if (pinchTransitionActive && pinchTargetReady) 1f - pinchProgress else 1f
+                    val pinchSourceScale = (
+                        if (pinchTransitionActive) {
+                            if (pinchZoomIn) 1f + 0.06f * pinchProgress else 1f - 0.06f * pinchProgress
+                        } else {
+                            libraryPinch.boundaryElasticScale
+                        }
+                        ) * pinchOverpullScale
+                    val pinchTargetScale = (
+                        if (pinchZoomIn) 1f - 0.06f * (1f - pinchProgress) else 1f + 0.06f * (1f - pinchProgress)
+                        ) * pinchOverpullScale
+                    val pinchListContentPadding = PaddingValues(end = listEndInset, bottom = 160.dp)
+                    val onPinchCommitted: () -> Unit = {
+                        // Swap the two list states so the freshly committed layout keeps the
+                        // target state's already-correct scroll position, then persist it.
+                        settledListStateUsesA = !settledListStateUsesA
+                        pinchTargetReady = false
+                        val committedLayout = libraryPinch.currentLayout
+                        scope.launch { settingsManager.setLibrarySongLayout(committedLayout) }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .libraryPinchGesture(
+                                enabled = !selection.selectionMode,
+                                state = libraryPinch,
+                                onCommitted = onPinchCommitted
+                            )
+                    ) {
+                        LibrarySongsList(
+                            songs = sortedSongs,
+                            layout = if (pinchTransitionActive) libraryPinch.sourceLayout else settledLayout,
+                            listState = listState,
+                            selection = selection,
+                            sortMode = sortMode,
+                            currentSongKey = currentSongKey,
+                            favoriteSongKeys = favoriteSongKeys,
+                            listCoversEnabled = listCoversEnabled,
+                            showPlayNextInLists = showPlayNextInLists,
+                            selectedSongsForDrag = selectedSongsForDrag,
+                            libraryLandscape = libraryLandscape,
+                            gridColumns = librarySongGridColumns,
+                            ratingDisplayMode = librarySongRatingDisplayMode,
+                            titleMarqueeEnabled = librarySongTitleMarqueeEnabled,
+                            mainViewModel = mainViewModel,
+                            contentPadding = pinchListContentPadding,
+                            userScrollEnabled = !pinchTransitionActive && !libraryPinch.isPinching,
+                            alpha = pinchSourceAlpha,
+                            scale = pinchSourceScale,
+                            onSongClick = onLibrarySongClick,
+                            onSongLongClick = onLibrarySongLongClick,
+                            onPlayNext = onLibrarySongPlayNext,
+                            onSongMore = onLibrarySongMore,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        if (pinchTransitionActive && pinchTargetReady) {
+                            LibrarySongsList(
+                                songs = sortedSongs,
+                                layout = libraryPinch.targetLayout,
+                                listState = pinchTargetListState,
+                                selection = selection,
+                                sortMode = sortMode,
+                                currentSongKey = currentSongKey,
+                                favoriteSongKeys = favoriteSongKeys,
+                                listCoversEnabled = listCoversEnabled,
                                 showPlayNextInLists = showPlayNextInLists,
-                                selectionMode = selection.selectionMode,
-                                selected = selected,
-                                dragSelectedSongs = selectedSongsForDrag,
-                                onLongClick = {
-                                    selection.selectionMode = true
-                                    if (song.id !in selection.selectedIds) {
-                                        selection.selectedIds = selection.selectedIds + song.id
-                                        selection.updateRangeAnchorsForManualSelection(song.id, selectedNow = true)
-                                    }
-                                },
-                                onClick = {
-                                    if (selection.selectionMode) {
-                                        selection.toggleSelection(song.id)
-                                    } else {
-                                        val playback = searchPlaybackSelection(
-                                            resultSongs = sortedSongs,
-                                            selectedIndex = index,
-                                            excludeResultsFromPlaylist =
-                                                searchQuery.isNotBlank() && excludeSearchResultsFromPlaylist,
-                                            playbackMode = if (searchQuery.isNotBlank()) {
-                                                searchClickPlaybackMode
-                                            } else {
-                                                SettingsManager.SEARCH_CLICK_REPLACE
-                                            },
-                                            currentQueue = playerViewModel.playlist.value,
-                                            currentSong = currentSong
-                                        )
-                                        playerViewModel.setPlaylist(
-                                            playback.songs,
-                                            playback.startIndex,
-                                            resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.HOME
-                                        )
-                                        if (openPlayerOnPlay) onNavigateToPlayer()
-                                    }
-                                },
-                                onPlayNext = {
-                                    playerViewModel.playNext(song)
-                                    Toast.makeText(context, context.getString(R.string.song_more_added_to_play_next), Toast.LENGTH_SHORT).show()
-                                },
-                                onMore = { actionSong = song }
+                                selectedSongsForDrag = selectedSongsForDrag,
+                                libraryLandscape = libraryLandscape,
+                                gridColumns = librarySongGridColumns,
+                                ratingDisplayMode = librarySongRatingDisplayMode,
+                                titleMarqueeEnabled = librarySongTitleMarqueeEnabled,
+                                mainViewModel = mainViewModel,
+                                contentPadding = pinchListContentPadding,
+                                userScrollEnabled = false,
+                                alpha = pinchProgress,
+                                scale = pinchTargetScale,
+                                onSongClick = onLibrarySongClick,
+                                onSongLongClick = onLibrarySongLongClick,
+                                onPlayNext = onLibrarySongPlayNext,
+                                onSongMore = onLibrarySongMore,
+                                modifier = Modifier.matchParentSize()
                             )
                         }
                     }
@@ -755,7 +1040,7 @@ fun LibraryScreen(
                 title = stringResource(R.string.song_more_select_artist),
                 onDismissRequest = { artistChoices = emptyList() }
             ) {
-                ArtistPickerSheet(
+                ArtistPickerContent(
                     artists = artistChoices,
                     mainViewModel = mainViewModel,
                     onArtistSelected = { artist ->
@@ -881,6 +1166,266 @@ fun LibraryScreen(
     }
 }
 
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun LibrarySongsList(
+    songs: List<Song>,
+    layout: Int,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    selection: LibrarySelectionState<Long>,
+    sortMode: HomeSortMode,
+    currentSongKey: String?,
+    favoriteSongKeys: Set<String>,
+    listCoversEnabled: Boolean,
+    showPlayNextInLists: Boolean,
+    selectedSongsForDrag: List<Song>,
+    libraryLandscape: Boolean,
+    gridColumns: Int,
+    ratingDisplayMode: Int,
+    titleMarqueeEnabled: Boolean,
+    mainViewModel: MainViewModel,
+    contentPadding: PaddingValues,
+    userScrollEnabled: Boolean,
+    alpha: Float,
+    scale: Float,
+    onSongClick: (Int) -> Unit,
+    onSongLongClick: (Song) -> Unit,
+    onPlayNext: (Song) -> Unit,
+    onSongMore: (Song) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val multiRow = layout == SettingsManager.LIBRARY_LAYOUT_MULTI_ROW
+    val grid = layout == SettingsManager.LIBRARY_LAYOUT_GRID
+    LazyColumn(
+        state = listState,
+        userScrollEnabled = userScrollEnabled,
+        modifier = modifier.graphicsLayer {
+            this.alpha = alpha
+            scaleX = scale
+            scaleY = scale
+        },
+        contentPadding = contentPadding
+    ) {
+        if (grid || multiRow) {
+            val columnCount = libraryLayoutColumnCount(
+                multiRow = multiRow,
+                grid = grid,
+                landscape = libraryLandscape,
+                gridColumns = gridColumns
+            )
+            itemsIndexed(
+                items = songs.chunked(columnCount),
+                key = { _, row -> row.first().playlistIdentityKey() }
+            ) { rowIndex, rowSongs ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                ) {
+                    rowSongs.forEachIndexed { columnIndex, song ->
+                        val index = rowIndex * columnCount + columnIndex
+                        val selected = song.id in selection.selectedIds
+                        val albumArtUri = remember(listCoversEnabled, song.albumId) {
+                            song.albumId
+                                .takeIf { listCoversEnabled && it > 0L }
+                                ?.let(mainViewModel::getAlbumArtUri)
+                        }
+                        if (multiRow) {
+                            SongItem(
+                                song = song,
+                                titleOverride = sortMode.songDisplaySpec().displayTitleFor(song),
+                                isCurrent = song.playlistIdentityKey() == currentSongKey,
+                                albumArtUri = albumArtUri,
+                                loadCoverArt = mainViewModel::getCoverArtBitmap,
+                                loadAudioInfo = mainViewModel::getAudioInfo,
+                                loadSongTagInfo = mainViewModel::getSongTagInfo,
+                                isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
+                                loadSongRating = mainViewModel::getSongRating,
+                                ratingDisplayMode = ratingDisplayMode,
+                                titleMarqueeEnabledOverride = titleMarqueeEnabled,
+                                showPlayNextInLists = showPlayNextInLists,
+                                compactMultiRow = true,
+                                selectionMode = selection.selectionMode,
+                                selected = selected,
+                                dragSelectedSongs = selectedSongsForDrag,
+                                onLongClick = { onSongLongClick(song) },
+                                onClick = {
+                                    if (selection.selectionMode) {
+                                        selection.toggleSelection(song.id)
+                                    } else {
+                                        onSongClick(index)
+                                    }
+                                },
+                                onPlayNext = { onPlayNext(song) },
+                                onMore = { onSongMore(song) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            LibrarySongGridCard(
+                                song = song,
+                                title = sortMode.songDisplaySpec().displayTitleFor(song),
+                                albumArtUri = albumArtUri,
+                                loadCoverArt = mainViewModel::getAlbumCoverArtBitmap,
+                                current = song.playlistIdentityKey() == currentSongKey,
+                                selectionMode = selection.selectionMode,
+                                selected = selected,
+                                onLongClick = { onSongLongClick(song) },
+                                onClick = {
+                                    if (selection.selectionMode) {
+                                        selection.toggleSelection(song.id)
+                                    } else {
+                                        onSongClick(index)
+                                    }
+                                },
+                                onMore = { onSongMore(song) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    if (rowSongs.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        } else {
+            itemsIndexed(
+                items = songs,
+                key = { _, song -> song.playlistIdentityKey() }
+            ) { index, song ->
+                val selected = song.id in selection.selectedIds
+                val albumArtUri = remember(listCoversEnabled, song.albumId) {
+                    song.albumId
+                        .takeIf { listCoversEnabled && it > 0L }
+                        ?.let(mainViewModel::getAlbumArtUri)
+                }
+                SongItem(
+                    song = song,
+                    titleOverride = sortMode.songDisplaySpec().displayTitleFor(song),
+                    isCurrent = song.playlistIdentityKey() == currentSongKey,
+                    albumArtUri = albumArtUri,
+                    loadCoverArt = mainViewModel::getCoverArtBitmap,
+                    loadAudioInfo = mainViewModel::getAudioInfo,
+                    loadSongTagInfo = mainViewModel::getSongTagInfo,
+                    isFavorite = song.playlistIdentityKey() in favoriteSongKeys,
+                    loadSongRating = mainViewModel::getSongRating,
+                    ratingDisplayMode = ratingDisplayMode,
+                    titleMarqueeEnabledOverride = titleMarqueeEnabled,
+                    showPlayNextInLists = showPlayNextInLists,
+                    selectionMode = selection.selectionMode,
+                    selected = selected,
+                    dragSelectedSongs = selectedSongsForDrag,
+                    onLongClick = { onSongLongClick(song) },
+                    onClick = {
+                        if (selection.selectionMode) {
+                            selection.toggleSelection(song.id)
+                        } else {
+                            onSongClick(index)
+                        }
+                    },
+                    onPlayNext = { onPlayNext(song) },
+                    onMore = { onSongMore(song) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun LibrarySongGridCard(
+    song: Song,
+    title: String,
+    albumArtUri: Uri?,
+    loadCoverArt: (Song) -> Bitmap?,
+    current: Boolean,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val coverState = rememberSongArtworkState(
+        song = song,
+        albumArtUri = albumArtUri,
+        loadCoverArt = loadCoverArt,
+        usage = ArtworkUsage.LibraryGrid,
+        showDefaultWhenMissing = false
+    )
+    Column(
+        modifier = modifier
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                .background(
+                    if (current) MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    else MiuixTheme.colorScheme.surfaceContainer
+                )
+        ) {
+            if (coverState.model != null) {
+                SafeCoverImage(
+                    model = coverState.model,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    sizePx = 420,
+                    showDefaultPlaceholder = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                DefaultAlbumCover(modifier = Modifier.fillMaxSize())
+            }
+            if (selectionMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (selected) MiuixTheme.colorScheme.primary.copy(alpha = 0.36f)
+                            else Color.Black.copy(alpha = 0.14f)
+                        )
+                )
+                SelectionCheck(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    unselectedColor = Color.White.copy(alpha = 0.30f),
+                    checkColor = Color.White
+                )
+            }
+            if (!selectionMode) {
+                IconButton(
+                    onClick = onMore,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Regular.More,
+                        contentDescription = stringResource(R.string.player_more_actions),
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            color = if (current) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 7.dp, start = 2.dp, end = 2.dp)
+        )
+        Text(
+            text = song.artist.ifBlank { stringResource(R.string.player_unknown_artist) },
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+    }
+}
+
 private data class FastIndexData(
     val letters: List<String>,
     val targets: Map<String, Int>
@@ -888,4 +1433,117 @@ private data class FastIndexData(
     companion object {
         val Empty = FastIndexData(emptyList(), emptyMap())
     }
+}
+
+private data class LibraryLayoutAnchor(
+    val songIndex: Int,
+    val targetLayout: Int
+)
+
+internal fun libraryLayoutColumnCount(
+    multiRow: Boolean,
+    grid: Boolean,
+    landscape: Boolean,
+    gridColumns: Int = 2
+): Int = when {
+    multiRow && landscape -> 3
+    multiRow -> 2
+    grid -> gridColumns.coerceIn(1, 8)
+    else -> 1
+}
+
+internal fun libraryLayoutAnchorSongIndex(firstVisibleItemIndex: Int, columns: Int): Int =
+    if (columns > 1) firstVisibleItemIndex.coerceAtLeast(0) * columns
+    else firstVisibleItemIndex.coerceAtLeast(0)
+
+internal fun libraryLayoutItemIndexForSong(songIndex: Int, columns: Int): Int =
+    if (columns > 1) songIndex.coerceAtLeast(0) / columns
+    else songIndex.coerceAtLeast(0)
+
+internal fun libraryLayoutAfterPinch(
+    currentLayout: Int,
+    scaleDelta: Float,
+    threshold: Float = 0.2f
+): Int = when {
+    // A positive scale delta means the fingers spread apart. In the library that moves toward
+    // the denser cover grid: detailed list -> multi-row -> cover grid.
+    scaleDelta >= threshold -> (currentLayout + 1).coerceAtMost(SettingsManager.LIBRARY_LAYOUT_GRID)
+    scaleDelta <= -threshold -> (currentLayout - 1).coerceAtLeast(SettingsManager.LIBRARY_LAYOUT_LIST)
+    else -> currentLayout
+}
+
+// Converts pinch-ratio velocity (per second) into the dp/s-like scale the pinch state machine
+// expects; a quick flick lands well above its 500 threshold while a slow pinch stays below it.
+private const val PINCH_VELOCITY_UNIT = 1000f
+
+@Composable
+private fun Modifier.libraryPinchGesture(
+    enabled: Boolean,
+    state: LibraryPinchState,
+    onCommitted: () -> Unit
+): Modifier {
+    val currentOnCommitted by rememberUpdatedState(onCommitted)
+    return if (!enabled) {
+        this
+    } else {
+        pointerInput(state) {
+            try {
+                while (true) {
+                    // Restricted suspension scope: only track the gesture here and hand the
+                    // final velocity back so the settling animation can run as a normal suspend.
+                    val velocity = awaitPointerEventScope<Float> {
+                        while (true) {
+                            val initialEvent = awaitPointerEvent()
+                            val pressed = initialEvent.changes.filter { it.pressed }
+                            if (pressed.size < 2) continue
+
+                            val baseDistance = libraryPointerDistance(
+                                pressed[0].position,
+                                pressed[1].position
+                            ).coerceAtLeast(1f)
+                            state.beginPinch()
+                            initialEvent.changes.forEach { it.consume() }
+
+                            var lastDelta = 0f
+                            var lastTimestamp = pressed[0].uptimeMillis
+                            var velocity = 0f
+                            while (true) {
+                                val moveEvent = awaitPointerEvent()
+                                moveEvent.changes.forEach { it.consume() }
+                                val active = moveEvent.changes.filter { it.pressed }
+                                if (active.size < 2) return@awaitPointerEventScope velocity
+                                val delta = (
+                                    libraryPointerDistance(active[0].position, active[1].position) /
+                                        baseDistance
+                                    ) - 1f
+                                val timestamp = active[0].uptimeMillis
+                                val dtSeconds = (timestamp - lastTimestamp) / 1000f
+                                if (dtSeconds > 0.008f) {
+                                    val instantaneous = (delta - lastDelta) / dtSeconds
+                                    velocity = velocity * 0.6f + instantaneous * 0.4f
+                                    lastDelta = delta
+                                    lastTimestamp = timestamp
+                                }
+                                state.updatePinch(delta, velocity * PINCH_VELOCITY_UNIT)
+                            }
+                        }
+                        // Unreachable: the outer loop only exits via return@awaitPointerEventScope.
+                        error("library pinch gesture loop must not exit")
+                    }
+                    val committed = state.finishPinch(velocity * PINCH_VELOCITY_UNIT)
+                    if (committed) currentOnCommitted()
+                }
+            } finally {
+                // Covers coroutine cancellation mid-gesture (e.g. leaving the screen): snap back
+                // to the source layout so the settled list stays consistent with its state.
+                state.cancelPinch()
+            }
+        }
+    }
+}
+
+private fun libraryPointerDistance(first: Offset, second: Offset): Float {
+    val x = second.x - first.x
+    val y = second.y - first.y
+    return kotlin.math.sqrt(x * x + y * y)
 }

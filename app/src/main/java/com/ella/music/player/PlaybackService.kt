@@ -26,6 +26,7 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
+import androidx.media3.session.LegacyArtworkCompat
 import androidx.media3.session.SessionCommand
 import com.ella.music.R
 import com.ella.music.MainActivity
@@ -41,6 +42,8 @@ import com.ella.music.data.webdav.WebDavConfig
 import com.ella.music.dsp.TenBandEqualizer
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
 import com.ella.music.oem.HonorHdAudioSupport
 import kotlinx.coroutines.CancellationException
@@ -85,6 +88,9 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_WIDGET_PLAY_PAUSE = "com.ella.music.action.WIDGET_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.ella.music.action.WIDGET_NEXT"
         internal const val TIMING_TAG = "EllaPlaybackTiming"
+        private const val CROSSFADE_PROMOTION_SETTLE_CHECK_MS = 16L
+        private const val CROSSFADE_PROMOTION_STABLE_CHECKS = 3
+        private const val CROSSFADE_PROMOTION_SETTLE_MAX_CHECKS = 60
 
         val bluetoothConnectEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         // StateFlow retains the latest service state so a ViewModel recreated after a long
@@ -108,8 +114,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private var mediaSession: MediaLibrarySession? = null
+    private var legacyArtworkPublishSequence = 0L
     private var sessionPresentationPlayer: SessionPresentationPlayer? = null
     private var crossfadePlaybackCoordinator: CrossfadePlaybackCoordinator? = null
+    private var crossfadePresentationSettlementJob: kotlinx.coroutines.Job? = null
     private var castMediaServer: LocalCastMediaServer? = null
     private lateinit var notificationProvider: NoArtworkMediaNotificationProvider
     private lateinit var settingsManager: SettingsManager
@@ -119,6 +127,7 @@ class PlaybackService : MediaLibraryService() {
     private var bluetoothReceiver: BluetoothAutoPlayReceiver? = null
     private var bluetoothReceiverRegistered = false
     private var lastBluetoothAutoPlayAttemptMs = 0L
+    private var bluetoothPauseJob: kotlinx.coroutines.Job? = null
     private var openedAudioEffectSessionId = -1
     private val audioEffectController = AudioEffectController()
     private lateinit var equalizerAudioProcessor: EqualizerAudioProcessor
@@ -141,6 +150,8 @@ class PlaybackService : MediaLibraryService() {
     internal var desktopLyricLocked = false
     @Volatile
     private var bluetoothAutoPlayEnabled = false
+    @Volatile
+    private var openPlayerFromNotification = false
 
     internal fun desktopLyricNotificationIcon(): Int = when {
         desktopLyricEnabled && desktopLyricLocked -> R.drawable.ic_notification_desktop_lyrics_locked
@@ -155,6 +166,9 @@ class PlaybackService : MediaLibraryService() {
         notificationProvider = NoArtworkMediaNotificationProvider(this)
         setMediaNotificationProvider(notificationProvider)
         settingsManager = SettingsManager.getInstance(this)
+        openPlayerFromNotification = runBlocking(Dispatchers.IO) {
+            settingsManager.openPlayerFromNotification.first()
+        }
         musicRepository = MusicRepository.getInstance(this)
         desktopLyricBridge = DesktopLyricBridge(this)
         mediaNotificationButtonIds = runBlocking(Dispatchers.IO) {
@@ -178,11 +192,11 @@ class PlaybackService : MediaLibraryService() {
                     lyricInfoJson = lyricInfoJson,
                     forceRepublish = forceRepublish
                 )
+                sessionPresentationPlayer?.replaceCurrentOplusLyricInfo(song, lyricInfoJson)
                 if (!forceRepublish) {
                     updateMediaButtonPreferences()
                 }
-            },
-            externalLyricSender = OPlusExternalLyricSender(this)
+            }
         )
         var webDavConfig = currentWebDavConfig(settingsManager)
         appShuffleEnabled = loadAppShuffleEnabled()
@@ -309,6 +323,10 @@ class PlaybackService : MediaLibraryService() {
                     else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                 }
             )
+            // Auto: system decoder first (including vendor Dolby). FFmpeg is only the
+            // fallback when MediaCodec has no usable decoder, so 6-channel Atmos stays
+            // on the hardware path instead of the quieter stereo FFmpeg mix.
+            setEnableDecoderFallback(decoderMode != 0)
         }
         equalizerAudioProcessor = EqualizerAudioProcessor()
         val secondaryEqualizerAudioProcessor = EqualizerAudioProcessor()
@@ -353,13 +371,14 @@ class PlaybackService : MediaLibraryService() {
         player.repeatMode = Player.REPEAT_MODE_ALL
         // Pre-buffer the next queue item so skipToNext is decode-ready instead of a cold open.
         player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(/* targetPreloadDurationUs= */ 5_000_000L))
+        val localPlayer = SwitchableLocalPlayer(player)
         val mediaServer = LocalCastMediaServer(this)
         val sessionPlayer: Player = runCatching {
             val remotePlayer = RemoteCastPlayer.Builder(this)
                 .setMediaItemConverter(HalcyonCastMediaItemConverter(mediaServer))
                 .build()
             CastPlayer.Builder(this)
-                .setLocalPlayer(player)
+                .setLocalPlayer(localPlayer)
                 .setRemotePlayer(remotePlayer)
                 .build()
         }.onSuccess {
@@ -368,17 +387,23 @@ class PlaybackService : MediaLibraryService() {
         }.getOrElse { error ->
             mediaServer.release()
             AppLogStore.warn(this, TAG, "Chromecast unavailable; using local player: ${error.message}")
-            player
+            localPlayer
+        }
+        serviceScope.launch {
+            settingsManager.openPlayerFromNotification.collect { enabled ->
+                openPlayerFromNotification = enabled
+                mediaSession?.setSessionActivity(buildSessionActivityPendingIntent(enabled))
+            }
         }
         crossfadePlaybackCoordinator = CrossfadePlaybackCoordinator(
             context = this,
-            primary = player,
+            initialPrimary = player,
             dataSourceFactory = dataSourceFactory,
             audioAttributes = mediaAudioAttributes,
-            primaryWaveformProbe = primaryWaveformProbe,
-            secondaryWaveformProbe = secondaryWaveformProbe,
-            primaryGainProcessor = primaryTransitionGain,
-            secondaryGainProcessor = secondaryTransitionGain,
+            initialPrimaryWaveformProbe = primaryWaveformProbe,
+            initialSecondaryWaveformProbe = secondaryWaveformProbe,
+            initialPrimaryGainProcessor = primaryTransitionGain,
+            initialSecondaryGainProcessor = secondaryTransitionGain,
             secondaryRenderersFactory = {
                 EllaRenderersFactory(this).apply {
                     setExtensionRendererMode(
@@ -388,6 +413,7 @@ class PlaybackService : MediaLibraryService() {
                             else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                         }
                     )
+                    setEnableDecoderFallback(decoderMode != 0)
                     // AudioProcessor instances are stateful and belong to exactly one AudioSink.
                     // Sharing the primary instances lets either player flush/reset the other's DSP.
                     setEqualizerAudioProcessor(secondaryEqualizerAudioProcessor)
@@ -395,6 +421,64 @@ class PlaybackService : MediaLibraryService() {
                     setTransitionGainAudioProcessor(secondaryTransitionGain)
                     setPlaybackOutputSettings(playbackOutputSettings)
                 }
+            },
+            onPrimaryPromoted = { promotedPlayer ->
+                val promotedMediaId = promotedPlayer.currentMediaItem?.mediaId
+                localPlayer.promote(promotedPlayer)
+                PlaybackAudioSession.update(promotedPlayer.audioSessionId)
+                audioEffectController.bind(promotedPlayer.audioSessionId)
+                crossfadePresentationSettlementJob?.cancel()
+                crossfadePresentationSettlementJob = serviceScope.launch {
+                    // ForwardingSimpleBasePlayer invalidates its delegate synchronously, while
+                    // CastPlayer -> RepeatOneLockingPlayer -> MediaSession clients receive that
+                    // invalidation on following main-loop turns. Keep the explicit incoming-song
+                    // presentation active until the complete forwarding chain has reported the
+                    // promoted media item for several consecutive frames. Clearing it immediately
+                    // lets a late callback from the retired player overwrite cover/title/lyrics
+                    // with the outgoing song even though audio and system metadata are already on
+                    // the target.
+                    var stableChecks = 0
+                    repeat(CROSSFADE_PROMOTION_SETTLE_MAX_CHECKS) {
+                        val activeMatches = promotedMediaId != null &&
+                            localPlayer.activePlayer.currentMediaItem?.mediaId == promotedMediaId
+                        val sessionMatches = promotedMediaId != null &&
+                            sessionPlayer.currentMediaItem?.mediaId == promotedMediaId
+                        stableChecks = if (activeMatches && sessionMatches) stableChecks + 1 else 0
+                        if (stableChecks >= CROSSFADE_PROMOTION_STABLE_CHECKS) {
+                            sessionPresentationPlayer?.clearCrossfadePresentation()
+                            val publishedPlayer = sessionPresentationPlayer ?: sessionPlayer
+                            publishExternalPlaybackSnapshot(publishedPlayer)
+                            PlaybackWidgetUpdater.updateFromPlayer(this@PlaybackService, publishedPlayer)
+                            oplusLyricHandler.refreshCurrentOplusLyricInfo(sessionPlayer)
+                            Log.d(
+                                TIMING_TAG,
+                                "crossfade presentation committed mediaId=$promotedMediaId"
+                            )
+                            return@launch
+                        }
+                        delay(CROSSFADE_PROMOTION_SETTLE_CHECK_MS)
+                    }
+                    // The promoted decoder is authoritative. Do not expose the outgoing song on
+                    // timeout; retain the target presentation and leave a precise diagnostic for
+                    // vendor-specific forwarding chains that fail to settle.
+                    Log.w(
+                        TIMING_TAG,
+                        "crossfade presentation settle timed out mediaId=$promotedMediaId " +
+                            "sessionMediaId=${sessionPlayer.currentMediaItem?.mediaId}"
+                    )
+                }
+            },
+            onIncomingAudible = { targetIndex, positionMs, playbackSpeed ->
+                sessionPresentationPlayer?.presentCrossfadeTarget(
+                    targetIndex = targetIndex,
+                    positionMs = positionMs,
+                    playbackSpeed = playbackSpeed
+                )
+            },
+            onIncomingFinished = {
+                crossfadePresentationSettlementJob?.cancel()
+                crossfadePresentationSettlementJob = null
+                sessionPresentationPlayer?.clearCrossfadePresentation()
             },
             scope = serviceScope
         )
@@ -435,7 +519,7 @@ class PlaybackService : MediaLibraryService() {
                 platformSpatialRequested = platformSpatial
                 if (attributesNeedUpdate) {
                     mediaAudioAttributes = resolvedAudioAttributes()
-                    player.setAudioAttributes(mediaAudioAttributes, handleAudioFocus)
+                    localPlayer.activePlayer.setAudioAttributes(mediaAudioAttributes, handleAudioFocus)
                     crossfadePlaybackCoordinator?.setAudioAttributes(mediaAudioAttributes)
                 }
                 audioEffectController.apply(settings)
@@ -444,6 +528,7 @@ class PlaybackService : MediaLibraryService() {
                         bandGainsDb = FloatArray(TenBandEqualizer.BAND_COUNT) { index ->
                             settings.eqBandLevelsMb.getOrElse(index) { 0 } / 100f
                         },
+                        masterGainDb = if (settings.masterGainEnabled) settings.masterGainTenthsDb / 10f else 0f,
                         eqQ = settings.eqQ / 100f,
                         bassGainDb = settings.bassGainDb.toFloat(),
                         trebleGainDb = settings.trebleGainDb.toFloat(),
@@ -494,7 +579,7 @@ class PlaybackService : MediaLibraryService() {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 PlaybackAudioSession.update(audioSessionId)
                 audioEffectController.bind(audioSessionId)
-                if (player.isPlaying) openAudioEffectSession(audioSessionId)
+                if (localPlayer.activePlayer.isPlaying) openAudioEffectSession(audioSessionId)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -502,28 +587,38 @@ class PlaybackService : MediaLibraryService() {
                 if (isPlaying && isLocalPlayback) {
                     // Retry attaching effects now that the audio track is live: some ROMs
                     // (e.g. ColorOS/OxygenOS) reject Equalizer creation before playback starts.
-                    audioEffectController.bind(player.audioSessionId)
-                    openAudioEffectSession(player.audioSessionId)
-                } else {
+                    val activeAudioSessionId = localPlayer.activePlayer.audioSessionId
+                    audioEffectController.bind(activeAudioSessionId)
+                    openAudioEffectSession(activeAudioSessionId)
+                } else if (crossfadePlaybackCoordinator?.isIncomingAudible() != true) {
+                    // The session player briefly stops its AudioTrack while seeking into the
+                    // already-audible incoming item. Keep the effects session and public playback
+                    // state alive until that PCM handoff has actually completed.
                     closeAudioEffectSession()
                 }
-                publishExternalPlaybackSnapshot(sessionPlayer)
-                PlaybackWidgetUpdater.updateFromPlayer(this@PlaybackService, sessionPlayer)
+                val publishedPlayer = sessionPresentationPlayer ?: sessionPlayer
+                publishExternalPlaybackSnapshot(publishedPlayer)
+                PlaybackWidgetUpdater.updateFromPlayer(this@PlaybackService, publishedPlayer)
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 notifyLibraryChanged(sessionPlayer.mediaItemCount)
                 oplusLyricHandler.refreshCurrentOplusLyricInfo(sessionPlayer)
+                scheduleLegacyArtworkCompat(sessionPlayer.mediaMetadata)
             }
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
                 updateMediaButtonPreferences()
-                PlaybackWidgetUpdater.updateFromPlayer(this@PlaybackService, sessionPlayer)
+                PlaybackWidgetUpdater.updateFromPlayer(
+                    this@PlaybackService,
+                    sessionPresentationPlayer ?: sessionPlayer
+                )
+                scheduleLegacyArtworkCompat(mediaMetadata)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 Log.d(TIMING_TAG, "service media transition reason=$reason mediaId=${mediaItem?.mediaId}")
-                player.setWakeMode(
+                localPlayer.activePlayer.setWakeMode(
                     if (mediaItem?.localConfiguration?.uri?.scheme.equals("http", ignoreCase = true) ||
                         mediaItem?.localConfiguration?.uri?.scheme.equals("https", ignoreCase = true)
                     ) {
@@ -535,8 +630,9 @@ class PlaybackService : MediaLibraryService() {
                 sessionPresentationPlayer?.clearNotificationLyric()
                 updateMediaButtonPreferences()
                 oplusLyricHandler.refreshCurrentOplusLyricInfo(sessionPlayer)
-                publishExternalPlaybackSnapshot(sessionPlayer)
-                PlaybackWidgetUpdater.updateFromPlayer(this@PlaybackService, sessionPlayer)
+                val publishedPlayer = sessionPresentationPlayer ?: sessionPlayer
+                publishExternalPlaybackSnapshot(publishedPlayer)
+                PlaybackWidgetUpdater.updateFromPlayer(this@PlaybackService, publishedPlayer)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -562,13 +658,14 @@ class PlaybackService : MediaLibraryService() {
                     Player.STATE_READY -> {
                         Log.d(TIMING_TAG, "player state READY mediaId=${sessionPlayer.currentMediaItem?.mediaId}")
                         if (sessionPlayer.deviceInfo.playbackType != DeviceInfo.PLAYBACK_TYPE_REMOTE) {
-                            audioEffectController.bind(player.audioSessionId)
+                            audioEffectController.bind(localPlayer.activePlayer.audioSessionId)
                         }
                     }
                     Player.STATE_ENDED -> Log.d(TIMING_TAG, "player state ENDED mediaId=${sessionPlayer.currentMediaItem?.mediaId}")
                 }
-                publishExternalPlaybackSnapshot(sessionPlayer)
-                PlaybackWidgetUpdater.updateFromPlayer(this@PlaybackService, sessionPlayer)
+                val publishedPlayer = sessionPresentationPlayer ?: sessionPlayer
+                publishExternalPlaybackSnapshot(publishedPlayer)
+                PlaybackWidgetUpdater.updateFromPlayer(this@PlaybackService, publishedPlayer)
             }
 
             override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
@@ -580,7 +677,7 @@ class PlaybackService : MediaLibraryService() {
                     PlaybackAudioOutputState.updateBackend("Chromecast")
                     crossfadePlaybackCoordinator?.setDuration(0)
                 } else {
-                    PlaybackAudioSession.update(player.audioSessionId)
+                    PlaybackAudioSession.update(localPlayer.activePlayer.audioSessionId)
                     PlaybackAudioOutputState.updateBackend(localOutputBackend)
                     serviceScope.launch {
                         crossfadePlaybackCoordinator?.setDuration(settingsManager.crossfadeDurationMs.first())
@@ -596,15 +693,11 @@ class PlaybackService : MediaLibraryService() {
             override fun onRepeatModeChanged(repeatMode: Int) {
                 updateMediaButtonPreferences()
                 notificationProvider.refresh()
-                publishExternalPlaybackSnapshot(sessionPlayer)
+                publishExternalPlaybackSnapshot(sessionPresentationPlayer ?: sessionPlayer)
             }
         })
 
-        val intent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this, 0, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pendingIntent = buildSessionActivityPendingIntent(openPlayerFromNotification)
 
         val presentationPlayer = SessionPresentationPlayer(
             player = RepeatOneLockingPlayer(
@@ -625,20 +718,38 @@ class PlaybackService : MediaLibraryService() {
         )
             .setSessionActivity(pendingIntent)
             .build()
+        scheduleLegacyArtworkCompat(presentationPlayer.mediaMetadata)
 
         updateMediaButtonPreferences()
 
         // Register Bluetooth auto-play receiver
         bluetoothReceiver = BluetoothAutoPlayReceiver(
-            isAutoPlayEnabled = { bluetoothAutoPlayEnabled }
-        ) {
-            scheduleBluetoothAutoPlayIfConnected("bluetooth broadcast")
-        }
+            isAutoPlayEnabled = { bluetoothAutoPlayEnabled },
+            onDeviceConnected = {
+                scheduleBluetoothAutoPlayIfConnected("bluetooth broadcast")
+            },
+            onDeviceDisconnected = { source ->
+                scheduleBluetoothPauseIfDisconnected(source)
+            }
+        )
         ensureBluetoothAutoPlayReceiverRegistered()
         scheduleBluetoothAutoPlayIfConnected("service started")
 
         Log.i(TAG, "PlaybackService created")
         AppLogStore.info(this, TAG, "PlaybackService created")
+    }
+
+    private fun buildSessionActivityPendingIntent(openPlayer: Boolean): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java)
+            .setAction(MainActivity.ACTION_MEDIA_NOTIFICATION_CLICK)
+            .putExtra(MainActivity.EXTRA_OPEN_PLAYER_FROM_NOTIFICATION, openPlayer)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -652,7 +763,9 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_WIDGET_PREVIOUS,
                 ACTION_SKIP_PREVIOUS -> player.seekToPreviousMediaItem()
                 ACTION_WIDGET_PLAY_PAUSE,
-                ACTION_PLAY_PAUSE -> if (player.isPlaying) player.pause() else player.play()
+                // isPlaying is transiently false while buffering/crossfading. Toggle the stable
+                // transport intent so a pause key cannot become an accidental play command.
+                ACTION_PLAY_PAUSE -> if (player.playWhenReady) player.pause() else player.play()
                 ACTION_WIDGET_NEXT,
                 ACTION_SKIP_NEXT -> player.seekToNextMediaItem()
             }
@@ -675,14 +788,20 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        legacyArtworkPublishSequence++
+        LegacyArtworkCompat.clear()
         PlaybackWidgetUpdater.stopProgressUpdates()
         bluetoothReceiver?.let {
             runCatching { unregisterReceiver(it) }
             bluetoothReceiver = null
             bluetoothReceiverRegistered = false
         }
+        bluetoothPauseJob?.cancel()
+        bluetoothPauseJob = null
         audioEffectController.release()
         AudioEffectState.publish(null)
+        crossfadePresentationSettlementJob?.cancel()
+        crossfadePresentationSettlementJob = null
         crossfadePlaybackCoordinator?.release()
         crossfadePlaybackCoordinator = null
         mediaSession?.run {
@@ -703,6 +822,48 @@ class PlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
+    /**
+     * Media3 publishes DISPLAY_ICON and ALBUM_ART to its legacy platform session but omits ART.
+     * Some OEM lock screens only read ART. Salt Player writes the same 500 px bitmap to all three
+     * fields, so mirror that compatibility behaviour after Media3 has finished its own update.
+     */
+    private fun scheduleLegacyArtworkCompat(metadata: MediaMetadata) {
+        val session = mediaSession
+        val sequence = ++legacyArtworkPublishSequence
+        if (session == null) return
+        val bitmapFuture = session.bitmapLoader.loadBitmapFromMetadata(metadata) ?: return
+        bitmapFuture.addListener(
+            {
+                val bitmap = runCatching { Futures.getDone(bitmapFuture) }.getOrNull() ?: return@addListener
+                serviceScope.launch {
+                    // Media3 also posts an async legacy metadata update. Publish after it so ART is
+                    // not immediately replaced by Media3's ALBUM_ART-only metadata.
+                    delay(64L)
+                    if (sequence != legacyArtworkPublishSequence || mediaSession !== session) return@launch
+                    val player = session.player
+                    runCatching {
+                        LegacyArtworkCompat.publish(
+                            session,
+                            player.mediaMetadata,
+                            player.currentMediaItem?.mediaId.orEmpty(),
+                            player.duration,
+                            bitmap
+                        )
+                    }
+                        .onFailure { error ->
+                            AppLogStore.warn(
+                                this@PlaybackService,
+                                "LegacyArtwork",
+                                "Failed to publish lock-screen ART metadata",
+                                error
+                            )
+                        }
+                }
+            },
+            MoreExecutors.directExecutor()
+        )
+    }
+
     fun launchServiceJob(block: suspend () -> Unit) {
         serviceScope.launch { block() }
     }
@@ -710,13 +871,22 @@ class PlaybackService : MediaLibraryService() {
     private fun ensureBluetoothAutoPlayReceiverRegistered() {
         if (bluetoothReceiverRegistered) return
         val receiver = bluetoothReceiver ?: return
-        if (!BluetoothAutoPlayReceiver.hasBluetoothConnectPermission(this)) {
-            Log.w(TAG, "Bluetooth auto-play receiver not registered: missing BLUETOOTH_CONNECT")
-            AppLogStore.warn(this, "BtAutoPlay", "Missing BLUETOOTH_CONNECT; Bluetooth auto-play cannot listen for connections")
-            return
+        val canReadBluetoothProfiles = BluetoothAutoPlayReceiver.hasBluetoothConnectPermission(this)
+        if (!canReadBluetoothProfiles) {
+            Log.w(TAG, "Bluetooth profile auto-play unavailable: missing BLUETOOTH_CONNECT; monitoring audio-route changes only")
+            AppLogStore.warn(
+                this,
+                "BtAutoPlay",
+                "Missing BLUETOOTH_CONNECT; profile auto-play is disabled, but audio-route disconnects remain monitored"
+            )
         }
         runCatching {
-            registerReceiver(receiver, BluetoothAutoPlayReceiver.createIntentFilter())
+            registerReceiver(
+                receiver,
+                BluetoothAutoPlayReceiver.createIntentFilter(
+                    includeBluetoothProfileActions = canReadBluetoothProfiles
+                )
+            )
             bluetoothReceiverRegistered = true
             AppLogStore.info(this, "BtAutoPlay", "Bluetooth auto-play receiver registered")
         }.onFailure { error ->
@@ -749,13 +919,35 @@ class PlaybackService : MediaLibraryService() {
         lastBluetoothAutoPlayAttemptMs = now
 
         val player = mediaSession?.player
-        if (player != null && player.mediaItemCount > 0 && !player.isPlaying) {
+        if (player != null && player.mediaItemCount > 0 && !player.playWhenReady) {
             player.play()
             AppLogStore.info(this, "BtAutoPlay", "Started playback from $reason")
         } else {
             AppLogStore.info(this, "BtAutoPlay", "Emitting queue restore event from $reason")
         }
         bluetoothConnectEvent.tryEmit(Unit)
+    }
+
+    private fun scheduleBluetoothPauseIfDisconnected(source: String) {
+        bluetoothPauseJob?.cancel()
+        bluetoothPauseJob = serviceScope.launch {
+            // A2DP, HFP/SCO and the system noisy broadcast can arrive in different orders. Give
+            // the audio router time to settle before deciding that playback really lost BT.
+            delay(700L)
+            if (BluetoothAutoPlayReceiver.isBluetoothAudioConnected(this@PlaybackService)) {
+                AppLogStore.info(this@PlaybackService, "BtAutoPause", "Ignored $source: Bluetooth route still active")
+                return@launch
+            }
+            if (PlaybackAudioOutputState.info.value.outputBackend.equals("Chromecast", ignoreCase = true)) {
+                AppLogStore.info(this@PlaybackService, "BtAutoPause", "Ignored $source: Chromecast output is active")
+                return@launch
+            }
+            val player = mediaSession?.player ?: return@launch
+            if (player.playWhenReady) {
+                player.pause()
+                AppLogStore.info(this@PlaybackService, "BtAutoPause", "Paused playback after $source disconnected")
+            }
+        }
     }
 
     private fun openAudioEffectSession(audioSessionId: Int) {
@@ -844,7 +1036,7 @@ class PlaybackService : MediaLibraryService() {
             ACTION_PLAY_PAUSE -> {
                 AppLogStore.info(this, TAG, "NotificationAction play/pause clicked")
                 mediaSession?.player?.let { player ->
-                    if (player.isPlaying) {
+                    if (player.playWhenReady) {
                         player.pause()
                     } else {
                         player.play()
@@ -877,9 +1069,10 @@ class PlaybackService : MediaLibraryService() {
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
         val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
         val job = serviceScope.launch {
+            var preparedMediaItems = mediaItems
             try {
                 withTimeoutOrNull(OPlusLyricPublishPolicy.INITIAL_PREPARE_TIMEOUT_MS) {
-                    oplusLyricHandler.prepareInitialOplusLyricInfo(mediaItems, startIndex)
+                    preparedMediaItems = oplusLyricHandler.prepareInitialOplusLyricInfo(mediaItems, startIndex)
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -889,7 +1082,7 @@ class PlaybackService : MediaLibraryService() {
             if (!result.isDone) {
                 result.set(
                     MediaSession.MediaItemsWithStartPosition(
-                        mediaItems,
+                        preparedMediaItems,
                         startIndex,
                         startPositionMs
                     )

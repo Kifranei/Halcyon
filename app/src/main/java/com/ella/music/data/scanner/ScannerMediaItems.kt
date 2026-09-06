@@ -77,7 +77,10 @@ internal fun storagePathToPrimaryDocumentId(path: String): String? {
 
 internal fun MediaStoreAudioItem.toShallowSong(minDurationMs: Long = 0): Song? {
     val safeDuration = duration
-    if (safeDuration <= 0L || safeDuration < minDurationMs) return null
+    if (safeDuration > 0L && safeDuration < minDurationMs) return null
+    // MediaStore often leaves DURATION at 0 until another app reads the file. Salt Player still
+    // keeps the row; filesystem fallback items (negative ids) must go through a tag read instead.
+    if (safeDuration <= 0L && id <= 0L) return null
     return Song(
         id = id,
         title = LibraryNormalizer.cleanedTagText(title)
@@ -101,17 +104,26 @@ internal fun File.toFallbackAudioItem(): MediaStoreAudioItem {
     val path = absolutePath
     val extension = extension.lowercase()
     val mime = when (extension) {
-        "mp3" -> "audio/mpeg"
+        "mp3", "mp2" -> "audio/mpeg"
         "flac" -> "audio/flac"
-        "ogg", "oga" -> "audio/ogg"
+        "ogg", "oga", "spx" -> "audio/ogg"
         "opus" -> "audio/opus"
         "aac" -> "audio/aac"
-        "m4a", "mp4" -> "audio/mp4"
+        "m4a", "m4b", "m4r", "m4p", "mp4" -> "audio/mp4"
         "wav", "wave" -> "audio/wav"
-        "wma" -> "audio/x-ms-wma"
-        "aiff", "aif" -> "audio/aiff"
+        "wma", "asf" -> "audio/x-ms-wma"
+        "aiff", "aif", "aifc", "afc" -> "audio/aiff"
         "ape" -> "audio/ape"
         "alac" -> "audio/alac"
+        "dsf" -> "audio/x-dsf"
+        "dff", "dsdiff" -> "audio/x-dff"
+        "dts" -> "audio/vnd.dts"
+        "dtshd" -> "audio/vnd.dts.hd"
+        "wv" -> "audio/x-wavpack"
+        "tta" -> "audio/x-tta"
+        "mpc" -> "audio/x-musepack"
+        "shn" -> "audio/x-shorten"
+        "mka" -> "audio/x-matroska"
         else -> "audio/$extension"
     }
     val stableId = -kotlin.math.abs(path.normalizedAudioPathKey().hashCode().toLong()).coerceAtLeast(1L)

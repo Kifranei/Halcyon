@@ -8,23 +8,40 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import com.ella.music.data.isMediaStoreAlbumArtworkUri
 import com.ella.music.data.model.Song
+import com.ella.music.data.repository.audioExtension
+import com.ella.music.data.repository.embeddedArtworkFileExtensions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
 enum class ArtworkUsage {
     ListThumbnail,
+    LibraryGrid,
     ArtistImage,
     MiniPlayer
 }
+
+/**
+ * Library layouts are different presentations of the same song artwork.  Keep them in one
+ * cache family so a list -> two-column -> grid transition can reuse the already-resolved model
+ * instead of briefly falling back to a placeholder while the new presentation resolves it again.
+ */
+private val ArtworkUsage.cacheFamily: String
+    get() = when (this) {
+        ArtworkUsage.ListThumbnail,
+        ArtworkUsage.LibraryGrid -> "library"
+        ArtworkUsage.ArtistImage -> "artist"
+        ArtworkUsage.MiniPlayer -> "mini-player"
+    }
 
 data class SongArtworkState(
     val model: Any?,
     val showDefaultCover: Boolean
 )
 
-private val artworkResolutionGeneration = MutableStateFlow(0L)
+internal val artworkResolutionGeneration = MutableStateFlow(0L)
 
 @Composable
 fun rememberSongArtworkState(
@@ -34,20 +51,27 @@ fun rememberSongArtworkState(
     usage: ArtworkUsage,
     showDefaultWhenMissing: Boolean = true
 ): SongArtworkState {
-    val coverUrl = song?.coverUrl?.takeIf { it.isNotBlank() }
-    val preferEmbedded = song?.prefersEmbeddedArtwork() == true
+    val coverUrl = song?.coverUrl?.takeIf {
+        it.isNotBlank() && !it.isMediaStoreAlbumArtworkUri()
+    }
+    val cacheFamily = usage.cacheFamily
     val cacheKey = remember(
         song?.id,
         song?.path,
+        song?.title,
+        song?.artist,
+        song?.album,
+        song?.albumArtist,
         song?.dateModified,
         song?.fileSize,
         coverUrl,
         albumArtUri,
-        usage
+        cacheFamily
     ) {
         song?.let { current ->
             listOf(
-                usage.name,
+                cacheFamily,
+                "v2",
                 current.id.toString(),
                 current.path,
                 current.dateModified.toString(),
@@ -62,6 +86,9 @@ fun rememberSongArtworkState(
         loadCoverArt != null &&
         when (usage) {
             ArtworkUsage.ListThumbnail -> true
+            // Library grid cards are much larger than list thumbnails and must resolve through
+            // their own high-resolution loader/cache entry instead of upscaling the 128 px model.
+            ArtworkUsage.LibraryGrid -> true
             // Artist/album detail headers need the song's embedded cover even when MediaStore
             // exposes an album-art URI.  Several providers return no artwork for mp3/ogg there.
             ArtworkUsage.ArtistImage -> true
@@ -73,8 +100,11 @@ fun rememberSongArtworkState(
         cacheKey?.let(ArtworkModelMemoryCache::get)
     }
     val resolutionGeneration by artworkResolutionGeneration.collectAsState()
+    // Song-specific surfaces must not flash a different track's album-level artwork while the
+    // embedded picture is being extracted.  Use the shared album URI only after that lookup has
+    // completed and confirmed that this song has no readable cover of its own.
     val initialModel = cachedModel ?: when {
-        usage == ArtworkUsage.ListThumbnail && shouldTryEmbedded -> coverUrl
+        shouldTryEmbedded -> coverUrl
         else -> coverUrl ?: albumArtUri
     }
 
@@ -85,12 +115,15 @@ fun rememberSongArtworkState(
         ),
         song?.id,
         song?.path,
+        song?.title,
+        song?.artist,
+        song?.album,
+        song?.albumArtist,
         song?.dateModified,
         song?.fileSize,
         coverUrl,
         albumArtUri,
-        loadCoverArt,
-        usage,
+        cacheFamily,
         shouldTryEmbedded,
         resolutionGeneration
     ) {
@@ -105,15 +138,10 @@ fun rememberSongArtworkState(
                     CoverLoadLimiter.run { loadCoverArt.invoke(currentSong) }
                 }.getOrNull()
             }
-            val resolved = coverUrl ?: when {
-                usage == ArtworkUsage.ListThumbnail -> embeddedCover
-                usage == ArtworkUsage.ArtistImage -> embeddedCover ?: albumArtUri
-                preferEmbedded -> embeddedCover ?: albumArtUri
-                // Prefer the individual track artwork for playback surfaces, then fall back to
-                // the album provider URI when the file has no readable embedded cover.
-                usage == ArtworkUsage.MiniPlayer -> embeddedCover ?: albumArtUri
-                else -> albumArtUri ?: embeddedCover
-            }
+            val resolved: Any? = coverUrl ?: embeddedCover ?: albumArtUri
+            // Bitmap models are cached too: keeping them alive lets a layout switch (list /
+            // two-column / grid) display instantly instead of flashing placeholders and
+            // re-running the async cover load.
             if (resolved != null && cacheKey != null) {
                 ArtworkModelMemoryCache.put(cacheKey, resolved)
             }
@@ -127,25 +155,18 @@ fun rememberSongArtworkState(
 }
 
 fun Song.prefersEmbeddedArtwork(): Boolean =
-    fileName.substringAfterLast('.', path.substringAfterLast('.'))
-        .lowercase() in embeddedArtworkExtensions
-
-private val embeddedArtworkExtensions = setOf(
-    "m4a",
-    "mp4",
-    "alac",
-    "flac",
-    "wav",
-    "wave",
-    "aif",
-    "aiff"
-)
+    audioExtension() in embeddedArtworkFileExtensions
 
 private object ArtworkModelMemoryCache {
-    // Larger cache so that browsing a long playback-history list (which loads many covers via
-    // produceState) does not evict the artwork models resolved for the main library grid, which
-    // would make every library cell briefly fall back to DefaultAlbumCover on return.
-    private val cache = LruCache<String, Any>(256)
+    // Budgeted by bytes so cached Bitmap models (covers resolved from embedded artwork) cannot
+    // balloon while still keeping recent artwork alive across layout switches and long lists,
+    // so library cells do not fall back to DefaultAlbumCover on return.
+    private val cache = object : LruCache<String, Any>(32 * 1024) {
+        override fun sizeOf(key: String, value: Any): Int = when (value) {
+            is Bitmap -> value.byteCount / 1024
+            else -> 1
+        }
+    }
 
     @Synchronized
     fun get(key: String): Any? = cache.get(key)

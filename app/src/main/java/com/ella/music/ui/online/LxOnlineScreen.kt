@@ -5,8 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,8 +85,6 @@ fun LxOnlineScreen(
     onNavigateToArtist: (String) -> Unit = {},
     state: LxOnlineViewModel = viewModel()
 ) {
-    BackHandler(onBack = onBack)
-
     val context = LocalContext.current
     val settingsManager = remember { SettingsManager.getInstance(context) }
     val service = remember(context) { LxOnlineService(context) }
@@ -121,9 +120,7 @@ fun LxOnlineScreen(
         val previousSourceId = observedSourceId
         val marker = "${selectedProvider.id}:$currentSourceId"
         if (previousSourceId != null && previousSourceId != marker) {
-            state.clearResults(
-                context.getString(R.string.lx_online_source_switched, selectedProvider.displayName(context))
-            )
+            state.clearResults()
             remoteResults = emptyList()
         }
         observedSourceId = marker
@@ -300,6 +297,7 @@ fun LxOnlineScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -310,7 +308,7 @@ fun LxOnlineScreen(
                             onClick = {
                                 if (state.searchPlatform != platform) {
                                     state.searchPlatform = platform
-                                    state.clearResults(platform.displayName)
+                                    state.clearResults()
                                     remoteResults = emptyList()
                                 }
                             }
@@ -329,16 +327,17 @@ fun LxOnlineScreen(
                 Text(text = stringResource(R.string.common_search))
             }
 
-            Text(
-                text = if (state.isBusy) stringResource(R.string.lx_online_processing)
-                else if (state.hasCustomMessage) state.message
-                else stringResource(state.messageId),
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-            )
+            val statusMessage = if (state.isBusy) stringResource(R.string.lx_online_processing) else state.message
+            if (statusMessage.isNotBlank()) {
+                Text(
+                    text = statusMessage,
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+            }
 
             val showingRemote = selectedProvider != RemoteMusicProvider.Lx
             if ((!showingRemote && state.results.isEmpty()) || (showingRemote && remoteResults.isEmpty())) {
@@ -462,8 +461,7 @@ fun LxOnlineScreen(
                                 scope.launch {
                                     state.isBusy = true
                                     runCatching {
-                                        val playable = service.resolvePlayableSong(item, selectedSource?.script.orEmpty())
-                                        enqueueDownload(context, playable)
+                                        downloadLxSong(context, service, item, selectedSource?.script.orEmpty())
                                         showToast(context.getString(R.string.player_download_started))
                                     }.onFailure {
                                         state.message = it.localizedMessage ?: context.getString(R.string.lx_online_download_failed)
@@ -520,4 +518,19 @@ private fun enqueueDownload(context: Context, song: com.ella.music.data.model.So
         .setAllowedOverRoaming(true)
     val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     manager.enqueue(request)
+}
+
+private suspend fun downloadLxSong(
+    context: Context,
+    service: com.ella.music.data.lx.LxOnlineService,
+    item: com.ella.music.data.lx.LxOnlineSong,
+    sourceScript: String
+) {
+    val fileName = item.song.fileName.ifBlank { "${item.song.title}-${item.song.artist}.mp3" }
+        .sanitizeExportFileName(fallback = "Halcyon.mp3", maxLength = 160)
+    val target = java.io.File(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+        "Halcyon/$fileName"
+    )
+    service.downloadWithMetadata(item, sourceScript, target)
 }

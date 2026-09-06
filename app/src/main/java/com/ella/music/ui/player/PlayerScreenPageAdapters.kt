@@ -84,7 +84,6 @@ internal fun CoverPageContent(
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
     lyricSourceMode: Int,
-    lyricParserEngine: Int,
     lyricLayoutProfile: PlayerLyricLayoutProfile,
     lyricFontFamily: FontFamily?,
     lyricTranslationFontFamily: FontFamily? = lyricFontFamily,
@@ -97,11 +96,13 @@ internal fun CoverPageContent(
     lyricPerspectiveEffect: Boolean,
     lyricPerspectiveYAngle: Int,
     lyricTextAlign: Int,
+    lyricPageVerticalAlignment: Int,
     playerTapSeekEnabled: Boolean,
     playerShowTotalDuration: Boolean,
     coverSwipeEnabled: Boolean,
     playerTitlePosition: Int,
     playerPageStyle: Int,
+    defaultAppleMusicShowLyrics: Boolean,
     showPlayerKeepScreenOnAction: Boolean,
     playerKeepScreenOn: Boolean,
     menuExpanded: Boolean,
@@ -153,6 +154,7 @@ internal fun CoverPageContent(
 ) {
     var actionMenuInitialPage by remember { mutableStateOf(PlayerActionSheetPage.Main) }
     val abRepeatState by playerViewModel.abRepeatState.collectAsState()
+    val currentQueueIndex by playerViewModel.currentQueueIndex.collectAsState()
     fun openTagEditor(kind: TagEditorOptionKind) {
         val current = song
         when {
@@ -223,7 +225,6 @@ internal fun CoverPageContent(
         lyricFormatAvailability = lyricFormatAvailability,
         preferTtmlLyrics = preferTtmlLyrics,
         lyricSourceMode = lyricSourceMode,
-        lyricParserEngine = lyricParserEngine,
         lyricLayoutProfile = lyricLayoutProfile,
         fontFamily = lyricFontFamily,
         translationFontFamily = lyricTranslationFontFamily,
@@ -236,16 +237,19 @@ internal fun CoverPageContent(
         lyricPerspectiveEffect = lyricPerspectiveEffect,
         lyricPerspectiveYAngle = lyricPerspectiveYAngle,
         lyricTextAlign = lyricTextAlign,
+        lyricPageVerticalAlignment = lyricPageVerticalAlignment,
         playerTapSeekEnabled = playerTapSeekEnabled,
         playerShowTotalDuration = playerShowTotalDuration,
         coverSwipeEnabled = coverSwipeEnabled,
         playerTitlePosition = playerTitlePosition,
         playerPageStyle = playerPageStyle,
+        defaultAppleMusicShowLyrics = defaultAppleMusicShowLyrics,
         showPlayerKeepScreenOnAction = showPlayerKeepScreenOnAction,
         playerKeepScreenOn = playerKeepScreenOn,
         menuExpanded = menuExpanded,
         queueExpanded = queueExpanded,
         playlist = playlist,
+        currentQueueIndexHint = currentQueueIndex,
         favoriteSongKeys = favoriteSongKeys,
         loadSongRating = loadSongRating,
         ratingRevision = ratingRevision,
@@ -289,9 +293,6 @@ internal fun CoverPageContent(
         },
         onLyricFormatPreference = { preferTtml ->
             playerViewModel.setLyricFormatPreference(preferTtml)
-        },
-        onLyricParserEngine = { engine ->
-            scope.launch { settingsManager.setLyricParserEngine(engine) }
         },
         onLyricFontScale = { scale ->
             scope.launch { settingsManager.setLyricFontScale((scale * 100f).roundToInt()) }
@@ -536,7 +537,6 @@ internal fun LyricsPageContent(
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
     lyricSourceMode: Int,
-    lyricParserEngine: Int,
     lyricLayoutProfile: PlayerLyricLayoutProfile,
     lyricFontFamily: FontFamily?,
     lyricTranslationFontFamily: FontFamily? = lyricFontFamily,
@@ -549,6 +549,7 @@ internal fun LyricsPageContent(
     lyricPerspectiveEffect: Boolean,
     lyricPerspectiveYAngle: Int,
     lyricTextAlign: Int,
+    lyricPageVerticalAlignment: Int,
     lyricPalette: PlayerPalette,
     isPlaying: Boolean,
     playerBackgroundEnabled: Boolean,
@@ -592,7 +593,6 @@ internal fun LyricsPageContent(
         lyricFormatAvailability = lyricFormatAvailability,
         preferTtmlLyrics = preferTtmlLyrics,
         lyricSourceMode = lyricSourceMode,
-        lyricParserEngine = lyricParserEngine,
         layoutProfile = lyricLayoutProfile,
         fontFamily = lyricFontFamily,
         translationFontFamily = lyricTranslationFontFamily,
@@ -606,6 +606,7 @@ internal fun LyricsPageContent(
         perspectiveEffect = lyricPerspectiveEffect,
         perspectiveYAngle = lyricPerspectiveYAngle,
         lyricTextAlign = lyricTextAlign,
+        lyricPageVerticalAlignment = lyricPageVerticalAlignment,
         palette = lyricPalette,
         flowEffectMode = SettingsManager.PLAYER_FLOW_EFFECT_DARK,
         currentPositionMs = currentPosition,
@@ -672,9 +673,6 @@ internal fun LyricsPageContent(
         },
         onLyricFormatPreference = { preferTtml ->
             playerViewModel.setLyricFormatPreference(preferTtml)
-        },
-        onLyricParserEngine = { engine ->
-            scope.launch { settingsManager.setLyricParserEngine(engine) }
         },
         onArtist = {
             navigateToArtistOrChoose(song?.artist.orEmpty())

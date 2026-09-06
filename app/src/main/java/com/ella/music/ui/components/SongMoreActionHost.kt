@@ -37,10 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.data.exception.WritePermissionRequiredException
+import com.ella.music.data.isMediaStoreAlbumArtworkUri
+import com.ella.music.data.artistNamesForSong
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.playlistIdentityKey
-import com.ella.music.data.splitArtistNames
 import com.ella.music.data.tagIdentityKey
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -104,16 +105,32 @@ fun SongMoreActionHost(
     var dangerConfirmAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pendingWriteRetry by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
     val writePermissionNeeded = stringResource(R.string.song_more_metadata_write_permission_needed)
+    val actionArtworkState = rememberSongArtworkState(
+        song = actionSong,
+        albumArtUri = null,
+        loadCoverArt = mainViewModel::getMiniPlayerCoverArtBitmap,
+        usage = ArtworkUsage.MiniPlayer,
+        showDefaultWhenMissing = false
+    )
     val actionCoverModel by produceState<Any?>(
         initialValue = null,
         actionSong?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") }
     ) {
-        // produceState retains its last value across key changes. Clear it first so a newly
-        // selected song never shows the preceding song's cover while extraction is running.
         value = null
         val requestedSong = actionSong
         value = requestedSong?.let { song ->
-            withContext(Dispatchers.IO) { mainViewModel.getOriginalCoverModel(song) }
+            withContext(Dispatchers.IO) {
+                mainViewModel.getOriginalCoverModel(song)
+                    ?.takeUnless { model ->
+                        val text = when (model) {
+                            is android.net.Uri -> model.toString()
+                            is String -> model
+                            else -> null
+                        }
+                        text?.isMediaStoreAlbumArtworkUri() == true
+                    }
+                    ?: mainViewModel.getMiniPlayerCoverArtBitmap(song)
+            }
         }
     }
 
@@ -177,10 +194,14 @@ fun SongMoreActionHost(
                 extraTopContent = {
                     SongMoreCoverPreview(
                         song = song,
-                        coverModel = actionCoverModel,
-                        onPreview = { coverPreviewSong = song },
+                        // Prefer the resolved Bitmap for reliable rendering, while retaining the
+                        // original model for the full-resolution long-press preview when it exists.
+                        coverModel = actionCoverModel ?: actionArtworkState.model,
+                        onPreview = {
+                            if (actionCoverModel != null) coverPreviewSong = song
+                        },
                         onArtist = {
-                            val artists = splitArtistNames(song.artist)
+                            val artists = artistNamesForSong(song)
                                 .distinctBy { it.tagIdentityKey() }
                             when (artists.size) {
                                 0 -> Toast.makeText(context, noArtistJump, Toast.LENGTH_SHORT).show()
@@ -245,7 +266,7 @@ fun SongMoreActionHost(
                     closeAction()
                 },
                 onArtist = {
-                    val artists = splitArtistNames(song.artist)
+                    val artists = artistNamesForSong(song)
                         .distinctBy { it.tagIdentityKey() }
                     when (artists.size) {
                         0 -> Toast.makeText(context, noArtistJump, Toast.LENGTH_SHORT).show()

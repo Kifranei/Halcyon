@@ -50,12 +50,13 @@ import com.ella.music.data.model.formatPlaybackDuration
 import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.matchesArtistName
+import com.ella.music.data.artistNamesForSong
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.splitGenreNames
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.artist.selectArtistCoverSong
 import com.ella.music.ui.components.AddToPlaylistSheet
-import com.ella.music.ui.components.ArtistPickerSheet
+import com.ella.music.ui.components.ArtistPickerContent
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.CoverPreviewDialog
 import com.ella.music.ui.components.CreatePlaylistAndAddSheet
@@ -130,6 +131,7 @@ fun AlbumDetailScreen(
     val sortIndex by mainViewModel.settingsManager.albumDetailSongSortIndex.collectAsState(initial = LibrarySortUiState.albumDetailSongSortIndex)
     val showPlayNextInLists by mainViewModel.settingsManager.showPlayNextInLists.collectAsState(initial = false)
     val showAlbumArtists by mainViewModel.settingsManager.showAlbumArtists.collectAsState(initial = true)
+    val parseFeaturedArtists by mainViewModel.settingsManager.parseFeaturedArtists.collectAsState(initial = false)
     val artistCoverFolderUri by mainViewModel.settingsManager.artistCoverFolderUri.collectAsState(initial = "")
     val sortMode = AlbumDetailSongSortMode.entries.getOrElse(sortIndex) { AlbumDetailSongSortMode.Track }
     val scope = rememberCoroutineScope()
@@ -145,13 +147,10 @@ fun AlbumDetailScreen(
     var showIntroduction by rememberSaveable(albumId) { mutableStateOf(false) }
     val requestDeleteSongs = rememberSongDeleteRequester(mainViewModel)
     val album = albums.find { it.id == albumId }
-    val albumSongsState by produceState<List<Song>?>(null, albumId, librarySongs) {
-        value = withContext(kotlinx.coroutines.Dispatchers.Default) {
-            mainViewModel.getSongsForAlbum(albumId)
-        }
+    val albumSongs = remember(albumId, librarySongs) {
+        mainViewModel.getSongsForAlbum(albumId)
     }
-    val albumSongs = albumSongsState.orEmpty()
-    val albumSongsResolved = albumSongsState != null
+    val albumSongsResolved = true
     val filteredAlbumSongs = remember(albumSongs, searchQuery) {
         val query = searchQuery.trim()
         if (query.isBlank()) {
@@ -180,13 +179,22 @@ fun AlbumDetailScreen(
             emptyList()
         }
     }
-    val albumArtUri = mainViewModel.getAlbumArtUri(album?.artAlbumId ?: albumSongs.firstOrNull()?.albumId ?: 0L)
+    val albumArtworkRevision = remember(albumSongs) {
+        albumSongs.joinToString("|") {
+            listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|")
+        }
+    }
     val albumPreviewModel by produceState<Any?>(
-        initialValue = albumArtUri,
-        albumSongs.firstOrNull()?.let { listOf(it.playlistIdentityKey(), it.dateModified, it.fileSize).joinToString("|") }
+        initialValue = null,
+        albumArtworkRevision
     ) {
         value = withContext(Dispatchers.IO) {
-            albumSongs.firstOrNull()?.let(mainViewModel::getOriginalCoverModel) ?: albumArtUri
+            albumSongs.asSequence()
+                .mapNotNull { song ->
+                    mainViewModel.getAlbumCoverArtBitmap(song)
+                        ?: mainViewModel.getOriginalCoverModel(song)
+                }
+                .firstOrNull()
         }
     }
     var coverPreviewVisible by remember(albumPreviewModel) { mutableStateOf(false) }
@@ -236,9 +244,9 @@ fun AlbumDetailScreen(
             .flatMap { splitGenreNames(it.genre) }
             .distinctBy { it.lowercase(Locale.ROOT) }
     }
-    val participatingArtists = remember(albumSongs) {
+    val participatingArtists = remember(albumSongs, parseFeaturedArtists) {
         albumSongs
-            .flatMap { splitArtistNames(it.artist) }
+            .flatMap { artistNamesForSong(it, parseFeaturedArtists) }
             .distinctBy { it.lowercase(Locale.ROOT) }
     }
     val participatingComposers = remember(albumSongs) {
@@ -278,12 +286,16 @@ fun AlbumDetailScreen(
             )
         }
     }
-    val artistDisplayItems = remember(participatingArtists, albumSongs, librarySongs, showAlbumArtists) {
+    val artistDisplayItems = remember(participatingArtists, albumSongs, librarySongs, showAlbumArtists, parseFeaturedArtists) {
         participatingArtists.map { artist ->
             // The artist section on an album page describes the tracks actually
             // performed by this artist. Album-artist participation must not
             // inflate the song count shown for the current album.
-            val artistSongs = albumSongs.filter { it.artist.matchesArtistName(artist) }
+            val artistSongs = albumSongs.filter {
+                artistNamesForSong(it, parseFeaturedArtists).any { name ->
+                    name.equals(artist, ignoreCase = com.ella.music.data.NameSplitConfigStore.tagIgnoreCase)
+                }
+            }
             val artistAlbums = mainViewModel.getParticipatedAlbumsForArtist(artist) +
                 if (showAlbumArtists) mainViewModel.getReleaseAlbumsForArtist(artist) else emptyList()
             buildAlbumMetadataDisplayItem(
@@ -897,10 +909,10 @@ fun AlbumDetailScreen(
             EllaMiuixBottomSheet(
                 show = true,
                 enableNestedScroll = false,
-                title = stringResource(R.string.common_select_artist),
+                title = stringResource(R.string.song_more_select_artist),
                 onDismissRequest = { albumArtistChoices = emptyList() }
             ) {
-                ArtistPickerSheet(
+                ArtistPickerContent(
                     artists = albumArtistChoices,
                     mainViewModel = mainViewModel,
                     onArtistSelected = { artist ->
@@ -970,7 +982,9 @@ fun AlbumDetailScreen(
         if (coverPreviewVisible && albumPreviewModel != null) {
             CoverPreviewDialog(
                 model = albumPreviewModel!!,
-                title = album?.name.orEmpty(),
+                title = album?.name
+                    ?.takeUnless(com.ella.music.data.LibraryNormalizer::isGeneratedUnknownAlbumPlaceholder)
+                    ?: stringResource(R.string.player_unknown_album),
                 onDismiss = { coverPreviewVisible = false }
             )
         }

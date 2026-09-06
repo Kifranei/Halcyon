@@ -1,15 +1,14 @@
 package com.ella.music
 
-import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -43,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -53,12 +53,16 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -66,19 +70,26 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import com.ella.music.data.AllFilesAccess
 import com.ella.music.data.BottomBarGlassEffect
+import com.ella.music.data.BottomBarStyle
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.data.repository.MusicScanSummary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import com.ella.music.ui.components.MiniPlayerLyricTiming
+import com.ella.music.ui.components.BottomBarLiquidGlassConfig
+import com.ella.music.ui.components.LocalSharedAppBackgroundVisible
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.TagEditorEditTracker
+import com.ella.music.ui.components.supportsNowPlayingFlowBackground
 import com.ella.music.ui.components.updateEllaDynamicShortcuts
 import com.ella.music.ui.navigation.AppNavigation
 import com.ella.music.ui.navigation.EXTRA_SHORTCUT_ROUTE
@@ -89,9 +100,12 @@ import com.ella.music.ui.navigation.SHORTCUT_ACTION_PLAY
 import com.ella.music.ui.navigation.SHORTCUT_ACTION_SHUFFLE_ALL
 import com.ella.music.player.DesktopLyricService
 import com.ella.music.ui.player.PlayerScreen
+import com.ella.music.ui.player.AppNowPlayingFlowBackground
+import com.ella.music.ui.player.rememberAppNowPlayingArtwork
 import com.ella.music.ui.settings.BackupType
 import com.ella.music.ui.settings.WebDavCloudRestoreCoordinator
 import com.ella.music.ui.settings.availableBackupTypes
+import com.ella.music.ui.settings.hasPortableBackupAssets
 import com.ella.music.ui.settings.toWebDavRestoreTypes
 import com.ella.music.ui.search.LocalLibrarySearchDockState
 import com.ella.music.ui.search.rememberLibrarySearchDockState
@@ -111,20 +125,20 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun EllaApp(
     mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    televisionFocusRequester: FocusRequester? = null
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = when (val route = navBackStackEntry?.destination?.route) {
-        Screen.MetadataCategory.route -> navBackStackEntry
-            ?.arguments
-            ?.getString("type")
-            ?.let(Screen.MetadataCategory::createRoute)
-            ?: route
-        else -> route
-    }
+    val currentRoute = resolvedCurrentRoute(
+        destinationRoute = navBackStackEntry?.destination?.route,
+        fromDock = navBackStackEntry?.arguments?.let { args ->
+            if (args.containsKey("fromDock")) args.getBoolean("fromDock") else null
+        },
+        metadataCategoryType = navBackStackEntry?.arguments?.getString("type")
+    )
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val settingsManager = remember { SettingsManager.getInstance(context) }
@@ -139,17 +153,24 @@ fun EllaApp(
                 miniPlayerLyricsEnabled = settingsManager.miniPlayerLyricsEnabled.first(),
                 miniPlayerRightButton = settingsManager.miniPlayerRightButton.first(),
                 miniPlayerSwipeToOpenPlayer = settingsManager.miniPlayerSwipeToOpenPlayer.first(),
+                bottomBarStyle = settingsManager.bottomBarStyle.first(),
                 bottomBarGlassEffect = settingsManager.bottomBarGlassEffect.first(),
+                bottomBarCornerRadius = settingsManager.bottomBarCornerRadius.first(),
+                bottomBarLiquidBlurRadius = settingsManager.bottomBarLiquidBlurRadius.first(),
+                bottomBarLiquidRefractionHeight = settingsManager.bottomBarLiquidRefractionHeight.first(),
+                bottomBarLiquidRefractionAmount = settingsManager.bottomBarLiquidRefractionAmount.first(),
+                bottomBarLiquidChromaticAberration = settingsManager.bottomBarLiquidChromaticAberration.first(),
                 bottomDockItems = settingsManager.bottomDockItems.first(),
+                bottomDockStartupItem = settingsManager.bottomDockStartupItem.first(),
                 appWallpaperEnabled = settingsManager.appWallpaperEnabled.first(),
                 appWallpaperUri = settingsManager.appWallpaperUri.first(),
                 appWallpaperOpacity = settingsManager.appWallpaperOpacity.first(),
                 appWallpaperDim = settingsManager.appWallpaperDim.first(),
                 appWallpaperContentOverlay = settingsManager.appWallpaperContentOverlay.first(),
+                appNowPlayingFlowBackground = settingsManager.appNowPlayingFlowBackground.first(),
                 startupPosterEnabled = settingsManager.startupPosterEnabled.first(),
                 startupPosterUri = settingsManager.startupPosterUri.first(),
-                startupPosterDurationMs = settingsManager.startupPosterDurationMs.first(),
-                notificationPermissionPromptHandled = settingsManager.notificationPermissionPromptHandled.first()
+                startupPosterDurationMs = settingsManager.startupPosterDurationMs.first()
             )
         }
     }
@@ -168,17 +189,41 @@ fun EllaApp(
     var playerOverlayOpenToken by remember { mutableIntStateOf(0) }
     var snapPlayerOverlay by remember { mutableStateOf(false) }
     suspend fun openPlaybackSource() {
-        val songKey = playerViewModel.currentSong.value?.playlistIdentityKey()
-        val source = com.ella.music.data.PlaybackSourceNavigation.resolvedSourceKey(songKey)
-            ?: playerViewModel.playbackSourceKey.value
+        // The queue occurrence carries the authoritative source. A song can occur more than
+        // once in the queue, and the bridge's process-wide fallback may still point at an older
+        // occurrence. Respect an explicit empty source instead of jumping to that stale route.
+        val activeSong = playerViewModel.currentSong.value
+        val source = if (activeSong?.playbackSourceKey != null) {
+            activeSong.playbackSourceKey
+                .takeIf(com.ella.music.data.PlaybackSourceNavigation::isNavigableSourceKey)
+        } else {
+            com.ella.music.data.PlaybackSourceNavigation.resolvedSourceKey(
+                activeSong?.playlistIdentityKey()
+            )
+                ?: playerViewModel.playbackSourceKey.value
+                ?.takeIf(com.ella.music.data.PlaybackSourceNavigation::isNavigableSourceKey)
+                ?: com.ella.music.data.PlaybackSourceNavigation.resolvedSourceKey()
+        }
         val route = playbackSourceRoute(source) ?: return
         val entry = navController.currentBackStackEntry
+        val activeRoute = resolvedCurrentRoute(
+            destinationRoute = entry?.destination?.route,
+            fromDock = entry?.arguments?.let { args ->
+                if (args.containsKey("fromDock")) args.getBoolean("fromDock") else null
+            },
+            metadataCategoryType = entry?.arguments?.getString("type")
+        )
         val alreadyThere = isAtPlaybackSourceRoute(
             destinationRoute = entry?.destination?.route,
             argument = { name -> entry?.arguments.navArgument(name) },
             target = route
         )
-        if (!alreadyThere) navController.navigate(route)
+        if (!alreadyThere) {
+            navController.navigatePlaybackSourceRoute(
+                route = route,
+                currentRoute = activeRoute
+            )
+        }
         withTimeoutOrNull(1_200L) {
             snapshotFlow { navController.currentBackStackEntry }.first { current ->
                 isAtPlaybackSourceRoute(
@@ -206,6 +251,27 @@ fun EllaApp(
         argument = { name -> navBackStackEntry?.arguments.navArgument(name) }
     )
     var returnToPlayerRoute by remember { mutableStateOf<String?>(null) }
+    val previousRouteIdentity = remember(navBackStackEntry) {
+        val previous = navController.previousBackStackEntry
+        navRouteIdentity(
+            destinationRoute = previous?.destination?.route,
+            argument = { name -> previous?.arguments.navArgument(name) }
+        )
+    }
+    val restorePlayerOnBack = shouldRestorePlayerOnBack(returnToPlayerRoute, previousRouteIdentity)
+    PredictiveBackHandler(enabled = restorePlayerOnBack) { progress ->
+        snapPlayerOverlay = true
+        showPlayerOverlay = true
+        playerDismissProgress = 0f
+        try {
+            progress.collect { }
+        } catch (cancelled: CancellationException) {
+            snapPlayerOverlay = true
+            showPlayerOverlay = false
+            throw cancelled
+        }
+        navController.popBackStack()
+    }
     LaunchedEffect(currentRouteIdentity) {
         val saved = returnToPlayerRoute ?: return@LaunchedEffect
         if (currentRouteIdentity == saved) {
@@ -216,8 +282,10 @@ fun EllaApp(
             snapPlayerOverlay = true
             showPlayerOverlay = true
         } else if (showPlayerOverlay) {
-            // Keep the player covering the previous page until the destination is on-screen,
-            // then drop it. Hiding first flashes Home under the overlay (#495).
+            // Wait until the destination has painted. Hiding on the same frame as the
+            // route change flashes Home under the overlay (#495, #564).
+            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { }
             snapPlayerOverlay = true
             showPlayerOverlay = false
             playerDismissProgress = 0f
@@ -285,6 +353,7 @@ fun EllaApp(
     val setupWizardCompleted by settingsManager.setupWizardCompleted.collectAsState(initial = true)
     val fullTagSearchPromptHandled by settingsManager.fullTagSearchPromptHandled.collectAsState(initial = true)
     val localPlaylistScanPromptHandled by settingsManager.localPlaylistScanPromptHandled.collectAsState(initial = true)
+    val allFilesAccessPromptHandled by settingsManager.allFilesAccessPromptHandled.collectAsState(initial = true)
     val autoScanLocalPlaylists by settingsManager.autoScanLocalPlaylists.collectAsState(initial = false)
     val shortcutLibraryLabel by settingsManager.shortcutLibraryLabel.collectAsState(initial = SettingsManager.DEFAULT_SHORTCUT_LIBRARY_LABEL)
     val shortcutPlaylistsLabel by settingsManager.shortcutPlaylistsLabel.collectAsState(initial = SettingsManager.DEFAULT_SHORTCUT_PLAYLISTS_LABEL)
@@ -294,6 +363,7 @@ fun EllaApp(
     var showInitialScanPrompt by remember { mutableStateOf(false) }
     var showFullTagSearchPrompt by remember { mutableStateOf(false) }
     var showLocalPlaylistScanPrompt by remember { mutableStateOf(false) }
+    var showAllFilesAccessPrompt by remember { mutableStateOf(false) }
     var localPlaylistAutoScanHandled by rememberSaveable { mutableStateOf(false) }
 
     // #200: a single scan — or a burst of quick back-to-back scans (e.g. after toggling several
@@ -337,6 +407,21 @@ fun EllaApp(
 
     LaunchedEffect(currentProcessingIntent.value) {
         val activity = context as? Activity
+        val processingIntent = currentProcessingIntent.value
+        if (
+            processingIntent?.action == MainActivity.ACTION_MEDIA_NOTIFICATION_CLICK &&
+            processingIntent.getBooleanExtra(MainActivity.EXTRA_OPEN_PLAYER_FROM_NOTIFICATION, false)
+        ) {
+            val currentSong = playerViewModel.currentSong.value ?: withTimeoutOrNull(2_000L) {
+                playerViewModel.currentSong.first { it != null }
+            }
+            if (currentSong != null) {
+                playerDismissProgress = 0f
+                snapPlayerOverlay = false
+                playerOverlayOpenToken++
+                showPlayerOverlay = true
+            }
+        }
         val shortcutAction = currentProcessingIntent.value?.resolveShortcutAction().orEmpty()
         when (shortcutAction) {
             SHORTCUT_ACTION_PLAY -> {
@@ -397,6 +482,10 @@ fun EllaApp(
         }
         currentProcessingIntent.value?.removeExtra(EXTRA_SHORTCUT_ACTION)
         currentProcessingIntent.value?.removeExtra(EXTRA_SHORTCUT_ROUTE)
+        currentProcessingIntent.value?.removeExtra(MainActivity.EXTRA_OPEN_PLAYER_FROM_NOTIFICATION)
+        if (currentProcessingIntent.value?.action == MainActivity.ACTION_MEDIA_NOTIFICATION_CLICK) {
+            currentProcessingIntent.value?.action = null
+        }
         currentProcessingIntent.value?.setData(null)
     }
 
@@ -452,6 +541,7 @@ fun EllaApp(
     val showBottomBar = currentRoute.isBottomDockRoute()
     val canCompactBottomDock = showBottomBar
     var bottomDockMode by rememberSaveable { mutableStateOf(BottomDockMode.Expanded) }
+    var normalBottomDockHeightPx by remember { mutableIntStateOf(0) }
 
     val currentSong by playerViewModel.currentSong.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
@@ -508,6 +598,31 @@ fun EllaApp(
         }
     }
 
+    val allFilesAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        scope.launch {
+            settingsManager.setAllFilesAccessPromptHandled(true)
+            if (AllFilesAccess.isGranted(context)) {
+                mainViewModel.scanMusic()
+            }
+        }
+    }
+
+    LaunchedEffect(
+        libraryCacheLoaded,
+        allFilesAccessPromptHandled,
+        setupWizardCompleted,
+        showInitialScanPrompt,
+        showFullTagSearchPrompt,
+        showLocalPlaylistScanPrompt
+    ) {
+        if (!libraryCacheLoaded || !setupWizardCompleted) return@LaunchedEffect
+        if (allFilesAccessPromptHandled || AllFilesAccess.isGranted(context)) return@LaunchedEffect
+        if (showInitialScanPrompt || showFullTagSearchPrompt || showLocalPlaylistScanPrompt) return@LaunchedEffect
+        showAllFilesAccessPrompt = true
+    }
+
     LaunchedEffect(
         libraryCacheLoaded,
         localPlaylistScanPromptHandled,
@@ -529,6 +644,7 @@ fun EllaApp(
     DisposableEffect(lifecycleOwner, mainViewModel, playerViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                com.ella.music.ui.components.clearArtworkModelMemoryCache()
                 playerViewModel.ensurePlayerConnected()
                 TagEditorEditTracker.consume()?.let { editedSong ->
                     mainViewModel.refreshSongAfterExternalEdit(editedSong) { updatedSong ->
@@ -554,6 +670,22 @@ fun EllaApp(
         initial = initialUiSettings.miniPlayerSwipeToOpenPlayer
     )
     val bottomBarGlassEffect by settingsManager.bottomBarGlassEffect.collectAsState(initial = initialUiSettings.bottomBarGlassEffect)
+    val bottomBarStyle by settingsManager.bottomBarStyle.collectAsState(initial = initialUiSettings.bottomBarStyle)
+    val bottomBarCornerRadius by settingsManager.bottomBarCornerRadius.collectAsState(
+        initial = initialUiSettings.bottomBarCornerRadius
+    )
+    val bottomBarLiquidBlurRadius by settingsManager.bottomBarLiquidBlurRadius.collectAsState(
+        initial = initialUiSettings.bottomBarLiquidBlurRadius
+    )
+    val bottomBarLiquidRefractionHeight by settingsManager.bottomBarLiquidRefractionHeight.collectAsState(
+        initial = initialUiSettings.bottomBarLiquidRefractionHeight
+    )
+    val bottomBarLiquidRefractionAmount by settingsManager.bottomBarLiquidRefractionAmount.collectAsState(
+        initial = initialUiSettings.bottomBarLiquidRefractionAmount
+    )
+    val bottomBarLiquidChromaticAberration by settingsManager.bottomBarLiquidChromaticAberration.collectAsState(
+        initial = initialUiSettings.bottomBarLiquidChromaticAberration
+    )
     val bottomDockItemIds by settingsManager.bottomDockItems.collectAsState(
         initial = initialUiSettings.bottomDockItems
     )
@@ -564,27 +696,15 @@ fun EllaApp(
     val appWallpaperContentOverlay by settingsManager.appWallpaperContentOverlay.collectAsState(
         initial = initialUiSettings.appWallpaperContentOverlay
     )
+    val appNowPlayingFlowBackground by settingsManager.appNowPlayingFlowBackground.collectAsState(
+        initial = initialUiSettings.appNowPlayingFlowBackground
+    )
     val startupPosterEnabled by settingsManager.startupPosterEnabled.collectAsState(initial = initialUiSettings.startupPosterEnabled)
     val startupPosterUri by settingsManager.startupPosterUri.collectAsState(initial = initialUiSettings.startupPosterUri)
     val startupPosterDurationMs by settingsManager.startupPosterDurationMs.collectAsState(
         initial = initialUiSettings.startupPosterDurationMs
     )
-    val notificationPermissionPromptHandled by settingsManager.notificationPermissionPromptHandled.collectAsState(
-        initial = initialUiSettings.notificationPermissionPromptHandled
-    )
     var showStartupPoster by rememberSaveable { mutableStateOf(true) }
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        scope.launch { settingsManager.setNotificationPermissionPromptHandled(true) }
-        if (!granted) {
-            Toast.makeText(
-                context,
-                context.getString(R.string.notification_permission_denied_hint),
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
 
     LaunchedEffect(startupPosterEnabled, startupPosterUri, startupPosterDurationMs) {
         if (startupPosterEnabled && startupPosterUri.isNotBlank() && showStartupPoster) {
@@ -665,22 +785,94 @@ fun EllaApp(
             )
         }
     val currentTabRoute = currentRoute.toCurrentTabRoute()
+    val renderedBottomBarGlassEffect = when (bottomBarStyle) {
+        BottomBarStyle.Floating -> BottomBarGlassEffect.Blur
+        BottomBarStyle.LiquidGlass -> BottomBarGlassEffect.LiquidGlass
+        BottomBarStyle.Normal -> bottomBarGlassEffect
+    }
 
     val wallpaperVisible = appWallpaperEnabled && appWallpaperUri.isNotBlank()
+    val nowPlayingFlowVisible = !wallpaperVisible &&
+        appNowPlayingFlowBackground &&
+        currentSong != null &&
+        supportsNowPlayingFlowBackground(navBackStackEntry?.destination?.route)
+    val appNowPlayingArtwork = currentSong
+        ?.takeIf { nowPlayingFlowVisible }
+        ?.let { song ->
+            rememberAppNowPlayingArtwork(
+                song = song,
+                mainViewModel = mainViewModel,
+                light = !isDarkTheme
+            )
+    }
+    val startupRoute = bottomDockSpecs[initialUiSettings.bottomDockStartupItem]
+        ?.takeIf { initialUiSettings.bottomDockStartupItem in initialUiSettings.bottomDockItems }
+        ?.route
+        ?: Screen.Home.route
+    val sharedAppBackgroundVisible = wallpaperVisible || nowPlayingFlowVisible
     val startupPosterVisible = startupPosterEnabled && startupPosterUri.isNotBlank() && showStartupPoster
-    LaunchedEffect(startupPosterVisible, notificationPermissionPromptHandled) {
+    val televisionFocusManager = LocalFocusManager.current
+
+    // The root TV focus target lives in MainActivity so it can also receive media-key events.
+    // Navigation replaces the focused destination, though, and Compose does not automatically
+    // transfer focus to the newly composed destination. Re-enter the focus tree after each route
+    // change (and after the startup poster disappears) so a remote never lands on an unfocused
+    // screen. The small retry window covers lazy content and the 300 ms NavHost transition.
+    LaunchedEffect(
+        currentRouteIdentity,
+        startupPosterVisible,
+        televisionFocusRequester
+    ) {
+        val requester = televisionFocusRequester ?: return@LaunchedEffect
         if (startupPosterVisible) return@LaunchedEffect
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
-        if (notificationPermissionPromptHandled) return@LaunchedEffect
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-            scope.launch { settingsManager.setNotificationPermissionPromptHandled(true) }
-        } else {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+
+        delay(320L)
+        repeat(5) { attempt ->
+            withFrameNanos { }
+            val rootFocused = runCatching { requester.requestFocus() }.getOrDefault(false)
+            if (rootFocused) {
+                delay(32L)
+                if (televisionFocusManager.moveFocus(FocusDirection.Enter) ||
+                    televisionFocusManager.moveFocus(FocusDirection.Next)
+                ) {
+                    return@LaunchedEffect
+                }
+            }
+            if (attempt < 4) delay(80L)
         }
     }
     val contentModifier = Modifier
         .fillMaxSize()
-        .then(if (wallpaperVisible) Modifier else Modifier.background(MiuixTheme.colorScheme.background))
+        .then(if (sharedAppBackgroundVisible) Modifier else Modifier.background(MiuixTheme.colorScheme.background))
+    val normalBottomDockHeight = with(LocalDensity.current) { normalBottomDockHeightPx.toDp() }
+    val normalBottomDockSwipe = normalBottomDockSwipeModifier(
+        enabled = bottomBarStyle == BottomBarStyle.Normal && showBottomBar && !showPlayerOverlay,
+        tabs = tabs,
+        currentRoute = currentRoute,
+        onNavigate = { route ->
+            bottomDockMode = BottomDockMode.Expanded
+            if (!currentRoute.matchesRoute(route)) {
+                navController.navigateBottomDockRoute(route, currentRoute)
+            }
+        },
+        onNavigateSearch = {
+            bottomDockMode = BottomDockMode.Expanded
+            val route = Screen.LibrarySearch.createRoute()
+            if (!currentRoute.matchesRoute(route)) {
+                navController.navigateBottomDockRoute(route, currentRoute)
+            }
+        }
+    )
+    val appNavigationModifier = contentModifier
+        .then(
+            if (bottomBarStyle == BottomBarStyle.Normal && showBottomBar && normalBottomDockHeight > 0.dp) {
+                Modifier.padding(bottom = normalBottomDockHeight)
+            } else {
+                Modifier
+            }
+        )
+        .nestedScroll(dockScrollConnection)
+        .then(normalBottomDockSwipe)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -716,9 +908,10 @@ fun EllaApp(
                         showPlayerOverlay = false
                         playerDismissProgress = 0f
                     }
-                    navController.navigate(route)
+                    navController.navigateAppRoute(route, currentRoute)
                 },
-                LocalLibrarySearchDockState provides librarySearchDockState
+                LocalLibrarySearchDockState provides librarySearchDockState,
+                LocalSharedAppBackgroundVisible provides sharedAppBackgroundVisible
             ) {
             Box(
                 modifier = Modifier
@@ -766,13 +959,37 @@ fun EllaApp(
                         .fillMaxSize()
                         .background(contentOverlayColor)
                 )
+            } else if (nowPlayingFlowVisible) {
+                currentSong?.let { song ->
+                    AppNowPlayingFlowBackground(
+                        song = song,
+                        mainViewModel = mainViewModel,
+                        currentPositionMs = currentPosition,
+                        isPlaying = isPlaying,
+                        light = !isDarkTheme,
+                        modifier = Modifier.fillMaxSize(),
+                        artwork = appNowPlayingArtwork
+                    )
+                }
+                val contentOverlayAlpha = appWallpaperContentOverlay.coerceIn(0, 80) / 100f
+                val contentOverlayColor = if (isDarkTheme) {
+                    ComposeColor.Black.copy(alpha = (contentOverlayAlpha * 0.82f).coerceAtMost(0.70f))
+                } else {
+                    ComposeColor.White.copy(alpha = (contentOverlayAlpha * 0.95f).coerceAtMost(0.78f))
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(contentOverlayColor)
+                )
             }
                 AppNavigation(
                     navController = navController,
                     mainViewModel = mainViewModel,
                     playerViewModel = playerViewModel,
                     initialBottomDockItems = initialUiSettings.bottomDockItems,
-                    modifier = contentModifier.nestedScroll(dockScrollConnection),
+                    initialStartDestination = startupRoute,
+                    modifier = appNavigationModifier,
                     onNavigateToPlayer = {
                         playerDismissProgress = 0f
                         playerOverlayOpenToken++
@@ -801,7 +1018,15 @@ fun EllaApp(
                     bottomDockMode = bottomDockMode,
                     canCompact = canCompactBottomDock,
                     backdrop = miuixBackdrop,
-                    glassEffect = bottomBarGlassEffect,
+                    bottomBarStyle = bottomBarStyle,
+                    glassEffect = renderedBottomBarGlassEffect,
+                    bottomBarCornerRadiusDp = bottomBarCornerRadius,
+                    liquidGlassConfig = BottomBarLiquidGlassConfig(
+                        blurRadiusDp = bottomBarLiquidBlurRadius.toFloat(),
+                        refractionHeightDp = bottomBarLiquidRefractionHeight.toFloat(),
+                        refractionAmountDp = bottomBarLiquidRefractionAmount.toFloat(),
+                        chromaticAberration = bottomBarLiquidChromaticAberration / 100f,
+                    ),
                     stabilizeOverWallpaper = false,
                     mainViewModel = mainViewModel,
                     playerViewModel = playerViewModel,
@@ -834,7 +1059,14 @@ fun EllaApp(
                             navController.navigateBottomDockRoute(Screen.Home.route, currentRoute)
                         }
                     },
-                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                    modifier = if (bottomBarStyle == BottomBarStyle.Normal) {
+                        Modifier
+                            .fillMaxWidth()
+                            .align(androidx.compose.ui.Alignment.BottomCenter)
+                            .onSizeChanged { size -> normalBottomDockHeightPx = size.height }
+                    } else {
+                        Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                    }
                 )
             if (playerResident) {
                 Box(
@@ -853,6 +1085,7 @@ fun EllaApp(
                     mainViewModel = mainViewModel,
                     playerViewModel = playerViewModel,
                     playerVisible = showPlayerOverlay,
+                    restorePlayerOnBack = restorePlayerOnBack,
                     onBack = {
                         playerViewModel.setShowLyrics(false)
                         // The dismiss host already slid the player off-screen. Don't run a second
@@ -884,6 +1117,21 @@ fun EllaApp(
                 )
                 }
             }
+
+            AllFilesAccessPromptDialog(
+                show = showAllFilesAccessPrompt,
+                onDismiss = {
+                    showAllFilesAccessPrompt = false
+                    scope.launch { settingsManager.setAllFilesAccessPromptHandled(true) }
+                },
+                onConfirm = {
+                    showAllFilesAccessPrompt = false
+                    scope.launch { settingsManager.setAllFilesAccessPromptHandled(true) }
+                    runCatching {
+                        allFilesAccessLauncher.launch(AllFilesAccess.settingsIntent(context))
+                    }
+                }
+            )
 
             InitialScanPromptDialog(
                 show = showInitialScanPrompt,
@@ -994,7 +1242,9 @@ fun EllaApp(
                 },
                 onRestore = {
                     cloudCandidate ?: return@WebDavCloudRestorePromptDialog
-                    val availableTypes = cloudCandidate.root.availableBackupTypes()
+                    val availableTypes = cloudCandidate.root.availableBackupTypes(
+                        cloudCandidate.root.hasPortableBackupAssets()
+                    )
                     val configuredTypes = webDavRestoreDefaults.toWebDavRestoreTypes().intersect(availableTypes)
                     val selectedTypes = configuredTypes.ifEmpty {
                         availableTypes.ifEmpty { BackupType.entries.toSet() }
@@ -1054,15 +1304,22 @@ private data class EllaInitialUiSettings(
     val miniPlayerLyricsEnabled: Boolean,
     val miniPlayerRightButton: Int,
     val miniPlayerSwipeToOpenPlayer: Boolean,
+    val bottomBarStyle: BottomBarStyle,
     val bottomBarGlassEffect: BottomBarGlassEffect,
+    val bottomBarCornerRadius: Int,
+    val bottomBarLiquidBlurRadius: Int,
+    val bottomBarLiquidRefractionHeight: Int,
+    val bottomBarLiquidRefractionAmount: Int,
+    val bottomBarLiquidChromaticAberration: Int,
     val bottomDockItems: List<String>,
+    val bottomDockStartupItem: String,
     val appWallpaperEnabled: Boolean,
     val appWallpaperUri: String,
     val appWallpaperOpacity: Int,
     val appWallpaperDim: Int,
     val appWallpaperContentOverlay: Int,
+    val appNowPlayingFlowBackground: Boolean,
     val startupPosterEnabled: Boolean,
     val startupPosterUri: String,
     val startupPosterDurationMs: Int,
-    val notificationPermissionPromptHandled: Boolean
 )

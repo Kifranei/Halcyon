@@ -10,7 +10,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -35,6 +38,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,9 +53,11 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -192,12 +198,19 @@ fun RowScope.FloatingBottomBarItem(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val scale = LocalFloatingBottomBarTabScale.current
+    var focused by remember { mutableStateOf(false) }
     // Read the dynamic color from the bottom bar layer
     val contentColor = LocalFloatingBottomBarContentColor.current
 
     Column(
         modifier
             .clip(CircleShape)
+            .onFocusChanged { focused = it.hasFocus }
+            .border(
+                width = if (focused) 3.dp else 0.dp,
+                color = if (focused) MiuixTheme.colorScheme.primary else Color.Transparent,
+                shape = CircleShape
+            )
             .clickable(
                 interactionSource = null,
                 indication = null,
@@ -208,8 +221,9 @@ fun RowScope.FloatingBottomBarItem(
             .weight(1f)
             .graphicsLayer {
                 val s = scale()
-                scaleX = s
-                scaleY = s
+                val focusScale = if (focused) 1.06f else 1f
+                scaleX = s * focusScale
+                scaleY = s * focusScale
             },
         verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -232,17 +246,35 @@ fun FloatingBottomBar(
     tabsCount: Int,
     mode: FloatingBottomBarMode = FloatingBottomBarMode.LiquidGlass,
     disableRefraction: Boolean = false,
+    cornerRadiusDp: Float? = null,
+    liquidGlassConfig: BottomBarLiquidGlassConfig? = null,
     colors: FloatingBottomBarColors = FloatingBottomBarDefaults.colors(),
     content: @Composable RowScope.() -> Unit
 ) {
+    val context = LocalContext.current
+    val televisionDevice = remember(context) {
+        context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) ||
+            (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    }
     val isLight = MiuixTheme.colorScheme.background.simpleLuminance() > 0.5f
     val isInDark = !isLight
-    val pillShape = remember { CircleShape }
-    val isLiquidGlassMode = mode == FloatingBottomBarMode.LiquidGlass
-    val isBlurMode = mode == FloatingBottomBarMode.Blur
+    val resolvedCornerRadiusDp = (cornerRadiusDp ?: LocalBottomBarCornerRadiusDp.current)
+        .coerceIn(0f, 32f)
+    val resolvedLiquidGlassConfig = liquidGlassConfig ?: LocalBottomBarLiquidGlassConfig.current
+    val pillShape = remember(resolvedCornerRadiusDp) {
+        RoundedCornerShape(resolvedCornerRadiusDp.dp)
+    }
+    // TV renderers frequently lack the RuntimeShader path used by the refractive lens. Keep the
+    // same backdrop capture but use the simpler Gaussian blur path there; it also avoids the
+    // continuously animated refraction work that can saturate low-power TV CPUs.
+    val isLiquidGlassMode = mode == FloatingBottomBarMode.LiquidGlass && !televisionDevice
+    val isBlurMode = mode == FloatingBottomBarMode.Blur || televisionDevice
     val useLayeredSelection = isLiquidGlassMode && backdrop != null && !disableRefraction
     val containerColor =
-        if (isLiquidGlassMode) colors.containerColor.copy(0.4f) else colors.containerColor
+        if (isLiquidGlassMode) colors.containerColor.copy(0.4f)
+        else if (televisionDevice) colors.containerColor.copy(alpha = 0.72f)
+        else colors.containerColor
 
     val tabsBackdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
@@ -361,8 +393,10 @@ fun FloatingBottomBar(
             null
         }
 
-    val baseHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = -45f)
-    val pillHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = 90f)
+    val baseHighlight = if (televisionDevice) iosIndicatorSpecular
+        else rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = -45f)
+    val pillHighlight = if (televisionDevice) iosIndicatorSpecular
+        else rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = 90f)
 
     val combinedBackdrop = if (useLayeredSelection) {
         rememberCombinedBackdrop(backdrop, tabsBackdrop)
@@ -379,6 +413,7 @@ fun FloatingBottomBar(
         CompositionLocalProvider(LocalFloatingBottomBarContentColor provides colors.contentColor) {
             Row(
                 Modifier
+                    .focusGroup()
                     .onGloballyPositioned { coords ->
                         totalWidthPx = coords.size.width.toFloat()
                         val contentWidthPx = totalWidthPx - with(density) { 8.dp.toPx() }
@@ -407,11 +442,17 @@ fun FloatingBottomBar(
                                     if (!disableRefraction) {
                                         vibrancy()
                                     }
-                                    blur(4.dp.toPx(), 4.dp.toPx())
+                                    blur(
+                                        resolvedLiquidGlassConfig.blurRadiusDp.coerceAtLeast(0f).dp.toPx(),
+                                        resolvedLiquidGlassConfig.blurRadiusDp.coerceAtLeast(0f).dp.toPx(),
+                                    )
                                     if (!disableRefraction) {
                                         lens(
-                                            refractionHeight = 24.dp.toPx(),
-                                            refractionAmount = 24.dp.toPx(),
+                                            refractionHeight = resolvedLiquidGlassConfig.refractionHeightDp
+                                                .coerceAtLeast(0f).dp.toPx(),
+                                            refractionAmount = resolvedLiquidGlassConfig.refractionAmountDp
+                                                .coerceAtLeast(0f).dp.toPx(),
+                                            chromaticAberration = resolvedLiquidGlassConfig.chromaticAberration,
                                         )
                                     }
                                 },
@@ -467,11 +508,17 @@ fun FloatingBottomBar(
                                 if (!disableRefraction) {
                                     vibrancy()
                                 }
-                                blur(4.dp.toPx(), 4.dp.toPx())
+                                blur(
+                                    resolvedLiquidGlassConfig.blurRadiusDp.coerceAtLeast(0f).dp.toPx(),
+                                    resolvedLiquidGlassConfig.blurRadiusDp.coerceAtLeast(0f).dp.toPx(),
+                                )
                                 if (!disableRefraction) {
                                     lens(
-                                        refractionHeight = 24.dp.toPx(),
-                                        refractionAmount = 24.dp.toPx(),
+                                        refractionHeight = resolvedLiquidGlassConfig.refractionHeightDp
+                                            .coerceAtLeast(0f).dp.toPx(),
+                                        refractionAmount = resolvedLiquidGlassConfig.refractionAmountDp
+                                            .coerceAtLeast(0f).dp.toPx(),
+                                        chromaticAberration = resolvedLiquidGlassConfig.chromaticAberration,
                                     )
                                 }
                             },
@@ -506,10 +553,12 @@ fun FloatingBottomBar(
                                 val progress = dampedDragAnimation.pressProgress
                                 if (!disableRefraction) {
                                     lens(
-                                        refractionHeight = 10.dp.toPx() * progress,
-                                        refractionAmount = 14.dp.toPx() * progress,
+                                        refractionHeight = resolvedLiquidGlassConfig.refractionHeightDp
+                                            .coerceAtLeast(0f).dp.toPx() * progress,
+                                        refractionAmount = resolvedLiquidGlassConfig.refractionAmountDp
+                                            .coerceAtLeast(0f).dp.toPx() * progress,
                                         depthEffect = true,
-                                        chromaticAberration = 0.5f,
+                                        chromaticAberration = resolvedLiquidGlassConfig.chromaticAberration,
                                     )
                                 }
                             },

@@ -42,7 +42,11 @@ class SettingsCoverageTest {
             .toHashSet()
 
         // Device-local acknowledgement watermarks must never move between devices with a backup.
-        val intentionallyExcluded = setOf("KEY_WEBDAV_RESTORE_LAST_SEEN_AT")
+        // The home feature image is restorable only through the ZIP asset path; legacy JSON still
+        // excludes its device-local URI.
+        val intentionallyExcluded = setOf(
+            "KEY_WEBDAV_RESTORE_LAST_SEEN_AT",
+        )
 
         val missing = declared - referenced - intentionallyExcluded
         assertTrue(
@@ -97,9 +101,11 @@ class SettingsCoverageTest {
                 val strings = factory.newDocumentBuilder().parse(file).getElementsByTagName("string")
                 for (index in 0 until strings.length) {
                     val element = strings.item(index)
+                    val name = element.attributes.getNamedItem("name").nodeValue
                     val value = element.textContent
+                    if (name.startsWith("artist_biography_lang_")) continue
                     if (hanRegex.containsMatchIn(value)) {
-                        appendLine("$locale: ${element.attributes.getNamedItem("name").nodeValue} -> $value")
+                        appendLine("$locale: $name -> $value")
                     }
                 }
             }

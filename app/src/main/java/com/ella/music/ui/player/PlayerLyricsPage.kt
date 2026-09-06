@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -48,7 +49,6 @@ internal fun LyricsPlayerPage(
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
     lyricSourceMode: Int,
-    lyricParserEngine: Int,
     layoutProfile: PlayerLyricLayoutProfile,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily? = fontFamily,
@@ -62,6 +62,7 @@ internal fun LyricsPlayerPage(
     perspectiveEffect: Boolean,
     perspectiveYAngle: Int,
     lyricTextAlign: Int,
+    lyricPageVerticalAlignment: Int,
     palette: PlayerPalette,
     flowEffectMode: Int,
     currentPositionMs: Long,
@@ -91,7 +92,6 @@ internal fun LyricsPlayerPage(
     onSecondaryFontScale: (Float) -> Unit,
     onLyricSourceMode: (Int) -> Unit,
     onLyricFormatPreference: (Boolean) -> Unit,
-    onLyricParserEngine: (Int) -> Unit,
     onArtist: () -> Unit,
     onPrimaryTextSize: (Float) -> Unit,
     onSecondaryTextSize: (Float) -> Unit,
@@ -178,6 +178,7 @@ internal fun LyricsPlayerPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .clipToBounds()
                     .playerLyricPerspective(
                         enabled = perspectiveEffect,
                         angle = perspectiveYAngle,
@@ -239,7 +240,6 @@ internal fun LyricsPlayerPage(
             lyricFormatAvailability = lyricFormatAvailability,
             preferTtmlLyrics = preferTtmlLyrics,
             lyricSourceMode = lyricSourceMode,
-            lyricParserEngine = lyricParserEngine,
             layoutProfile = layoutProfile,
             fontScale = fontScale,
             secondaryFontScale = secondaryFontScale,
@@ -269,10 +269,6 @@ internal fun LyricsPlayerPage(
             onLyricFormatPreference = { preferTtml ->
                 lyricMenuExpanded = false
                 onLyricFormatPreference(preferTtml)
-            },
-            onLyricParserEngine = { engine ->
-                lyricMenuExpanded = false
-                onLyricParserEngine(engine)
             },
             onFontScale = onFontScale,
             onSecondaryFontScale = onSecondaryFontScale,

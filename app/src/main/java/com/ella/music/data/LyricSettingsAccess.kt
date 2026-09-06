@@ -12,8 +12,6 @@ import com.ella.music.data.SettingsManager.Companion.LYRIC_COMPACT_SECONDARY_TEX
 import com.ella.music.data.SettingsManager.Companion.LYRIC_COMPACT_SECONDARY_TEXT_SIZE_MIN_SP
 import com.ella.music.data.SettingsManager.Companion.LYRIC_FONT_SCALE_MIN
 import com.ella.music.data.SettingsManager.Companion.LYRIC_FONT_SCALE_ULTRA_WIDE_MAX
-import com.ella.music.data.SettingsManager.Companion.LYRIC_PARSER_ENGINE_AUTO
-import com.ella.music.data.SettingsManager.Companion.LYRIC_PARSER_ENGINE_ELLA
 import com.ella.music.data.SettingsManager.Companion.LYRIC_SECONDARY_FONT_SCALE_MIN
 import com.ella.music.data.SettingsManager.Companion.LYRIC_SECONDARY_FONT_SCALE_ULTRA_WIDE_MAX
 import com.ella.music.data.SettingsManager.Companion.LYRIC_SOURCE_AUTO
@@ -53,8 +51,8 @@ import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_ORIGINAL_CJK_FONT
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_ORIGINAL_WESTERN_FONT_NAME
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_ORIGINAL_WESTERN_FONT_PATH
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PAGE_KEEP_SCREEN_ON
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PAGE_VERTICAL_ALIGNMENT
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PAGE_TRANSLATION
-import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PARSER_ENGINE
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PERSPECTIVE_EFFECT
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PERSPECTIVE_Y_ANGLE
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PRONUNCIATION_BELOW
@@ -97,13 +95,13 @@ interface LyricSettingsAccess {
     val lyricLineBlacklist: Flow<List<String>>
     val lyricOffsetOverrides: Flow<Map<String, Long>>
     val playerLyricTextAlign: Flow<Int>
+    val lyricPageVerticalAlignment: Flow<Int>
     val lyricPronunciationBelow: Flow<Boolean>
     val lyricPageTranslation: Flow<Boolean>
     val lyricPageKeepScreenOn: Flow<Boolean>
     val appleMusicLyricsWordLift: Flow<Boolean>
     val appleMusicLyricsSustainThresholdMs: Flow<Int>
     val lyricOpeningTemplate: Flow<String>
-    val lyricParserEngine: Flow<Int>
     val lyricShareCustomInfo: Flow<String>
     val lyricFontName: Flow<String>
     val lyricFontPath: Flow<String>
@@ -137,6 +135,7 @@ interface LyricSettingsAccess {
     val lyricPerspectiveEffect: Flow<Boolean>
     val lyricPerspectiveYAngle: Flow<Int>
     suspend fun setPlayerLyricTextAlign(align: Int)
+    suspend fun setLyricPageVerticalAlignment(alignment: Int)
     suspend fun setLyricPronunciationBelow(below: Boolean)
     suspend fun setLyricLineBlacklist(lines: List<String>)
     suspend fun setIgnoreLyricHeaderTags(enabled: Boolean)
@@ -173,7 +172,6 @@ interface LyricSettingsAccess {
     suspend fun setLyricFontItalic(enabled: Boolean)
     suspend fun setLyricFontApplyToPage(enabled: Boolean)
     suspend fun setLyricFontApplyToDesktop(enabled: Boolean)
-    suspend fun setLyricParserEngine(engine: Int)
 }
 
 internal class LyricSettingsAccessImpl(private val context: Context) : LyricSettingsAccess {
@@ -185,7 +183,11 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
             normalizeLyricSourcePriority(it[KEY_LYRIC_SOURCE_PRIORITY] ?: DEFAULT_LYRIC_SOURCE_PRIORITY)
         }
     override val lyricoPluginEnabledIds: Flow<Set<String>> =
-        context.dataStore.data.map { LyricoPluginManager.normalizeEnabledIds(it[KEY_LYRICO_PLUGIN_ENABLED_IDS]) }
+        context.dataStore.data.map { preferences ->
+            preferences[KEY_LYRICO_PLUGIN_ENABLED_IDS]
+                ?.let(LyricoPluginManager::normalizeEnabledIds)
+                ?: LyricoPluginManager.DEFAULT_ENABLED_SOURCE_IDS
+        }
     override val ignoreLyricHeaderTags: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_IGNORE_LYRIC_HEADER_TAGS] ?: true }
     override val hideLyricExtraInfo: Flow<Boolean> =
@@ -196,6 +198,14 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
         context.dataStore.data.map { parseLyricOffsetOverrides(it[KEY_LYRIC_OFFSET_OVERRIDES]) }
     override val playerLyricTextAlign: Flow<Int> =
         context.dataStore.data.map { (it[KEY_PLAYER_LYRIC_TEXT_ALIGN] ?: PLAYER_LYRIC_ALIGN_LEFT).coerceIn(0, 2) }
+    override val lyricPageVerticalAlignment: Flow<Int> =
+        context.dataStore.data.map {
+            (it[KEY_LYRIC_PAGE_VERTICAL_ALIGNMENT] ?: SettingsManager.DEFAULT_LYRIC_PAGE_VERTICAL_ALIGNMENT)
+                .coerceIn(
+                    SettingsManager.LYRIC_PAGE_VERTICAL_ALIGN_UPPER,
+                    SettingsManager.LYRIC_PAGE_VERTICAL_ALIGN_CENTER
+                )
+        }
     // Whether romaji / phonetic guides render BELOW the main lyric line (main → romaji → translation)
     // instead of above it. Default false = above.
     override val lyricPronunciationBelow: Flow<Boolean> =
@@ -216,9 +226,6 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
         }
     override val lyricOpeningTemplate: Flow<String> =
         context.dataStore.data.map { it[KEY_LYRIC_OPENING_TEMPLATE] ?: "" }
-
-    override val lyricParserEngine: Flow<Int> =
-        context.dataStore.data.map { it[KEY_LYRIC_PARSER_ENGINE] ?: LYRIC_PARSER_ENGINE_ELLA }
 
     override val lyricShareCustomInfo: Flow<String> =
         context.dataStore.data.map { it[KEY_LYRIC_SHARE_CUSTOM_INFO] ?: "" }
@@ -276,6 +283,15 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
 
     override suspend fun setPlayerLyricTextAlign(align: Int) {
         context.dataStore.edit { it[KEY_PLAYER_LYRIC_TEXT_ALIGN] = align.coerceIn(0, 2) }
+    }
+
+    override suspend fun setLyricPageVerticalAlignment(alignment: Int) {
+        context.dataStore.edit {
+            it[KEY_LYRIC_PAGE_VERTICAL_ALIGNMENT] = alignment.coerceIn(
+                SettingsManager.LYRIC_PAGE_VERTICAL_ALIGN_UPPER,
+                SettingsManager.LYRIC_PAGE_VERTICAL_ALIGN_CENTER
+            )
+        }
     }
 
     override suspend fun setLyricPronunciationBelow(below: Boolean) {
@@ -365,6 +381,7 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
     override suspend fun setLyricPerspectiveYAngle(angle: Int) {
         context.dataStore.edit { it[KEY_LYRIC_PERSPECTIVE_Y_ANGLE] = angle.coerceIn(0, 45) }
     }
+
 
     override suspend fun setLyricShareCustomInfo(info: String) {
         context.dataStore.edit {
@@ -505,12 +522,6 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
 
     override suspend fun setLyricFontApplyToDesktop(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRIC_FONT_APPLY_TO_DESKTOP] = enabled }
-    }
-
-    override suspend fun setLyricParserEngine(engine: Int) {
-        context.dataStore.edit {
-            it[KEY_LYRIC_PARSER_ENGINE] = engine.coerceIn(LYRIC_PARSER_ENGINE_AUTO, LYRIC_PARSER_ENGINE_ELLA)
-        }
     }
 
     private fun parseLyricOffsetOverrides(json: String?): Map<String, Long> {

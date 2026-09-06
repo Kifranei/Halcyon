@@ -11,20 +11,18 @@ import com.ella.music.ui.listmodel.MusicSortKeyCache
 import java.io.File
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,12 +32,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
 import androidx.activity.viewModels
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.Song
@@ -51,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.ella.music.ui.player.PlayerPalette
+import com.ella.music.ui.player.coverContentColor
 import com.ella.music.ui.player.loadPaletteCoverBitmap
 import com.ella.music.ui.theme.EllaTheme
 import com.ella.music.ui.components.ScriptFontPaths
@@ -71,7 +74,27 @@ class MainActivity : ComponentActivity() {
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) {
+        requestNotificationPermissionIfNeeded()
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        lifecycleScope.launch {
+            SettingsManager.getInstance(applicationContext).setNotificationPermissionPromptHandled(true)
+            if (!granted) {
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.notification_permission_denied_hint),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            notificationPermissionRequestInFlight = false
+        }
+    }
+
+    private var notificationPermissionRequestInFlight = false
 
     private var mainViewModel: MainViewModel? = null
     private var appliedLanguageTag: String? = null
@@ -139,8 +162,7 @@ class MainActivity : ComponentActivity() {
                 globalCjkFontPath = settingsManager.globalCjkFontPath.first(),
                 appFontWeight = settingsManager.lyricFontWeight.first(),
                 monetMode = settingsManager.monetColorMode.first(),
-                systemBarsMode = settingsManager.systemBarsMode.first(),
-                systemBarsReserveSpace = settingsManager.systemBarsReserveSpace.first()
+                systemBarsMode = settingsManager.systemBarsMode.first()
             )
         }
         appliedSystemBarsMode = startupAppearance.systemBarsMode
@@ -171,24 +193,10 @@ class MainActivity : ComponentActivity() {
             val systemBarsMode by settingsManager.systemBarsMode.collectAsState(
                 initial = startupAppearance.systemBarsMode
             )
-            val systemBarsReserveSpace by settingsManager.systemBarsReserveSpace.collectAsState(
-                initial = startupAppearance.systemBarsReserveSpace
-            )
             val monetSong by produceState<Song?>(null, playerVm) {
                 playerVm.currentSong.collect { value = it }
             }
-            // Seed color for cover-based Monet: extract a representative color from the current cover.
-            val coverSeed by produceState<ComposeColor?>(null, monetMode, monetSong?.id) {
-                val song = monetSong
-                value = if (monetMode == MONET_COVER && song != null) {
-                    withContext(Dispatchers.IO) {
-                        PlayerPalette.seedColor(loadPaletteCoverBitmap(this@MainActivity, song))
-                    }
-                } else {
-                    null
-                }
-            }
-
+            val playerCoverContentColor by settingsManager.playerCoverContentColor.collectAsState(initial = false)
             val systemDark = when (currentSystemNightMode) {
                 Configuration.UI_MODE_NIGHT_YES -> true
                 Configuration.UI_MODE_NIGHT_NO -> false
@@ -198,6 +206,32 @@ class MainActivity : ComponentActivity() {
                 THEME_DARK -> true
                 THEME_FOLLOW_SYSTEM -> systemDark
                 else -> false
+            }
+            // Seed color for cover-based Monet: extract a representative color from the current cover.
+            val coverSeed by produceState<ComposeColor?>(
+                null,
+                monetMode,
+                monetSong?.id,
+                playerCoverContentColor,
+                isDark
+            ) {
+                val song = monetSong
+                value = if (monetMode == MONET_COVER && song != null) {
+                    withContext(Dispatchers.IO) {
+                        // Global cover-based Monet must use the same song-specific artwork as the
+                        // player. MediaStore's album URI can point at a sibling track when one
+                        // album contains several different embedded covers.
+                        val bitmap = playerVm.getCoverArtBitmap(song)
+                            ?: loadPaletteCoverBitmap(this@MainActivity, song)
+                        if (playerCoverContentColor) {
+                            PlayerPalette.from(bitmap, light = !isDark).coverContentColor()
+                        } else {
+                            PlayerPalette.seedColor(bitmap)
+                        }
+                    }
+                } else {
+                    null
+                }
             }
 
             LaunchedEffect(appLanguage) {
@@ -270,43 +304,57 @@ class MainActivity : ComponentActivity() {
                 keyColor = coverSeed,
                 systemDarkOverride = systemDark
             ) {
-                val reservedHiddenBarInsets = if (systemBarsReserveSpace) {
-                    when (systemBarsMode) {
-                        SettingsManager.SYSTEM_BARS_MODE_HIDE_STATUS ->
-                            WindowInsets.statusBarsIgnoringVisibility
-                        SettingsManager.SYSTEM_BARS_MODE_HIDE_NAVIGATION ->
-                            WindowInsets.navigationBarsIgnoringVisibility
-                        SettingsManager.SYSTEM_BARS_MODE_HIDE_BOTH ->
-                            WindowInsets.statusBarsIgnoringVisibility.union(
-                                WindowInsets.navigationBarsIgnoringVisibility
-                            )
-                        else -> null
-                    }
-                } else {
-                    null
-                }
+                val televisionDevice = remember { isTelevisionDevice() }
+                val televisionFocusRequester = remember { FocusRequester() }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(
+                            if (televisionDevice) {
+                                Modifier
+                                    .focusRequester(televisionFocusRequester)
+                                    .focusable()
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        val nativeEvent = keyEvent.nativeKeyEvent
+                                        val handled = when (nativeEvent.keyCode) {
+                                            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                                            android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+                                            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
+                                            android.view.KeyEvent.KEYCODE_MEDIA_NEXT,
+                                            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> true
+                                            else -> false
+                                        }
+                                        if (handled && nativeEvent.action == android.view.KeyEvent.ACTION_UP) {
+                                            when (nativeEvent.keyCode) {
+                                                android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> playerVm.skipToNext()
+                                                android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> playerVm.skipToPrevious()
+                                                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> playerVm.pauseForMusicVideo()
+                                                android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> playerVm.resumeAfterMusicVideo()
+                                                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> playerVm.togglePlayPause()
+                                            }
+                                        }
+                                        handled
+                                    }
+                            } else {
+                                Modifier
+                            }
+                        )
                         .background(MiuixTheme.colorScheme.background)
                 ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (reservedHiddenBarInsets != null) {
-                                    Modifier.windowInsetsPadding(reservedHiddenBarInsets)
-                                } else {
-                                    Modifier
-                                }
-                            )
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         Scaffold(
                             modifier = Modifier.fillMaxSize(),
                             containerColor = ComposeColor.Transparent,
                             contentWindowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
-                            EllaApp(mainVm, playerVm, isDark)
+                            EllaApp(
+                                mainViewModel = mainVm,
+                                playerViewModel = playerVm,
+                                isDarkTheme = isDark,
+                                televisionFocusRequester = televisionFocusRequester.takeIf { televisionDevice }
+                            )
                         }
                     }
                 }
@@ -316,7 +364,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) window.applyHalcyonSystemBars(appliedSystemBarsMode)
+        if (hasFocus) {
+            window.applyHalcyonSystemBars(appliedSystemBarsMode)
+            // Some OEM permission controllers ignore a launcher call made while the first
+            // Activity window is still losing focus. Retry from the first focused frame.
+            requestNotificationPermissionIfNeeded()
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -325,17 +378,73 @@ class MainActivity : ComponentActivity() {
         window.applyHalcyonSystemBars(appliedSystemBarsMode)
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        requestNotificationPermissionIfNeeded()
+    }
+
     private fun checkAndRequestPermissions(): Boolean {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_AUDIO
         } else {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
+        if (ContextCompat.checkSelfPermission(this, audioPermission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissionLauncher.launch(audioPermission)
+            return false
+        }
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return false
+        }
+        return true
+    }
 
-        return if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissionLauncher.launch(permission)
-            false
-        } else true
+    /**
+     * Runtime notification permission requests are Activity operations. Waiting until the
+     * Activity is resumed avoids launching from the first Compose frame, which is ignored by
+     * several Android/OEM permission controllers. The audio permission callback retries this
+     * after a competing permission dialog has finished.
+     */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            isFinishing ||
+            isDestroyed ||
+            !hasWindowFocus() ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            notificationPermissionRequestInFlight
+        ) return
+
+        notificationPermissionRequestInFlight = true
+        lifecycleScope.launch {
+            val settings = SettingsManager.getInstance(applicationContext)
+            val handled = withContext(Dispatchers.IO) {
+                settings.notificationPermissionPromptHandled.first()
+            }
+            if (handled || ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            ) {
+                if (!handled) settings.setNotificationPermissionPromptHandled(true)
+                notificationPermissionRequestInFlight = false
+                return@launch
+            }
+
+            delay(250L)
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || isFinishing || isDestroyed) {
+                notificationPermissionRequestInFlight = false
+                return@launch
+            }
+            runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }.onFailure {
+                notificationPermissionRequestInFlight = false
+            }
+        }
     }
 
     private fun applyAppLanguage(languageTag: String): Boolean {
@@ -358,9 +467,16 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private companion object {
-        var startupPlaybackHandled = false
+    companion object {
+        const val ACTION_MEDIA_NOTIFICATION_CLICK = "com.ella.music.action.MEDIA_NOTIFICATION_CLICK"
+        const val EXTRA_OPEN_PLAYER_FROM_NOTIFICATION = "open_player_from_notification"
+        private var startupPlaybackHandled = false
     }
+
+    private fun isTelevisionDevice(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) ==
+            Configuration.UI_MODE_TYPE_TELEVISION
 
     private data class StartupAppearance(
         val themeMode: Int,
@@ -370,7 +486,6 @@ class MainActivity : ComponentActivity() {
         val globalCjkFontPath: String,
         val appFontWeight: Int,
         val monetMode: Int,
-        val systemBarsMode: Int,
-        val systemBarsReserveSpace: Boolean
+        val systemBarsMode: Int
     )
 }

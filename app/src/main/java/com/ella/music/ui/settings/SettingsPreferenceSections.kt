@@ -400,7 +400,7 @@ internal fun SettingsTagScrapingSection(
             SettingsFocusAnchor(active = highlightKey == "tag_scraping") {
                 WindowSpinnerPreference(
                     title = stringResource(R.string.settings_metadata_editor),
-                    summary = stringResource(R.string.settings_current_value, metadataEditorOptions.getOrNull(metadataEditorIndex)?.second.orEmpty()),
+                    summary = stringResource(R.string.settings_metadata_editor_summary),
                     items = metadataEditorEntries,
                     selectedIndex = metadataEditorIndex,
                     onSelectedIndexChange = { index ->
@@ -414,7 +414,7 @@ internal fun SettingsTagScrapingSection(
             }
             WindowSpinnerPreference(
                 title = stringResource(R.string.settings_lyric_timing_editor),
-                summary = stringResource(R.string.settings_current_value, lyricTimingEditorOptions.getOrNull(lyricTimingEditorIndex)?.second.orEmpty()),
+                summary = stringResource(R.string.settings_lyric_timing_editor_summary),
                 items = lyricTimingEditorEntries,
                 selectedIndex = lyricTimingEditorIndex,
                 onSelectedIndexChange = { index ->
@@ -427,7 +427,7 @@ internal fun SettingsTagScrapingSection(
             )
             WindowSpinnerPreference(
                 title = stringResource(R.string.settings_spectrum_viewer),
-                summary = stringResource(R.string.settings_current_value, spectrumViewerOptions[spectrumViewerIndex].second),
+                summary = stringResource(R.string.settings_spectrum_viewer_summary),
                 items = spectrumViewerEntries,
                 selectedIndex = spectrumViewerIndex,
                 onSelectedIndexChange = { index ->
@@ -485,6 +485,7 @@ internal fun SettingsScanSection(
         initial = SettingsManager.DEFAULT_ARTIST_SEPARATORS
     )
     val artistProtectedNames by settingsManager.artistProtectedNames.collectAsState(initial = "")
+    val parseFeaturedArtists by settingsManager.parseFeaturedArtists.collectAsState(initial = false)
     val genreSeparators by settingsManager.genreSeparators.collectAsState(
         initial = SettingsManager.DEFAULT_GENRE_SEPARATORS
     )
@@ -569,6 +570,16 @@ internal fun SettingsScanSection(
                     onCheckedChange = { scope.launch { settingsManager.setShowAlbumArtists(it) } }
                 )
             }
+            SettingsFocusAnchor(active = highlightKey == "parse_featured_artists") {
+                SwitchPreference(
+                    title = stringResource(R.string.settings_parse_featured_artists),
+                    summary = stringResource(R.string.settings_parse_featured_artists_summary),
+                    checked = parseFeaturedArtists,
+                    onCheckedChange = { enabled ->
+                        scope.launch { settingsManager.setParseFeaturedArtists(enabled) }
+                    }
+                )
+            }
             SettingsFocusAnchor(active = highlightKey == "show_artist_introduction") {
                 SwitchPreference(
                     title = stringResource(R.string.settings_show_artist_introduction),
@@ -587,10 +598,7 @@ internal fun SettingsScanSection(
                     .coerceIn(bioLabels.indices)
                 WindowSpinnerPreference(
                     title = stringResource(R.string.settings_artist_bio_download),
-                    summary = stringResource(
-                        R.string.settings_current_value,
-                        bioLabels[selectedBio]
-                    ),
+                    summary = stringResource(R.string.settings_artist_bio_download_summary),
                     items = bioLabels.map { DropdownItem(title = it) },
                     selectedIndex = selectedBio,
                     onSelectedIndexChange = { index ->
@@ -640,7 +648,7 @@ internal fun SettingsScanSection(
         )
     }
 
-    SettingsCardGroup(highlight = highlightKey == "scan") {
+    SettingsCardGroup {
         Column {
             SettingsFocusAnchor(active = highlightKey == "artist_separators") {
                 ArrowPreference(

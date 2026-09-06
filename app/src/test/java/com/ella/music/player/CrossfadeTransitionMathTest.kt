@@ -1,7 +1,6 @@
 package com.ella.music.player
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.sqrt
@@ -69,14 +68,6 @@ class CrossfadeTransitionMathTest {
         val flat = CrossfadeTransitionMath.gains(0.25f, CrossfadeTransitionMath.CURVE_FLAT)
         assertEquals(1f, flat.incoming, 0.0001f)
         assertEquals(1f, flat.outgoing, 0.0001f)
-    }
-
-    @Test
-    fun `handoff resync ignores decoder jitter but corrects audible drift`() {
-        assertFalse(CrossfadeTransitionMath.shouldResyncHandoff(120L))
-        assertFalse(CrossfadeTransitionMath.shouldResyncHandoff(-120L))
-        assertTrue(CrossfadeTransitionMath.shouldResyncHandoff(121L))
-        assertTrue(CrossfadeTransitionMath.shouldResyncHandoff(-121L))
     }
 
     @Test

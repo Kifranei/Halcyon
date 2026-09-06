@@ -23,8 +23,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.ella.music.R
+import com.ella.music.data.BottomBarStyle
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.decodeNeteaseKey
+import com.ella.music.data.artistNamesForSong
 import com.ella.music.data.matchesArtistName
 import com.ella.music.data.model.hasLyricMetadata
 import com.ella.music.data.model.hasTtmlLyricMetadata
@@ -77,6 +79,7 @@ fun LibrarySearchScreen(
         initial = SettingsManager.DEFAULT_SEARCH_CLICK_PLAYBACK_MODE
     )
     val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = true)
+    val parseFeaturedArtists by settingsManager.parseFeaturedArtists.collectAsState(initial = false)
     val artistCoverFolderUri by settingsManager.artistCoverFolderUri.collectAsState(initial = "")
     val fullTagSearchEnabled by settingsManager.fullTagSearchEnabled.collectAsState(initial = true)
     val songRatingDisplayMode by settingsManager.songRatingDisplayMode.collectAsState(
@@ -92,6 +95,10 @@ fun LibrarySearchScreen(
     val blockedFolders = remember(scanExcludeFolders) { scanExcludeFolders.toFolderSettingList() }
     val searchDock = LocalLibrarySearchDockState.current
     val useDockSearchBar = searchDock != null
+    val bottomBarStyle by settingsManager.bottomBarStyle.collectAsState(
+        initial = BottomBarStyle.LiquidGlass
+    )
+    val useTopSearchBar = !useDockSearchBar || bottomBarStyle == BottomBarStyle.Normal
     var localQuery by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.orEmpty()) }
     val query = if (searchDock != null) searchDock.query else localQuery
     fun updateQuery(value: String) {
@@ -364,6 +371,7 @@ fun LibrarySearchScreen(
         duplicatesOnlyActive,
         contentFilters,
         showAlbumArtists,
+        parseFeaturedArtists,
         requestedCategoryTypes,
         songs,
         albums,
@@ -388,6 +396,7 @@ fun LibrarySearchScreen(
         duplicatesOnlyActive,
         contentFilters,
         showAlbumArtists,
+        parseFeaturedArtists,
         requestedCategoryTypes,
         songs,
         albums,
@@ -414,11 +423,11 @@ fun LibrarySearchScreen(
                 songs.asSequence()
                     .flatMap { song ->
                         val names = if (showAlbumArtists) {
-                            (com.ella.music.data.splitArtistNames(song.artist) +
+                            (artistNamesForSong(song, parseFeaturedArtists) +
                                 com.ella.music.data.splitArtistNames(song.albumArtist))
                                 .distinctBy { it.tagIdentityKey() }
                         } else {
-                            com.ella.music.data.splitArtistNames(song.artist)
+                            artistNamesForSong(song, parseFeaturedArtists)
                         }
                         names.asSequence()
                             .filter { it.isNotBlank() && it.contains(trimmedQuery, ignoreCase = true) }
@@ -617,10 +626,12 @@ fun LibrarySearchScreen(
             .background(ellaPageBackground())
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        if (!useDockSearchBar) {
+        if (useTopSearchBar) {
             LibrarySearchTopBar(
                 query = query,
-                autoFocus = resolvedSearchAutoFocus,
+                autoFocus = if (useDockSearchBar) searchDock?.autoFocus else resolvedSearchAutoFocus,
+                autoSelectAll = searchDock?.selectAll == true,
+                onAutoSelectAllConsumed = { searchDock?.selectAll = false },
                 showBackButton = showBackButton,
                 onBack = onBack,
                 onQueryChange = { updateQuery(it) },
@@ -783,7 +794,11 @@ fun LibrarySearchScreen(
             },
             onSongAction = { actionSong = it },
             onActionTarget = { actionTarget = it },
-            onCommitSearch = { commitSearch() },
+            onCommitSearch = {
+                commitSearch()
+                keyboardController?.hide()
+                focusManager.clearFocus(force = true)
+            },
             onNavigateToAlbum = onNavigateToAlbum,
             onNavigateToArtist = onNavigateToArtist,
             onNavigateToPlaylist = onNavigateToPlaylist,
