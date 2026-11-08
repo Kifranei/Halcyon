@@ -106,7 +106,8 @@ internal fun PlayerScreenSheetHost(
                 onDismiss = { onSongInfoExpandedChange(false) },
                 onUpdateModifiedTime = { millis ->
                     song?.let { mainViewModel.updateSongModifiedTime(it, millis) } ?: false
-                }
+                },
+                onWritePermissionRequired = onWritePermissionRequired
             )
         }
     }

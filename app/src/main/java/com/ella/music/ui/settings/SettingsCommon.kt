@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.ui.components.EllaMiuixDialog
+import com.ella.music.ui.components.LocalBottomDockHeight
 import com.ella.music.ui.components.EllaMiuixDialogActions
 import top.yukonga.miuix.kmp.basic.TextField
 import kotlinx.coroutines.delay
@@ -130,10 +133,13 @@ internal fun SettingsFocusAnchor(
         MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
     }
     var lit by remember(active) { mutableStateOf(false) }
+    val bottomDockHeight = LocalBottomDockHeight.current
+    var reserveDockClearance by remember(active, requestToken) { mutableStateOf(active) }
     LaunchedEffect(active, requestToken) {
         if (!active) return@LaunchedEffect
         delay(180)
         bringIntoViewRequester.bringIntoView()
+        reserveDockClearance = false
         repeat(2) {
             lit = true
             delay(280)
@@ -148,6 +154,9 @@ internal fun SettingsFocusAnchor(
             .bringIntoViewRequester(bringIntoViewRequester)
     ) {
         content()
+        if (reserveDockClearance && bottomDockHeight > 0.dp) {
+            Spacer(modifier = Modifier.height(bottomDockHeight + 20.dp))
+        }
     }
 }
 

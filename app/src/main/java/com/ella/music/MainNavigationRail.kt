@@ -1,5 +1,6 @@
 package com.ella.music
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
@@ -10,15 +11,13 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.blur
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.ella.music.data.BottomBarStyle
 import top.yukonga.miuix.kmp.basic.NavigationRail
 import top.yukonga.miuix.kmp.basic.NavigationRailItem
 import top.yukonga.miuix.kmp.basic.NavigationRailState
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Adapted from KnSQL's App.kt SectionRail and ui/Adaptive.kt wide-screen layout. */
@@ -86,7 +85,7 @@ internal fun MainNavigationRail(
             NavigationRailItem(
                 selected = currentRoute.isSearchRoute(),
                 onClick = { if (!currentRoute.isSearchRoute()) onNavigateSearch() },
-                icon = MiuixIcons.Basic.Search,
+                icon = EllaIcons.Search,
                 label = stringResource(R.string.common_search)
             )
         }

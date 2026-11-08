@@ -117,6 +117,7 @@ private fun String.isLibraryAndScanSettingKey(): Boolean =
         this == "initial_scan_prompt_handled" ||
         this == "local_playlist_scan_prompt_handled" ||
         this == "custom_metadata_categories" ||
+        this == "custom_field_labels" ||
         this == "artist_separators" ||
         this == "artist_protected_names" ||
         this == "genre_separators" ||

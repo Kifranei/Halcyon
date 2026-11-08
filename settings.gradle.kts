@@ -11,6 +11,16 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Android publications of the local compose-miuix-ui checkout (main v0.9.5-rc04+).
+        // Each module publishes into its own build/repository/local.
+        maven { url = uri("../miuix/miuix-core/build/repository/local") }
+        maven { url = uri("../miuix/miuix-material/build/repository/local") }
+        maven { url = uri("../miuix/miuix-squircle/build/repository/local") }
+        maven { url = uri("../miuix/miuix-blur/build/repository/local") }
+        maven { url = uri("../miuix/miuix-ui/build/repository/local") }
+        maven { url = uri("../miuix/miuix-icons-symbol/build/repository/local") }
+        maven { url = uri("../miuix/miuix-glass/build/repository/local") }
+        maven { url = uri("../miuix/miuix-preference/build/repository/local") }
         // FFmpegKit's archived Android artifacts are mirrored here after their original
         // distribution repository was retired.
         maven { url = uri("https://maven.aliyun.com/repository/public") }

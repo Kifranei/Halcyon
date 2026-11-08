@@ -2,6 +2,7 @@
 
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,12 +60,8 @@ import top.yukonga.miuix.kmp.basic.TextField
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import com.ella.music.ui.components.EllaSpinnerPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -75,7 +72,7 @@ fun LyricPluginSourceSettingsScreen(
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
     val pluginManager = remember(context) { LyricoPluginManager(context, settingsManager) }
-    val enabledIds by settingsManager.lyricoPluginEnabledIds.collectAsState(initial = emptySet())
+    val enabledIds by settingsManager.lyricoPluginEnabledIds.collectAsStateSeeded(initial = emptySet())
     var reloadToken by remember { mutableIntStateOf(0) }
     var pendingDelete by remember { mutableStateOf<LyricoPluginSource?>(null) }
     var configTarget by remember { mutableStateOf<LyricoPluginSource?>(null) }
@@ -191,7 +188,7 @@ fun LyricPluginSourceSettingsScreen(
                                             onClick = { configTarget = source }
                                         ) {
                                             Icon(
-                                                imageVector = MiuixIcons.Regular.Settings,
+                                                imageVector = EllaIcons.SettingsOutline,
                                                 contentDescription = stringResource(R.string.settings_lyric_plugin_config),
                                                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                 modifier = Modifier.size(22.dp)
@@ -202,7 +199,7 @@ fun LyricPluginSourceSettingsScreen(
                                     if (!source.bundled) {
                                         IconButton(onClick = { pendingDelete = source }) {
                                             Icon(
-                                                imageVector = MiuixIcons.Regular.Delete,
+                                                imageVector = EllaIcons.Delete,
                                                 contentDescription = stringResource(R.string.common_delete),
                                                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                 modifier = Modifier.size(22.dp)
@@ -234,7 +231,7 @@ fun LyricPluginSourceSettingsScreen(
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -244,7 +241,7 @@ fun LyricPluginSourceSettingsScreen(
             actions = {
                 IconButton(onClick = { importLauncher.launch(PLUGIN_ZIP_MIME_TYPES) }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Download,
+                        imageVector = EllaIcons.Download,
                         contentDescription = stringResource(R.string.settings_lyric_plugin_import),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -367,7 +364,7 @@ private fun PluginConfigDropdown(
 ) {
     if (field.options.isEmpty()) return
     val selectedIndex = field.options.indexOfFirst { it.value == value }.takeIf { it >= 0 } ?: 0
-    WindowSpinnerPreference(
+    EllaSpinnerPreference(
         title = field.title,
         summary = field.summary ?: field.options.getOrNull(selectedIndex)?.summary.orEmpty(),
         items = field.options.map { option ->

@@ -2,6 +2,7 @@ package com.ella.music.viewmodel
 
 import com.ella.music.data.model.Song
 import com.ella.music.data.customCategoryValues
+import com.ella.music.data.customCategoryTagKey
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.splitGenreNames
 
@@ -27,6 +28,15 @@ data class MetadataCategoryItem(
     val representativeSong: Song? = null
 )
 
+
+/** ALBUM custom categories group by every merge field, but their visible title is only the album name. */
+fun MetadataCategoryItem.displayNameFor(type: String): String =
+    if (customCategoryTagKey(type) == "ALBUM") {
+        representativeSong?.album?.takeIf(String::isNotBlank) ?: name.substringBefore(" · ")
+    } else {
+        name
+    }
+
 internal data class ArtistAccumulator(
     val name: String,
     var songCount: Int = 0
@@ -39,6 +49,7 @@ internal fun Song.metadataCategoryNames(type: String): List<String> {
         "composer" -> splitArtistNames(composer)
         "arranger" -> splitArtistNames(arranger)
         "lyricist" -> splitArtistNames(lyricist)
+        "producer" -> splitArtistNames(producer)
         "folder" -> listOfNotNull(parentFolderPath())
         else -> customCategoryValues(type)
     }

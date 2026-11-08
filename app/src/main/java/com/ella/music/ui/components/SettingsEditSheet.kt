@@ -12,9 +12,6 @@ import com.ella.music.R
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Matches the close / centered title / save header of the home module ordering sheet. */
@@ -35,7 +32,7 @@ fun SettingsEditSheet(
         Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { if (closeEnabled) onDismissRequest() }, enabled = closeEnabled) {
-                    Icon(MiuixIcons.Regular.Close, stringResource(R.string.common_cancel),
+                    Icon(EllaIcons.Close, stringResource(R.string.common_cancel),
                         Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurface)
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -44,7 +41,7 @@ fun SettingsEditSheet(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(top = 2.dp))
                 }
                 IconButton(onClick = onSave, enabled = saveEnabled) {
-                    Icon(MiuixIcons.Regular.Ok, stringResource(R.string.common_save), Modifier.size(24.dp),
+                    Icon(EllaIcons.Ok, stringResource(R.string.common_save), Modifier.size(24.dp),
                         tint = MiuixTheme.colorScheme.primary.copy(alpha = if (saveEnabled) 1f else .35f))
                 }
             }

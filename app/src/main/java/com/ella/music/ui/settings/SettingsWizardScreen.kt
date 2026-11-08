@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,17 +44,14 @@ import com.ella.music.ui.about.aboutCardBlendColors
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
+import top.yukonga.miuix.kmp.material.isRenderEffectSupported
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Ok
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
+import com.ella.music.ui.components.EllaSpinnerPreference
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -115,7 +113,8 @@ fun SettingsWizardScreen(
     val bottomBarStyleOptions = listOf(
         com.ella.music.data.BottomBarStyle.Normal to stringResource(R.string.bottom_bar_style_normal),
         com.ella.music.data.BottomBarStyle.Floating to stringResource(R.string.bottom_bar_style_floating),
-        com.ella.music.data.BottomBarStyle.LiquidGlass to stringResource(R.string.bottom_bar_style_liquid)
+        com.ella.music.data.BottomBarStyle.LiquidGlass to stringResource(R.string.bottom_bar_style_liquid),
+        com.ella.music.data.BottomBarStyle.FloatingPill to stringResource(R.string.bottom_bar_style_floating_pill)
     )
     val playerPageStyleOptions = listOf(
         SettingsManager.PLAYER_PAGE_STYLE_HALCYON to stringResource(R.string.settings_player_page_style_halcyon),
@@ -173,7 +172,7 @@ fun SettingsWizardScreen(
                         modifier = Modifier.align(Alignment.CenterStart)
                     ) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.Back,
+                            imageVector = GlassChevronBackwardIcon,
                             contentDescription = stringResource(R.string.common_back),
                             tint = heroColor
                         )
@@ -214,7 +213,7 @@ fun SettingsWizardScreen(
                     SmallTitle(text = stringResource(R.string.settings_library_scan))
                     SettingsCardGroup {
                         Column {
-                            WindowSpinnerPreference(
+                            EllaSpinnerPreference(
                                 title = stringResource(R.string.settings_library_source),
                                 summary = stringResource(R.string.settings_library_source_summary),
                                 items = librarySourceOptions.map { DropdownItem(title = it.second) },
@@ -254,7 +253,7 @@ fun SettingsWizardScreen(
                     SmallTitle(text = stringResource(R.string.settings_player_page_style))
                     SettingsCardGroup {
                         Column {
-                            WindowSpinnerPreference(
+                            EllaSpinnerPreference(
                                 title = stringResource(R.string.settings_player_page_style),
                                 summary = stringResource(R.string.settings_player_page_style_summary),
                                 items = playerPageStyleOptions.map { DropdownItem(title = it.second) },
@@ -265,7 +264,7 @@ fun SettingsWizardScreen(
                                     }
                                 }
                             )
-                            WindowSpinnerPreference(
+                            EllaSpinnerPreference(
                                 title = stringResource(R.string.settings_player_bg_theme),
                                 summary = stringResource(R.string.settings_player_bg_theme_summary),
                                 items = playerBackgroundThemeLabels.map { DropdownItem(title = it) },
@@ -291,12 +290,13 @@ fun SettingsWizardScreen(
                     SmallTitle(text = stringResource(R.string.settings_wizard_interface))
                     SettingsCardGroup {
                         Column {
-                            WindowSpinnerPreference(
+                            EllaSpinnerPreference(
                                 title = stringResource(R.string.settings_bottom_bar_style),
                                 summary = when (bottomBarStyle) {
                                     com.ella.music.data.BottomBarStyle.Normal -> stringResource(R.string.settings_bottom_bar_style_summary_normal)
                                     com.ella.music.data.BottomBarStyle.Floating -> stringResource(R.string.settings_bottom_bar_style_summary_floating)
                                     com.ella.music.data.BottomBarStyle.LiquidGlass -> stringResource(R.string.settings_bottom_bar_style_summary_liquid)
+                                    com.ella.music.data.BottomBarStyle.FloatingPill -> stringResource(R.string.settings_bottom_bar_style_summary_floating_pill)
                                 },
                                 items = bottomBarStyleOptions.map { DropdownItem(title = it.second) },
                                 selectedIndex = bottomBarStyleOptions.indexOfFirst { it.first == bottomBarStyle }.coerceAtLeast(0),
@@ -349,7 +349,7 @@ fun SettingsWizardScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (step == lastStep) MiuixIcons.Regular.Ok else MiuixIcons.Basic.ArrowRight,
+                        imageVector = if (step == lastStep) EllaIcons.Ok else EllaIcons.ChevronForward,
                         contentDescription = stringResource(
                             if (step == lastStep) R.string.settings_setup_wizard_finish else R.string.settings_setup_wizard_next
                         ),

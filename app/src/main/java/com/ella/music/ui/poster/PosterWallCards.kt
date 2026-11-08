@@ -1,5 +1,6 @@
 package com.ella.music.ui.poster
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -57,9 +58,6 @@ import com.ella.music.ui.components.rememberSongArtworkState
 import com.ella.music.viewmodel.MainViewModel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
@@ -221,6 +219,7 @@ internal fun PosterExpandedCard(
     val swipeDensity = LocalDensity.current.density
     val scope = rememberCoroutineScope()
     var releasing by remember(poster.origin) { mutableStateOf(false) }
+    val enterAlpha = remember(poster.origin) { Animatable(1f) }
     val canSwipe = onStackSwipe != null && stackSongs.size > 1
     fun settle(commit: Boolean, widthPx: Float) {
         if (releasing) return
@@ -242,6 +241,12 @@ internal fun PosterExpandedCard(
                             snapshotFlow { displayedCard }.first { it != previous }
                         }
                         withFrameNanos { }
+                        // The promoted rear card is already lifted to the center, so the new
+                        // front teleports home while invisible and fades in over it —
+                        // snapping the offset to zero was the visible flicker.
+                        enterAlpha.snapTo(0f)
+                        swipeOffset = 0f
+                        enterAlpha.animateTo(1f, tween(180))
                     }
                 } else motion.animateTo(0f, spring(stiffness = 500f)) { swipeOffset = value }
             } finally {
@@ -312,6 +317,7 @@ internal fun PosterExpandedCard(
                 clip = true
                 shadowElevation = (3f + 29f * progress.value) * density
                 rotationZ = poster.originRotation * (1f - progress.value) + (swipeOffset / (width * swipeDensity)).coerceIn(-1f, 1f) * 12f
+                alpha = progress.value * enterAlpha.value
             }
             .then(if (!canSwipe || !controlsReady || releasing) Modifier else Modifier.pointerInput(poster.origin, width, swipeDensity) {
                 detectHorizontalDragGestures(
@@ -358,7 +364,7 @@ private fun PosterExpandedContent(
                     Icon(PosterFullscreenIcon, stringResource(R.string.poster_wall_fullscreen_player), tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 PosterIconButton(stringResource(R.string.common_close), close, if (compact) Modifier.size(32.dp) else Modifier, enabled = interactive) {
-                    Icon(MiuixIcons.Regular.Close, stringResource(R.string.common_close), tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(EllaIcons.Close, stringResource(R.string.common_close), tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
             if (interactive && current && !compact) lyrics(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
@@ -380,7 +386,7 @@ private fun PosterExpandedContent(
                     }
                 }
                 PosterIconButton(stringResource(R.string.player_more_actions), onMore, enabled = interactive) {
-                    Icon(MiuixIcons.Regular.More, stringResource(R.string.player_more_actions), tint = Color.White, modifier = Modifier.size(24.dp))
+                    Icon(EllaIcons.More, stringResource(R.string.player_more_actions), tint = Color.White, modifier = Modifier.size(24.dp))
                 }
             }
         }

@@ -2,6 +2,7 @@
 
 package com.ella.music.ui.artist
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -26,9 +27,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,10 +51,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -87,6 +93,7 @@ import com.ella.music.ui.components.AppleStylePlayButton
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.ArtworkUsage
 import com.ella.music.ui.components.DefaultAlbumCover
+import com.ella.music.ui.components.EllaGlassPillTab
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.rememberSongArtworkState
@@ -95,8 +102,6 @@ import com.ella.music.ui.player.DynamicCoverVideo
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal enum class ArtistTab(@param:StringRes val labelRes: Int) {
@@ -112,11 +117,13 @@ internal fun ArtistJumpActions(
     hasComposerCategory: Boolean,
     hasArrangerCategory: Boolean,
     hasLyricistCategory: Boolean,
+    hasProducerCategory: Boolean,
     hasNeteaseArtist: Boolean,
     onNeteaseWikiClick: (() -> Unit)? = null,
     onComposerClick: () -> Unit,
     onArrangerClick: () -> Unit,
     onLyricistClick: () -> Unit,
+    onProducerClick: () -> Unit,
     onNeteaseClick: () -> Unit
 ) {
     Row(
@@ -133,6 +140,9 @@ internal fun ArtistJumpActions(
         }
         if (hasLyricistCategory) {
             ArtistJumpChip(stringResource(R.string.artist_lyricist_page), onLyricistClick)
+        }
+        if (hasProducerCategory) {
+            ArtistJumpChip(stringResource(R.string.artist_producer_page), onProducerClick)
         }
         if (hasNeteaseArtist) {
             ArtistJumpChip(stringResource(R.string.artist_netease_artist_page), onNeteaseClick)
@@ -539,23 +549,10 @@ internal fun ArtistTabRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         tabs.forEach { tab ->
-            val selected = tab == selectedTab
-            Text(
+            EllaGlassPillTab(
                 text = stringResource(tab.labelRes),
-                fontSize = 14.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier
-                    .wrapContentWidth()
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        if (selected) MiuixTheme.colorScheme.primary
-                        else MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
-                    )
-                    .clickable { onTabSelected(tab) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                selected = tab == selectedTab,
+                onClick = { onTabSelected(tab) },
             )
         }
     }
@@ -564,6 +561,7 @@ internal fun ArtistTabRow(
 @Composable
 internal fun ArtistHeader(
     artistName: String,
+    wordmarkModel: Any? = null,
     fallbackCoverModel: Any?,
     customCoverAssets: List<ArtistCoverAsset>,
     dynamicCoverEnabled: Boolean,
@@ -573,7 +571,10 @@ internal fun ArtistHeader(
     onPlayAll: () -> Unit,
     onIntroductionClick: () -> Unit,
     showIntroductionEntry: Boolean = true,
-    onPreviewCover: ((Any?) -> Unit)? = null
+    onPreviewCover: ((Any?) -> Unit)? = null,
+    headerBoundsChanged: ((Float, Float) -> Unit)? = null,
+    titleBottomChanged: ((Float) -> Unit)? = null,
+    titleAlpha: Float = 1f
 ) {
     val headerTextColor = Color.White
     val headerSubTextColor = Color.White.copy(alpha = 0.78f)
@@ -642,6 +643,14 @@ internal fun ArtistHeader(
         modifier = Modifier
             .fillMaxWidth()
             .height(headerHeight)
+            .then(
+                if (headerBoundsChanged != null) {
+                    Modifier.onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.boundsInRoot()
+                        headerBoundsChanged(bounds.top, bounds.bottom)
+                    }
+                } else Modifier
+            )
     ) {
         Box(modifier = coverInteractionModifier) {
             if (useDynamicVideo) {
@@ -703,14 +712,48 @@ internal fun ArtistHeader(
             horizontalAlignment = Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = artistName.ifBlank { stringResource(R.string.player_unknown_artist) },
-                fontSize = 36.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = headerTextColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (wordmarkModel != null) {
+                // Wordmark art replaces the name text (AM artist-page wordmarks). Intrinsic
+                // sizing keeps it hugging the left edge regardless of aspect ratio.
+                coil3.compose.AsyncImage(
+                    model = coil3.request.ImageRequest.Builder(LocalContext.current)
+                        .data(wordmarkModel)
+                        .size(coil3.size.Size.ORIGINAL)
+                        .build(),
+                    contentDescription = artistName.ifBlank { stringResource(R.string.player_unknown_artist) },
+                    modifier = Modifier
+                        .widthIn(max = 300.dp)
+                        .heightIn(max = 64.dp)
+                        .alpha(titleAlpha)
+                        .then(
+                            if (titleBottomChanged != null) {
+                                Modifier.onGloballyPositioned { coordinates ->
+                                    titleBottomChanged(coordinates.boundsInRoot().bottom)
+                                }
+                            } else Modifier
+                        ),
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart
+                )
+            } else {
+                Text(
+                    text = artistName.ifBlank { stringResource(R.string.player_unknown_artist) },
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = headerTextColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .alpha(titleAlpha)
+                        .then(
+                            if (titleBottomChanged != null) {
+                                Modifier.onGloballyPositioned { coordinates ->
+                                    titleBottomChanged(coordinates.boundsInRoot().bottom)
+                                }
+                            } else Modifier
+                        )
+                )
+            }
 
             Text(
                 text = stringResource(R.string.artist_album_song_summary, albumCount, songCount),
@@ -736,7 +779,7 @@ internal fun ArtistHeader(
                         color = headerSubTextColor
                     )
                     Icon(
-                        imageVector = MiuixIcons.Basic.ArrowRight,
+                        imageVector = EllaIcons.ChevronForward,
                         contentDescription = null,
                         tint = headerSubTextColor,
                         modifier = Modifier.size(16.dp)
@@ -917,7 +960,7 @@ internal fun ArtistAlbumRow(
         }
 
         Icon(
-            imageVector = MiuixIcons.Basic.ArrowRight,
+            imageVector = EllaIcons.ChevronForward,
             contentDescription = null,
             tint = if (selectionMode && selected) {
                 MiuixTheme.colorScheme.primary

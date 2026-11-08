@@ -1,5 +1,6 @@
 package com.ella.music.ui.player
 
+import com.ella.music.ui.components.EllaIcons
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -73,13 +74,10 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
+import com.ella.music.ui.components.EllaSpinnerPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class PluginLyricsTagEditorMatch(
@@ -496,7 +494,7 @@ internal fun PluginLyricsMatchSheet(
         startAction = {
             IconButton(onClick = { showEditLyricsSheet = false }) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Close,
+                    imageVector = EllaIcons.Close,
                     contentDescription = stringResource(R.string.common_cancel),
                     tint = MiuixTheme.colorScheme.onSurface
                 )
@@ -510,7 +508,7 @@ internal fun PluginLyricsMatchSheet(
                 }
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Ok,
+                    imageVector = EllaIcons.Ok,
                     contentDescription = stringResource(R.string.common_confirm),
                     tint = MiuixTheme.colorScheme.primary
                 )
@@ -552,7 +550,7 @@ private fun LyricsSaveDestinationControl(
         stringResource(R.string.lyric_sidecar_destination_ttml)
     )
     val selectedIndex = destinations.indexOf(selected).takeIf { it >= 0 } ?: 0
-    WindowSpinnerPreference(
+    EllaSpinnerPreference(
         title = stringResource(R.string.lyric_sidecar_destination_title),
         summary = labels[selectedIndex],
         items = labels.map { DropdownItem(title = it) },
@@ -585,7 +583,7 @@ private fun LyricsRenderControls(
         stringResource(R.string.lyric_match_format_ttml)
     )
     val selectedIndex = formats.indexOf(selectedFormat).takeIf { it >= 0 } ?: 0
-    WindowSpinnerPreference(
+    EllaSpinnerPreference(
         title = stringResource(R.string.lyric_match_render_format),
         summary = labels[selectedIndex],
         items = labels.map { DropdownItem(title = it) },

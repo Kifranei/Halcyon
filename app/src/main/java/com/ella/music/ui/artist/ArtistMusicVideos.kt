@@ -1,5 +1,6 @@
 package com.ella.music.ui.artist
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -51,8 +52,6 @@ import com.ella.music.ui.player.musicVideoSource
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.io.File
@@ -302,7 +301,7 @@ internal fun ArtistMusicVideoRow(
         }
         IconButton(onClick = onMore, modifier = Modifier.size(40.dp)) {
             Icon(
-                imageVector = MiuixIcons.Regular.More,
+                imageVector = EllaIcons.More,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.size(22.dp)

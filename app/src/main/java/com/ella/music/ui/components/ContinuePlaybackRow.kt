@@ -35,9 +35,6 @@ import com.ella.music.data.model.playlistIdentityKey
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -108,7 +105,7 @@ fun ContinuePlaybackRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.Play,
+                imageVector = EllaIcons.Play,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp)
@@ -132,7 +129,7 @@ fun ContinuePlaybackRow(
                 modifier = Modifier.size(34.dp)
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Close,
+                    imageVector = EllaIcons.Close,
                     contentDescription = stringResource(R.string.common_close),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.size(20.dp)

@@ -57,12 +57,7 @@ import com.ella.music.data.model.Song
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.icon.extended.Share
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 
 import androidx.compose.ui.graphics.luminance
 
@@ -310,7 +305,7 @@ private fun LyricShareHeader(
     ) {
         IconButton(onClick = onDismiss) {
             Icon(
-                imageVector = MiuixIcons.Regular.Back,
+                imageVector = GlassChevronBackwardIcon,
                 contentDescription = stringResource(R.string.common_back),
                 tint = contentColor
             )
@@ -334,7 +329,7 @@ private fun LyricShareHeader(
         }
         IconButton(onClick = onCopy) {
             Icon(
-                imageVector = MiuixIcons.Regular.Copy,
+                imageVector = EllaIcons.Copy,
                 contentDescription = stringResource(R.string.lyric_share_copy),
                 tint = if (!shareEnabled) contentColor.copy(alpha = 0.34f) else contentColor
             )
@@ -342,7 +337,7 @@ private fun LyricShareHeader(
         if (videoShareEnabled && onVideoShare != null) {
             IconButton(onClick = onVideoShare) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Play,
+                    imageVector = EllaIcons.Play,
                     contentDescription = stringResource(R.string.lyric_video_share_chooser_title),
                     tint = if (!shareEnabled) contentColor.copy(alpha = 0.34f) else contentColor
                 )
@@ -350,7 +345,7 @@ private fun LyricShareHeader(
         }
         IconButton(onClick = onShare) {
             Icon(
-                imageVector = MiuixIcons.Regular.Share,
+                imageVector = EllaIcons.Share,
                 contentDescription = stringResource(R.string.common_share),
                 tint = if (!shareEnabled) contentColor.copy(alpha = 0.34f) else contentColor
             )
@@ -358,7 +353,7 @@ private fun LyricShareHeader(
         // Keep saving as the rightmost action, matching the share picker contract.
         IconButton(onClick = onSaveImage) {
             Icon(
-                imageVector = MiuixIcons.Regular.Download,
+                imageVector = EllaIcons.Download,
                 contentDescription = stringResource(R.string.lyric_share_save_image),
                 tint = if (!shareEnabled) contentColor.copy(alpha = 0.34f) else contentColor
             )

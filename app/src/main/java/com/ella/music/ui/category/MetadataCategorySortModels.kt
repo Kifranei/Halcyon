@@ -5,12 +5,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import com.ella.music.R
+import com.ella.music.data.CustomCategoryConfigStore
+import com.ella.music.data.CustomMetadataCategory
+import com.ella.music.data.customCategoryIsAlbum
+import com.ella.music.data.customCategoryTagKey
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.formatPlaybackDuration
 import com.ella.music.ui.components.toFastIndexSection
 import com.ella.music.ui.folder.musicSortKey
 import com.ella.music.ui.listmodel.SortDirection
+import com.ella.music.ui.listmodel.releaseDateSortKeyOrNull
 import com.ella.music.ui.listmodel.sortedByReleaseDate
 import com.ella.music.viewmodel.MetadataCategoryItem
 import java.text.SimpleDateFormat
@@ -27,7 +32,15 @@ internal enum class MetadataCategorySortMode {
     DateModifiedAsc,
     SongCountAsc,
     AlbumCountAsc,
-    DurationAsc
+    DurationAsc,
+    AlbumArtist,
+    AlbumArtistDesc,
+    Artist,
+    ArtistDesc,
+    Composer,
+    ComposerDesc,
+    ReleaseDate,
+    ReleaseDateAsc
 }
 
 internal enum class MetadataCategorySortField {
@@ -35,7 +48,11 @@ internal enum class MetadataCategorySortField {
     SongCount,
     AlbumCount,
     Duration,
-    DateModified
+    DateModified,
+    AlbumArtist,
+    Artist,
+    Composer,
+    ReleaseDate
 }
 
 @Composable
@@ -55,13 +72,35 @@ internal fun MetadataCategorySortField.displayLabel(type: String): String {
         }
         MetadataCategorySortField.Duration -> context.getString(R.string.playlist_sort_duration)
         MetadataCategorySortField.DateModified -> context.getString(R.string.playlist_song_sort_date_modified)
+        MetadataCategorySortField.AlbumArtist -> context.getString(R.string.custom_category_merge_album_artist)
+        MetadataCategorySortField.Artist -> context.getString(R.string.category_artist)
+        MetadataCategorySortField.Composer -> context.getString(R.string.category_composer)
+        MetadataCategorySortField.ReleaseDate -> context.getString(R.string.custom_category_merge_date)
     }
+}
+
+private fun customAlbumMergeFields(type: String): List<String>? {
+    val key = customCategoryTagKey(type) ?: return null
+    if (!customCategoryIsAlbum(key)) return null
+    return CustomCategoryConfigStore.category(type)?.albumMergeFields
 }
 
 internal fun MetadataCategorySortMode.availableFor(type: String): Boolean {
     return when (this) {
         MetadataCategorySortMode.DateModified,
         MetadataCategorySortMode.DateModifiedAsc -> type == "folder"
+        MetadataCategorySortMode.AlbumArtist,
+        MetadataCategorySortMode.AlbumArtistDesc ->
+            customAlbumMergeFields(type)?.contains(CustomMetadataCategory.MERGE_ALBUM_ARTIST) == true
+        MetadataCategorySortMode.Artist,
+        MetadataCategorySortMode.ArtistDesc ->
+            customAlbumMergeFields(type)?.contains(CustomMetadataCategory.MERGE_ARTIST) == true
+        MetadataCategorySortMode.Composer,
+        MetadataCategorySortMode.ComposerDesc ->
+            customAlbumMergeFields(type)?.contains(CustomMetadataCategory.MERGE_COMPOSER) == true
+        MetadataCategorySortMode.ReleaseDate,
+        MetadataCategorySortMode.ReleaseDateAsc ->
+            customAlbumMergeFields(type)?.contains(CustomMetadataCategory.MERGE_DATE) == true
         else -> true
     }
 }
@@ -94,6 +133,32 @@ internal fun List<MetadataCategoryItem>.sortedForCategory(
         MetadataCategorySortMode.DurationAsc -> sortedBy { it.duration }
         MetadataCategorySortMode.DateModified -> sortedByDescending { it.dateModified }
         MetadataCategorySortMode.DateModifiedAsc -> sortedBy { it.dateModified }
+        MetadataCategorySortMode.AlbumArtist -> sortedWith(
+            compareBy(String.CASE_INSENSITIVE_ORDER) { it.representativeSong?.albumArtist.orEmpty().musicSortKey() }
+        )
+        MetadataCategorySortMode.AlbumArtistDesc -> sortedWith(
+            compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.representativeSong?.albumArtist.orEmpty().musicSortKey() }
+        )
+        MetadataCategorySortMode.Artist -> sortedWith(
+            compareBy(String.CASE_INSENSITIVE_ORDER) { it.representativeSong?.artist.orEmpty().musicSortKey() }
+        )
+        MetadataCategorySortMode.ArtistDesc -> sortedWith(
+            compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.representativeSong?.artist.orEmpty().musicSortKey() }
+        )
+        MetadataCategorySortMode.Composer -> sortedWith(
+            compareBy(String.CASE_INSENSITIVE_ORDER) { it.representativeSong?.composer.orEmpty().musicSortKey() }
+        )
+        MetadataCategorySortMode.ComposerDesc -> sortedWith(
+            compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.representativeSong?.composer.orEmpty().musicSortKey() }
+        )
+        MetadataCategorySortMode.ReleaseDate -> sortedWith(
+            compareBy<MetadataCategoryItem> { it.representativeSong?.releaseDateSortKeyOrNull() == null }
+                .thenByDescending { it.representativeSong?.releaseDateSortKeyOrNull() ?: Int.MIN_VALUE }
+        )
+        MetadataCategorySortMode.ReleaseDateAsc -> sortedWith(
+            compareBy<MetadataCategoryItem> { it.representativeSong?.releaseDateSortKeyOrNull() == null }
+                .thenBy { it.representativeSong?.releaseDateSortKeyOrNull() ?: Int.MAX_VALUE }
+        )
     }
 }
 
@@ -108,6 +173,14 @@ internal fun MetadataCategorySortMode.sortField(): MetadataCategorySortField = w
     MetadataCategorySortMode.DurationAsc -> MetadataCategorySortField.Duration
     MetadataCategorySortMode.DateModified,
     MetadataCategorySortMode.DateModifiedAsc -> MetadataCategorySortField.DateModified
+    MetadataCategorySortMode.AlbumArtist,
+    MetadataCategorySortMode.AlbumArtistDesc -> MetadataCategorySortField.AlbumArtist
+    MetadataCategorySortMode.Artist,
+    MetadataCategorySortMode.ArtistDesc -> MetadataCategorySortField.Artist
+    MetadataCategorySortMode.Composer,
+    MetadataCategorySortMode.ComposerDesc -> MetadataCategorySortField.Composer
+    MetadataCategorySortMode.ReleaseDate,
+    MetadataCategorySortMode.ReleaseDateAsc -> MetadataCategorySortField.ReleaseDate
 }
 
 internal fun MetadataCategorySortMode.isDescending(): Boolean = when (this) {
@@ -115,7 +188,11 @@ internal fun MetadataCategorySortMode.isDescending(): Boolean = when (this) {
     MetadataCategorySortMode.SongCount,
     MetadataCategorySortMode.AlbumCount,
     MetadataCategorySortMode.Duration,
-    MetadataCategorySortMode.DateModified -> true
+    MetadataCategorySortMode.DateModified,
+    MetadataCategorySortMode.AlbumArtistDesc,
+    MetadataCategorySortMode.ArtistDesc,
+    MetadataCategorySortMode.ComposerDesc,
+    MetadataCategorySortMode.ReleaseDate -> true
     else -> false
 }
 
@@ -125,6 +202,10 @@ internal fun MetadataCategorySortField.toMode(descending: Boolean): MetadataCate
     MetadataCategorySortField.AlbumCount -> if (descending) MetadataCategorySortMode.AlbumCount else MetadataCategorySortMode.AlbumCountAsc
     MetadataCategorySortField.Duration -> if (descending) MetadataCategorySortMode.Duration else MetadataCategorySortMode.DurationAsc
     MetadataCategorySortField.DateModified -> if (descending) MetadataCategorySortMode.DateModified else MetadataCategorySortMode.DateModifiedAsc
+    MetadataCategorySortField.AlbumArtist -> if (descending) MetadataCategorySortMode.AlbumArtistDesc else MetadataCategorySortMode.AlbumArtist
+    MetadataCategorySortField.Artist -> if (descending) MetadataCategorySortMode.ArtistDesc else MetadataCategorySortMode.Artist
+    MetadataCategorySortField.Composer -> if (descending) MetadataCategorySortMode.ComposerDesc else MetadataCategorySortMode.Composer
+    MetadataCategorySortField.ReleaseDate -> if (descending) MetadataCategorySortMode.ReleaseDate else MetadataCategorySortMode.ReleaseDateAsc
 }
 
 internal fun MetadataCategoryItem.matchesCategorySearch(query: String, type: String): Boolean {
@@ -159,12 +240,77 @@ internal fun MetadataCategoryItem.folderSortSummary(sortMode: MetadataCategorySo
 }
 
 @Composable
-internal fun MetadataCategoryItem.personSortSummary(sortMode: MetadataCategorySortMode): String {
+internal fun MetadataCategoryItem.personSortSummary(
+    sortMode: MetadataCategorySortMode,
+    compact: Boolean = false
+): String {
     val context = LocalContext.current
     return when (sortMode) {
         MetadataCategorySortMode.Duration,
-        MetadataCategorySortMode.DurationAsc -> context.getString(R.string.category_person_sort_duration, duration.formatDuration(), albumCount)
-        else -> context.getString(R.string.category_person_sort, songCount, albumCount)
+        MetadataCategorySortMode.DurationAsc -> context.getString(
+            if (compact) R.string.category_person_sort_duration_compact else R.string.category_person_sort_duration,
+            duration.formatDuration(),
+            albumCount
+        )
+        else -> context.getString(
+            if (compact) R.string.category_person_sort_compact else R.string.category_person_sort,
+            songCount,
+            albumCount
+        )
+    }
+}
+
+@Composable
+internal fun MetadataCategoryItem.customAlbumSortSummary(
+    sortMode: MetadataCategorySortMode,
+    compact: Boolean,
+    cardStyle: Boolean,
+    mergeFields: List<String>
+): String {
+    val context = LocalContext.current
+    val song = representativeSong
+    val songCountText = context.getString(
+        if (compact) R.string.custom_category_count else R.string.category_song_count_card,
+        songCount
+    )
+    val albumCountText = context.getString(
+        if (compact) R.string.custom_category_album_count else R.string.category_album_count_detail,
+        albumCount
+    )
+    if (cardStyle) {
+        return when (sortMode.sortField()) {
+            MetadataCategorySortField.Name,
+            MetadataCategorySortField.SongCount -> songCountText
+            MetadataCategorySortField.AlbumCount -> albumCountText
+            MetadataCategorySortField.Duration -> duration.formatDuration()
+            MetadataCategorySortField.AlbumArtist -> song?.albumArtist?.takeIf(String::isNotBlank) ?: songCountText
+            MetadataCategorySortField.Artist -> song?.artist?.takeIf(String::isNotBlank) ?: songCountText
+            MetadataCategorySortField.Composer -> song?.composer?.takeIf(String::isNotBlank) ?: songCountText
+            MetadataCategorySortField.ReleaseDate -> song?.year?.takeIf(String::isNotBlank) ?: songCountText
+            MetadataCategorySortField.DateModified -> songCountText
+        }
+    }
+
+    fun mergedValue(field: String, value: String?): String? =
+        if (field in mergeFields) value?.trim()?.takeIf(String::isNotEmpty) else null
+
+    val albumArtist = mergedValue(CustomMetadataCategory.MERGE_ALBUM_ARTIST, song?.albumArtist)
+    val artist = mergedValue(CustomMetadataCategory.MERGE_ARTIST, song?.artist)
+    val composer = mergedValue(CustomMetadataCategory.MERGE_COMPOSER, song?.composer)
+    val releaseDate = mergedValue(CustomMetadataCategory.MERGE_DATE, song?.year)
+    val personValues = listOfNotNull(albumArtist, artist, composer)
+    val metadataValues = listOfNotNull(releaseDate, albumArtist, artist, composer)
+    val albums = if (albumCount >= 2) listOf(albumCountText) else emptyList()
+
+    return when (sortMode.sortField()) {
+        MetadataCategorySortField.Duration ->
+            (listOf(duration.formatDuration()) + albums + metadataValues).joinToString(" · ")
+        MetadataCategorySortField.AlbumArtist,
+        MetadataCategorySortField.Artist,
+        MetadataCategorySortField.Composer ->
+            (personValues + listOfNotNull(releaseDate) + listOf(songCountText) + albums).joinToString(" · ")
+        else ->
+            (listOf(songCountText) + albums + metadataValues).joinToString(" · ")
     }
 }
 
@@ -351,6 +497,7 @@ internal fun String.categoryTitle(): String {
         "composer" -> context.getString(R.string.category_composer)
         "arranger" -> context.getString(R.string.category_arranger)
         "lyricist" -> context.getString(R.string.category_lyricist)
+        "producer" -> context.getString(R.string.category_producer)
         "folder" -> context.getString(R.string.category_folder)
         else -> context.getString(R.string.category_general)
     }
@@ -364,6 +511,7 @@ internal fun String.categoryCountSummary(count: Int): String {
         "composer" -> context.getString(R.string.category_count_composers, count)
         "arranger" -> context.getString(R.string.category_count_arrangers, count)
         "lyricist" -> context.getString(R.string.category_count_lyricists, count)
+        "producer" -> context.getString(R.string.category_count_producers, count)
         "folder" -> context.getString(R.string.category_count_folders, count)
         "year" -> context.getString(R.string.category_count_years, count)
         else -> context.getString(R.string.category_count_general, count)
@@ -374,7 +522,13 @@ internal fun String.usesSingleColumnCategory(): Boolean {
     return this in PERSON_METADATA_CATEGORY_TYPES || this == "folder"
 }
 
-internal val PERSON_METADATA_CATEGORY_TYPES = setOf("composer", "arranger", "lyricist")
+internal fun MetadataCategorySortMode.usesSongCountSummary(): Boolean =
+    this != MetadataCategorySortMode.AlbumCount &&
+        this != MetadataCategorySortMode.AlbumCountAsc &&
+        this != MetadataCategorySortMode.Duration &&
+        this != MetadataCategorySortMode.DurationAsc
+
+internal val PERSON_METADATA_CATEGORY_TYPES = setOf("composer", "arranger", "lyricist", "producer")
 
 internal fun Long.formatDuration(): String {
     return formatPlaybackDuration()

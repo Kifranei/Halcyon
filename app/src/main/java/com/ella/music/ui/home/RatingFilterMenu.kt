@@ -1,5 +1,6 @@
 package com.ella.music.ui.home
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -17,18 +18,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ella.music.R
 import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Filter
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowListPopup
-import com.ella.music.ui.components.ApplyHalcyonSystemBarsToCurrentWindow
-import com.ella.music.ui.components.SafeDropdownPositionProvider
+import com.ella.music.ui.components.EllaGlassListPopup
 
 @Composable
 internal fun RatingFilterMenu(
@@ -36,6 +31,7 @@ internal fun RatingFilterMenu(
     onSelectionChange: (HomeRatingFilterSelection) -> Unit,
     showFavorite: Boolean = true,
     showRating: Boolean = true,
+    hasUnrated: Boolean = true,
     tint: Color = MiuixTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier
 ) {
@@ -54,6 +50,7 @@ internal fun RatingFilterMenu(
         selection,
         showFavorite,
         showRating,
+        hasUnrated,
         favoriteLabel,
         allRatingsLabel,
         allStarsLabel,
@@ -63,6 +60,7 @@ internal fun RatingFilterMenu(
             selection = selection,
             showFavorite = showFavorite,
             showRating = showRating,
+            hasUnrated = hasUnrated,
             favoriteLabel = favoriteLabel,
             allRatingsLabel = allRatingsLabel,
             allStarsLabel = allStarsLabel,
@@ -98,44 +96,31 @@ internal fun RatingFilterMenu(
             holdDownState = isHoldDown,
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.Filter,
+                imageVector = EllaIcons.Filter,
                 contentDescription = stringResource(R.string.rating_filter_menu),
                 tint = if (active) MiuixTheme.colorScheme.primary else tint,
                 modifier = Modifier.size(24.dp)
             )
         }
         if (entries.any { it.items.isNotEmpty() }) {
-            WindowListPopup(
+            EllaGlassListPopup(
                 show = menuVisible,
-                popupPositionProvider = SafeDropdownPositionProvider,
-                alignment = PopupPositionProvider.Align.Start,
                 maxHeight = maxDropdownHeight,
                 onDismissRequest = { menuVisible = false },
                 onDismissFinished = { isHoldDown = false }
             ) {
-                ApplyHalcyonSystemBarsToCurrentWindow()
-                ListPopupColumn {
-                    val lastEntryIdx = entries.lastIndex
-                    entries.forEachIndexed { entryIdx, entry ->
-                        val lastItemIdx = entry.items.lastIndex
-                        val isFirstEntry = entryIdx == 0
-                        val isLastEntry = entryIdx == lastEntryIdx
-                        entry.items.forEachIndexed { itemIdx, option ->
-                            key(entryIdx, itemIdx) {
-                                DropdownImpl(
-                                    item = option,
-                                    optionSize = entry.items.size,
-                                    isSelected = option.selected,
-                                    index = itemIdx,
-                                    enabled = entry.enabled && option.enabled,
-                                    isFirst = isFirstEntry && itemIdx == 0,
-                                    isLast = isLastEntry && itemIdx == lastItemIdx,
-                                    onSelectedIndexChange = {
-                                        currentHapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
-                                        option.onClick?.invoke()
-                                    }
-                                )
-                            }
+                entries.forEachIndexed { entryIdx, entry ->
+                    entry.items.forEachIndexed { itemIdx, option ->
+                        key(entryIdx, itemIdx) {
+                            GlassPopupItem(
+                                text = option.text,
+                                selected = option.selected,
+                                enabled = entry.enabled && option.enabled,
+                                onClick = {
+                                    currentHapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    option.onClick?.invoke()
+                                }
+                            )
                         }
                     }
                 }
@@ -158,6 +143,7 @@ internal fun buildRatingFilterGroups(
     selection: HomeRatingFilterSelection,
     showFavorite: Boolean,
     showRating: Boolean,
+    hasUnrated: Boolean,
     favoriteLabel: String,
     allRatingsLabel: String,
     allStarsLabel: String,
@@ -174,13 +160,15 @@ internal fun buildRatingFilterGroups(
             )
         }
         if (showRating) {
-            add(
-                RatingFilterMenuRow(
-                    text = allRatingsLabel,
-                    selected = selection.isUnratedIncluded(),
-                    apply = { it.toggleUnrated() }
+            if (hasUnrated) {
+                add(
+                    RatingFilterMenuRow(
+                        text = allRatingsLabel,
+                        selected = selection.isUnratedIncluded(),
+                        apply = { it.toggleUnrated() }
+                    )
                 )
-            )
+            }
             add(
                 RatingFilterMenuRow(
                     text = allStarsLabel,
