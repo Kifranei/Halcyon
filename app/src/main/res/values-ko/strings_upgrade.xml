@@ -16,6 +16,4 @@
     <string name="backup_compat_same_version">이 백업의 설정 구조가 현재 버전(%1$s)과 일치하지 않습니다.</string>
     <string name="backup_compat_details">더 이상 존재하지 않는 설정 %1$d개, 새 설정 %2$d개, 형식이 바뀐 설정 %3$d개가 발견되었습니다. 다시 구성하는 것을 권장합니다. 다시 구성을 선택하면 설정 항목은 복원하지 않으며, 재생목록과 재생 기록 등 선택한 다른 항목은 계속 복원됩니다.</string>
     <string name="backup_compat_details_legacy">더 이상 존재하지 않는 설정 %1$d개, 형식이 바뀐 설정 %2$d개가 발견되었습니다. 이전 백업에는 설정 목록이 기록되어 있지 않아 새 설정 수를 알 수 없습니다. 다시 구성하는 것을 권장합니다. 다시 구성을 선택하면 설정 항목은 복원하지 않으며, 재생목록과 재생 기록 등 선택한 다른 항목은 계속 복원됩니다.</string>
-    <string name="backup_compat_reconfigure">다시 구성(설정 복원 안 함)</string>
-    <string name="backup_compat_restore_anyway">그래도 복원</string>
 </resources>

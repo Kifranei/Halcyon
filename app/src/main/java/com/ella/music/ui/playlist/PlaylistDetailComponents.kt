@@ -1,5 +1,6 @@
 package com.ella.music.ui.playlist
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,8 +39,6 @@ import com.ella.music.ui.components.SortDropdownItem
 import com.ella.music.ui.components.SortDropdownMenuContent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -48,7 +49,9 @@ internal fun PlaylistDetailHero(
     playCount: Int = 0,
     duration: Long,
     contentEndPadding: Dp = 0.dp,
-    onShuffle: (() -> Unit)? = null
+    onShuffle: (() -> Unit)? = null,
+    coverBoundsChanged: ((Float, Float) -> Unit)? = null,
+    titleBottomChanged: ((Float) -> Unit)? = null
 ) {
     Box(
         modifier = Modifier
@@ -72,7 +75,15 @@ internal fun PlaylistDetailHero(
                 modifier = Modifier
                     .size(128.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainer),
+                    .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .then(
+                        if (coverBoundsChanged != null) {
+                            Modifier.onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInRoot()
+                                coverBoundsChanged(bounds.top, bounds.bottom)
+                            }
+                        } else Modifier
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (coverModel != null) {
@@ -109,7 +120,12 @@ internal fun PlaylistDetailHero(
                     fontWeight = FontWeight.ExtraBold,
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (titleBottomChanged != null) {
+                        Modifier.onGloballyPositioned { coordinates ->
+                            titleBottomChanged(coordinates.boundsInRoot().bottom)
+                        }
+                    } else Modifier
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -162,7 +178,7 @@ internal fun PlaylistPlayAllBar(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.Play,
+                imageVector = EllaIcons.Play,
                 contentDescription = stringResource(R.string.playlist_play_all),
                 tint = Color.White,
                 modifier = Modifier.size(20.dp)

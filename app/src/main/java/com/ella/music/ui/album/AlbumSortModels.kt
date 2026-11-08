@@ -30,17 +30,22 @@ internal fun AlbumSortMode.isDescending(): Boolean = when (this) {
 }
 
 internal fun Album.summaryForSort(context: android.content.Context, sortMode: AlbumSortMode, duration: Long): String {
+    val compactSongCount = sortMode != AlbumSortMode.Duration && sortMode != AlbumSortMode.DurationAsc
+    val songCountText = context.getString(
+        if (compactSongCount) R.string.custom_category_count else R.string.song_count,
+        songCount
+    )
     if (sortMode == AlbumSortMode.Artist || sortMode == AlbumSortMode.ArtistDesc) {
         return buildList {
             albumArtist.trim().takeIf(LibraryNormalizer::isUsableArtistText)?.let(::add)
             if (year.isNotBlank()) add(year)
-            add(context.getString(R.string.song_count, songCount))
+            add(songCountText)
         }.joinToString(" · ")
     }
     val first = if (sortMode == AlbumSortMode.Duration || sortMode == AlbumSortMode.DurationAsc) {
         duration.formatAlbumDuration()
     } else {
-        context.getString(R.string.song_count, songCount)
+        songCountText
     }
     return buildList {
         add(first)

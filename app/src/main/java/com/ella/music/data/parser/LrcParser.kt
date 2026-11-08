@@ -71,18 +71,4 @@ object LrcParser {
             block == Character.UnicodeBlock.HANGUL_SYLLABLES
     }
 
-    private fun readTextWithFallback(bytes: ByteArray): String {
-        val charsets = listOf("UTF-8", "GB18030", "UTF-16LE", "UTF-16BE")
-        for (charsetName in charsets) {
-            val charset = Charset.forName(charsetName)
-            try {
-                val decoder = charset.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                return decoder.decode(ByteBuffer.wrap(bytes)).toString()
-            } catch (_: CharacterCodingException) {
-            }
-        }
-        return String(bytes, Charsets.UTF_8)
-    }
 }

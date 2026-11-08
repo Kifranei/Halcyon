@@ -18,13 +18,14 @@ import androidx.compose.ui.unit.dp
 import com.ella.music.MusicVideoLauncher
 import com.ella.music.R
 import com.ella.music.ui.components.EllaSmallTopAppBar
+import com.ella.music.ui.components.LocalSettingsCardFrosting
+import com.ella.music.ui.components.ellaPageCanvasColor
 import com.ella.music.ui.settings.SettingsCardGroup
 import com.ella.music.video.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -69,9 +70,10 @@ internal fun VideoToolsScreen(onBack: () -> Unit, initialSource: String = "", in
         }
     }
     LaunchedEffect(initialSource) { if(initialSource.isNotBlank()) resolve(initialSource,autoPlay,initialMime) }
+    CompositionLocalProvider(LocalSettingsCardFrosting provides null) {
     Scaffold(topBar={
-        EllaSmallTopAppBar(title=stringResource(R.string.video_tools_title),navigationIcon={
-            IconButton(onClick=onBack) { Icon(MiuixIcons.Regular.Back,stringResource(R.string.common_back)) }
+        EllaSmallTopAppBar(title=stringResource(R.string.video_tools_title),enableProgressiveBlur=false,color=ellaPageCanvasColor(),navigationIcon={
+            IconButton(onClick=onBack) { Icon(GlassChevronBackwardIcon,stringResource(R.string.common_back)) }
         })
     }) { insets ->
         LazyColumn(modifier=Modifier.fillMaxSize().padding(insets),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -138,5 +140,6 @@ internal fun VideoToolsScreen(onBack: () -> Unit, initialSource: String = "", in
             }
             item { Spacer(Modifier.height(150.dp)) }
         }
+    }
     }
 }

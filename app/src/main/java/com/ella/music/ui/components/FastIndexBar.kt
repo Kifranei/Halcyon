@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 val SideIndexListEndPadding: Dp = 8.dp
 // Song actions may have a 48 dp minimum touch target even when their visible icon is smaller.
 val ScrollIndicatorListEndPadding: Dp = 16.dp
+private val SideIndexVerticalPadding: Dp = 8.dp
+
+val LocalBottomDockHeight = compositionLocalOf { 0.dp }
 
 @Composable
 fun FastIndexBar(
@@ -105,6 +109,7 @@ fun FastIndexBar(
         }
     }
 
+    val bottomDockHeight = LocalBottomDockHeight.current
     BoxWithConstraints(
         modifier = modifier
             .width(24.dp)
@@ -112,6 +117,7 @@ fun FastIndexBar(
             // The bar is a sibling of the list. Explicitly place it above the list for hit
             // testing; this changes no dimensions or touch target width.
             .zIndex(1f)
+            .padding(top = SideIndexVerticalPadding, bottom = bottomDockHeight + SideIndexVerticalPadding)
             .onSizeChanged { heightPx = it.height.coerceAtLeast(1) }
             .pointerInput(indexLetters, heightPx, contentHeightPx) {
                 awaitEachGesture {
@@ -374,6 +380,7 @@ private fun ScrollIndicator(
     val scrollSignature = remember(firstVisibleIndex, firstVisibleOffset) {
         firstVisibleIndex to firstVisibleOffset
     }
+    val bottomDockHeight = LocalBottomDockHeight.current
 
     LaunchedEffect(scrollSignature, scrollInProgress, userDragging, dragging) {
         when {
@@ -403,7 +410,7 @@ private fun ScrollIndicator(
             .width(28.dp)
             .fillMaxHeight()
             .zIndex(1f)
-            .padding(end = 2.dp, top = 28.dp, bottom = 28.dp)
+            .padding(end = 2.dp, top = SideIndexVerticalPadding, bottom = bottomDockHeight + SideIndexVerticalPadding)
             .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1) }
     ) {
         if (thumbAlpha > 0f) {
@@ -414,64 +421,79 @@ private fun ScrollIndicator(
                     .background(MiuixTheme.colorScheme.primary)
             )
         }
-        // No pointer modifier on the track or on a hidden/fading-out thumb. Invisible
+        // The gesture overlay exists only while the indicator is visible. Invisible
         // indicators cannot intercept edge taps or turn a list swipe into a jump (#144).
-        val thumbGesture = if (visible && onDragToIndex != null) Modifier.pointerInput(Unit) {
-                if (currentOnDragToIndex == null) return@pointerInput
-                coroutineScope {
-                    val targetIndices = Channel<Int>(Channel.CONFLATED)
-                    val scrollWorker = launch {
-                        for (targetIndex in targetIndices) {
-                            currentOnDragToIndex?.invoke(targetIndex)
-                        }
-                    }
-                    try {
-                        awaitEachGesture {
-                            var lastIndex = -1
-                            var moved = false
-                            fun dispatch() {
-                                val targetIndex = scrollThumbTargetIndex(
-                                    currentGeometry.progress(dragOffsetPx), currentMaxFirst, currentTotalCount
-                                )
-                                if (targetIndex == lastIndex) return
-                                lastIndex = targetIndex
-                                targetIndices.trySend(targetIndex)
-                            }
-
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            dragOffsetPx = currentThumbOffsetPx
-                            dragging = true
-                            down.consume()
-                            // Start from the grabbed thumb position: touching its middle must
-                            // not jump the list. Conflation keeps only the latest drag request.
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    val delta = change.position.y - change.previousPosition.y
-                                    if (delta != 0f) moved = true
-                                    dragOffsetPx = (dragOffsetPx + delta)
-                                        .coerceIn(0f, currentGeometry.travel)
-                                    if (change.changedToUpIgnoreConsumed()) {
-                                        if (moved) dispatch()
-                                        change.consume()
-                                        break
-                                    }
-                                    if (!change.pressed) break
-                                    if (moved) dispatch()
-                                    change.consume()
-                                }
-                            } finally {
-                                dragging = false
-                            }
-                        }
-                    } finally {
-                        dragging = false
-                        targetIndices.close()
-                        scrollWorker.cancel()
+        val trackGesture = if (visible && onDragToIndex != null) Modifier.pointerInput(Unit) {
+            if (currentOnDragToIndex == null) return@pointerInput
+            coroutineScope {
+                val targetIndices = Channel<Int>(Channel.CONFLATED)
+                val scrollWorker = launch {
+                    for (targetIndex in targetIndices) {
+                        currentOnDragToIndex?.invoke(targetIndex)
                     }
                 }
-            } else Modifier
+                try {
+                    awaitEachGesture {
+                        var lastIndex = -1
+                        var moved = false
+                        fun dispatch() {
+                            val targetIndex = scrollThumbTargetIndex(
+                                currentGeometry.progress(dragOffsetPx), currentMaxFirst, currentTotalCount
+                            )
+                            if (targetIndex == lastIndex) return
+                            lastIndex = targetIndex
+                            targetIndices.trySend(targetIndex)
+                        }
+
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val startOffset = currentThumbOffsetPx
+                        val thumbHeightPx = currentGeometry.height
+                        val grabbedThumb = down.position.y >= startOffset &&
+                            down.position.y <= startOffset + thumbHeightPx
+                        dragOffsetPx = if (grabbedThumb) {
+                            startOffset
+                        } else {
+                            (down.position.y - thumbHeightPx / 2f).coerceIn(0f, currentGeometry.travel)
+                        }
+                        dragging = true
+                        down.consume()
+                        if (!grabbedThumb) {
+                            moved = true
+                            dispatch()
+                        }
+                        // A grab inside the thumb stays relative so touching its middle does not
+                        // jump the list; a tap elsewhere on the visible track centers the thumb.
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val delta = change.position.y - change.previousPosition.y
+                                if (delta != 0f) moved = true
+                                dragOffsetPx = if (grabbedThumb) {
+                                    (dragOffsetPx + delta).coerceIn(0f, currentGeometry.travel)
+                                } else {
+                                    (change.position.y - thumbHeightPx / 2f).coerceIn(0f, currentGeometry.travel)
+                                }
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    if (moved) dispatch()
+                                    change.consume()
+                                    break
+                                }
+                                if (!change.pressed) break
+                                if (moved) dispatch()
+                                change.consume()
+                            }
+                        } finally {
+                            dragging = false
+                        }
+                    }
+                } finally {
+                    dragging = false
+                    targetIndices.close()
+                    scrollWorker.cancel()
+                }
+            }
+        } else Modifier
         val thumbHeight = with(density) { geometry.height.toDp() }
         Box(
             modifier = Modifier
@@ -479,9 +501,7 @@ private fun ScrollIndicator(
                 .offset { IntOffset(0, thumbOffsetPx.roundToInt()) }
                 .height(thumbHeight)
                 .width(22.dp)
-                .then(if (visible && onDragToIndex != null) Modifier.systemGestureExclusion() else Modifier)
-                .then(if (visible) Modifier.testTag("scroll-indicator-thumb") else Modifier)
-                .then(thumbGesture),
+                .then(if (visible) Modifier.testTag("scroll-indicator-thumb") else Modifier),
             contentAlignment = Alignment.Center
         ) {
           Box(
@@ -491,6 +511,14 @@ private fun ScrollIndicator(
                 .clip(RoundedCornerShape(999.dp))
                 .background(MiuixTheme.colorScheme.primary.copy(alpha = if (dragging) 0.92f else 0.65f))
           )
+        }
+        if (visible && onDragToIndex != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .systemGestureExclusion()
+                    .then(trackGesture)
+            )
         }
     }
 }

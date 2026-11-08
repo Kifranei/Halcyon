@@ -32,6 +32,7 @@ import android.widget.Toast
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import com.ella.music.ui.components.EllaMiuixActionMenuGroup
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -52,7 +53,7 @@ internal fun SongAiInterpretationMenu(
 
     LaunchedEffect(song.id, requestKey, openAiApiKey) {
         if (openAiApiKey.isBlank()) {
-            Toast.makeText(context, R.string.library_ai_missing_api_key, Toast.LENGTH_SHORT).show()
+            context.toast(R.string.library_ai_missing_api_key)
             onDismiss()
             return@LaunchedEffect
         }

@@ -12,6 +12,7 @@ import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
+import com.ella.music.ui.components.toast
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 
@@ -64,7 +65,7 @@ internal fun MetadataCategoryDetailScreenSurfaces(
                     selectedPlaylists.forEach { playlist ->
                         mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd, appendToEnd)
                     }
-                    Toast.makeText(context, context.getString(R.string.player_added_to_playlists, selectedPlaylists.size), Toast.LENGTH_SHORT).show()
+                    context.toast(context.getString(R.string.player_added_to_playlists, selectedPlaylists.size))
                     onPlaylistPickerSongsChange(null)
                     onClearSelection()
                 }
@@ -79,7 +80,7 @@ internal fun MetadataCategoryDetailScreenSurfaces(
             onCreate = { playlistName ->
                 mainViewModel.createPlaylistOrShowDuplicateToast(context, playlistName) { playlist ->
                     mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd)
-                    Toast.makeText(context, context.getString(R.string.player_added_to_playlist_named, playlist.name), Toast.LENGTH_SHORT).show()
+                    context.toast(context.getString(R.string.player_added_to_playlist_named, playlist.name))
                     onCreatePlaylistSongsChange(null)
                     onClearSelection()
                 }

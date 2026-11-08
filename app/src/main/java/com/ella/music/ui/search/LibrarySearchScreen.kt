@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.ella.music.ui.search
 
 import com.ella.music.ui.components.dragSelectList
@@ -45,6 +47,7 @@ import com.ella.music.data.tagIdentityKey
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.rememberLibrarySelectionState
 import com.ella.music.ui.components.rememberSongDeleteRequester
+import com.ella.music.ui.components.toast
 import com.ella.music.ui.folder.toFolderSettingList
 import com.ella.music.ui.navigation.Screen
 import com.ella.music.ui.player.buildDynamicCoverNameIndex
@@ -78,7 +81,10 @@ fun LibrarySearchScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val settingsManager = mainViewModel.settingsManager
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    val searchActive = LocalMainPageActive.current && lifecycleState == Lifecycle.State.RESUMED
+    // A programmatic jump commits to this page the moment the spring starts — the IME
+    // does not need to wait for the full settle (#756). User swipes still require it.
+    val searchActive = (LocalMainPageActive.current || com.ella.music.LocalMainPageEntryTarget.current) &&
+        lifecycleState == Lifecycle.State.RESUMED
     val autoShowSearchKeyboard by settingsManager.autoShowSearchKeyboard.collectAsState(initial = false)
     val currentSongs by mainViewModel.songs.collectAsState()
     val currentAlbums by mainViewModel.albums.collectAsState()
@@ -123,7 +129,8 @@ fun LibrarySearchScreen(
         initial = BottomBarStyle.Floating
     )
     val mergeSearch by settingsManager.bottomDockMergeSearch.collectAsState(initial = true)
-    val useTopSearchBar = !useDockSearchBar || bottomBarStyle == BottomBarStyle.Normal || mergeSearch
+    val useTopSearchBar = !useDockSearchBar || bottomBarStyle == BottomBarStyle.Normal || mergeSearch ||
+        com.ella.music.LocalNavigationRailState.current != null
     var localQuery by rememberSaveable(initialQuery) { mutableStateOf(initialQuery.orEmpty()) }
     val query = if (searchDock != null) searchDock.query else localQuery
     fun updateQuery(value: String) {
@@ -143,16 +150,30 @@ fun LibrarySearchScreen(
     var actionSong by remember { mutableStateOf<Song?>(null) }
     var actionTarget by remember { mutableStateOf<SearchActionTarget?>(null) }
     var playlistPickerSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var batchEditSongs by remember { mutableStateOf<List<Song>?>(null) }
     var createPlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
     var pendingDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var history by remember { mutableStateOf(loadSearchHistory(context)) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     val selection = rememberLibrarySelectionState<String>()
 
+    // Completion flags for the asynchronous result producers. The "all results loaded"
+    // footer must stay hidden while any of them is still emitting incremental results.
+    var duplicatesPending by remember { mutableStateOf(false) }
+    var contentIndexPending by remember { mutableStateOf(false) }
+    var songSearchPending by remember { mutableStateOf(false) }
+    var facetPending by remember { mutableStateOf(false) }
+
     val trimmedQuery = query.trim()
     val songSelectionAvailable = filter in listOf(SearchFilter.Songs, SearchFilter.MusicVideos, SearchFilter.Lyrics)
-    val duplicateSongs by produceState(initialValue = emptyList<Song>(), songs) {
-        value = withContext(Dispatchers.Default) { songs.duplicateTitleAlbumSongs() }
+    val duplicateSongs by produceState(initialValue = emptyList<Song>(), songs, duplicatesOnly) {
+        duplicatesPending = duplicatesOnly
+        value = if (duplicatesOnly) {
+            withContext(Dispatchers.Default) { songs.duplicateTitleAlbumSongs() }
+        } else {
+            emptyList()
+        }
+        duplicatesPending = false
     }
     val duplicatesOnlyActive = duplicatesOnly && filter.supportsDuplicateFilter
     val songSearchSource = remember(songs, duplicateSongs, duplicatesOnlyActive) {
@@ -187,6 +208,7 @@ fun LibrarySearchScreen(
         musicVideoCustomFolders,
         context
     ) {
+        contentIndexPending = false
         val cached = LibrarySearchContentIndexCache.get(contentIndexFingerprint)
         if (cached != null) {
             value = cached
@@ -197,6 +219,7 @@ fun LibrarySearchScreen(
             return@produceState
         }
         value = null
+        contentIndexPending = true
         val flags = linkedMapOf<String, LibrarySearchContentFlags>()
         withContext(Dispatchers.IO) {
             val dynamicCoverTokens = buildDynamicCoverNameIndex(context, dynamicCoverCustomFolders)
@@ -225,6 +248,7 @@ fun LibrarySearchScreen(
         }
         LibrarySearchContentIndexCache.put(contentIndexFingerprint, flags)
         value = flags
+        contentIndexPending = false
     }
     val contentFilteredSongKeys = remember(contentIndex, contentFilters, songSearchSource) {
         if (!contentFilters.hasActiveFilter) {
@@ -279,6 +303,8 @@ fun LibrarySearchScreen(
         fullTagSearchEnabled,
         contentFilters
     ) {
+        songSearchPending = true
+        try {
         val initialResults = cachedSongResults
         value = initialResults
         if (!filter.acceptsSongResults) {
@@ -373,18 +399,22 @@ fun LibrarySearchScreen(
         if (!contentFilters.hasActiveFilter) {
             saveCachedSongSearchResults(context, trimmedQuery, filter, current)
         }
+        } finally {
+            songSearchPending = false
+        }
     }
 
     val requestedCategoryTypes = remember(filter, searchAllCategoryTypes) {
         when (filter) {
             SearchFilter.All -> {
-                listOf("folder", "composer", "arranger", "lyricist", "genre", "year")
+                listOf("folder", "composer", "arranger", "lyricist", "producer", "genre", "year")
                     .filter { it in searchAllCategoryTypes }
             }
             SearchFilter.Folders -> listOf("folder")
             SearchFilter.Composers -> listOf("composer")
             SearchFilter.Arrangers -> listOf("arranger")
             SearchFilter.Lyricists -> listOf("lyricist")
+            SearchFilter.Producers -> listOf("producer")
             SearchFilter.Genres -> listOf("genre")
             SearchFilter.Years -> listOf("year")
             else -> emptyList()
@@ -427,6 +457,8 @@ fun LibrarySearchScreen(
         albums,
         playlists
     ) {
+        facetPending = true
+        try {
         if (duplicatesOnlyActive || contentFilters.hasActiveFilter || trimmedQuery.isBlank()) {
             value = LibrarySearchFacetResults()
             return@produceState
@@ -508,6 +540,9 @@ fun LibrarySearchScreen(
         }
         saveCachedLibrarySearchFacetResults(facetCacheKey, result)
         value = result
+        } finally {
+            facetPending = false
+        }
     }
     val visibleFacetResults = if (duplicatesOnlyActive || contentFilters.hasActiveFilter) {
         LibrarySearchFacetResults()
@@ -545,6 +580,11 @@ fun LibrarySearchScreen(
     }
     val visibleResultCount = displayedSongResults.size + visibleAlbumCount + visibleArtistCount + visiblePlaylistCount + categoryResultsCount + folderPlaylistResults.size
 
+    // Any producer still walking the library keeps the pane in its loading state so the
+    // "all results loaded" footer only appears once every section has finished.
+    val resultsStillLoading = contentFilterPending || contentIndexPending || duplicatesPending ||
+        songSearchPending || facetPending || (useLocalSnapshot && localSnapshot == null)
+
     LaunchedEffect(filter, trimmedQuery) {
         selection.finishSelectionMode()
     }
@@ -581,7 +621,7 @@ fun LibrarySearchScreen(
     fun selectedOrToast(): List<Song> {
         val selected = selectedSearchSongs()
         if (selected.isEmpty()) {
-            Toast.makeText(context, R.string.library_select_songs_first, Toast.LENGTH_SHORT).show()
+            context.toast(R.string.library_select_songs_first)
         }
         return selected
     }
@@ -762,11 +802,15 @@ fun LibrarySearchScreen(
                 onRangeSelect = { selection.applyRangeSelection(displayedSongKeys, displayedSongIndexByKey) },
                 onSelectAll = ::toggleSelectAllSongResults,
                 onInvertSelection = { selection.invertSelection(displayedSongKeys) },
+                onBatchEdit = {
+                    val selected = selectedOrToast()
+                    if (selected.isNotEmpty()) batchEditSongs = selected
+                },
                 onPlayNext = {
                     val selected = selectedOrToast()
                     if (selected.isNotEmpty()) {
                         playerViewModel.playNext(selected)
-                        Toast.makeText(context, R.string.song_more_added_to_play_next, Toast.LENGTH_SHORT).show()
+                        context.toast(R.string.song_more_added_to_play_next)
                         selection.finishSelectionMode()
                     }
                 },
@@ -780,7 +824,7 @@ fun LibrarySearchScreen(
                     val selected = selectedOrToast()
                     if (selected.isNotEmpty()) {
                         playerViewModel.addToPlaylist(selected)
-                        Toast.makeText(context, R.string.song_more_added_to_queue, Toast.LENGTH_SHORT).show()
+                        context.toast(R.string.song_more_added_to_queue)
                         selection.finishSelectionMode()
                     }
                 },
@@ -811,7 +855,7 @@ fun LibrarySearchScreen(
             trimmedQuery = trimmedQuery,
             duplicatesOnlyActive = duplicatesOnlyActive,
             hasActiveContentFilter = contentFilters.hasActiveFilter,
-            contentFilterPending = contentFilterPending,
+            contentFilterPending = resultsStillLoading,
             history = history,
             selectionMode = selection.selectionMode,
             selectedSongKeys = selection.selectedIds,
@@ -828,7 +872,6 @@ fun LibrarySearchScreen(
             visibleResultCount = visibleResultCount,
             onSelectHistory = { item ->
                 updateQuery(item)
-                filter = SearchFilter.All
                 duplicatesOnly = false
                 commitSearch(item)
                 keyboardController?.hide()
@@ -861,6 +904,7 @@ fun LibrarySearchScreen(
         )
     }
 
+    com.ella.music.ui.category.SongBatchEditSheetHost(batchEditSongs, mainViewModel) { batchEditSongs = null }
     LibrarySearchAuxiliarySurfaces(
         mainViewModel = mainViewModel,
         playerViewModel = playerViewModel,

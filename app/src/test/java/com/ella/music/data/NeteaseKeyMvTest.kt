@@ -1,5 +1,6 @@
 package com.ella.music.data
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,5 +59,41 @@ class NeteaseKeyMvTest {
 
         assertEquals(listOf("译名一", "译名二"), info?.translatedNames)
         assertTrue(info?.hasDecodedContent == true)
+    }
+
+    @Test
+    fun updatedJsonRoundTripsThroughEncryptedKeyAndPreservesUnknownFields() {
+        val original = JSONObject(
+            """{"musicId":123,"musicName":"Old","transNames":["旧译名"],"alias":["旧别名"],""" +
+                """"artist":[["Artist A",11],["Artist B",22]],"album":["Old album",33],""" +
+                """"mvid":44,"duration":123456,"albumPic":"https://example.test/cover.jpg"}"""
+        )
+
+        val updated = updateNeteaseKeyJson(
+            decodedJson = original.toString(),
+            musicId = "456",
+            musicName = "New song",
+            translatedNames = listOf("新译名一", "新译名二"),
+            aliases = listOf("新别名"),
+            artists = listOf(NeteaseArtist("77", "Edited A"), NeteaseArtist("88", "Edited B")),
+            albumName = "New album",
+            albumId = "99",
+            mvId = "1234"
+        )!!
+
+        val encoded = encodeNeteaseKeyJson(updated)
+        val decoded = decodeNeteaseKey(encoded)!!
+        val decodedJson = JSONObject(decoded.decodedJson)
+
+        assertEquals("456", decoded.musicId)
+        assertEquals("New song", decoded.musicName)
+        assertEquals(listOf("新译名一", "新译名二"), decoded.translatedNames)
+        assertEquals(listOf("新别名"), decoded.aliases)
+        assertEquals(listOf(NeteaseArtist("77", "Edited A"), NeteaseArtist("88", "Edited B")), decoded.artists)
+        assertEquals("New album", decoded.albumName)
+        assertEquals("99", decoded.albumId)
+        assertEquals("1234", decoded.mvId)
+        assertEquals(123456, decodedJson.getInt("duration"))
+        assertEquals("https://example.test/cover.jpg", decodedJson.getString("albumPic"))
     }
 }

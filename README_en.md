@@ -28,7 +28,7 @@
 
 **Halcyon** is an Android local music player built with **Jetpack Compose, Miuix, and AndroidX Media3**.
 
-It focuses on local music and lyrics, with a MIUI / HyperOS-inspired interface, Compose word-by-word lyrics, floating lyrics, status-bar lyrics, dynamic covers, an in-app equalizer, Monet dynamic color, online lyric matching, WebDAV / Navidrome / Emby remote libraries, online music accounts and user-supplied online source plugins, Last.fm listening history, library analytics, full app-data backup, and a highly customizable player experience.
+Local music and lyrics first: MIUI / HyperOS-style UI, word-by-word lyrics, floating and status-bar lyrics, dynamic covers, in-app equalizer, Monet color, online lyric matching, WebDAV / Navidrome / Emby remote libraries, online music accounts and source plugins, Last.fm history, library analytics, full backup, and a customizable player.
 
 ---
 
@@ -43,98 +43,99 @@ It focuses on local music and lyrics, with a MIUI / HyperOS-inspired interface, 
 
 ### 🎵 Library & Playlists
 
-- Supports local MediaStore scanning and custom folder scanning, with browsing by album, artist, folder, genre, year, composer, and lyricist; refactored two-stage rapid scanning architecture: Stage 1 zero-overhead shallow scan presents songs and covers in seconds, Stage 2 background multi-coroutine concurrency completes deep tag enrichment; supports pull-to-refresh and folder change auto-rescanning.
-- Before the first scan, choose whether to enable full-tag search. It searches composer, lyricist, comments, aliases, and custom tags, while the faster basic MediaStore scan searches title, artist, album, and other core metadata only.
-- The library source can switch between Local, an online music account, Navidrome, OpenSubsonic, Emby, and WebDAV, and the visible library refreshes to the selected source instead of keeping songs from the previous source.
-- Provides a dedicated library search page with song, album, artist, lyric, duplicate-song, and full-tag search, plus search history, multi-select, and range selection.
-- Supports local playlists, favorites, five-star songs, playlist import / export, desktop shortcuts, and custom drag sorting.
-- Playlist and folder-playlist pages can expose independent rating / favorite filters. The library supports list, two-/multi-column, and artwork-grid layouts with pinch-to-switch, separate phone/tablet grid columns, and position preservation when switching.
-- Album grouping uses both album name and album artist to avoid merging same-name albums from different artists.
-- Artist matching & multi-source info: supports custom local artist folder matching, associating images and video backgrounds; supports custom artist splitters (e.g. `/`, `;`, `&`, `、`, etc.) to accurately parse and group collaboration tracks; fetches artist bios and multilingual info from Wikipedia, Last.fm, and other sources, with selectable artist-image sources and priority, with a built-in Cloudflare challenge Sheet for secure retries.
-- Smart artist artwork & background priority: custom local resources > sole/collaborative album artist > sole/collaborative song artist; supports multi-image carousel and MP4/MKV/WebM/MOV video backgrounds, prioritizing video when both are available.
-- Album details include a dedicated, editable introduction page with online album introductions from a source chosen each time. Local albums prefer the `<review>` field in a neighboring `album.nfo`; when the folder is not writable, the introduction is stored inside the app.
-- Includes library analytics, listening calendar, play-count ranking, listening-duration ranking, format distribution, and quality distribution.
-- Listening counts can use configurable percentage and elapsed-time thresholds, and long-pressing an analytics legend entry opens its matching tracks.
-- Supports Last.fm authorization, full-history sync, automatic scrobbling, and Local / Last.fm / combined listening-history views. Records can be deleted individually, while cached Last.fm entries can be hidden locally. Sensitive credentials are encrypted with Android Keystore and excluded from backups.
-- Library analytics are cached and prewarmed after scanning, so larger local libraries can open the statistics page faster.
+- Local MediaStore and custom folder scanning, browsable by album, artist, folder, genre, year, composer, and lyricist. Two-stage scan: Stage 1 shows songs and covers in seconds, Stage 2 fills in deep tags in the background. Pull-to-refresh and folder-linked rescan supported.
+- Optional full-tag search on first scan: composer, lyricist, comments, aliases, and custom tags; the faster basic scan covers title, artist, album, and other core metadata.
+- Library source switches between Local, online account, Navidrome, OpenSubsonic, Emby, and WebDAV — switching refreshes the library without leftovers.
+- Dedicated library search: song, album, artist, lyric, duplicates, and full-tag search, with history, multi-select, and range selection.
+- Local playlists, favorites, five-star songs, import / export, desktop shortcuts, drag sorting.
+- Playlist and folder-playlist pages have their own rating / favorite filters. List, two-/multi-column, and grid layouts with pinch-to-switch that keeps position.
+- Albums group by album name plus album artist, so same-name albums from different artists stay separate.
+- Artist matching: custom artist folders with image and video backgrounds; custom artist splitters (`/`, `;`, `&`, `、`) for collaboration tracks; bios from Wikipedia, Last.fm and more; selectable image source and priority; Cloudflare challenge Sheet.
+- Artist artwork priority: custom assets > sole/collaborative album artist > sole/collaborative song artist. Multi-cover carousel, MP4/MKV/WebM/MOV video backgrounds, video first when both exist.
+- Album detail pages have an editable introduction, fetched online per source. Local albums prefer `<review>` in a neighboring `album.nfo`; if the folder isn't writable it stays in-app.
+- Library analytics: listening calendar, play-count and duration rankings, format and quality distribution.
+- Play-count thresholds (percentage and elapsed time) are configurable; long-press a chart entry for its tracks.
+- Last.fm authorization, full-history sync, auto scrobble, and Local / Last.fm / merged history views. Records delete individually; cached Last.fm entries can be hidden locally. Credentials are Keystore-encrypted and excluded from backups.
+- Analytics are cached and prewarmed after scanning, so the stats page opens fast on large libraries.
 
 ### 🖼 Player UI & Dynamic Covers
 
-- Provides selectable landscape playback styles plus independent status/navigation-bar visibility and optional reserved space for hidden bars, covering phones, tablets, car displays, and ultra-wide screens.
-- New installs default to the non-immersive rounded-cover player; non-square artwork is rounded at its actual image bounds.
-- Supports dynamic video covers matched by song, album, or global fallback.
-- Supports custom artist cover folders, multi-cover carousel, and a full-screen gallery preview with swipe navigation, bottom save/share pill bar, and a 3-column thumbnail drawer.
-- Supports local MP4/MKV/WebM/MOV artist videos as dynamic backgrounds, prioritizing video playback when both images and video exist; full-screen preview always places the video first (`1/xxx`) with click-to-play/pause.
-- Static artist artwork is selected in this order: custom asset, sole/collaborative album artist, then sole/collaborative song artist.
-- Apple Music immersive player supports a 1:1 square cover toggle; MV immersive lyrics mode defaults to hiding system status and navigation bars on entry.
-- Supports global custom wallpapers, launch posters, custom Hi-Res badges, and optional player button outlines.
-- Supports Beautiful Lyrics-style dynamic backgrounds for the lyrics page, tablet landscape player, and landscape cover page, with speed, blur, and brightness controls.
-- The Compose lyrics page supports an Apple Music-style dynamic background, word-lift animation, smooth relayout, and consistent transitions between immersive lyrics and the player.
-- Apple Music flow has an independent speed control. The current track's flow background can extend across Home, Library, and list pages while sharing coordinates and animation state with immersive player / lyrics pages.
-- Supports Monet dynamic color derived from the system wallpaper or the current song cover.
-- Non-immersive player covers can show a Hi-Res / MQ badge.
-- The player supports pull-down dismissal, dynamic backgrounds, blurred cover backgrounds, cover swipe-to-skip, and landscape queue-cover switching; tablet landscape docks can show the current lyric, and bottom dock supports normal, floating, and Liquid Glass styles with customizable parameters.
-- Player progress styles include glow, waveform, and segmented ticks, with flowing-curve and RawS mirrored-spectrum visualizers. Quality, audio details, ReplayGain, and output-device capsules are independently configurable.
-- Supports both local and online MVs. Local videos may use MP4, MKV, WebM, or MOV, can play silently in sync on the player, and can play independently with audio from the detail page. Songs with online MV info add an online MV entry that opens in the built-in player or externally; both entries can be shown together.
-- Local MVs opened from song details start directly in landscape and support manual/automatic background picture-in-picture, a glowing progress bar, screenshot sharing, a translucent scrollable caption-settings panel, draggable/lockable captions, KTV lyrics, accompaniment testing, and LunaBeat `mv_offsets.json` subtitle offsets.
-- New installs enable Apple Music background motion, transport-button outlines, total-duration display, and silent synchronized MV playback by default. Existing saved choices are preserved on upgrade.
-- Long-press player artwork to preview the original cover, with double-tap zoom, one-finger panning, sharing, and saving.
-- Artwork is resolved per track rather than only per album, keeping the current song's embedded cover and palette consistent in the player, MiniPlayer, action sheets, media notification, and lock screen even when an album contains multiple covers.
+- Selectable landscape playback styles, independent status/navigation-bar visibility with optional reserved space — phones, tablets, car displays, ultra-wide.
+- New installs default to the non-immersive rounded-cover player; non-square artwork rounds at its actual bounds.
+- Dynamic video covers matched by song, album, or global fallback.
+- Custom artist cover folders, multi-cover carousel, full-screen gallery preview with swipe, save/share pill bar, and 3-column thumbnail drawer.
+- Local MP4/MKV/WebM/MOV artist videos as dynamic backgrounds — video first when both exist; the full-screen preview leads with it (`1/xxx`).
+- Static artwork order: custom asset > sole/collaborative album artist > sole/collaborative song artist.
+- Apple Music immersive player has a 1:1 square-cover toggle; MV immersive lyrics hides system bars on entry.
+- Global custom wallpapers, launch posters, custom Hi-Res badges, player button outlines.
+- Beautiful Lyrics-style dynamic backgrounds on the lyrics page, tablet landscape player, and landscape cover page — speed, blur, brightness adjustable.
+- Compose lyrics page: Apple Music-style dynamic background, word-lift animation, smooth relayout, consistent transitions between immersive lyrics and player.
+- Apple Music flow has its own speed control. The current track's flow can extend across Home, Library, and list pages, sharing coordinates and animation with the player.
+- Monet dynamic color from the system wallpaper or the current cover.
+- Hi-Res / MQ badge on the non-immersive player cover.
+- Pull-down dismissal, dynamic and blurred backgrounds, cover swipe-to-skip, landscape queue covers; tablet landscape docks show the current lyric; bottom dock in normal, floating, or Liquid Glass style with tunable parameters.
+- Progress styles: glow, waveform, segmented ticks; visualizers: flowing curve and RawS mirrored spectrum. Quality, audio details, ReplayGain, and output-device capsules are separately configurable.
+- Local and online MVs side by side: local MP4/MKV/WebM/MOV play muted in sync on the player or with audio on the detail page; online MV entries open in the built-in player or externally.
+- Local MVs open straight into landscape with PiP, a glowing progress bar, screenshot sharing, a translucent caption panel, draggable/lockable captions, KTV lyrics, accompaniment test, and LunaBeat `mv_offsets.json` offsets.
+- New installs get Apple Music background motion, button outlines, total-duration display, and silent MV sync by default; existing settings are kept on upgrade.
+- Long-press artwork for the original cover — double-tap zoom, pan, share, save.
+- Artwork resolves per track, not just per album: the current song's cover and palette stay consistent in the player, MiniPlayer, sheets, notification, and lock screen.
 
 ### 🎤 Lyrics
 
 - Supports LRC, Enhanced LRC, ELRC, TTML, AMLL TTML, and Lyricify lyric parsing.
 - Supports word-by-word lyrics, line-timed TTML, translations, romanization / phonetics, background vocals, TTML duets, and ELRC V1/V2 duet tags.
-- The lyric-page more menu now keeps font size, scaling, and perspective sliders inside a secondary "Lyric style" page to reduce the length of the top-level menu.
-- Reads embedded lyrics and external lyric files, including matching `.lrc`, `.ttml`, and `.elrc` files.
-- Supports online lyric matching for local songs: fully compatible with **Lyrico Plugin API 5** specification plugins, supporting batch import and deletion from zip bundles; supports concurrent multi-source search, match scoring, and album art preview; supports independent plugin parameter configuration and persistence; matching results can be written directly to embedded audio tags (`TTMLLYRIC`, `USLT`, etc.) or exported as external `.lrc` / `.ttml` files.
-- Includes a LunaBeat TTML Hub source for high-precision beat-timed TTML lyrics; Lyrico match results display artwork for easier identification.
-- Provides floating desktop lyrics, status-bar lyrics, media notification lyrics, lyric barrage, Xiaomi HyperOS Super Island / Focus Notification lyrics, SuperLyricApi, and Lyric Getter API integration.
-- Long status-bar lyrics loop continuously with a gap instead of visibly jumping back to the start.
-- Lyricist/composer credit lines, including short `词` / `曲` forms, can be hidden on demand; MV caption translations have a separate visibility switch.
-- Lyric card sharing upgraded to Apple Music sticker style with flowing frosted chin; supports font import with a system-font picker, lyric offset, tap-to-seek, and secondary-line configuration.
-- Player mini lyrics have independent scale, font-size, spacing, and alignment controls. Lyric taps can seek to an exact timed word or a continuous timestamp and may show an optional expanding outline response.
-- A configurable opening template can show title, artist, album, and other metadata before the first lyric. Paused playback can highlight only the current line, and immersive lyric-area swipe-to-skip is separately gated by a setting.
-- Includes a dedicated full-screen lyric timing editor with line/word timing, fixed transport controls, undo/redo, V1/V2/V1000 vocal roles, translation, romanization, `x-bg` backing vocals, and embedded or exported LRC, ELRC, and TTML.
+- The lyric-page more menu moves font-size, scale, and perspective sliders into a secondary "Lyric style" page.
+- Reads embedded lyrics and external `.lrc`, `.ttml`, `.elrc` files by name.
+- Online lyric matching for local songs: **Lyrico Plugin API 5** compatible, batch import/delete from zip bundles, concurrent multi-source search, match scoring, album-art preview, per-plugin settings; results write back to embedded tags (`TTMLLYRIC`, `USLT`, …) or export as `.lrc` / `.ttml`.
+- LunaBeat TTML Hub source for high-precision beat-timed TTML; Lyrico matches show artwork.
+- Floating desktop lyrics, status-bar lyrics, notification lyrics, lyric barrage, HyperOS Super Island / Focus Notification lyrics, SuperLyricApi, Lyric Getter API.
+- Long status-bar lyrics loop continuously with a gap.
+- Lyricist/composer credit lines (including short `词` / `曲` forms) can be hidden; MV caption translations have their own switch.
+- Lyric sharing cards: Apple Music sticker style with a flowing frosted chin; font import and system-font picker, lyric offset, tap-to-seek, secondary-line options.
+- Mini lyrics have their own scale, size, spacing, and alignment. Lyric taps seek to an exact word or continuous timestamp, with an optional expanding outline.
+- A template can print title, artist, and album before the first lyric. Paused playback can highlight only the current line; immersive lyric-area swipe-to-skip is a separate switch.
+- Full-screen lyric timing editor: line/word timing, fixed transport, undo/redo, V1/V2/V1000 vocal roles, translation, romanization, `x-bg` backing vocals, embed or export LRC / ELRC / TTML.
 
 ### 🌐 WebDAV, Navidrome, Emby & Online Sources
 
-- Supports WebDAV remote libraries with connection testing, Digest authentication, remote browsing, and remote playback.
-- Supports Navidrome / Subsonic and Emby music library entries with the same directory-browsing style and input-field styling as WebDAV.
-- Navidrome / Emby remote music libraries support paginated loading and whole-library caching; Navidrome libraries exceeding 500 tracks continue to load in batches.
-- Import user-supplied online source plugins (no sources are bundled) for online search, playback, cover/lyric retrieval, and local downloading.
-- Search sources are generated from the platforms each plugin declares; plugins can be imported from local files, links, or plugin repositories.
-- Provides a local Web Music Service Beta to browse, play, and upload music via a browser within a trusted LAN. Currently unauthenticated; do not expose on public networks or forwarded ports.
+- WebDAV remote libraries: connection test, Digest auth, remote browsing and playback.
+- Navidrome / Subsonic and Emby entries with the same directory-browsing style as WebDAV.
+- Navidrome / Emby support paged loading and whole-library caching; Navidrome libraries over 500 tracks keep paging.
+- Import your own online source plugins (none bundled) for online search, playback, cover/lyric fetching, and local download.
+- Search sources come from each plugin's declared platforms; import plugins from files, links, or repositories.
+- Account-source plugins (Source Plugin API v1): JavaScript in a QuickJS sandbox with cookie, QR, or anonymous sign-in. Signed in, a plugin is a full library source — favorites and playlist sync, search, playback, lyrics, recent plays, daily recommendations, comments, MVs. Contract template plus Kuwo, Kugou, QQ Music, Migu, Soda reference implementations in `plugins/` ([halcyon-online-plugin](https://github.com/Kifranei/halcyon-online-plugin)).
+- LAN Web Music Service Beta: browse, play, and upload from a browser on a trusted LAN. No password yet — don't expose it on public networks or forwarded ports.
 
 ### 🎚 Audio Effects, Decoding, Tags & Quality
 
-- Built-in 10-band software parametric equalizer independent of the system equalizer, with bass-boost and virtualization toggles based on device capabilities.
-- The equalizer includes an overall post-effects gain control with a clipping risk indicator for positive peaks.
-- Supports native Oboe audio output and USB DAC exclusive mode; crossfade supports constant-loudness, linear, smooth, and retain-original-volume curves.
-- Real-time audio output details on the player show source parameters, actual playback pipeline, resampling status, and output device; crossfade hands over UI metadata early while preserving pause semantics.
-- Local audio tag reading uses the lyrico-audiotag main pipeline, supporting cover artwork, basic metadata, embedded lyrics, and multi-value tags across common formats.
-- Built-in card-based tag editor for basic metadata, track details, creative credits, lyrics, artwork, and interactive star ratings.
-- Offers System, FFmpeg, and Auto decoding modes for broader ALAC / AAC / M4A compatibility.
-- Supports ReplayGain, shuffle-queue restoration, quality badges, and hi-res format detection up to 24-bit / 96 kHz.
-- Reads embedded source-info tags to extract song, album, artist, and MV identifiers, with navigation to the matching pages using web, app, or custom link templates.
-- Includes local audio tools for format conversion, multi-stream export, and CUE sheet splitting; built-in spectrum viewer integrates with Aspect Pro and Kaspek.
-- Casting page unifies system audio output, Chromecast, and DLNA MediaRenderer; DLNA streams via an in-app local-network media service.
+- Built-in 10-band parametric equalizer, independent of the system equalizer; bass-boost and virtualization follow device capability.
+- Overall post-effects gain with a clipping-risk warning on positive peaks.
+- Native Oboe output and USB DAC exclusive mode; crossfade curves: constant loudness, linear, smooth, keep volume.
+- The player shows live audio details — source, actual pipeline, resampling, output device. Crossfade hands the next track's UI over early while keeping pause semantics.
+- Tag reading goes through lyrico-audiotag: artwork, basic metadata, embedded lyrics, multi-value tags.
+- Card-based tag editor: basic metadata, track details, creative credits, lyrics, artwork, star ratings.
+- System, FFmpeg, and Auto decoding modes for wider ALAC / AAC / M4A compatibility.
+- ReplayGain, shuffle-queue restore, quality badges, hi-res detection up to 24-bit / 96 kHz.
+- Reads embedded source-info tags and jumps to matching song, album, artist, and MV pages; link templates can be web, app, or custom.
+- Local audio tools: format conversion, multi-stream export, CUE splitting; built-in spectrum viewer, or hand off to Aspect Pro, Kaspek, Salt Audio Analyzer.
+- Casting page unifies system output, Chromecast, and DLNA MediaRenderer; DLNA streams via the in-app LAN media service.
 
 ### 🎨 UI & Integrations
 
-- Built with Miuix 0.9.3 for a MIUI / HyperOS aesthetic, featuring a floating bottom navigation bar, MiniPlayer, blur / Liquid Glass effects, and unified dialog styling; bottom dock supports normal, floating, and iOS-style Liquid Glass, pages support swipe switching, and search bar can be merged into bottom dock custom entry while expanding mini-player to full-width lyric view; launch screen stays dark under dark system theme to prevent white flash.
-- Supports 10 UI languages (newly added Turkish and Arabic with complete RTL mirrored layout adaptation), in-app language switching; global font and lyric Latin font default to Inter Bold, CJK fallback defaults to MiSans Bold; supports app font sizing, UI scaling, GitHub update page, app logging, full data backup/restore, and Prism Music history export; log export bundles device properties, `getprop`, and readable `build.prop`.
-- Backups include artist/album pin states and library display settings; WebDAV prompts when a newer cloud backup exists and allows preconfiguring categories for manual and auto restore.
-- Supports switching app icons, configuring long-press launcher shortcuts, pinning home-category shortcuts, and compact / expanded playback widgets. Widgets keep artwork across process restarts, use a blurred artwork-derived background, show live playback time and controls, and provide a compatibility-layout switch for launcher grids that crop the play-button outline.
-- Supports song information, tag editing, lyric timing tools, external tag-editor adaptation, and generic AI song interpretation.
-- Player and list action menus can be independently reordered or hidden. Notification-to-player navigation and search-result queue behavior are configurable as well.
-- Supports MediaSession custom commands for favorite and playback-mode controls in notifications / control centers; automatically pauses when Bluetooth audio disconnects and resumes upon reconnect according to settings.
+- Miuix 0.9.5-rc04 MIUI / HyperOS-style UI; 1.3.1 moves further toward OS4: floating bottom navigation, compact MiniPlayer, blur / Liquid Glass components, progressive-blur top bars, floating glass buttons, Liquid Glass dialogs, neutral white glass filter pills. Bottom dock comes in normal, floating, and iOS-style Liquid Glass; fixed pages swipe-switch; the search bar can merge into the dock so the collapsed MiniPlayer fills with lyrics; launch screen stays dark under a dark theme.
+- 10 UI languages (Turkish and Arabic added, full RTL), in-app switching. Inter Bold for UI and Latin lyrics, MiSans Bold CJK fallback. Font sizing, UI scaling, GitHub update page, app log, full backup/restore, Prism Music history export; log export bundles device properties, `getprop`, readable `build.prop`.
+- Backups include artist/album pins and display settings; WebDAV warns about newer cloud backups, and default restore categories are presettable.
+- App icons, long-press launcher shortcuts, home-category shortcuts, compact/expanded widgets. Widgets keep artwork across restarts, blur a cover-derived background, show live time and controls, and offer a compatibility layout for grids that crop the play button.
+- Song info, tag editing, lyric timing tools, external tag-editor adaptation, generic AI song interpretation.
+- Player and list action menus reorder or hide separately; notification-to-player and search-result queueing are configurable too.
+- MediaSession custom commands put favorite and playback-mode buttons in notifications / control centers; Bluetooth disconnect can pause and reconnect can resume, per settings.
 
 ### 🤖 AI & MCP
 
-- AI song interpretation upgraded to generic AI provider configuration with native DeepSeek and Anthropic protocol support, customizable Base URL / models, and one-click model fetching; includes an AI library listening assistant to recommend playlists or explain listening preferences from local library statistics.
-- The Home AI playlist-assistant entry is enabled by default, displays the actual local-library track count, and can be disabled in Settings.
-- Includes an MCP server built with the official Kotlin SDK, Ktor CIO, and Streamable HTTP, allowing MCP hosts such as Claude Desktop to control Halcyon playback.
+- AI song interpretation uses a generic provider config — DeepSeek and Anthropic protocols built in, custom Base URL / models, one-click model list fetch. The listening assistant builds playlists and answers preference questions from your local library; read-only, it never deletes or modifies files.
+- The Home AI assistant entry is on by default and shows the real library track count; can be turned off in Settings.
+- MCP server (official Kotlin SDK, Ktor CIO, Streamable HTTP) lets Claude Desktop and other MCP hosts control playback.
 - Enable it from Settings → MCP server, then connect to `http://<device-ip>:8384/mcp`.
 - Available tools: `play_song`, `search_music`, `get_now_playing`, `skip_next`, `skip_previous`, `toggle_play_pause`, `toggle_shuffle`, `seek_to`, `get_queue`, and `get_library_stats`.
 - Available read-only resources: `halcyon://playback/current` and `halcyon://library/stats`.
@@ -164,8 +165,8 @@ Recommended first-time setup:
 
 1. Install Halcyon.
 2. Grant music file access permission and choose a scanning mode (media library scanning or custom folder scanning).
-3. After scanning completes, the app is ready to use. To display lyrics on other pages, enable the option in the settings page.
-4. Configure WebDAV manually if using a remote library.
+3. Ready to use once scanning finishes; floating and status-bar lyrics live in Settings.
+4. Configure WebDAV / Navidrome / Emby yourself for a remote library.
 ---
 
 ## 🖼 Dynamic Video Covers
@@ -208,15 +209,15 @@ Music/Song File Name.m4a
 Music/Song File Name.mp4
 ```
 
-Actual matching order depends on the implementation: it usually checks the song's local folder first, then checks DynamicCovers for song/album videos, and finally uses the global fallback video.
+Matching order: the song's folder → DynamicCovers song/album videos → global fallback.
 
 ---
 
 ## 🎬 Local MVs, Online MVs, and Subtitle Offsets
 
-### Recommended: use dedicated MV folders
+### Recommended: dedicated MV folders
 
-Choose one or more MV-only folders from **Settings → Appearance → MV folders**. Dedicated MV folders support:
+Pick one or more MV-only folders in **Settings → Appearance → MV folders**. They support:
 
 - Containers: `.mp4`, `.mkv`, `.webm`, and `.mov`.
 - Names: `Artist - Title`, `Artist-Title`, `Title - Artist`, or the audio file's base name.
@@ -235,7 +236,7 @@ Movies/My Music Videos/
 
 ### Store an MV beside its song
 
-To keep ambient dynamic covers separate from music videos, an MV stored beside a song or in a legacy `DynamicCovers` folder must end in `_MV` or `-MV`:
+To keep dynamic covers from being misread as MVs, an MV beside a song or in a legacy `DynamicCovers` folder must end in `_MV` or `-MV`:
 
 ```text
 Music/Nine Track Mind/
@@ -245,18 +246,18 @@ Music/Nine Track Mind/
 └── Charlie Puth - Dangerously-MV.mp4
 ```
 
-Lookup priority is: dedicated MV folders → the song's folder → legacy dynamic-cover folders. Ambient dynamic video covers remain MP4-only, so an MKV MV is never mistaken for a looping cover.
+Lookup priority: dedicated MV folders → the song's folder → legacy dynamic-cover folders. Ambient covers stay MP4-only, so an MKV MV never shows up as a looping cover.
 
-The player detail page shows separate entries:
+The player detail page lists them separately:
 
-- **MV section → Local MV** — shows a video thumbnail and duration, and opens the audible built-in Halcyon player.
-- **Online MV** — shown when the song carries online MV info; plays in the built-in player (with quality switching) or opens externally.
+- **MV section → Local MV** — thumbnail and duration, plays with audio in the built-in player.
+- **Online MV** — shown when the song has online MV info; built-in playback (quality switching) or external open.
 
-When both exist, each remains visible in its own section. An online MV does not displace or replace the local MV and is not used for silent synchronized playback.
+When both exist, each stays in its own section; an online MV neither replaces the local MV nor joins silent sync.
 
 ### LunaBeat MV offsets
 
-Halcyon supports LunaBeat's `mv_offsets.json`. Put it beside a local MV, or import it from **Settings → Library → Tags & scraping → LunaBeat MV offsets**:
+LunaBeat's `mv_offsets.json` is supported — put it beside a local MV or import via **Settings → Library → Tags & scraping → LunaBeat MV offsets**:
 
 ```json
 {
@@ -267,9 +268,9 @@ Halcyon supports LunaBeat's `mv_offsets.json`. Put it beside a local MV, or impo
 }
 ```
 
-Each key is the full MV file name and each value is measured in seconds. Positive values show captions/lyrics later; negative values show them earlier. An imported file applies to both detail-page MVs and landscape player MVs.
+Keys are full MV file names, values are seconds. Positive delays captions/lyrics, negative brings them earlier. Imports apply to detail-page MVs and landscape player MVs alike.
 
-> MKV, WebM, and MOV are container formats; recognizing a file does not guarantee that the device can decode every audio/video stream inside it. Common 8-bit H.264, H.265, and VP9 streams usually play directly, while H.264 High 10, some HEVC Main 10 streams, and TrueHD combinations require matching hardware support. Halcyon currently has no FFmpeg software-video fallback, so unsupported streams can still fail.
+> MKV, WebM, and MOV are containers — recognizing the file doesn't mean the device can decode what's inside. Common 8-bit H.264, H.265, and VP9 usually play; H.264 High 10, some HEVC Main 10, and TrueHD need hardware support. There's no FFmpeg software-video fallback, so unsupported streams fail.
 
 ---
 
@@ -298,9 +299,9 @@ RELEASE_KEY_ALIAS
 RELEASE_KEY_PASSWORD
 ```
 
-If these variables are not set, the build uses `release.jks` in the project root. If no usable release keystore is available, local release builds fail by default; in CI or when `ALLOW_DEBUG_SIGNED_RELEASE=true` is set explicitly, the release APK is produced with the debug signing key for testable GitHub Actions artifacts.
+Without them the build uses `release.jks` in the project root. No usable release keystore means local release builds fail; in CI, or with `ALLOW_DEBUG_SIGNED_RELEASE=true` set, it falls back to the debug key so Actions can ship installable APKs.
 
-For daily development, use `assembleDebug` for validation. `fastRelease` / release builds are intended for release preparation only. Native libraries are packaged from prebuilt `.so` files by default; rerun the corresponding scripts only when updating FFmpeg or lyrico-audiotag native outputs. Release commits and tags should be synchronized to GitHub and GitLab.
+Use `assembleDebug` for daily development; `fastRelease` / release builds are for shipping only. Native libraries come from prebuilt `.so` files — rerun the matching scripts only when updating FFmpeg or lyrico-audiotag. Push releases to both GitHub and GitLab.
 
 ---
 
@@ -313,27 +314,27 @@ ffmpeg-decoder/src/main/jniLibs/arm64-v8a/libffmpegJNI.so
 lyrico-audiotag/src/main/jniLibs/arm64-v8a/liblyrico_taglib.so
 ```
 
-To restore FFmpeg prebuilt inputs after a fresh clone, run:
+Restore FFmpeg prebuilt inputs after a fresh clone:
 
 ```powershell
 .\scripts\download_ffmpeg_prebuilt.ps1
 ```
 
-To update FFmpeg native outputs manually on Windows, run:
+Update FFmpeg native outputs on Windows:
 
 ```powershell
 .\build_ffmpeg.ps1
 ```
 
-To update the lyrico-audiotag / TagLib native output, run:
+Update the lyrico-audiotag / TagLib native output:
 
 ```powershell
 .\build_lyrico_taglib.ps1
 ```
 
-Normal `assembleDebug` builds do not rebuild native code by default. Before release, verify the APK contains the required arm64-v8a `.so` files. For routine builds, the full FFmpeg source tree is unnecessary.
+`assembleDebug` doesn't rebuild native code. Before releasing, check the APK has the arm64-v8a `.so` files; routine builds don't need the full FFmpeg source.
 
-`liblyrico_taglib.so` is the native tag read/write output from lyrico-audiotag.
+`liblyrico_taglib.so` is lyrico-audiotag's native tag read/write output.
 
 ---
 
@@ -374,6 +375,6 @@ Normal `assembleDebug` builds do not rebuild native code by default. Before rele
 - [LunaBeat](https://github.com/2755337087/LunaBeat)
   A mobile lyric timing editor and music player with polished player and lyric pages. Halcyon references aspects of its lyric timing interface design.
 
-The update page offers Stable and Prerelease channels in its top-right menu. Prerelease also accepts subsequent stable releases.
+The update page's top-right menu offers Stable and Prerelease channels; Prerelease also receives later stable releases.
 
-Before reporting a problem, please make sure you are on the latest version and can reproduce it on a clean install (after clearing app data). Installing over an old version without clearing data can leave stale settings that cause bugs you would not see in normal use.
+Before reporting an issue, make sure you're on the latest version and can reproduce it on a clean install (app data cleared). Upgrading without clearing data can leave stale settings that cause problems you wouldn't normally hit.

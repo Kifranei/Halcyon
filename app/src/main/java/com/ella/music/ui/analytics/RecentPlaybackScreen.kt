@@ -1,12 +1,13 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.ella.music.ui.analytics
 
+import com.ella.music.ui.components.EllaIcons
 import com.ella.music.ui.components.dragSelectList
 import com.ella.music.ui.components.dragSelectGrid
 import com.ella.music.data.netease.toNeteaseHistorySong
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Share
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.CircleShape
@@ -42,9 +43,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.collectLatest
-import top.yukonga.miuix.kmp.icon.extended.SelectAll
-import top.yukonga.miuix.kmp.icon.extended.Search
 import com.ella.music.ui.components.rememberLibrarySelectionState
+import com.ella.music.ui.components.rememberSearchListState
 import com.ella.music.ui.components.SortSummaryHeader
 import com.ella.music.ui.components.ShuffleAllSummaryButton
 import com.ella.music.ui.components.SongSelectionActionRow
@@ -96,6 +96,7 @@ import com.ella.music.data.tagIdentityKey
 import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.ArtistPickerContent
 import com.ella.music.ui.components.ConfirmDangerDialog
+import com.ella.music.ui.components.EllaGlassPillTab
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.EllaMiuixDialog
 import com.ella.music.ui.components.LibraryEntityAction
@@ -131,11 +132,8 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.extended.Settings
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import java.text.SimpleDateFormat
@@ -156,7 +154,8 @@ internal enum class RecentPlaybackTab(val routeValue: String, val labelRes: Int)
     Genre("genre", R.string.category_genre),
     Composer("composer", R.string.category_composer),
     Arranger("arranger", R.string.category_arranger),
-    Lyricist("lyricist", R.string.category_lyricist);
+    Lyricist("lyricist", R.string.category_lyricist),
+    Producer("producer", R.string.category_producer);
 
     companion object {
         fun fromRoute(value: String?): RecentPlaybackTab =
@@ -375,18 +374,10 @@ fun RecentPlaybackScreen(
                     val skippedText = if (exportResult.skippedCount > 0) {
                         context.getString(R.string.playlist_export_skipped, exportResult.skippedCount)
                     } else ""
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.playlist_export_done, exportResult.exportedCount, skippedText),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.playlist_export_done, exportResult.exportedCount, skippedText))
                 }
                 .onFailure {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.playlist_export_failed, it.message.orEmpty()),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.playlist_export_failed, it.message.orEmpty()))
                 }
         }
         exportPlaylistTarget = null
@@ -402,18 +393,10 @@ fun RecentPlaybackScreen(
                     val skippedText = if (exportResult.skippedCount > 0) {
                         context.getString(R.string.playlist_export_skipped, exportResult.skippedCount)
                     } else ""
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.playlist_export_done, exportResult.exportedCount, skippedText),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.playlist_export_done, exportResult.exportedCount, skippedText))
                 }
                 .onFailure {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.playlist_export_failed, it.message.orEmpty()),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.playlist_export_failed, it.message.orEmpty()))
                 }
         }
         exportPlaylistTarget = null
@@ -436,7 +419,7 @@ fun RecentPlaybackScreen(
         ) {
             IconButton(onClick = { exitTransientMode() }) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Back,
+                    imageVector = GlassChevronBackwardIcon,
                     contentDescription = stringResource(R.string.common_back),
                     tint = MiuixTheme.colorScheme.onBackground,
                     modifier = Modifier.size(24.dp)
@@ -466,7 +449,7 @@ fun RecentPlaybackScreen(
             } else {
                 IconButton(onClick = { showSettings = true }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Settings,
+                        imageVector = EllaIcons.SettingsOutline,
                         contentDescription = stringResource(R.string.recent_playback_settings),
                         tint = MiuixTheme.colorScheme.onBackground
                     )
@@ -476,7 +459,7 @@ fun RecentPlaybackScreen(
                     selection.selectionMode = true
                 }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.SelectAll,
+                        imageVector = EllaIcons.SelectAll,
                         contentDescription = stringResource(R.string.recent_playback_multi_select),
                         tint = MiuixTheme.colorScheme.onBackground
                     )
@@ -486,14 +469,14 @@ fun RecentPlaybackScreen(
                     if (!searchActive) searchQuery = ""
                 }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Search,
+                        imageVector = EllaIcons.Search,
                         contentDescription = stringResource(R.string.recent_playback_search),
                         tint = MiuixTheme.colorScheme.onBackground
                     )
                 }
                 IconButton(onClick = { clearRows = currentRows }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Delete,
+                        imageVector = EllaIcons.Delete,
                         contentDescription = stringResource(R.string.recent_playback_clear),
                         tint = MiuixTheme.colorScheme.onBackground
                     )
@@ -536,28 +519,16 @@ fun RecentPlaybackScreen(
                         bringIntoView.bringIntoView()
                     }
                 }
-                Text(
+                EllaGlassPillTab(
                     text = stringResource(tab.labelRes),
-                    fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip,
-                    modifier = Modifier
-                        .wrapContentWidth()
-                        .bringIntoViewRequester(bringIntoView)
-                        .clip(CircleShape)
-                        .background(
-                            if (selected) MiuixTheme.colorScheme.primary
-                            else MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)
-                        )
-                        .clickable {
-                            // Switch the chip, count and actions to the target at once instead of
-                            // waiting for the page animation to settle.
-                            selectedTab = tab.routeValue
-                            scope.launch { pagerState.animateScrollToPage(tabs.indexOf(tab)) }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                    selected = selected,
+                    onClick = {
+                        // Switch the chip, count and actions to the target at once instead of
+                        // waiting for the page animation to settle.
+                        selectedTab = tab.routeValue
+                        scope.launch { pagerState.animateScrollToPage(tabs.indexOf(tab)) }
+                    },
+                    modifier = Modifier.bringIntoViewRequester(bringIntoView),
                 )
             }
         }
@@ -623,7 +594,7 @@ fun RecentPlaybackScreen(
                     }
                 }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Share,
+                        imageVector = EllaIcons.Share,
                         contentDescription = stringResource(R.string.common_share),
                         tint = MiuixTheme.colorScheme.onBackground
                     )
@@ -649,7 +620,7 @@ fun RecentPlaybackScreen(
                     }
                 }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Add,
+                        imageVector = EllaIcons.Add,
                         contentDescription = stringResource(R.string.common_add_to_queue),
                         tint = MiuixTheme.colorScheme.onBackground
                     )
@@ -688,12 +659,16 @@ fun RecentPlaybackScreen(
             val pageShowDate = showDateByTab.getValue(pageTab)
             val pageTabSongs = remember(pageRows) { pageRows.mapNotNull { it.song } }
             val pageListState = androidx.compose.foundation.lazy.rememberLazyListState()
+            // #777: expanded search gets its own scroll container — a "search page" inside
+            // the screen — so result scrolling can never overwrite the page position.
+            val pageSearchListState = rememberSearchListState(searchActive, searchQuery)
+            val pageActiveListState = if (searchActive) pageSearchListState else pageListState
             // Turning the date header on (or rows arriving) inserts an item above the first row;
             // the list keeps its anchor on that row, which hid the header above the viewport.
             // If the list was at the top, stay at the very top.
-            LaunchedEffect(pageListState, pageShowDate, pageRows.firstOrNull()?.key) {
-                if (pageListState.firstVisibleItemIndex <= 1 && pageListState.firstVisibleItemScrollOffset == 0) {
-                    pageListState.scrollToItem(0)
+            LaunchedEffect(pageActiveListState, pageShowDate, pageRows.firstOrNull()?.key) {
+                if (pageActiveListState.firstVisibleItemIndex <= 1 && pageActiveListState.firstVisibleItemScrollOffset == 0) {
+                    pageActiveListState.scrollToItem(0)
                 }
             }
             if (pageRows.isEmpty()) {
@@ -711,8 +686,8 @@ fun RecentPlaybackScreen(
             } else {
                 val daySections = remember(pageRows) { groupRowsByPlayDay(pageRows) }
                 LazyColumn(
-                    state = pageListState,
-                    modifier = Modifier.fillMaxSize().dragSelectList(pageListState, selectionMode && pageTab == currentTab, remember(pageRows) { pageRows.map { it.key } }, selection.selectedIds, onSelectionChange = { selection.selectedIds = it; selection.rangeAnchorId = null; selection.rangeTargetId = null }, onToggle = selection::toggleSelection),
+                    state = pageActiveListState,
+                    modifier = Modifier.fillMaxSize().dragSelectList(pageActiveListState, selectionMode && pageTab == currentTab, remember(pageRows) { pageRows.map { it.key } }, selection.selectedIds, onSelectionChange = { selection.selectedIds = it; selection.rangeAnchorId = null; selection.rangeTargetId = null }, onToggle = selection::toggleSelection),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 160.dp)
                 ) {
                     daySections.forEach { section ->
@@ -939,14 +914,14 @@ fun RecentPlaybackScreen(
                     onAddToQueue = {
                         if (resolvedSongs.isNotEmpty()) {
                             playerViewModel.addToPlaylist(resolvedSongs)
-                            Toast.makeText(context, context.getString(R.string.song_more_added_to_queue), Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.song_more_added_to_queue)
                         }
                         entityMenuRow = null
                     },
                     onPlayNext = {
                         if (resolvedSongs.isNotEmpty()) {
                             playerViewModel.playNext(resolvedSongs)
-                            Toast.makeText(context, context.getString(R.string.song_more_added_to_play_next), Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.song_more_added_to_play_next)
                         }
                         entityMenuRow = null
                     },
@@ -1004,12 +979,8 @@ fun RecentPlaybackScreen(
                             label = label,
                             route = route
                         )
-                        Toast.makeText(
-                            context,
-                            if (ok) context.getString(R.string.playlist_shortcut_requested, label)
-                            else context.getString(R.string.playlist_shortcut_unsupported),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        context.toast(if (ok) context.getString(R.string.playlist_shortcut_requested, label)
+                            else context.getString(R.string.playlist_shortcut_unsupported))
                         entityMenuRow = null
                     }
                 )
@@ -1040,11 +1011,7 @@ fun RecentPlaybackScreen(
                     selectedPlaylists.forEach { target ->
                         mainViewModel.addSongsToPlaylist(target.id, songsToAdd, appendToEnd)
                     }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlists, selectedPlaylists.size))
                     playlistPickerSongs = null
                 }
             )
@@ -1072,7 +1039,7 @@ fun RecentPlaybackScreen(
                     if (renamed) {
                         playlistToRename = null
                     } else {
-                        Toast.makeText(context, R.string.playlist_name_exists, Toast.LENGTH_SHORT).show()
+                        context.toast(R.string.playlist_name_exists)
                     }
                 }
             },
@@ -1141,15 +1108,11 @@ fun RecentPlaybackScreen(
                             folders = mergedFolders
                         )
                     }
-                    Toast.makeText(
-                        context,
-                        if (targets.size == 1) {
+                    context.toast(if (targets.size == 1) {
                             context.getString(R.string.folder_playlist_associate_done, targets.first().name)
                         } else {
                             context.getString(R.string.folder_playlist_associate_multi_done, targets.size)
-                        },
-                        Toast.LENGTH_SHORT
-                    ).show()
+                        })
                 }
                 associateFolderPaths = null
             },
@@ -1186,12 +1149,12 @@ fun RecentPlaybackScreen(
                     playlist.id != target?.id && playlist.name.trim().equals(safeName, ignoreCase = true)
                 }
                 if (nameExists) {
-                    Toast.makeText(context, R.string.playlist_name_exists, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.playlist_name_exists)
                     return@launch
                 }
                 val saved = mainViewModel.settingsManager.upsertFolderPlaylist(target?.id, name, folders)
                 if (saved == null) {
-                    Toast.makeText(context, R.string.folder_playlist_save_failed, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.folder_playlist_save_failed)
                 } else {
                     showFolderPlaylistEditor = false
                 }
@@ -1242,7 +1205,7 @@ fun RecentPlaybackScreen(
                         }.getOrDefault(false)
                     }
                     if (deleted) mainViewModel.removeRecentPlaybackHistoryEntries(history.filter { it.entryId in row.entryIds })
-                    else Toast.makeText(context, context.getString(R.string.artist_music_video_delete_result, 0, 1), Toast.LENGTH_SHORT).show()
+                    else context.toast(context.getString(R.string.artist_music_video_delete_result, 0, 1))
                 }
             }
         )
@@ -1564,6 +1527,8 @@ fun RecentPlaybackScreen(
 }
 
 @Composable
+//region Row composables
+
 private fun RecentPlaybackDayHeader(playedAt: Long) {
     val label = if (isPlayDayToday(playedAt)) {
         stringResource(R.string.recent_playback_today)
@@ -1678,7 +1643,7 @@ private fun RecentPlaybackRowCard(
         if (!selectionMode) {
             IconButton(onClick = onMore) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.More,
+                    imageVector = EllaIcons.More,
                     contentDescription = stringResource(R.string.song_more_actions_title),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
@@ -1686,6 +1651,10 @@ private fun RecentPlaybackRowCard(
         }
     }
 }
+
+//endregion
+
+//region Entry resolution
 
 private class RecentSongLookup(songs: List<Song>) {
     private val songsById = HashMap<Long, Song>(songs.size)
@@ -1799,7 +1768,7 @@ internal fun buildRecentPlaybackRowsForResolved(
                 subtitle = formatPlayedToSubtitle(members.size, latest.entry.title, latest.entry.artist),
                 playedAt = latest.entry.playedAt, song = latest.song ?: members.firstOrNull(),
                 entryIds = entries.map { it.entry.entryId },
-                circularArt = kind in setOf(RecentPlaybackTab.Artist, RecentPlaybackTab.Composer, RecentPlaybackTab.Arranger, RecentPlaybackTab.Lyricist),
+                circularArt = kind in setOf(RecentPlaybackTab.Artist, RecentPlaybackTab.Composer, RecentPlaybackTab.Arranger, RecentPlaybackTab.Lyricist, RecentPlaybackTab.Producer),
                 kind = kind, entityId = id, albumId = albumId, rowSongs = members, nestedFolder = nestedFolder
             )
         }.sortedByDescending { it.playedAt }
@@ -1829,7 +1798,7 @@ internal fun recentPlaybackRowRoute(row: RecentPlaybackRow): String? = when (row
     RecentPlaybackTab.Folder -> if (row.nestedFolder) Screen.FolderDetail.createRoute(row.entityId)
         else Screen.MetadataCategoryDetail.createRoute("folder", row.entityId)
     RecentPlaybackTab.Year, RecentPlaybackTab.Genre, RecentPlaybackTab.Composer,
-    RecentPlaybackTab.Arranger, RecentPlaybackTab.Lyricist -> Screen.MetadataCategoryDetail.createRoute(row.kind.routeValue, row.entityId)
+    RecentPlaybackTab.Arranger, RecentPlaybackTab.Lyricist, RecentPlaybackTab.Producer -> Screen.MetadataCategoryDetail.createRoute(row.kind.routeValue, row.entityId)
     else -> null
 }
 
@@ -1866,6 +1835,10 @@ private fun ResolvedRecentEntry.asMvRow(): RecentPlaybackRow {
 
 private fun Song.folderPathValue(): String =
     path.substringBeforeLast('/', missingDelimiterValue = "").ifBlank { "Unknown" }
+
+//endregion
+
+//region Row helpers & formatting
 
 private data class RecentPlaybackDaySection(
     val dayKey: String,
@@ -1912,6 +1885,7 @@ private fun RecentPlaybackTab.countDescriptionRes(): Int = when (this) {
     RecentPlaybackTab.Composer -> R.string.recent_playback_count_composer
     RecentPlaybackTab.Arranger -> R.string.recent_playback_count_arranger
     RecentPlaybackTab.Lyricist -> R.string.recent_playback_count_lyricist
+    RecentPlaybackTab.Producer -> R.string.recent_playback_count_producer
 }
 
 private fun formatPlayedToSubtitle(songCount: Int, title: String, artist: String): String {
@@ -1932,6 +1906,7 @@ private fun formatCollectionTitle(tab: RecentPlaybackTab, name: String): String 
         RecentPlaybackTab.Composer -> "作曲家"
         RecentPlaybackTab.Arranger -> "编曲家"
         RecentPlaybackTab.Lyricist -> "作词家"
+        RecentPlaybackTab.Producer -> "制作人"
         else -> return name
     }
     return "$prefix：$name"
@@ -1981,7 +1956,8 @@ private fun resolveRecentRowSongs(
         RecentPlaybackTab.Genre,
         RecentPlaybackTab.Composer,
         RecentPlaybackTab.Arranger,
-        RecentPlaybackTab.Lyricist ->
+        RecentPlaybackTab.Lyricist,
+        RecentPlaybackTab.Producer ->
             mainViewModel.getSongsForMetadataCategory(row.kind.routeValue, row.entityId).ifEmpty { fallback }
         RecentPlaybackTab.Collection -> fallback
     }

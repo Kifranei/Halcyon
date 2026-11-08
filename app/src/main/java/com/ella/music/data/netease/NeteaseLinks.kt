@@ -1,5 +1,6 @@
 package com.ella.music.data.netease
 
+import com.ella.music.ui.components.toast
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -198,14 +199,14 @@ internal object NeteaseLinks {
             }
             if (launch(context, fallback)) return
         }
-        Toast.makeText(context, R.string.netease_link_open_failed, Toast.LENGTH_SHORT).show()
+        context.toast(R.string.netease_link_open_failed)
     }
 
     /** Re-targets a y.music.163.com web link produced elsewhere (artist/album resolvers). */
     fun openWebUrl(context: Context, webUrl: String) {
         val parsed = parseWebUrl(webUrl)
         if (parsed == null) {
-            if (!launch(context, webUrl)) Toast.makeText(context, R.string.netease_link_open_failed, Toast.LENGTH_SHORT).show()
+            if (!launch(context, webUrl)) context.toast(R.string.netease_link_open_failed)
             return
         }
         open(context, parsed.first, parsed.second)

@@ -16,6 +16,4 @@
     <string name="backup_compat_same_version">此备份的设置结构与当前版本（%1$s）不一致。</string>
     <string name="backup_compat_details">检测到 %1$d 项设置已不存在、%2$d 项新设置、%3$d 项格式已变化，建议重新配置。选择「重新配置」将不恢复设置项，歌单、听歌记录等其他已选内容仍会恢复。</string>
     <string name="backup_compat_details_legacy">检测到 %1$d 项设置已不存在、%2$d 项格式已变化；旧备份未记录设置清单，无法统计新增的设置。建议重新配置。选择「重新配置」将不恢复设置项，歌单、听歌记录等其他已选内容仍会恢复。</string>
-    <string name="backup_compat_reconfigure">重新配置（不恢复设置）</string>
-    <string name="backup_compat_restore_anyway">仍然恢复</string>
 </resources>

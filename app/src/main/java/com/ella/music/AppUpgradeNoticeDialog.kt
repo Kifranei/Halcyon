@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.ella.music.ui.components.EllaMiuixDialog
 import com.ella.music.ui.components.EllaMiuixDialogActions
+import com.ella.music.ui.components.toast
 
 /**
  * One-time notice shown after the app was installed over a different version without clearing
@@ -51,6 +52,6 @@ internal fun openAppDetailsSettings(context: Context): Boolean = runCatching {
         Uri.fromParts("package", context.packageName, null)
     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     context.startActivity(intent)
-    Toast.makeText(context, R.string.app_upgrade_clear_data_hint, Toast.LENGTH_LONG).show()
+    context.toast(R.string.app_upgrade_clear_data_hint, Toast.LENGTH_LONG)
     true
 }.getOrDefault(false)

@@ -71,7 +71,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import top.yukonga.miuix.kmp.icon.extended.GridView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -107,8 +106,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 
 /** Full-resolution cover preview shared by the player and album pages. */
 @Composable
@@ -119,6 +117,8 @@ internal fun CoverPreviewDialog(
     title: String,
     saveName: String = title,
     imageKind: com.ella.music.data.ExportImageKind = com.ella.music.data.ExportImageKind.Song,
+    onSearchImage: (() -> Unit)? = null,
+    saveOverride: (suspend (pageIndex: Int) -> Boolean)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -432,28 +432,22 @@ internal fun CoverPreviewDialog(
                 CoverPreviewBottomBar(
                     currentPage = pagerState.currentPage,
                     totalCount = effectiveModels.size,
+                    onSearchImage = onSearchImage,
                     onSave = {
                         scope.launch {
-                            val saved = saveCoverToPictures(context, currentModel, saveName, imageKind)
-                            Toast.makeText(
-                                context,
-                                context.getString(
+                            val saved = saveOverride?.invoke(pagerState.currentPage)
+                                ?: saveCoverToPictures(context, currentModel, saveName, imageKind)
+                            context.toast(context.getString(
                                     if (saved) R.string.cover_preview_saved
                                     else R.string.cover_preview_save_failed
-                                ),
-                                Toast.LENGTH_SHORT
-                            ).show()
+                                ))
                         }
                     },
                     onShare = {
                         scope.launch {
                             val shared = writeAndShareCover(context, currentModel, title)
                             if (!shared) {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.cover_preview_share_failed),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                context.toast(R.string.cover_preview_share_failed)
                             }
                         }
                     },
@@ -616,7 +610,8 @@ private fun CoverPreviewBottomBar(
     onSave: () -> Unit,
     onShare: () -> Unit,
     onOpenGallery: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSearchImage: (() -> Unit)? = null
 ) {
     Box(
         modifier = modifier
@@ -627,6 +622,20 @@ private fun CoverPreviewBottomBar(
             horizontalArrangement = Arrangement.spacedBy(32.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (onSearchImage != null) {
+                CoverPreviewBarButton(
+                    icon = {
+                        Icon(
+                            imageVector = EllaIcons.Search,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    label = stringResource(R.string.artist_image_search),
+                    onClick = onSearchImage
+                )
+            }
             CoverPreviewBarButton(
                 icon = { PlayerCoverPreviewSaveIcon(modifier = Modifier.size(22.dp)) },
                 label = stringResource(R.string.cover_preview_save),
@@ -641,7 +650,7 @@ private fun CoverPreviewBottomBar(
                 CoverPreviewBarButton(
                     icon = {
                         Icon(
-                            imageVector = MiuixIcons.Regular.GridView,
+                            imageVector = EllaIcons.GridView,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(22.dp)
@@ -694,7 +703,7 @@ private fun CoverPreviewAction(
     ) {
         when (action) {
             CoverPreviewActionKind.Back -> Icon(
-                imageVector = MiuixIcons.Regular.Back,
+                imageVector = GlassChevronBackwardIcon,
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(24.dp)

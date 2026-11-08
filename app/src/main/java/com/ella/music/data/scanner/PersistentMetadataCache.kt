@@ -76,7 +76,11 @@ internal class PersistentMetadataCache internal constructor(
 
     companion object {
         private const val TAG = "MetadataCache"
-        private const val CACHE_VERSION = 1
+        /**
+         * 2: cached titles, artists and albums recorded before mislabelled tag text was repaired,
+         * so entries from version 1 are discarded and read again on the next scan.
+         */
+        private const val CACHE_VERSION = 2
         private const val FILE_NAME = "music_metadata_cache.json"
 
         fun cacheKey(path: String, fileSize: Long, dateModified: Long): String =
@@ -89,6 +93,12 @@ internal class PersistentMetadataCache internal constructor(
                 val t0 = System.currentTimeMillis()
                 runCatching {
                     val root = JSONObject(file.readText(Charsets.UTF_8))
+                    // An older cache holds values read before tag text repairs existed; keep none
+                    // of them, otherwise every scan would reuse those stale titles.
+                    if (root.optInt("version", 0) != CACHE_VERSION) {
+                        Log.d(TAG, "Discarding metadata cache of an older version")
+                        return@runCatching
+                    }
                     val items = root.optJSONArray("items") ?: JSONArray()
                     for (i in 0 until items.length()) {
                         val obj = items.optJSONObject(i) ?: continue
@@ -117,6 +127,7 @@ internal class PersistentMetadataCache internal constructor(
         val composer: String,
         val arranger: String,
         val lyricist: String,
+        val producer: String,
         val trackNumber: Int,
         val discNumber: Int,
         val folderAlbumConfirmed: Boolean = false,
@@ -133,6 +144,7 @@ internal class PersistentMetadataCache internal constructor(
             composer = composer.ifBlank { shallow.composer },
             arranger = arranger.ifBlank { shallow.arranger },
             lyricist = lyricist.ifBlank { shallow.lyricist },
+            producer = producer.ifBlank { shallow.producer },
             trackNumber = if (trackNumber > 0) trackNumber else shallow.trackNumber,
             discNumber = if (discNumber > 0) discNumber else shallow.discNumber,
             customTags = if (customTagsLoaded) customTags else shallow.customTags,
@@ -152,6 +164,7 @@ internal class PersistentMetadataCache internal constructor(
             .put("composer", composer)
             .put("arranger", arranger)
             .put("lyricist", lyricist)
+            .put("producer", producer)
             .put("trackNumber", trackNumber)
             .put("discNumber", discNumber)
             .put("customTags", JSONObject().apply { customTags.forEach { (key, values) -> put(key, JSONArray(values)) } })
@@ -172,6 +185,7 @@ internal class PersistentMetadataCache internal constructor(
                 composer = song.composer,
                 arranger = song.arranger,
                 lyricist = song.lyricist,
+                producer = song.producer,
                 trackNumber = song.trackNumber,
                 discNumber = song.discNumber,
                 folderAlbumConfirmed = folderAlbumConfirmed,
@@ -197,6 +211,7 @@ internal class PersistentMetadataCache internal constructor(
                     composer = obj.optString("composer", ""),
                     arranger = obj.optString("arranger", ""),
                     lyricist = obj.optString("lyricist", ""),
+                    producer = obj.optString("producer", ""),
                     trackNumber = obj.optInt("trackNumber", 0),
                     discNumber = obj.optInt("discNumber", 0),
                     folderAlbumConfirmed = obj.optBoolean("folderAlbumConfirmed", false),

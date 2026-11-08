@@ -1,5 +1,6 @@
 package com.ella.music.data.netease
 
+import com.ella.music.ui.components.toast
 import android.app.*
 import android.content.*
 import android.media.MediaScannerConnection
@@ -75,7 +76,7 @@ class NeteaseDownloadService : Service() {
                 catch (error: Exception) {
                     android.util.Log.w("NeteaseDownload", "Download failed: ${error.javaClass.simpleName}")
                     notifications.notify(RESULT, notification(getString(R.string.netease_download_failed, song.title)).setOngoing(false).setAutoCancel(true).build())
-                    Toast.makeText(this@NeteaseDownloadService, getString(R.string.netease_download_failed, song.title), Toast.LENGTH_LONG).show()
+                    this@NeteaseDownloadService.toast(getString(R.string.netease_download_failed, song.title), Toast.LENGTH_LONG)
                 }
                 queue.removeAt(0)
                 persist()
@@ -158,7 +159,8 @@ class NeteaseDownloadService : Service() {
             val displayName = if (isVideo) com.ella.music.data.musicVideoExportName(
                 job.optString("mvTemplate", "{artist} - {title}"), song.artist, song.title, song.album,
                 job.optInt("resolution", 720).toString(), mvId) else "$label.$extension"
-            publish(file, displayName, mime, song, isVideo, job.getString("key"), job.optString("mvFolder"))
+            publish(file, displayName, mime, song, isVideo, job.getString("key"),
+                if (isVideo) job.optString("mvFolder") else job.optString("songFolder"))
         } finally { stage?.delete() }
     }
 
@@ -172,6 +174,13 @@ class NeteaseDownloadService : Service() {
             return
         }
         val relative = if (video) "Movies/Halcyon/NcmOfflineMvs/" else NeteaseOfflineDownloads.RELATIVE_PATH
+        if (folder.isNotBlank()) {
+            // User-configured download destination: a SAF tree (content://) or a plain path.
+            com.ella.music.data.MediaExportStorage.write(this, name, mime, relative, folder) { out ->
+                file.inputStream().use { it.copyTo(out) }
+            }
+            return
+        }
         if (Build.VERSION.SDK_INT < 29) {
             val target = File(Environment.getExternalStorageDirectory(), relative + name)
             target.parentFile?.mkdirs()
@@ -210,7 +219,10 @@ class NeteaseDownloadService : Service() {
         private const val CHANNEL = "netease_downloads"
         private const val NOTIFICATION = 0x4E434D
         private const val RESULT = 0x4E434E
-        fun enqueue(context: Context, song: Song, mvId: String = "") {
+        fun enqueue(context: Context, song: Song, mvId: String = "") = enqueueSongs(context, listOf(song), mvId)
+
+        /** Batch enqueue: preferences are read once; a single toast covers the whole batch. */
+        fun enqueueSongs(context: Context, songs: List<Song>, mvId: String = "") {
             // Snapshot the independent preference before enqueueing, not after earlier downloads finish.
             val app = context.applicationContext
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
@@ -225,13 +237,18 @@ class NeteaseDownloadService : Service() {
                             ?: if (mvId.isNotBlank()) error("MV folder is not configured") else ""
                         else -> location
                     }
-                    val job = JSONObject().put("song", song.toPlaylistSong().toJson())
-                        .put("mvFolder", mvFolder).put("mvTemplate", settings.musicVideoDownloadTemplate.first())
-                        .put("mv", mvId).put("quality", quality).put("resolution", resolution)
-                        .put("key", if (mvId.isBlank()) "song:${song.onlineId}:$quality" else "mv:$mvId:$resolution")
-                    ContextCompat.startForegroundService(app, Intent(app, NeteaseDownloadService::class.java).putExtra("job", job.toString()))
-                    Toast.makeText(app, R.string.player_download_started, Toast.LENGTH_SHORT).show()
-                } catch (_: Exception) { Toast.makeText(app, app.getString(R.string.netease_download_failed, song.title), Toast.LENGTH_LONG).show() }
+                    val songFolder = settings.songDownloadLocation.first().takeIf { it != "default" }.orEmpty()
+                    val mvTemplate = settings.musicVideoDownloadTemplate.first()
+                    songs.forEach { song ->
+                        val job = JSONObject().put("song", song.toPlaylistSong().toJson())
+                            .put("songFolder", songFolder)
+                            .put("mvFolder", mvFolder).put("mvTemplate", mvTemplate)
+                            .put("mv", mvId).put("quality", quality).put("resolution", resolution)
+                            .put("key", if (mvId.isBlank()) "song:${song.onlineId}:$quality" else "mv:$mvId:$resolution")
+                        ContextCompat.startForegroundService(app, Intent(app, NeteaseDownloadService::class.java).putExtra("job", job.toString()))
+                    }
+                    app.toast(R.string.player_download_started)
+                } catch (_: Exception) { app.toast(app.getString(R.string.netease_download_failed, songs.firstOrNull()?.title ?: ""), Toast.LENGTH_LONG) }
             }
         }
     }

@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.ella.music.ui.folder
 
+import com.ella.music.ui.components.EllaIcons
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -52,10 +55,10 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Folder
-import top.yukonga.miuix.kmp.icon.extended.Settings
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.ella.music.ui.components.ellaLayerBackdrop
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -217,19 +220,21 @@ fun WebDavScreen(
 
 
 
+    val pageBackground = ellaPageBackground()
+    val folderBackdrop = rememberLayerBackdrop()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ellaPageBackground())
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .background(pageBackground)
     ) {
         EllaSmallTopAppBar(
+            backdrop = folderBackdrop,
             title = stringResource(R.string.webdav_library_title),
-            color = ellaPageBackground(),
+            color = pageBackground,
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
@@ -239,7 +244,7 @@ fun WebDavScreen(
                 top.yukonga.miuix.kmp.basic.Button(onClick = onNavigateToSmb) { Text("SMB") }
                 IconButton(onClick = { showSettings = true }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Settings,
+                        imageVector = EllaIcons.SettingsOutline,
                         contentDescription = stringResource(R.string.webdav_settings),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -280,7 +285,7 @@ fun WebDavScreen(
                         }
                         testStatus = result.message
                         error = if (result.ok) null else result.message
-                        Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                        context.toast(result.message)
                     }
                 },
                 onSave = {
@@ -299,7 +304,7 @@ fun WebDavScreen(
                         error = null
                         testStatus = null
                         load(webDavUrl, forceRefresh = true)
-                        Toast.makeText(context, R.string.webdav_config_saved, Toast.LENGTH_SHORT).show()
+                        context.toast(R.string.webdav_config_saved)
                     }
                 },
                 onClear = {
@@ -314,7 +319,7 @@ fun WebDavScreen(
                     error = null
                     testStatus = null
                     showSettings = false
-                    Toast.makeText(context, R.string.webdav_config_removed, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.webdav_config_removed)
                 }
             )
         }
@@ -323,7 +328,7 @@ fun WebDavScreen(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Folder,
+                        imageVector = EllaIcons.FolderOutline,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
@@ -335,7 +340,7 @@ fun WebDavScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().ellaLayerBackdrop(folderBackdrop),
                 contentPadding = PaddingValues(bottom = 160.dp)
             ) {
                 item {
@@ -374,11 +379,7 @@ fun WebDavScreen(
                                         if (openPlayerOnPlay) onNavigateToPlayer()
                                     }.onFailure {
                                         logWebDavError("Play remote item failed", it)
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.webdav_load_failed) + ": " + (it.localizedMessage ?: ""),
-                                            Toast.LENGTH_LONG
-                                        ).show()
+                                        context.toast(context.getString(R.string.webdav_load_failed) + ": " + (it.localizedMessage ?: ""), Toast.LENGTH_LONG)
                                     }
                                 }
                             }
@@ -406,14 +407,10 @@ fun WebDavScreen(
                                         mainViewModel.resolveSongForPlayback(item.toRemoteSong())
                                     }
                                     playerViewModel.addToPlaylist(resolvedSong)
-                                    Toast.makeText(context, R.string.webdav_added_to_queue, Toast.LENGTH_SHORT).show()
+                                    context.toast(R.string.webdav_added_to_queue)
                                 }.onFailure {
                                     logWebDavError("Add remote item to queue failed", it)
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.webdav_load_failed) + ": " + (it.localizedMessage ?: ""),
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                    context.toast(context.getString(R.string.webdav_load_failed) + ": " + (it.localizedMessage ?: ""), Toast.LENGTH_LONG)
                                 }
                             }
                         }
@@ -431,22 +428,18 @@ fun WebDavScreen(
                 val target = folder
                 folderMenuTarget = null
                 scope.launch {
-                    Toast.makeText(context, R.string.webdav_folder_collecting, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.webdav_folder_collecting)
                     runCatching {
                         val songs = collectFolderSongs(target)
                         if (songs.isEmpty()) {
-                            Toast.makeText(context, R.string.webdav_folder_collect_empty, Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.webdav_folder_collect_empty)
                         } else {
                             mainViewModel.addSongsToPlaylist(FAVORITES_PLAYLIST_ID, songs)
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.webdav_folder_favorited, songs.size),
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            context.toast(context.getString(R.string.webdav_folder_favorited, songs.size))
                         }
                     }.onFailure {
                         logWebDavError("Favorite folder failed", it)
-                        Toast.makeText(context, it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG).show()
+                        context.toast(it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG)
                     }
                 }
             },
@@ -454,17 +447,17 @@ fun WebDavScreen(
                 val target = folder
                 folderMenuTarget = null
                 scope.launch {
-                    Toast.makeText(context, R.string.webdav_folder_collecting, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.webdav_folder_collecting)
                     runCatching {
                         val songs = collectFolderSongs(target)
                         if (songs.isEmpty()) {
-                            Toast.makeText(context, R.string.webdav_folder_collect_empty, Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.webdav_folder_collect_empty)
                         } else {
                             createPlaylistSongs = songs
                         }
                     }.onFailure {
                         logWebDavError("Create playlist from folder failed", it)
-                        Toast.makeText(context, it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG).show()
+                        context.toast(it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG)
                     }
                 }
             },
@@ -472,17 +465,17 @@ fun WebDavScreen(
                 val target = folder
                 folderMenuTarget = null
                 scope.launch {
-                    Toast.makeText(context, R.string.webdav_folder_collecting, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.webdav_folder_collecting)
                     runCatching {
                         val songs = collectFolderSongs(target)
                         if (songs.isEmpty()) {
-                            Toast.makeText(context, R.string.webdav_folder_collect_empty, Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.webdav_folder_collect_empty)
                         } else {
                             playlistPickerSongs = songs
                         }
                     }.onFailure {
                         logWebDavError("Add folder to playlist failed", it)
-                        Toast.makeText(context, it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG).show()
+                        context.toast(it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG)
                     }
                 }
             },
@@ -490,18 +483,18 @@ fun WebDavScreen(
                 val target = folder
                 folderMenuTarget = null
                 scope.launch {
-                    Toast.makeText(context, R.string.webdav_folder_collecting, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.webdav_folder_collecting)
                     runCatching {
                         val songs = collectFolderSongs(target)
                         if (songs.isEmpty()) {
-                            Toast.makeText(context, R.string.webdav_folder_collect_empty, Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.webdav_folder_collect_empty)
                         } else {
                             playerViewModel.addToPlaylist(songs)
-                            Toast.makeText(context, R.string.webdav_added_to_queue, Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.webdav_added_to_queue)
                         }
                     }.onFailure {
                         logWebDavError("Add folder to queue failed", it)
-                        Toast.makeText(context, it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG).show()
+                        context.toast(it.localizedMessage ?: context.getString(R.string.webdav_load_failed), Toast.LENGTH_LONG)
                     }
                 }
             }
@@ -528,11 +521,7 @@ fun WebDavScreen(
                     selectedPlaylists.forEach { playlist ->
                         mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd, appendToEnd)
                     }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlists, selectedPlaylists.size))
                     playlistPickerSongs = null
                 }
             )
@@ -545,11 +534,7 @@ fun WebDavScreen(
             onCreate = { name ->
                 mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->
                     mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd)
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.webdav_folder_playlist_created, name, songsToAdd.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.webdav_folder_playlist_created, name, songsToAdd.size))
                     createPlaylistSongs = null
                 }
             }

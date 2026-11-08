@@ -67,8 +67,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -136,7 +136,7 @@ internal fun ArtistIntroductionScreen(
         ) {
             IconButton(onClick = ::leavePage) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Back,
+                    imageVector = GlassChevronBackwardIcon,
                     contentDescription = stringResource(R.string.common_back),
                     tint = MiuixTheme.colorScheme.onSurface
                 )
@@ -231,13 +231,9 @@ internal fun ArtistIntroductionScreen(
                                     ArtistDescriptionSaveResult.CLEARED ->
                                         R.string.artist_introduction_cleared
                                 }
-                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                context.toast(message)
                             }.onFailure {
-                                Toast.makeText(
-                                    context,
-                                    R.string.artist_introduction_save_failed,
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                context.toast(R.string.artist_introduction_save_failed)
                             }
                         }
                     }
@@ -312,11 +308,7 @@ internal fun ArtistIntroductionScreen(
     fun executeFetch(option: ArtistBioSourceOption) {
         if (fetching) return
         fetching = true
-        Toast.makeText(
-            context,
-            R.string.artist_introduction_fetch_loading,
-            Toast.LENGTH_SHORT
-        ).show()
+        context.toast(R.string.artist_introduction_fetch_loading)
         scope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
@@ -335,11 +327,7 @@ internal fun ArtistIntroductionScreen(
                 if (bioText.isNotBlank()) {
                     if (editing) {
                         draft = bioText
-                        Toast.makeText(
-                            context,
-                            R.string.artist_introduction_fetch_applied,
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        context.toast(R.string.artist_introduction_fetch_applied)
                     } else {
                         withContext(Dispatchers.IO) {
                             store.save(artistName, songs, bioText)
@@ -348,18 +336,10 @@ internal fun ArtistIntroductionScreen(
                             store.load(artistName, songs)
                         }
                         draft = record?.text.orEmpty()
-                        Toast.makeText(
-                            context,
-                            R.string.artist_introduction_fetch_saved,
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        context.toast(R.string.artist_introduction_fetch_saved)
                     }
                 } else {
-                    Toast.makeText(
-                        context,
-                        R.string.artist_introduction_fetch_empty,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(R.string.artist_introduction_fetch_empty)
                 }
             }.onFailure { error ->
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -370,11 +350,7 @@ internal fun ArtistIntroductionScreen(
                     showVerificationSheet = true
                 } else {
                     val errorMsg = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-                    Toast.makeText(
-                        context,
-                        "${context.getString(R.string.artist_introduction_fetch_failed)}: $errorMsg",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    context.toast("${context.getString(R.string.artist_introduction_fetch_failed)}: $errorMsg", Toast.LENGTH_LONG)
                 }
             }
         }

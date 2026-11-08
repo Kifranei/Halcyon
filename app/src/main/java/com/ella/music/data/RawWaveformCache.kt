@@ -2,6 +2,7 @@
 package com.ella.music.data
 
 import android.content.Context
+import android.os.SystemClock
 
 import com.ella.music.data.model.Song
 import kotlinx.coroutines.sync.Mutex
@@ -29,9 +30,12 @@ object RawWaveformCache {
     private const val VERSION = 7
     private const val MAGIC = 0x52535746 // RSWF
     private const val DIR = "waveform_v7"
+    /** How long a track whose decode failed is left alone before another decode is attempted. */
+    private const val FAILED_SCAN_RETRY_MS = 30_000L
     private const val DEFAULT_SAMPLE_COUNT = 100
     private const val MASTER_SAMPLE_COUNT = 3600
-    private val mutex = Mutex()
+    private val scanLocks = ConcurrentHashMap<String, Mutex>()
+    private val failedScans = ConcurrentHashMap<String, Long>()
     private val memoryCache = ConcurrentHashMap<String, FloatArray>()
     private val partialCache = ConcurrentHashMap<String, FloatArray>()
     private val mutableRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
@@ -40,6 +44,7 @@ object RawWaveformCache {
     fun clearMemory() {
         memoryCache.clear()
         partialCache.clear()
+        failedScans.clear()
     }
 
     fun placeholder(sampleCount: Int = DEFAULT_SAMPLE_COUNT, style: Int = 0): FloatArray {
@@ -66,12 +71,24 @@ object RawWaveformCache {
             return LoadResult(resampleWaveform(it, boundedSamples), true)
         }
 
-        return mutex.withLock {
+        // One lock per track: the player, the prewarm job and each progress-bar style all request
+        // the same song at once, and a single global lock used to make unrelated songs queue behind
+        // whichever full-track decode happened to be running.
+        val lock = scanLocks.computeIfAbsent(identity) { Mutex() }
+        val loadResult = lock.withLock {
             memoryCache[identity]?.let { return@withLock LoadResult(resampleWaveform(it, boundedSamples), true) }
             read(file, identity)?.let {
                 if (memoryCache.size >= 12) memoryCache.clear()
                 memoryCache[identity] = it
                 return@withLock LoadResult(resampleWaveform(it, boundedSamples), true)
+            }
+            // A decode that already failed is not retried for a while. The UI polls every few
+            // seconds while a placeholder is showing, and each poll used to re-decode the whole track.
+            val now = SystemClock.elapsedRealtime()
+            val failedAt = failedScans[identity]
+            if (failedAt != null && now - failedAt < FAILED_SCAN_RETRY_MS) {
+                partialCache.remove(identity)
+                return@withLock LoadResult(placeholder(boundedSamples), false)
             }
             val scanned = try {
                 scanPcmWaveform(context, song, MASTER_SAMPLE_COUNT) { partial ->
@@ -85,14 +102,27 @@ object RawWaveformCache {
             val result = if (scanned.size == MASTER_SAMPLE_COUNT) normalize(scanned) else placeholder(boundedSamples)
             val isReal = scanned.size == MASTER_SAMPLE_COUNT
             if (isReal) {
+                failedScans.remove(identity)
                 if (memoryCache.size >= 12) memoryCache.clear()
                 memoryCache[identity] = result
                 write(file, identity, result)
+            } else {
+                failedScans[identity] = now
             }
             partialCache.remove(identity)
             mutableRevision.value++
             LoadResult(resampleWaveform(result, boundedSamples), isReal)
         }
+        // Locks are only needed while a decode can still be waiting on them; with the result in
+        // memory or on disk later callers return above without taking the lock. A waiter that
+        // already holds a reference to a removed lock still completes normally; the worst case
+        // of a concurrent removal is one redundant decode, never a corrupt entry.
+        if (scanLocks.size > 64) {
+            scanLocks.keys.removeAll { key ->
+                key != identity && !partialCache.containsKey(key) && memoryCache.containsKey(key)
+            }
+        }
+        return loadResult
     }
 
     fun tryReadCached(context: Context, audioFile: Song?, sampleCount: Int = DEFAULT_SAMPLE_COUNT): FloatArray? {

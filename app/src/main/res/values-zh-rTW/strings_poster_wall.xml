@@ -9,6 +9,7 @@
     <string name="poster_lyric_clock">時計</string>
     <string name="poster_lyric_color">凝彩</string>
     <string name="poster_lyric_glow">繪光</string>
+    <string name="poster_lyric_flow">流嵐</string>
     <string name="poster_wall_title">海報牆</string>
     <string name="poster_wall_summary">用封面瀏覽音樂，自由拖動與縮放</string>
     <string name="poster_wall_count">%1$d 張音樂海報</string>
@@ -17,7 +18,6 @@
     <string name="poster_wall_current">目前歌曲</string>
     <string name="poster_wall_selected">音樂海報</string>
     <string name="poster_wall_expand">展開音樂海報</string>
-    <string name="poster_wall_open_player">開啟播放頁</string>
     <string name="poster_wall_search">搜尋歌曲、藝術家或專輯</string>
     <string name="poster_wall_zoom_in">放大海報</string>
     <string name="poster_wall_zoom_out">縮小海報</string>

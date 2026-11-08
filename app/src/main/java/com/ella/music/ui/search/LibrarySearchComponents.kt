@@ -1,5 +1,6 @@
 package com.ella.music.ui.search
 
+import com.ella.music.ui.components.EllaIcons
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -43,20 +44,19 @@ import com.ella.music.ui.components.rememberSongArtworkState
 import com.ella.music.viewmodel.MetadataCategoryItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun SearchPill(text: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = top.yukonga.miuix.kmp.glass.GlassTabRowDefaults.neutralColors()
     Text(
         text = text,
         fontSize = 14.sp,
-        fontWeight = FontWeight.Medium,
-        color = if (selected) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = if (selected) colors.selectedContentColor else colors.contentColor,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f))
+            .background(if (selected) colors.selectedContainerColor else colors.restingContainerColor)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp)
     )
@@ -92,7 +92,7 @@ internal fun SearchSectionHeader(
         )
         collapsed?.let { isCollapsed ->
             Icon(
-                imageVector = MiuixIcons.Basic.ArrowRight,
+                imageVector = EllaIcons.ChevronForward,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier

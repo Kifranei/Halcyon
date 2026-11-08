@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.toast
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
@@ -27,7 +28,8 @@ internal fun SettingsSpotifyCanvasSection() {
     val settings = remember(context) { SettingsManager.getInstance(context) }
     val credentials = remember(context) { SpotifyCanvasCredentialsStore.getInstance(context) }
     val repository = remember(context) { SpotifyCanvasRepository.getInstance(context) }
-    val enabled by settings.spotifyCanvasEnabled.collectAsState(initial = false)
+    val enabled by settings.spotifyCanvasEnabled.collectAsStateSeeded(initial = false)
+    val autoHide by settings.spotifyCanvasAutoHideControls.collectAsStateSeeded(initial = false)
     val cookie by credentials.cookie.collectAsState()
     val connection by repository.connection.collectAsState()
     SettingsCardGroup {
@@ -39,6 +41,15 @@ internal fun SettingsSpotifyCanvasSection() {
                     summary = stringResource(R.string.settings_spotify_canvas_summary),
                     checked = enabled,
                     onCheckedChange = { scope.launch { settings.setSpotifyCanvasEnabled(it) } }
+                )
+                } // search-anchor:end
+                // search-anchor:start
+                SettingsSearchAnchor(R.string.settings_spotify_canvas_auto_hide) {
+                SwitchPreference(
+                    title = stringResource(R.string.settings_spotify_canvas_auto_hide),
+                    summary = stringResource(R.string.settings_spotify_canvas_auto_hide_summary),
+                    checked = autoHide,
+                    onCheckedChange = { scope.launch { settings.setSpotifyCanvasAutoHideControls(it) } }
                 )
                 } // search-anchor:end
                 // search-anchor:start
@@ -56,7 +67,7 @@ internal fun SettingsSpotifyCanvasSection() {
                             }
                             catch (error: Exception) {
                                 if (error is kotlinx.coroutines.CancellationException) throw error
-                                Toast.makeText(context, R.string.settings_spotify_canvas_cookie_save_failed, Toast.LENGTH_SHORT).show()
+                                context.toast(R.string.settings_spotify_canvas_cookie_save_failed)
                             }
                         }
                     }

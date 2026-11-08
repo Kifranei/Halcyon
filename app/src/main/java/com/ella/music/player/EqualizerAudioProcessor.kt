@@ -9,6 +9,8 @@ import com.ella.music.dsp.DynamicEq
 import com.ella.music.dsp.LoudnessBalance
 import com.ella.music.dsp.MonoBass
 import com.ella.music.dsp.MoogLadderFilter
+import com.ella.music.dsp.PeqBandJsonCodec
+import com.ella.music.dsp.ParametricEqMultiBand
 import com.ella.music.dsp.Panoramic360
 import com.ella.music.dsp.PeakLimiter
 import com.ella.music.dsp.Reverb
@@ -71,7 +73,11 @@ data class EqualizerSettings(
     val moogLadderResonance: Float = 20f,
     val moogLadderDriveDb: Float = 0f,
     val moogLadderMix: Float = 100f,
-    val peakLimiterEnabled: Boolean = true
+    val peakLimiterEnabled: Boolean = true,
+    /** Parametric equalizer (RawS port); [peqBandsJson] is empty when no bands are configured. */
+    val peqEnabled: Boolean = false,
+    val peqBandsJson: String = "",
+    val peqPreampDb: Float = 0f
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -118,7 +124,10 @@ data class EqualizerSettings(
             moogLadderResonance == other.moogLadderResonance &&
             moogLadderDriveDb == other.moogLadderDriveDb &&
             moogLadderMix == other.moogLadderMix &&
-            peakLimiterEnabled == other.peakLimiterEnabled
+            peakLimiterEnabled == other.peakLimiterEnabled &&
+            peqEnabled == other.peqEnabled &&
+            peqBandsJson == other.peqBandsJson &&
+            peqPreampDb == other.peqPreampDb
     }
 
     override fun hashCode(): Int {
@@ -165,6 +174,9 @@ data class EqualizerSettings(
         result = 31 * result + moogLadderDriveDb.hashCode()
         result = 31 * result + moogLadderMix.hashCode()
         result = 31 * result + peakLimiterEnabled.hashCode()
+        result = 31 * result + peqEnabled.hashCode()
+        result = 31 * result + peqBandsJson.hashCode()
+        result = 31 * result + peqPreampDb.hashCode()
         return result
     }
 
@@ -200,6 +212,9 @@ class EqualizerAudioProcessor : AudioProcessor {
     private var dynamicEq: DynamicEq? = null
     private var moogLadder: MoogLadderFilter? = null
     private var peakLimiter: PeakLimiter? = null
+    private var parametricEq: ParametricEqMultiBand? = null
+    /** The band JSON last handed to [ParametricEqMultiBand], so JSON is not re-parsed per buffer. */
+    private var appliedPeqBandsJson: String? = null
 
     private var outputBuffer: ByteBuffer = EMPTY_BUFFER
     private var inputEnded = false
@@ -250,6 +265,8 @@ class EqualizerAudioProcessor : AudioProcessor {
         dynamicEq = DynamicEq(inputAudioFormat.sampleRate)
         moogLadder = MoogLadderFilter(inputAudioFormat.sampleRate)
         peakLimiter = PeakLimiter(inputAudioFormat.sampleRate)
+        parametricEq = ParametricEqMultiBand(inputAudioFormat.sampleRate)
+        appliedPeqBandsJson = null
         applySettings(force = true)
         currentMasterGainLinear = masterGainLinear(settingsRef.get().masterGainDb)
     }
@@ -285,6 +302,11 @@ class EqualizerAudioProcessor : AudioProcessor {
         }
 
         eq.process(tempFloatBuffer, frames)
+        // The parametric equalizer takes the place of the graphic one while it is enabled, as in
+        // RawS-Music: the two are alternative ways of shaping the same stage, not stacked curves.
+        if (settingsRef.get().peqEnabled) {
+            parametricEq?.process(tempFloatBuffer, frames, channels)
+        }
         shelf?.process(tempFloatBuffer, frames)
         loudnessBalance?.process(tempFloatBuffer, frames)
         monoBass?.process(tempFloatBuffer, frames, channels)
@@ -356,6 +378,7 @@ class EqualizerAudioProcessor : AudioProcessor {
         dynamicEq?.reset()
         moogLadder?.reset()
         peakLimiter?.reset()
+        parametricEq?.reset()
         applySettings(force = true)
         currentMasterGainLinear = masterGainLinear(settingsRef.get().masterGainDb)
     }
@@ -378,6 +401,8 @@ class EqualizerAudioProcessor : AudioProcessor {
         dynamicEq = null
         moogLadder = null
         peakLimiter = null
+        parametricEq = null
+        appliedPeqBandsJson = null
         reusableOutputBuffer = null
         currentMasterGainLinear = 1f
     }
@@ -412,7 +437,9 @@ class EqualizerAudioProcessor : AudioProcessor {
         val settings = settingsRef.get()
         if (!force && settings == lastAppliedSettings) return
 
-        eq.setEnabled(settings.enabled)
+        // While the parametric equalizer is active the graphic one is bypassed: the process() path
+        // skips its stage, so its own bypass flag is set to match and it never colours the signal.
+        eq.setEnabled(settings.enabled && !settings.peqEnabled)
         eq.setGlobalQ(settings.eqQ)
         settings.bandGainsDb.forEachIndexed { index, gainDb ->
             eq.setBandGain(index, gainDb)
@@ -476,7 +503,25 @@ class EqualizerAudioProcessor : AudioProcessor {
             mixPercent = settings.moogLadderMix
         )
         peakLimiter?.setEnabled(settings.peakLimiterEnabled)
+        applyParametricEq(settings)
         lastAppliedSettings = settings
+    }
+
+    /**
+     * Pushes the parametric equalizer settings. Band JSON is only decoded when it changed; a string
+     * that cannot be decoded leaves the previous bands in place instead of silencing the effect.
+     */
+    private fun applyParametricEq(settings: EqualizerSettings) {
+        val peq = parametricEq ?: return
+        peq.setEnabled(settings.peqEnabled)
+        peq.setPreamp(settings.peqPreampDb)
+        if (settings.peqBandsJson != appliedPeqBandsJson) {
+            val bands = runCatching { PeqBandJsonCodec.decode(settings.peqBandsJson) }.getOrNull()
+            if (bands != null) {
+                peq.setBands(bands)
+                appliedPeqBandsJson = settings.peqBandsJson
+            }
+        }
     }
 
     private var lastAppliedSettings: EqualizerSettings? = null

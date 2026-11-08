@@ -1,5 +1,6 @@
 package com.ella.music.ui.player
 
+import com.ella.music.ui.components.toast
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -43,11 +44,7 @@ internal fun rememberPlayerVisualizerPermissionState(
             settingsManager.setAudioVisualizerEnabled(granted)
         }
         if (!granted) {
-            Toast.makeText(
-                context,
-                context.getString(R.string.player_need_record_audio_permission),
-                Toast.LENGTH_SHORT
-            ).show()
+            context.toast(R.string.player_need_record_audio_permission)
         }
     }
 

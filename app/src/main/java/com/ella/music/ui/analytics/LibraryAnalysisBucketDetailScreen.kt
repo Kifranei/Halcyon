@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.ella.music.ui.analytics
 
+import com.ella.music.ui.components.EllaIcons
 import com.ella.music.ui.components.dragSelectList
 import com.ella.music.ui.components.dragSelectGrid
 
@@ -33,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +67,8 @@ import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.RememberPlaybackSourceScreen
-import com.ella.music.ui.components.RestoreListScrollAfterSearch
+import com.ella.music.ui.components.rememberSearchListState
+import com.ella.music.ui.components.rememberSettledActiveListState
 import com.ella.music.ui.components.ShuffleAllSummaryButton
 import com.ella.music.ui.components.ScrollIndicatorListEndPadding
 import com.ella.music.ui.components.SongItem
@@ -88,11 +93,8 @@ import com.ella.music.viewmodel.PlayerViewModel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.SelectAll
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.launch
 
@@ -120,18 +122,22 @@ internal fun LibraryAnalysisBucketDetailScreen(
     val locateCurrentSongRequest by playerViewModel.locateCurrentSongRequest.collectAsState()
     val openPlayerOnPlay by mainViewModel.settingsManager.openPlayerOnPlay.collectAsState(initial = false)
     val showPlayNextInLists by mainViewModel.settingsManager.showPlayNextInLists.collectAsState(initial = false)
-    var searchQuery by remember { mutableStateOf("") }
-    var searchExpanded by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var sortMode by remember(sourceKey) {
         mutableStateOf(LibraryAnalysisBucketSortState.get(sourceKey))
     }
     var actionSong by remember { mutableStateOf<Song?>(null) }
     val selection = rememberLibrarySelectionState<Long>()
     var playlistPickerSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var batchEditSongs by remember { mutableStateOf<List<Song>?>(null) }
     var createPlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
     var pendingDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     val deleteSelectedSongs = rememberSongDeleteResultHandler(mainViewModel) { selection.finishSelectionMode() }
     val listState = remember(bucketLabel) { LazyListState() }
+    // #777: expanded search gets its own scroll container — a "search page" inside
+    // the screen — so result scrolling can never overwrite the page position.
+    val searchListState = rememberSearchListState(searchExpanded, searchQuery)
 
     val filteredSongs = remember(songs, searchQuery) {
         val query = searchQuery.trim()
@@ -143,10 +149,11 @@ internal fun LibraryAnalysisBucketDetailScreen(
                 it.fileName.contains(query, ignoreCase = true)
         }
     }
-    val sortedResult = remember(filteredSongs, sortMode, LibrarySortUiState.randomSortSeed) {
+    val sortedResult = remember(filteredSongs, sortMode, LibrarySortUiState.randomSortVersion) {
         filteredSongs.cachedSortedForHomeMode(sortMode)
     }
     val sortedSongs = sortedResult.songs
+    val activeListState = rememberSettledActiveListState(searchExpanded, searchListState, listState, sortedSongs.size)
     val sortedSongIdsForSelection = remember(sortedSongs) { sortedSongs.map { it.id } }
     val sortedSongIndexByIdForSelection = remember(sortedSongs) {
         buildMap {
@@ -223,7 +230,7 @@ internal fun LibraryAnalysisBucketDetailScreen(
                     }
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = if (selection.selectionMode) {
                             stringResource(R.string.common_exit_selection)
                         } else {
@@ -237,9 +244,9 @@ internal fun LibraryAnalysisBucketDetailScreen(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .pointerInput(listState) {
+                        .pointerInput(activeListState) {
                             detectTapGestures(onDoubleTap = {
-                                scope.launch { listState.animateScrollToItem(0) }
+                                scope.launch { activeListState.animateScrollToItem(0) }
                             })
                         }
                 ) {
@@ -261,55 +268,30 @@ internal fun LibraryAnalysisBucketDetailScreen(
                     )
                 }
                 if (selection.selectionMode) {
-                    IconButton(
-                        onClick = {
-                            val selectedSongs = sortedSongs.filter { it.id in selection.selectedIds }
-                            if (selectedSongs.isEmpty()) {
-                                Toast.makeText(context, R.string.library_select_songs_first, Toast.LENGTH_SHORT).show()
-                            } else {
-                                playerViewModel.playNext(selectedSongs)
-                                Toast.makeText(context, R.string.song_more_added_to_play_next, Toast.LENGTH_SHORT).show()
+                    com.ella.music.ui.components.SelectionActionButtons(
+                        onBatchEdit = {
+                            com.ella.music.ui.components.withSelectedSongs(context, sortedSongs.filter { it.id in selection.selectedIds }) {
+                                batchEditSongs = it
+                            }
+                        },
+                        onPlayNext = {
+                            com.ella.music.ui.components.withSelectedSongs(context, sortedSongs.filter { it.id in selection.selectedIds }) {
+                                playerViewModel.playNext(it)
+                                context.toast(R.string.song_more_added_to_play_next)
                                 selection.finishSelectionMode()
                             }
-                        }
-                    ) {
-                        com.ella.music.ui.components.PlayNextActionIcon(
-                            contentDescription = stringResource(R.string.song_more_play_next),
-                            tint = MiuixTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            val selectedSongs = sortedSongs.filter { it.id in selection.selectedIds }
-                            if (selectedSongs.isEmpty()) {
-                                Toast.makeText(context, R.string.library_select_songs_first, Toast.LENGTH_SHORT).show()
-                            } else {
-                                playlistPickerSongs = selectedSongs
+                        },
+                        onAddToPlaylist = {
+                            com.ella.music.ui.components.withSelectedSongs(context, sortedSongs.filter { it.id in selection.selectedIds }) {
+                                playlistPickerSongs = it
                             }
-                        }
-                    ) {
-                        com.ella.music.ui.components.AddToPlaylistActionIcon(
-                            contentDescription = stringResource(R.string.player_add_to_playlist),
-                            tint = MiuixTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            val selectedSongs = sortedSongs.filter { it.id in selection.selectedIds }
-                            if (selectedSongs.isEmpty()) {
-                                Toast.makeText(context, R.string.library_select_songs_first, Toast.LENGTH_SHORT).show()
-                            } else {
-                                pendingDeleteSongs = selectedSongs
+                        },
+                        onDelete = {
+                            com.ella.music.ui.components.withSelectedSongs(context, sortedSongs.filter { it.id in selection.selectedIds }) {
+                                pendingDeleteSongs = it
                             }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = MiuixIcons.Regular.Delete,
-                            contentDescription = stringResource(R.string.common_delete),
-                            tint = Color(0xFFE5484D),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                        },
+                    )
                 } else {
                     IconButton(onClick = {
                         selection.selectionMode = true
@@ -318,7 +300,7 @@ internal fun LibraryAnalysisBucketDetailScreen(
                         selection.rangeTargetId = null
                     }) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.SelectAll,
+                            imageVector = EllaIcons.SelectAll,
                             contentDescription = stringResource(R.string.common_multi_select),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
@@ -326,7 +308,7 @@ internal fun LibraryAnalysisBucketDetailScreen(
                     }
                     IconButton(onClick = { searchExpanded = !searchExpanded }) {
                         Icon(
-                            imageVector = MiuixIcons.Basic.Search,
+                            imageVector = EllaIcons.Search,
                             contentDescription = stringResource(R.string.common_search),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
@@ -393,11 +375,6 @@ internal fun LibraryAnalysisBucketDetailScreen(
                     )
                 }
             } else {
-                RestoreListScrollAfterSearch(
-                    searchExpanded = searchExpanded,
-                    query = searchQuery,
-                    listState = listState
-                )
                 val showScrollIndicator = sortedSongs.size > 30
                 val listEndInset = if (showScrollIndicator) ScrollIndicatorListEndPadding else 0.dp
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -425,8 +402,8 @@ internal fun LibraryAnalysisBucketDetailScreen(
                             }
                         )
                         LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().dragSelectList(listState, selection, sortedSongIdsForSelection, itemIdsByKey = remember(sortedSongs) { sortedSongs.associate { (it.playlistIdentityKey() as Any) to listOf(it.id) } }),
+                            state = activeListState,
+                            modifier = Modifier.fillMaxSize().dragSelectList(activeListState, selection, sortedSongIdsForSelection, itemIdsByKey = remember(sortedSongs) { sortedSongs.associate { (it.playlistIdentityKey() as Any) to listOf(it.id) } }),
                             contentPadding = PaddingValues(end = listEndInset, bottom = 120.dp)
                         ) {
                             itemsIndexed(
@@ -477,14 +454,14 @@ internal fun LibraryAnalysisBucketDetailScreen(
                     }
                     if (showScrollIndicator) {
                         LazyListScrollIndicator(
-                            state = listState,
+                            state = activeListState,
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .fillMaxHeight()
+                                .fillMaxHeight().padding(top = com.ella.music.ui.components.ellaSmallTopBarHeight())
                         )
                     }
                     LocateCurrentSongFloatingButton(
-                        listState = listState,
+                        listState = activeListState,
                         currentItemIndex = currentSongItemIndex,
                         locateRequest = locateCurrentSongRequest,
                         modifier = Modifier
@@ -523,6 +500,7 @@ internal fun LibraryAnalysisBucketDetailScreen(
             onNavigateToArtist = onNavigateToArtist
         )
 
+        com.ella.music.ui.category.SongBatchEditSheetHost(batchEditSongs, mainViewModel) { batchEditSongs = null }
         playlistPickerSongs?.let { songsToAdd ->
             EllaMiuixBottomSheet(
                 show = true,
@@ -546,11 +524,7 @@ internal fun LibraryAnalysisBucketDetailScreen(
                         selectedPlaylists.forEach { playlist ->
                             mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd, appendToEnd)
                         }
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        context.toast(context.getString(R.string.player_added_to_playlists, selectedPlaylists.size))
                         playlistPickerSongs = null
                         selection.finishSelectionMode()
                     }

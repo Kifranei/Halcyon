@@ -1,6 +1,7 @@
 package com.ella.music.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
@@ -13,7 +14,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ella.music.R
 import kotlinx.coroutines.launch
@@ -21,15 +24,31 @@ import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+/**
+ * How far the button keeps from the three-dot menu of the song row behind it.
+ *
+ * The button is anchored to the bottom-end corner by its callers, on the same 22 dp from the
+ * trailing edge as each song row's "more" button, so whenever the two line up vertically the
+ * floating button covered that row's menu and it could not be tapped. Shifting the button inward
+ * by this amount moves it clear of the whole 32 dp wide "more" target, leaving a small gap.
+ */
+private val LocateButtonEndAvoidance = 36.dp
+
 @Composable
 fun LocateCurrentSongFloatingButton(
     listState: LazyListState,
     currentItemIndex: Int,
     locateRequest: Int,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    additionalTopClearance: Dp = 0.dp,
+    topClearanceReady: Boolean = true
 ) {
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val additionalTopClearancePx = with(density) { additionalTopClearance.toPx() }.toInt()
+    fun locateScrollOffset(): Int =
+        -(listState.layoutInfo.beforeContentPadding + additionalTopClearancePx)
     var handledLocateRequest by remember {
         // A locate request can be emitted by the previous screen before this destination has
         // resolved its list.  Treat that request as already handled on first composition;
@@ -45,22 +64,25 @@ fun LocateCurrentSongFloatingButton(
         }
     }
 
-    LaunchedEffect(locateRequest, currentItemIndex) {
-        if (!shouldHonorLocateCurrentSongRequest(locateRequest, handledLocateRequest, currentItemIndex)) {
+    LaunchedEffect(locateRequest, currentItemIndex, topClearanceReady) {
+        if (!topClearanceReady || !shouldHonorLocateCurrentSongRequest(locateRequest, handledLocateRequest, currentItemIndex)) {
             return@LaunchedEffect
         }
         handledLocateRequest = locateRequest
-        listState.animateScrollToItem(currentItemIndex)
+        listState.animateScrollToItem(currentItemIndex, scrollOffset = locateScrollOffset())
     }
 
     AnimatedVisibility(
         visible = visible,
         modifier = modifier
+            // Applied after the caller's alignment so it shifts the button away from the trailing
+            // edge without disturbing the alignment itself.
+            .padding(end = LocateButtonEndAvoidance)
     ) {
         FloatingActionButton(
             onClick = {
                 if (currentItemIndex >= 0) {
-                    scope.launch { listState.animateScrollToItem(currentItemIndex) }
+                    scope.launch { listState.animateScrollToItem(currentItemIndex, scrollOffset = locateScrollOffset()) }
                 }
             },
             minWidth = 46.dp,

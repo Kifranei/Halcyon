@@ -3,6 +3,7 @@ package com.ella.music.data.scanner
 import android.content.Context
 import android.util.Log
 import com.ella.music.data.LibraryNormalizer
+import com.ella.music.data.metadata.MislabelledTagText
 import com.ella.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -139,7 +140,11 @@ internal object TwoStageScanCoordinator {
                     if (prev != null &&
                         prev.fileSize == shallow.fileSize &&
                         prev.dateModified == shallow.dateModified &&
-                        !prev.needsMetadataPlaceholderRefresh(folderNameAsAlbumWhenMissing)
+                        !prev.needsMetadataPlaceholderRefresh(folderNameAsAlbumWhenMissing) &&
+                        // A stored title that reads as mislabelled text was scanned before such
+                        // text was repaired. Migrating it would carry the mojibake into the fresh
+                        // cache, so let the song take the corrected values from this scan instead.
+                        !prev.hasMislabelledTagText()
                     ) {
                         val migrated = prev.copy(
                             id = shallow.id,
@@ -273,7 +278,10 @@ internal object TwoStageScanCoordinator {
         folderNameAsAlbumWhenMissing: Boolean = false,
         folderAlbumConfirmed: Boolean = false
     ): Boolean =
-        LibraryNormalizer.isGeneratedUnknownArtistPlaceholder(artist) ||
+        // A zero duration means the vendor's MediaStore never decoded the file
+        // (seen on vivo); enrichment fills it from the tag/stream reader (#780).
+        duration <= 0L ||
+            LibraryNormalizer.isGeneratedUnknownArtistPlaceholder(artist) ||
             LibraryNormalizer.isGeneratedUnknownAlbumPlaceholder(album) ||
             (!folderAlbumConfirmed && hasFolderLookalikeAlbum(folderNameAsAlbumWhenMissing))
 
@@ -284,4 +292,13 @@ internal object TwoStageScanCoordinator {
         val folder = filePath.substringBeforeLast('/', "").substringAfterLast('/')
         return folder.isNotBlank() && equals(folder, ignoreCase = true)
     }
+
+    /** True when any of the song's main text fields is stored as mislabelled encoding. */
+    internal fun Song.hasMislabelledTagText(): Boolean =
+        MislabelledTagText.isMislabelled(title) ||
+            MislabelledTagText.isMislabelled(artist) ||
+            MislabelledTagText.isMislabelled(album) ||
+            MislabelledTagText.isMislabelled(albumArtist) ||
+            MislabelledTagText.isMislabelled(composer) ||
+            MislabelledTagText.isMislabelled(genre)
 }

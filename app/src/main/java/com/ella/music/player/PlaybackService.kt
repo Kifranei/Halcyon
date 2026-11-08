@@ -37,6 +37,7 @@ import com.ella.music.data.MusicFreePluginConfig
 import com.ella.music.data.PlaylistStore
 import com.ella.music.data.decodeNeteaseKey
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.primaryEndMs
 import com.ella.music.data.neteaseShareSongUrl
 import com.ella.music.data.netease.NETEASE_SCHEME
 import com.ella.music.data.netease.NeteasePlaybackProvider
@@ -382,8 +383,11 @@ class PlaybackService : MediaLibraryService() {
         val scopedMediaSourceFactory = com.ella.music.data.musicfree.MusicFreeMediaSourceFactory(
             this, DefaultMediaSourceFactory(dataSourceFactory), pluginPlaybackClient
         )
-        val mediaSourceFactory = com.ella.music.data.netease.NeteasePlaybackMediaSourceFactory(
+        val pluginMediaSourceFactory = com.ella.music.data.sourceplugin.SourcePluginMediaSourceFactory(
             this, scopedMediaSourceFactory
+        )
+        val mediaSourceFactory = com.ella.music.data.netease.NeteasePlaybackMediaSourceFactory(
+            this, pluginMediaSourceFactory
         )
 
         val decoderMode = runBlocking(Dispatchers.IO) {
@@ -565,6 +569,10 @@ class PlaybackService : MediaLibraryService() {
             scope = serviceScope,
             onPlayerCreated = { decoder, gain ->
                 bindPlayerReplayGain(decoder, gain, settingsManager, musicRepository, serviceScope)
+                bindPlayerSongVolume(decoder, gain, settingsManager, serviceScope)
+            },
+            transitionHintLoader = { source, target, sourceDurationMs, fadeMs ->
+                computeCrossfadeTransitionHints(source, target, sourceDurationMs, fadeMs)
             }
         )
         var currentCrossfadeDurationMs = 0
@@ -599,7 +607,9 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         serviceScope.launch {
-            settingsManager.crossfadeDurationMs.collect { durationMs ->
+            combine(settingsManager.crossfadeEnabled, settingsManager.crossfadeDurationMs) { enabled, durationMs ->
+                if (enabled) durationMs else 0
+            }.collect { durationMs ->
                 currentCrossfadeDurationMs = durationMs
                 crossfadePlaybackCoordinator?.setDuration(durationMs)
             }
@@ -618,9 +628,32 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
+        val sessionMediaItem = kotlinx.coroutines.flow.MutableStateFlow(sessionPlayer.currentMediaItem)
+        sessionPlayer.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { sessionMediaItem.value = mediaItem }
+        })
+        /**
+         * The effect settings the equalizer should use right now: the global snapshot, overlaid with
+         * the current song's own profile when per-song audio is enabled. Follows the session
+         * player's item so the overlay switches with the song that is actually heard.
+         */
+        fun resolvedAudioEffectSettings() = combine(
+            settingsManager.audioEffectSettings,
+            settingsManager.songAudioMode,
+            settingsManager.songAudioProfiles,
+            sessionMediaItem
+        ) { global, mode, profiles, media ->
+            val song = media?.toSongFromMediaItemExtras()
+            val profile = if (mode == com.ella.music.data.SongAudioMode.PerSong && song != null) {
+                profiles[com.ella.music.data.songAudioProfileKey(song.path, song.fileSize, song.dateModified)]
+            } else {
+                null
+            }
+            com.ella.music.data.SongAudioResolver.resolve(global, profile, mode)
+        }
         serviceScope.launch {
             combine(
-                settingsManager.audioEffectSettings,
+                resolvedAudioEffectSettings(),
                 settingsManager.platformSpatialAudioEnabled
             ) { settings, platformSpatial -> settings to platformSpatial }.collect { (settings, platformSpatial) ->
                 val customSpatialEnabled = settings.surround360Enabled || settings.panoramic360Enabled
@@ -679,7 +712,10 @@ class PlaybackService : MediaLibraryService() {
                         moogLadderResonance = settings.moogLadderResonance.toFloat(),
                         moogLadderDriveDb = settings.moogLadderDriveDb.toFloat(),
                         moogLadderMix = settings.moogLadderMix.toFloat(),
-                        peakLimiterEnabled = settings.peakLimiterEnabled
+                        peakLimiterEnabled = settings.peakLimiterEnabled,
+                        peqEnabled = settings.peqEnabled,
+                        peqBandsJson = settings.peqBands,
+                        peqPreampDb = settings.peqPreampTenthsDb / 10f
                     )
                 equalizerAudioProcessor.setSettings(equalizerSettings)
                 secondaryEqualizerAudioProcessor.setSettings(equalizerSettings)
@@ -865,10 +901,12 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun refreshNeteasePlaybackRoutes(localPlayer: SwitchableLocalPlayer, crossfadeDurationMs: Int) {
+        fun isDeferredScheme(item: MediaItem): Boolean {
+            val scheme = item.localConfiguration?.uri?.scheme
+            return scheme == NETEASE_SCHEME || scheme == com.ella.music.data.sourceplugin.SOURCE_PLUGIN_SCHEME
+        }
         val previousPlayer = localPlayer.activePlayer
-        if ((0 until previousPlayer.mediaItemCount).none {
-                previousPlayer.getMediaItemAt(it).localConfiguration?.uri?.scheme == NETEASE_SCHEME
-            }) return
+        if ((0 until previousPlayer.mediaItemCount).none { isDeferredScheme(previousPlayer.getMediaItemAt(it)) }) return
 
         val coordinator = crossfadePlaybackCoordinator
         // Cancel both an audible transition and its preloaded transport before capturing the
@@ -881,18 +919,18 @@ class PlaybackService : MediaLibraryService() {
             val positionMs = player.currentPosition.coerceAtLeast(0L)
             val playWhenReady = player.playWhenReady
             val wasPrepared = player.playbackState != Player.STATE_IDLE
-            val refreshCurrent = queue.getOrNull(currentIndex)?.localConfiguration?.uri?.scheme == NETEASE_SCHEME
+            val refreshCurrent = queue.getOrNull(currentIndex)?.let(::isDeferredScheme) == true
             // A fresh tag changes LocalConfiguration equality, preventing Media3 from reusing
             // the old DeferredNeteaseMediaSource while preserving song and queue entry identity.
             val routeRevision = Any()
             var index = 0
             while (index < queue.size) {
-                if (queue[index].localConfiguration?.uri?.scheme != NETEASE_SCHEME) {
+                if (!isDeferredScheme(queue[index])) {
                     index++
                     continue
                 }
                 val start = index
-                while (index < queue.size && queue[index].localConfiguration?.uri?.scheme == NETEASE_SCHEME) index++
+                while (index < queue.size && isDeferredScheme(queue[index])) index++
                 player.replaceMediaItems(start, index, queue.subList(start, index).map {
                     it.buildUpon().setTag(routeRevision).build()
                 })
@@ -908,6 +946,51 @@ class PlaybackService : MediaLibraryService() {
         } finally {
             coordinator?.setDuration(crossfadeDurationMs)
         }
+    }
+
+    /**
+     * Smart-fade recipe (lyric-aware + album-side continuity), resolved on the service scope a
+     * beat before the prebuffer window. A null result keeps the configured fixed fade window;
+     * the coordinator's waveform-envelope fast-commit stays the low-level fallback underneath.
+     */
+    private suspend fun computeCrossfadeTransitionHints(
+        source: MediaItem,
+        target: MediaItem,
+        sourceDurationMs: Long,
+        fadeMs: Long
+    ): TransitionHints? {
+        val sourceSong = source.toSongFromMediaItemExtras()
+        val targetSong = target.toSongFromMediaItemExtras()
+        // Contiguous album sides (same disc, track N -> N+1) form one continuous mix; the
+        // natural gapless auto-transition preserves the intended seam better than any fade.
+        if (sourceSong != null && targetSong != null &&
+            sourceSong.album.isNotBlank() && sourceSong.album == targetSong.album &&
+            sourceSong.trackNumber > 0 && targetSong.trackNumber == sourceSong.trackNumber + 1 &&
+            sourceSong.discNumber == targetSong.discNumber &&
+            (sourceSong.albumArtist.isBlank() || targetSong.albumArtist.isBlank() ||
+                sourceSong.albumArtist == targetSong.albumArtist)
+        ) {
+            return TransitionHints(keepSeamless = true)
+        }
+        if (sourceSong == null || fadeMs <= 0L || sourceDurationMs <= 0L) return null
+        val lyrics = runCatching { musicRepository.getLyrics(sourceSong) }.getOrNull()
+            ?.filter { it.text.isNotBlank() && !it.isOpeningMetadata }
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val plannedStart = (sourceDurationMs - fadeMs).coerceAtLeast(0L)
+        for (index in lyrics.indices) {
+            val line = lyrics[index]
+            if (line.timeMs > plannedStart) break
+            val lineEnd = line.primaryEndMs(nextLine = lyrics.getOrNull(index + 1))
+            if (plannedStart >= lineEnd) continue
+            // The fixed window would open mid-line. Sliding the start to the line boundary
+            // keeps the vocal intact while a usable tail window remains.
+            if (lineEnd <= sourceDurationMs - CrossfadeTransitionMath.MIN_SMART_FADE_MS) {
+                return TransitionHints(fadeStartMs = lineEnd)
+            }
+            return null
+        }
+        return null
     }
 
     private fun buildSessionActivityPendingIntent(openPlayer: Boolean): PendingIntent {

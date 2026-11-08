@@ -62,6 +62,14 @@ class ArtistCoverRepositoryTest {
     }
 
     @Test
+    fun amppArtistWordmarkFileNamesMapToTheirArtist() {
+        val match = artistCoverMatch("Nirvana-artist-wordmark-112018.png")
+        assertEquals("nirvana", match?.key)
+        assertEquals(ArtistCoverKind.Image, match?.kind)
+        assertEquals(0, match?.order)
+    }
+
+    @Test
     fun normalizeArtistCoverKeyCleansWhitespace() {
         assertEquals(
             "lana del rey",

@@ -1,5 +1,6 @@
 package com.ella.music.ui.player
 
+import com.ella.music.ui.components.EllaIcons
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -73,13 +74,11 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
+import com.ella.music.ui.components.EllaSpinnerPreference
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class PluginLyricsTagEditorMatch(
@@ -148,7 +147,7 @@ internal fun PluginLyricsMatchSheet(
 
     fun writeLyrics(tags: AudioTagInfo) {
         if (song.path.startsWith("http://", true) || song.path.startsWith("https://", true)) {
-            Toast.makeText(context, R.string.lyric_match_remote_not_supported, Toast.LENGTH_SHORT).show()
+            context.toast(R.string.lyric_match_remote_not_supported)
             return
         }
         suspend fun write() {
@@ -161,14 +160,10 @@ internal fun PluginLyricsMatchSheet(
             }
             if (result.isSuccess) {
                 onSongUpdated(result.getOrNull())
-                Toast.makeText(context, R.string.lyric_match_write_success, Toast.LENGTH_SHORT).show()
+                context.toast(R.string.lyric_match_write_success)
                 onDismiss()
             } else {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.lyric_match_write_failed, error?.message.orEmpty()),
-                    Toast.LENGTH_SHORT
-                ).show()
+                context.toast(context.getString(R.string.lyric_match_write_failed, error?.message.orEmpty()))
             }
         }
         scope.launch { write() }
@@ -176,7 +171,7 @@ internal fun PluginLyricsMatchSheet(
 
     fun saveSidecar(format: LyricsSidecarFormat) {
         if (song.path.isBlank() || song.path.startsWith("http://", true) || song.path.startsWith("https://", true)) {
-            Toast.makeText(context, R.string.lyric_match_remote_not_supported, Toast.LENGTH_SHORT).show()
+            context.toast(R.string.lyric_match_remote_not_supported)
             return
         }
         val content = LyricsSidecarConverter.fromMatchedLyrics(
@@ -187,7 +182,7 @@ internal fun PluginLyricsMatchSheet(
             previewEdited = customLyricsText != null
         )
         if (content.isBlank()) {
-            Toast.makeText(context, R.string.lyric_sidecar_convert_failed, Toast.LENGTH_SHORT).show()
+            context.toast(R.string.lyric_sidecar_convert_failed)
             return
         }
         if (savingSidecar) return
@@ -202,17 +197,13 @@ internal fun PluginLyricsMatchSheet(
                 is LyricsSidecarSaveResult.Saved -> {
                     mainViewModel.repository.clearLyricsCache(song)
                     onSidecarSaved(song)
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.lyric_sidecar_saved, result.fileName),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.lyric_sidecar_saved, result.fileName))
                     onDismiss()
                 }
                 LyricsSidecarSaveResult.RemoteUnsupported ->
-                    Toast.makeText(context, R.string.lyric_match_remote_not_supported, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.lyric_match_remote_not_supported)
                 LyricsSidecarSaveResult.NoWriteAccess ->
-                    Toast.makeText(context, R.string.lyric_sidecar_no_write_access, Toast.LENGTH_LONG).show()
+                    context.toast(R.string.lyric_sidecar_no_write_access, Toast.LENGTH_LONG)
             }
         }
     }
@@ -496,7 +487,7 @@ internal fun PluginLyricsMatchSheet(
         startAction = {
             IconButton(onClick = { showEditLyricsSheet = false }) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Close,
+                    imageVector = EllaIcons.Close,
                     contentDescription = stringResource(R.string.common_cancel),
                     tint = MiuixTheme.colorScheme.onSurface
                 )
@@ -510,7 +501,7 @@ internal fun PluginLyricsMatchSheet(
                 }
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Ok,
+                    imageVector = EllaIcons.Ok,
                     contentDescription = stringResource(R.string.common_confirm),
                     tint = MiuixTheme.colorScheme.primary
                 )
@@ -552,7 +543,7 @@ private fun LyricsSaveDestinationControl(
         stringResource(R.string.lyric_sidecar_destination_ttml)
     )
     val selectedIndex = destinations.indexOf(selected).takeIf { it >= 0 } ?: 0
-    WindowSpinnerPreference(
+    EllaSpinnerPreference(
         title = stringResource(R.string.lyric_sidecar_destination_title),
         summary = labels[selectedIndex],
         items = labels.map { DropdownItem(title = it) },
@@ -585,7 +576,7 @@ private fun LyricsRenderControls(
         stringResource(R.string.lyric_match_format_ttml)
     )
     val selectedIndex = formats.indexOf(selectedFormat).takeIf { it >= 0 } ?: 0
-    WindowSpinnerPreference(
+    EllaSpinnerPreference(
         title = stringResource(R.string.lyric_match_render_format),
         summary = labels[selectedIndex],
         items = labels.map { DropdownItem(title = it) },

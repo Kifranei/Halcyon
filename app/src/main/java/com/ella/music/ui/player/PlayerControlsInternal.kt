@@ -1,5 +1,6 @@
 package com.ella.music.ui.player
 
+import com.ella.music.ui.components.toast
 import android.content.Context
 import android.app.Activity
 import android.content.Intent
@@ -226,7 +227,7 @@ internal fun openPlatformOutputSwitcher(context: Context) {
         if (shown) return
     }
 
-    Toast.makeText(context, context.getString(R.string.player_media_output_unsupported), Toast.LENGTH_SHORT).show()
+    context.toast(R.string.player_media_output_unsupported)
     runCatching {
         context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.onFailure {

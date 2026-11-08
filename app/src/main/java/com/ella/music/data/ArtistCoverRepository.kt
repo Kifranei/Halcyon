@@ -190,6 +190,7 @@ private val supportedArtistCoverVideoExtensions = setOf(
 
 // 匹配 "<Artist>_01"、"<Artist>_02" 之类的编号后缀。
 private val numberedArtistCoverSuffix = Regex("""(?:_(\d{1,6})|\s+\((\d{1,6})\))$""")
+private val amppArtistWordmarkSuffix = Regex("""(?i)-artist-wordmark-[0-9a-f-]{6,}$""")
 
 /**
  * 每个艺术家 key 累积一组有序封面。带编号后缀的图按编号排序，未编号者（order=0）排在最前。
@@ -237,10 +238,11 @@ internal fun artistCoverMatch(
     val baseName = trimmedName.substringBeforeLast('.', trimmedName)
     val numberedMatch = numberedArtistCoverSuffix.find(baseName)
     val order = numberedMatch?.groupValues?.drop(1)?.firstNotNullOfOrNull(String::toIntOrNull) ?: 0
-    val coreName = if (numberedMatch != null) {
-        baseName.substring(0, numberedMatch.range.first)
-    } else {
-        baseName
+    val amppWordmarkMatch = amppArtistWordmarkSuffix.find(baseName)
+    val coreName = when {
+        amppWordmarkMatch != null -> baseName.substring(0, amppWordmarkMatch.range.first)
+        numberedMatch != null -> baseName.substring(0, numberedMatch.range.first)
+        else -> baseName
     }
     val key = normalizeArtistCoverKey(coreName, ignoreCase).takeIf { it.isNotBlank() } ?: return null
     return ArtistCoverMatch(key = key, kind = kind, order = order)

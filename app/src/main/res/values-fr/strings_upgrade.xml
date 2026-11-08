@@ -16,6 +16,4 @@
     <string name="backup_compat_same_version">Les paramètres de cette sauvegarde ne correspondent pas à la structure de la version actuelle (%1$s).</string>
     <string name="backup_compat_details">%1$d paramètres n\'existent plus, %2$d nouveaux paramètres et %3$d paramètres dont le format a changé ont été détectés. Une reconfiguration est recommandée. Reconfigurer ignore les paramètres ; les playlists, l\'historique d\'écoute et les autres contenus sélectionnés sont tout de même restaurés.</string>
     <string name="backup_compat_details_legacy">%1$d paramètres n\'existent plus et %2$d paramètres ont changé de format. Cette ancienne sauvegarde n\'enregistre pas sa liste de paramètres, le nombre de nouveaux paramètres ne peut donc pas être déterminé. Une reconfiguration est recommandée. Reconfigurer ignore les paramètres ; les playlists, l\'historique d\'écoute et les autres contenus sélectionnés sont tout de même restaurés.</string>
-    <string name="backup_compat_reconfigure">Reconfigurer (sans les paramètres)</string>
-    <string name="backup_compat_restore_anyway">Restaurer quand même</string>
 </resources>

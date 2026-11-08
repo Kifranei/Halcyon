@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -46,6 +47,7 @@ import com.ella.music.data.CustomLauncherIconItem
 import com.ella.music.data.CustomLauncherIconStore
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.components.toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,10 +58,6 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Pin
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
@@ -108,7 +106,7 @@ internal fun CustomLauncherIconSheet(
                 try {
                     val manager = context.getSystemService(ShortcutManager::class.java)
                     if (manager == null || !manager.isRequestPinShortcutSupported) {
-                        Toast.makeText(context, R.string.playlist_shortcut_unsupported, Toast.LENGTH_LONG).show()
+                        context.toast(R.string.playlist_shortcut_unsupported, Toast.LENGTH_LONG)
                         return@launch
                     }
                     val bitmap = withContext(Dispatchers.IO) {
@@ -136,17 +134,13 @@ internal fun CustomLauncherIconSheet(
                         val savedItem = CustomLauncherIconStore.saveIcon(context, bitmap, appLabel)
                         icons = CustomLauncherIconStore.loadIcons(context)
                         val accepted = CustomLauncherIconStore.pinShortcut(context, savedItem, bitmap)
-                        Toast.makeText(
-                            context,
-                            if (accepted) context.getString(R.string.playlist_shortcut_requested, appLabel)
-                            else context.getString(R.string.playlist_shortcut_unsupported),
-                            Toast.LENGTH_LONG
-                        ).show()
+                        context.toast(if (accepted) context.getString(R.string.playlist_shortcut_requested, appLabel)
+                            else context.getString(R.string.playlist_shortcut_unsupported), Toast.LENGTH_LONG)
                     } finally {
                         bitmap.recycle()
                     }
                 } catch (error: Exception) {
-                    Toast.makeText(context, context.getString(R.string.settings_custom_image_save_failed), Toast.LENGTH_LONG).show()
+                    context.toast(R.string.settings_custom_image_save_failed, Toast.LENGTH_LONG)
                 } finally {
                     busy = false
                 }
@@ -219,12 +213,8 @@ internal fun CustomLauncherIconSheet(
                                 .clickable {
                                     scope.launch {
                                         val accepted = CustomLauncherIconStore.pinShortcut(context, item)
-                                        Toast.makeText(
-                                            context,
-                                            if (accepted) context.getString(R.string.playlist_shortcut_requested, item.label)
-                                            else context.getString(R.string.playlist_shortcut_unsupported),
-                                            Toast.LENGTH_LONG
-                                        ).show()
+                                        context.toast(if (accepted) context.getString(R.string.playlist_shortcut_requested, item.label)
+                                            else context.getString(R.string.playlist_shortcut_unsupported), Toast.LENGTH_LONG)
                                     }
                                 },
                             cornerRadius = 16.dp,
@@ -263,17 +253,13 @@ internal fun CustomLauncherIconSheet(
                                     onClick = {
                                         scope.launch {
                                             val accepted = CustomLauncherIconStore.pinShortcut(context, item)
-                                            Toast.makeText(
-                                                context,
-                                                if (accepted) context.getString(R.string.playlist_shortcut_requested, item.label)
-                                                else context.getString(R.string.playlist_shortcut_unsupported),
-                                                Toast.LENGTH_LONG
-                                            ).show()
+                                            context.toast(if (accepted) context.getString(R.string.playlist_shortcut_requested, item.label)
+                                                else context.getString(R.string.playlist_shortcut_unsupported), Toast.LENGTH_LONG)
                                         }
                                     }
                                 ) {
                                     Icon(
-                                        imageVector = MiuixIcons.Regular.Pin,
+                                        imageVector = EllaIcons.Pin,
                                         contentDescription = stringResource(R.string.playlist_shortcut_requested, item.label),
                                         tint = MiuixTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
@@ -283,7 +269,7 @@ internal fun CustomLauncherIconSheet(
                                     onClick = { pendingDeleteItem = item }
                                 ) {
                                     Icon(
-                                        imageVector = MiuixIcons.Regular.Delete,
+                                        imageVector = EllaIcons.Delete,
                                         contentDescription = stringResource(R.string.custom_launcher_icon_delete),
                                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         modifier = Modifier.size(20.dp)

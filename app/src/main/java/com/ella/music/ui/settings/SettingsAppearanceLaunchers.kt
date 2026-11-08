@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -31,14 +32,13 @@ import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.GetContentImageContract
 import com.ella.music.ui.components.decodeCoverSource
 import com.ella.music.ui.components.rememberCoverImageCropperState
+import com.ella.music.ui.components.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -64,7 +64,7 @@ internal fun rememberDynamicCoverFolderPicker(
             .distinct()
             .joinToString("\n")
         scope.launch { settingsManager.setDynamicCoverCustomFolders(updated) }
-        Toast.makeText(context, context.getString(R.string.settings_dynamic_cover_folder_saved), Toast.LENGTH_SHORT).show()
+        context.toast(R.string.settings_dynamic_cover_folder_saved)
     }
 }
 
@@ -91,7 +91,7 @@ internal fun rememberMusicVideoFolderPicker(
             .distinct()
             .joinToString("\n")
         scope.launch { settingsManager.setMusicVideoCustomFolders(updated) }
-        Toast.makeText(context, context.getString(R.string.settings_music_video_folder_saved), Toast.LENGTH_SHORT).show()
+        context.toast(R.string.settings_music_video_folder_saved)
     }
 }
 
@@ -120,11 +120,7 @@ internal fun rememberAppearanceImagePicker(
                     com.ella.music.ui.components.decodeCoverSource(context, uri)
                 }
                 if (bitmap == null) {
-                    Toast.makeText(
-                        context,
-                        R.string.song_more_metadata_cover_crop_failed,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(R.string.song_more_metadata_cover_crop_failed)
                 } else {
                     bitmapToCrop = bitmap
                     showCropSheet = true
@@ -134,7 +130,7 @@ internal fun rememberAppearanceImagePicker(
             scope.launch {
                 val persisted = context.copyCustomImageIntoApp(uri, imageName)
                 if (persisted == null) {
-                    Toast.makeText(context, context.getString(R.string.settings_custom_image_save_failed), Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.settings_custom_image_save_failed)
                 } else {
                     context.deletePersistedCustomImage(currentUri)
                     onImagePersisted(persisted)
@@ -161,11 +157,7 @@ internal fun rememberAppearanceImagePicker(
                             scope.launch {
                                 val persisted = context.saveCustomBitmapIntoApp(cropped, imageName)
                                 if (persisted == null) {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.settings_custom_image_save_failed),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    context.toast(R.string.settings_custom_image_save_failed)
                                 } else {
                                     context.deletePersistedCustomImage(currentUri)
                                     onImagePersisted(persisted)
@@ -174,7 +166,7 @@ internal fun rememberAppearanceImagePicker(
                         }
                     ) {
                         top.yukonga.miuix.kmp.basic.Icon(
-                            imageVector = top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Ok,
+                            imageVector = EllaIcons.Ok,
                             contentDescription = androidx.compose.ui.res.stringResource(R.string.common_save),
                             tint = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary
                         )
@@ -205,7 +197,7 @@ internal fun rememberDynamicCoverPermissionLauncher(
     ) { granted ->
         scope.launch { settingsManager.setDynamicCoverEnabled(granted) }
         if (granted) {
-            Toast.makeText(context, context.getString(R.string.settings_dynamic_cover_enabled), Toast.LENGTH_SHORT).show()
+            context.toast(R.string.settings_dynamic_cover_enabled)
         } else {
             handleDynamicCoverPermissionDenied(context)
         }
@@ -288,7 +280,7 @@ private fun handleDynamicCoverPermissionDenied(context: Context) {
         true
     }
     if (!shouldShowRationale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Toast.makeText(context, context.getString(R.string.settings_dynamic_cover_permission_grant), Toast.LENGTH_LONG).show()
+        context.toast(R.string.settings_dynamic_cover_permission_grant, Toast.LENGTH_LONG)
         runCatching {
             context.startActivity(
                 Intent(
@@ -298,6 +290,6 @@ private fun handleDynamicCoverPermissionDenied(context: Context) {
             )
         }
     } else {
-        Toast.makeText(context, context.getString(R.string.settings_dynamic_cover_permission_denied), Toast.LENGTH_SHORT).show()
+        context.toast(R.string.settings_dynamic_cover_permission_denied)
     }
 }

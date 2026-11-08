@@ -56,8 +56,8 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -89,8 +89,11 @@ internal fun AlbumIntroductionScreen(
     var saving by remember(contentKey) { mutableStateOf(false) }
     var fetching by remember(contentKey) { mutableStateOf(false) }
     var showFetchSources by remember(contentKey) { mutableStateOf(false) }
+    var coverPreviewVisible by remember(coverModel) { mutableStateOf(false) }
+    val settingsManager = remember(context) { com.ella.music.data.SettingsManager.getInstance(context) }
+    val albumCaseEnabled by settingsManager.albumCaseEffect.collectAsState(initial = true)
 
-    val librarySource by com.ella.music.data.SettingsManager.getInstance(context).librarySource.collectAsState(initial = "")
+    val librarySource by settingsManager.librarySource.collectAsState(initial = "")
     LaunchedEffect(contentKey, librarySource) {
         record = withContext(Dispatchers.IO) { store.load(album, songs) }
         draft = record?.text.orEmpty()
@@ -128,7 +131,7 @@ internal fun AlbumIntroductionScreen(
             }.getOrNull()
             if (desc.isNullOrBlank()) {
                 fetching = false
-                Toast.makeText(context, R.string.album_introduction_fetch_not_found, Toast.LENGTH_SHORT).show()
+                context.toast(R.string.album_introduction_fetch_not_found)
                 return@launch
             }
             val saveResult = runCatching {
@@ -140,9 +143,9 @@ internal fun AlbumIntroductionScreen(
             saveResult.onSuccess {
                 record = withContext(Dispatchers.IO) { store.load(album, songs) }
                 draft = record?.text.orEmpty()
-                Toast.makeText(context, R.string.album_introduction_fetch_success, Toast.LENGTH_SHORT).show()
+                context.toast(R.string.album_introduction_fetch_success)
             }.onFailure {
-                Toast.makeText(context, R.string.album_introduction_save_failed, Toast.LENGTH_SHORT).show()
+                context.toast(R.string.album_introduction_save_failed)
             }
         }
     }
@@ -191,7 +194,7 @@ internal fun AlbumIntroductionScreen(
         ) {
             IconButton(onClick = ::leavePage) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Back,
+                    imageVector = GlassChevronBackwardIcon,
                     contentDescription = stringResource(R.string.common_back),
                     tint = MiuixTheme.colorScheme.onSurface
                 )
@@ -296,13 +299,9 @@ internal fun AlbumIntroductionScreen(
                                     AlbumDescriptionSaveResult.CLEARED ->
                                         R.string.album_introduction_cleared
                                 }
-                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                context.toast(message)
                             }.onFailure {
-                                Toast.makeText(
-                                    context,
-                                    R.string.album_introduction_save_failed,
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                context.toast(R.string.album_introduction_save_failed)
                             }
                         }
                     }
@@ -320,7 +319,14 @@ internal fun AlbumIntroductionScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 item {
-                    Box(
+                    if (albumCaseEnabled) {
+                        AlbumCaseCover(
+                            coverModel = coverModel,
+                            onPreview = { coverPreviewVisible = true },
+                            cornerRadius = 16.dp,
+                            modifier = Modifier.size(220.dp)
+                        )
+                    } else Box(
                         modifier = Modifier
                             .size(220.dp)
                             .clip(RoundedCornerShape(16.dp))
@@ -399,6 +405,17 @@ internal fun AlbumIntroductionScreen(
                 }
             }
         }
+    }
+
+    if (coverPreviewVisible && coverModel != null) {
+        com.ella.music.ui.components.CoverPreviewDialog(
+            model = coverModel,
+            imageKind = com.ella.music.data.ExportImageKind.Album,
+            title = album?.name
+                ?.takeUnless(LibraryNormalizer::isGeneratedUnknownAlbumPlaceholder)
+                ?: stringResource(R.string.player_unknown_album),
+            onDismiss = { coverPreviewVisible = false }
+        )
     }
 }
 

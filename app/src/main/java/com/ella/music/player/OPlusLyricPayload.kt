@@ -92,16 +92,6 @@ internal object OPlusLyricPayload {
     private fun String.oplusIdentityKey(): String =
         lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
 
-    fun matchesMode(rawJson: String, mode: Int): Boolean {
-        val hasRawLyric = rawLyric(rawJson) != null
-        val hasTranslationLyric = stringField(rawJson, TRANSLATION_LYRIC_INFO_KEY)?.isNotBlank() == true
-        return if (mode == SettingsManager.OPLUS_LYRIC_MODE_SYSTEM) {
-            !hasRawLyric && !hasTranslationLyric
-        } else {
-            hasRawLyric
-        }
-    }
-
     fun matchesSong(rawJson: String, song: Song): Boolean {
         val songId = stringField(rawJson, "songId")?.takeIf { it.isNotBlank() }
         return when {

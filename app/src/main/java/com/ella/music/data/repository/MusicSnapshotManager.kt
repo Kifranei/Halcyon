@@ -65,11 +65,6 @@ internal class MusicSnapshotManager(
         ratingSnapshotDirty = true
     }
 
-    internal fun ratingSnapshotEntry(song: Song): RatingSnapshotEntry? {
-        ensureRatingSnapshotLoaded()
-        return ratingSnapshotCache[song.searchSnapshotKey()]
-    }
-
     fun preloadSearchSnapshot(songs: List<Song>, refreshExisting: Boolean = false) {
         ensureSearchSnapshotLoaded()
         songs.forEach { song ->

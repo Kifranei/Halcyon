@@ -14,7 +14,7 @@ internal fun MainViewModel.createPlaylistOrShowDuplicateToast(
     if (name.isBlank()) return
     createPlaylist(name) { playlist ->
         if (playlist == null) {
-            Toast.makeText(context, R.string.playlist_name_exists, Toast.LENGTH_SHORT).show()
+            context.toast(R.string.playlist_name_exists)
         } else {
             onCreated(playlist)
         }

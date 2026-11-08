@@ -16,6 +16,4 @@
     <string name="backup_compat_same_version">Bu yedekteki ayarlar geçerli sürümün (%1$s) yapısıyla uyuşmuyor.</string>
     <string name="backup_compat_details">Artık bulunmayan %1$d ayar, %2$d yeni ayar ve biçimi değişmiş %3$d ayar bulundu. Yeniden yapılandırmanız önerilir. Yeniden yapılandır seçeneği ayarları atlar; çalma listeleri, dinleme geçmişi ve seçilen diğer içerikler yine geri yüklenir.</string>
     <string name="backup_compat_details_legacy">Artık bulunmayan %1$d ayar ve biçimi değişmiş %2$d ayar bulundu. Bu eski yedek ayar listesini kaydetmediği için yeni ayarların sayısı belirlenemiyor. Yeniden yapılandırmanız önerilir. Yeniden yapılandır seçeneği ayarları atlar; çalma listeleri, dinleme geçmişi ve seçilen diğer içerikler yine geri yüklenir.</string>
-    <string name="backup_compat_reconfigure">Yeniden yapılandır (ayarları atla)</string>
-    <string name="backup_compat_restore_anyway">Yine de geri yükle</string>
 </resources>

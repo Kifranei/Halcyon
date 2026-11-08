@@ -19,9 +19,6 @@ internal fun isMissingAlbumTag(value: String?, fileName: String? = null): Boolea
     return LibraryNormalizer.isMissingAlbumTag(value, fileName)
 }
 
-internal fun firstNonBlank(vararg values: String?): String? =
-    values.firstOrNull { !it.isNullOrBlank() }
-
 internal fun AudioTagInfo.customTagValue(vararg keys: String): String? {
     keys.forEach { key ->
         customTags.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }
@@ -98,15 +95,6 @@ internal fun String.parseR128Gain(): Float? {
     return raw / 256f
 }
 
-internal fun ratingStarsFromTagValues(vararg values: String?): Int {
-    return values
-        .flatMap { value -> value.orEmpty().split(';', '\n') }
-        .mapNotNull { it.parseRatingStars() }
-        .maxOrNull()
-        ?.coerceIn(0, 5)
-        ?: 0
-}
-
 internal fun String.parseRatingStars(): Int? {
     val text = cleanTagText()
     if (text.isBlank()) return null
@@ -129,19 +117,6 @@ internal fun String.parseRatingStars(): Int? {
         numeric <= 255f -> kotlin.math.round(numeric / 255f * 5f).toInt()
         else -> null
     }?.coerceIn(0, 5)
-}
-
-internal fun String.isUsableSynchronizedLyrics(): Boolean {
-    if (isBlank()) return false
-    return LrcParser.parse(this).lyrics.any { it.text.trim().isNotBlank() }
-}
-
-internal fun String.extractPrefixedNeteaseCommentKey(): String {
-    val text = cleanTagText()
-    return text.takeIf {
-        neteaseCommentPrefixRegex.containsMatchIn(it) &&
-            it.looksLikeNeteaseKeyValue()
-    }.orEmpty()
 }
 
 private val neteaseCommentPrefixRegex = Regex(

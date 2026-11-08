@@ -131,7 +131,7 @@ fun shareLyricCard(
         }
         context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.lyric_share_chooser_title)))
     }.onFailure {
-        Toast.makeText(context, context.getString(R.string.lyric_share_failed), Toast.LENGTH_SHORT).show()
+        context.toast(R.string.lyric_share_failed)
     }
 }
 
@@ -294,7 +294,7 @@ fun saveLyricCardToPictures(
     }
     true
 }.getOrElse {
-    Toast.makeText(context, context.getString(R.string.lyric_share_save_failed), Toast.LENGTH_SHORT).show()
+    context.toast(R.string.lyric_share_save_failed)
     false
 }
 

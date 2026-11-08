@@ -1,5 +1,6 @@
 package com.ella.music.ui.analytics
 
+import com.ella.music.ui.components.EllaIcons
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -55,10 +57,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -84,7 +82,7 @@ internal fun ListeningMonthCard(
                         onClick = { onPreviousMonth?.invoke() }
                     ) {
                         Icon(
-                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            imageVector = EllaIcons.ChevronForward,
                             contentDescription = stringResource(R.string.listening_calendar_previous_month),
                             tint = if (canGoPrevious) MiuixTheme.colorScheme.onSurface
                             else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f),
@@ -104,7 +102,7 @@ internal fun ListeningMonthCard(
                         onClick = { onNextMonth?.invoke() }
                     ) {
                         Icon(
-                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            imageVector = EllaIcons.ChevronForward,
                             contentDescription = stringResource(R.string.listening_calendar_next_month),
                             tint = if (canGoNext) MiuixTheme.colorScheme.onSurface
                             else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f),
@@ -127,14 +125,16 @@ internal fun ListeningMonthCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     week.forEach { day ->
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                            if (day == null) {
-                                Spacer(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(0.82f)
-                                )
-                            } else {
+                        // Leading null cells share the day cell's minimum height — an aspect-ratio
+                        // spacer came out ~20dp short (and oversized in landscape), which made the
+                        // row-1→row-2 gap visibly wider than the rest (#698).
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 66.dp),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            if (day != null) {
                                 ListeningCalendarDayCell(
                                     day = day,
                                     selected = day.dateKey == selectedDateKey,
@@ -186,7 +186,9 @@ private fun ListeningCalendarDayCell(
 internal fun ListeningDayDetailSection(
     day: ListeningDayAggregate?,
     mainViewModel: MainViewModel,
-    playerViewModel: PlayerViewModel
+    playerViewModel: PlayerViewModel,
+    sortAscending: Boolean = true,
+    onToggleSort: () -> Unit = {}
 ) {
     if (day == null || day.entries.isEmpty()) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -258,6 +260,21 @@ internal fun ListeningDayDetailSection(
                             }
                         )
                     }
+                }
+                // #781: toggles the shared history ordering — earliest→latest shows a
+                // down arrow, latest→earliest an up arrow.
+                IconButton(onClick = onToggleSort) {
+                    Icon(
+                        imageVector = EllaIcons.ChevronForward,
+                        contentDescription = stringResource(
+                            if (sortAscending) R.string.listening_history_sort_oldest_first
+                            else R.string.listening_history_sort_newest_first
+                        ),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer { rotationZ = if (sortAscending) 90f else -90f }
+                    )
                 }
             }
 
@@ -517,7 +534,7 @@ internal fun ListeningTimelineRow(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = MiuixIcons.Regular.More,
+                                        imageVector = EllaIcons.More,
                                         contentDescription = stringResource(R.string.player_quick_more),
                                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         modifier = Modifier.size(18.dp)
@@ -533,7 +550,7 @@ internal fun ListeningTimelineRow(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = MiuixIcons.Regular.Delete,
+                                    imageVector = EllaIcons.Delete,
                                     contentDescription = stringResource(R.string.listening_calendar_remove_history_title),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     modifier = Modifier.size(16.dp)

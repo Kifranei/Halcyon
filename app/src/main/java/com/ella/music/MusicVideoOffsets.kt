@@ -26,10 +26,6 @@ internal data class MusicVideoOffsets(private val valuesMs: Map<String, Long>) {
         )
     }
 
-    fun forFileName(fileName: String): Long {
-        return offsetKeyAliases(fileName).firstNotNullOfOrNull(valuesMs::get) ?: 0L
-    }
-
     fun forFileNames(fileNames: Iterable<String>): Long {
         fileNames.forEach { fileName ->
             offsetKeyAliases(fileName).firstNotNullOfOrNull(valuesMs::get)?.let { return it }

@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,8 +30,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Copy
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -123,7 +122,7 @@ internal fun AppLogDetailSheet(
             entry?.let {
                 IconButton(onClick = { onCopy(it) }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Copy,
+                        imageVector = EllaIcons.Copy,
                         contentDescription = stringResource(R.string.logs_copy_action)
                     )
                 }

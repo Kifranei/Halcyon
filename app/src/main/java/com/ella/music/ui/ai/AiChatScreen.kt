@@ -31,6 +31,7 @@ import com.ella.music.data.model.Song
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.ellaPageBackground
+import com.ella.music.ui.components.toast
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.launch
@@ -136,7 +137,7 @@ fun AiChatScreen(
     fun addSongsToQueue(songs: List<Song>) {
         if (songs.isEmpty()) return
         playerViewModel.addToPlaylist(songs)
-        Toast.makeText(context, context.getString(R.string.ai_chat_added_to_queue, songs.size), Toast.LENGTH_SHORT).show()
+        context.toast(context.getString(R.string.ai_chat_added_to_queue, songs.size))
     }
 
     fun createPlaylistFromSongs(songs: List<Song>, playlistName: String = "") {
@@ -144,11 +145,7 @@ fun AiChatScreen(
         val name = playlistName.ifBlank { context.getString(R.string.ai_chat_playlist_name) }
         mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->
             mainViewModel.addSongsToPlaylist(playlist.id, songs, appendToEnd = true)
-            Toast.makeText(
-                context,
-                context.getString(R.string.ai_chat_playlist_created, playlist.name, songs.size),
-                Toast.LENGTH_SHORT
-            ).show()
+            context.toast(context.getString(R.string.ai_chat_playlist_created, playlist.name, songs.size))
         }
     }
 
@@ -180,7 +177,7 @@ fun AiChatScreen(
                         text = context.getString(R.string.ai_chat_failed, error.message ?: context.getString(R.string.common_unknown)),
                         songs = emptyList()
                     )
-                    Toast.makeText(context, error.message ?: context.getString(R.string.common_unknown), Toast.LENGTH_LONG).show()
+                    context.toast(error.message ?: context.getString(R.string.common_unknown), Toast.LENGTH_LONG)
                 }
             sending = false
             listState.animateScrollToItem(messages.lastIndex.coerceAtLeast(0))

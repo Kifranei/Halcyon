@@ -12,6 +12,7 @@ import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.CreatePlaylistAndAddSheet
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
+import com.ella.music.ui.components.toast
 import com.ella.music.viewmodel.MainViewModel
 
 @Composable
@@ -47,11 +48,7 @@ internal fun PlayerPlaylistSheets(
                     selectedPlaylists.forEach { playlist ->
                         mainViewModel.addSongsToPlaylist(playlist.id, listOf(currentSong), appendToEnd)
                     }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlists, selectedPlaylists.size))
                     onPlaylistPickerSongChange(null)
                 }
             )
@@ -77,11 +74,7 @@ internal fun PlayerPlaylistSheets(
                     selectedPlaylists.forEach { playlist ->
                         mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd, appendToEnd)
                     }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlists, selectedPlaylists.size))
                     onPlaylistPickerSongsChange(null)
                 }
             )
@@ -94,11 +87,7 @@ internal fun PlayerPlaylistSheets(
             onCreate = { name ->
                 mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->
                     mainViewModel.addSongsToPlaylist(playlist.id, listOf(currentSong))
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlist_named, playlist.name),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlist_named, playlist.name))
                     onCreatePlaylistSongChange(null)
                 }
             }
@@ -111,11 +100,7 @@ internal fun PlayerPlaylistSheets(
             onCreate = { name ->
                 mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->
                     mainViewModel.addSongsToPlaylist(playlist.id, songsToAdd)
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlist_named, playlist.name),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlist_named, playlist.name))
                     onCreatePlaylistSongsChange(null)
                 }
             }

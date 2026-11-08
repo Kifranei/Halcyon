@@ -429,26 +429,6 @@ object WebDavClient {
 
     fun normalizeFileUrl(url: String): String = normalizeRequestUrl(url)
 
-    fun uploadFile(url: String, config: WebDavConfig, data: ByteArray, contentType: String = "application/json") {
-        val ctx = requireContext()
-        val requestUrl = normalizeRequestUrl(url)
-        ensureParentDirectory(requestUrl, config)
-        val body = data.toRequestBody(contentType.toMediaType())
-        val request = Request.Builder()
-            .url(requestUrl)
-            .put(body)
-            .tag(WebDavConfig::class.java, config)
-            .apply { applyPreemptiveBasicAuth(config) }
-            .build()
-
-        httpClient.newCall(request).execute().use { response ->
-            if (response.code !in 200..399) {
-                val message = response.body?.byteStream()?.use { it.readUtf8Bounded(MAX_WEBDAV_ERROR_BODY_BYTES) }.orEmpty()
-                throw WebDavException(WebDavResponse(response.code, message).toFriendlyMessage(ctx))
-            }
-        }
-    }
-
     fun uploadFileFromFile(url: String, config: WebDavConfig, file: File, contentType: String = "application/zip") {
         val ctx = requireContext()
         require(file.isFile) { "Upload file does not exist" }
@@ -534,57 +514,6 @@ object WebDavClient {
             temporary.delete()
             if (backup != null && backup.exists() && !target.exists()) backup.renameTo(target)
             throw error
-        }
-    }
-
-    fun downloadHeaderToFile(
-        url: String,
-        config: WebDavConfig,
-        target: File,
-        maxBytes: Long = 512 * 1024L
-    ): File? {
-        return runCatching {
-            val safeMaxBytes = maxBytes.coerceAtLeast(16 * 1024L)
-            val requestUrl = normalizeRequestUrl(url)
-            val request = Request.Builder()
-                .url(requestUrl)
-                .get()
-                .tag(WebDavConfig::class.java, config)
-                .header("Range", "bytes=0-${safeMaxBytes - 1}")
-                .apply { applyPreemptiveBasicAuth(config) }
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                when (response.code) {
-                    200, 206 -> Unit
-                    401, 403, 404, 416 -> {
-                        Log.w(TAG, "WebDAV header prefetch skipped url=${requestUrl.safeLogUrl()} code=${response.code}")
-                        return@use null
-                    }
-                    else -> {
-                        Log.w(TAG, "WebDAV header prefetch failed url=${requestUrl.safeLogUrl()} code=${response.code}")
-                        return@use null
-                    }
-                }
-                val body = response.body ?: return@use null
-                target.parentFile?.mkdirs()
-                flacMetadataMarkerFile(target).delete()
-                target.outputStream().use { output ->
-                    body.byteStream().use { input ->
-                        input.copyToBounded(output, safeMaxBytes)
-                    }
-                }
-                if (target.length() <= 0L) {
-                    target.delete()
-                    null
-                } else {
-                    target
-                }
-            }
-        }.getOrElse { error ->
-            Log.w(TAG, "WebDAV header prefetch failed url=${url.safeLogUrl()}", error)
-            target.delete()
-            null
         }
     }
 

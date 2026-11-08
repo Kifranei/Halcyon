@@ -39,6 +39,9 @@ import com.ella.music.data.SettingsManager.Companion.KEY_PANORAMIC_360_ELEVATION
 import com.ella.music.data.SettingsManager.Companion.KEY_PANORAMIC_360_ENABLED
 import com.ella.music.data.SettingsManager.Companion.KEY_PANORAMIC_360_INTENSITY
 import com.ella.music.data.SettingsManager.Companion.KEY_PEAK_LIMITER_ENABLED
+import com.ella.music.data.SettingsManager.Companion.KEY_PEQ_BANDS
+import com.ella.music.data.SettingsManager.Companion.KEY_PEQ_ENABLED
+import com.ella.music.data.SettingsManager.Companion.KEY_PEQ_PREAMP_TENTHS_DB
 import com.ella.music.data.SettingsManager.Companion.KEY_PLATFORM_SPATIAL_AUDIO_ENABLED
 import com.ella.music.data.SettingsManager.Companion.KEY_REVERB_PRESET
 import com.ella.music.data.SettingsManager.Companion.KEY_SPEAKER_OUTPUT_ENABLED
@@ -120,6 +123,10 @@ interface AudioEffectSettingsAccess {
     val moogLadderMix: Flow<Int>
     val peakLimiterEnabled: Flow<Boolean>
     val platformSpatialAudioEnabled: Flow<Boolean>
+    /** Parametric equalizer (RawS port). [peqBands] is RawS-format JSON, blank when unused. */
+    val peqEnabled: Flow<Boolean>
+    val peqBands: Flow<String>
+    val peqPreampTenthsDb: Flow<Int>
     val audioEffectSettings: Flow<AudioEffectSettings>
     suspend fun setEqEnabled(enabled: Boolean)
     suspend fun setEqPreset(preset: Int)
@@ -172,6 +179,9 @@ interface AudioEffectSettingsAccess {
     suspend fun setMoogLadderMix(mix: Int)
     suspend fun setPeakLimiterEnabled(enabled: Boolean)
     suspend fun setPlatformSpatialAudioEnabled(enabled: Boolean)
+    suspend fun setPeqEnabled(enabled: Boolean)
+    suspend fun setPeqBands(bandsJson: String)
+    suspend fun setPeqPreampTenthsDb(tenthsDb: Int)
 }
 
 internal class AudioEffectSettingsAccessImpl(private val context: Context) : AudioEffectSettingsAccess {
@@ -591,7 +601,7 @@ internal class AudioEffectSettingsAccessImpl(private val context: Context) : Aud
     }
 
     /** Combined audio-effect snapshot consumed by PlaybackService's AudioEffectController. */
-    override val audioEffectSettings: Flow<AudioEffectSettings> = combine(
+    private val globalAudioEffectSettings: Flow<AudioEffectSettings> = combine(
         combine(eqEnabled, eqPreset, eqBandLevelsMb) { enabled, preset, bands ->
             Triple(enabled, preset, bands)
         },
@@ -651,6 +661,37 @@ internal class AudioEffectSettingsAccessImpl(private val context: Context) : Aud
             virtualizerStrength = virt.second,
             reverbPreset = reverb
         )
+    }
+
+    override val peqEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[KEY_PEQ_ENABLED] ?: false }
+    override val peqBands: Flow<String> =
+        context.dataStore.data.map { it[KEY_PEQ_BANDS].orEmpty() }
+    override val peqPreampTenthsDb: Flow<Int> =
+        context.dataStore.data.map { (it[KEY_PEQ_PREAMP_TENTHS_DB] ?: 0).coerceIn(-1200, 1200) }
+
+    /** The global DSP snapshot with the parametric equalizer settings attached. */
+    override val audioEffectSettings: Flow<AudioEffectSettings> = combine(
+        globalAudioEffectSettings,
+        peqEnabled,
+        peqBands,
+        peqPreampTenthsDb
+    ) { global, peqOn, bands, preamp ->
+        global.copy(peqEnabled = peqOn, peqBands = bands, peqPreampTenthsDb = preamp)
+    }
+
+    override suspend fun setPeqEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_PEQ_ENABLED] = enabled }
+    }
+
+    override suspend fun setPeqBands(bandsJson: String) {
+        context.dataStore.edit {
+            if (bandsJson.isBlank()) it.remove(KEY_PEQ_BANDS) else it[KEY_PEQ_BANDS] = bandsJson
+        }
+    }
+
+    override suspend fun setPeqPreampTenthsDb(tenthsDb: Int) {
+        context.dataStore.edit { it[KEY_PEQ_PREAMP_TENTHS_DB] = tenthsDb.coerceIn(-1200, 1200) }
     }
 
     override suspend fun setEqEnabled(enabled: Boolean) {

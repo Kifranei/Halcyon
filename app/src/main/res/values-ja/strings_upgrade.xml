@@ -16,6 +16,4 @@
     <string name="backup_compat_same_version">このバックアップの設定構造は現在のバージョン（%1$s）と一致しません。</string>
     <string name="backup_compat_details">存在しなくなった設定が %1$d 件、新しい設定が %2$d 件、形式が変わった設定が %3$d 件見つかりました。再設定をおすすめします。「再設定」を選ぶと設定項目は復元されず、プレイリストや再生履歴など選択したその他の内容は復元されます。</string>
     <string name="backup_compat_details_legacy">存在しなくなった設定が %1$d 件、形式が変わった設定が %2$d 件見つかりました。古いバックアップには設定一覧が記録されていないため、新しい設定の数は判定できません。再設定をおすすめします。「再設定」を選ぶと設定項目は復元されず、プレイリストや再生履歴など選択したその他の内容は復元されます。</string>
-    <string name="backup_compat_reconfigure">再設定（設定を復元しない）</string>
-    <string name="backup_compat_restore_anyway">それでも復元</string>
 </resources>

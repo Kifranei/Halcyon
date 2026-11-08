@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.verticalScroll
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.asPaddingValues
@@ -56,10 +55,11 @@ import java.io.File
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import com.ella.music.ui.components.ellaLayerBackdrop
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val TAG = "BackupSettings"
@@ -75,7 +75,7 @@ fun BackupSettingsScreen(
     val backupScope = remember(context, scope) { context.findComponentActivity()?.lifecycleScope ?: scope }
     val settingsManager = remember { SettingsManager.getInstance(context) }
     val playbackStatsStore = remember { PlaybackStatsStore.getInstance(context) }
-    val librarySongs by mainViewModel?.songs?.collectAsState(initial = emptyList()) ?: remember { mutableStateOf(emptyList()) }
+    val librarySongs by mainViewModel?.songs?.collectAsStateSeeded(initial = emptyList()) ?: remember { mutableStateOf(emptyList()) }
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val pageBackground = com.ella.music.ui.components.ellaPageBackground()
     val settingsBackdrop = rememberLayerBackdrop()
@@ -89,6 +89,7 @@ fun BackupSettingsScreen(
     var showPlaybackExportFormatDialog by remember { mutableStateOf(false) }
     var showImportTypeSheet by remember { mutableStateOf(false) }
     var showWebDavDefaultTypeSheet by remember { mutableStateOf(false) }
+    var showWebDavUploadTypeSheet by remember { mutableStateOf(false) }
     var pendingExportTypes by remember { mutableStateOf<Set<BackupType>?>(null) }
     var pendingPlaybackExportFormat by remember { mutableStateOf<PlaybackExportFormat?>(null) }
     var pendingImportRoot by remember { mutableStateOf<JSONObject?>(null) }
@@ -112,9 +113,9 @@ fun BackupSettingsScreen(
                 archive = createdArchive
                 writeBackupFile(uri, createdArchive)
             }.onSuccess {
-                Toast.makeText(context, context.getString(R.string.settings_backup_export_success), Toast.LENGTH_SHORT).show()
+                context.toast(R.string.settings_backup_export_success)
             }.onFailure {
-                Toast.makeText(context, context.getString(R.string.settings_backup_export_failed), Toast.LENGTH_SHORT).show()
+                context.toast(R.string.settings_backup_export_failed)
             }.also {
                 withContext(Dispatchers.IO) { archive?.delete() }
             }
@@ -133,20 +134,12 @@ fun BackupSettingsScreen(
                 )
                 temporaryFile = createdFile
                 writeBackupFile(uri, createdFile)
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_backup_export_success),
-                    Toast.LENGTH_SHORT
-                ).show()
+                context.toast(R.string.settings_backup_export_success)
             } catch (error: Throwable) {
                 Log.e(TAG, "Playback history export failed", error)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_backup_export_failed) +
-                            ": " + transferErrorMessage(error),
-                        Toast.LENGTH_LONG
-                    ).show()
+                    context.toast(context.getString(R.string.settings_backup_export_failed) +
+                            ": " + transferErrorMessage(error), Toast.LENGTH_LONG)
                 }
             } finally {
                 withContext(Dispatchers.IO) { temporaryFile?.delete() }
@@ -189,7 +182,7 @@ fun BackupSettingsScreen(
                 // Prism Music exports are listening-history only; app-data restore expects Halcyon JSON.
                 if (root.has("sessions") && !root.has("settings") && !root.has("playlists") && !root.has("playback")) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, context.getString(R.string.settings_backup_restore_wrong_type), Toast.LENGTH_LONG).show()
+                        context.toast(R.string.settings_backup_restore_wrong_type, Toast.LENGTH_LONG)
                     }
                     return@runCatching
                 }
@@ -198,7 +191,7 @@ fun BackupSettingsScreen(
                 importTypeSelection = root.availableBackupTypes(root.hasPortableBackupAssets())
                 showImportTypeSheet = true
             }.onFailure {
-                Toast.makeText(context, context.getString(R.string.settings_backup_restore_failed), Toast.LENGTH_SHORT).show()
+                context.toast(R.string.settings_backup_restore_failed)
             }
         }
     }
@@ -217,7 +210,7 @@ fun BackupSettingsScreen(
                     BackupImportSource.LocalFile -> R.string.settings_backup_restore_success
                     BackupImportSource.WebDav -> R.string.settings_backup_webdav_download_success
                 }
-                Toast.makeText(context, context.getString(successMessage), Toast.LENGTH_SHORT).show()
+                context.toast(context.getString(successMessage))
                 pendingImportRoot = null
                 onFinished()
             }.onFailure {
@@ -225,7 +218,7 @@ fun BackupSettingsScreen(
                     BackupImportSource.LocalFile -> R.string.settings_backup_restore_failed
                     BackupImportSource.WebDav -> R.string.settings_backup_webdav_download_failed
                 }
-                Toast.makeText(context, context.getString(failureMessage), Toast.LENGTH_SHORT).show()
+                context.toast(context.getString(failureMessage))
                 onFinished()
             }
         }
@@ -275,40 +268,33 @@ fun BackupSettingsScreen(
                     store = playbackStatsStore
                 )
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        context.getString(
+                    context.toast(context.getString(
                             R.string.settings_backup_playback_import_success,
                             result.addedCount
-                        ),
-                        Toast.LENGTH_LONG
-                    ).show()
+                        ), Toast.LENGTH_LONG)
                 }
             }.onFailure { error ->
                 Log.e(TAG, "Playback history import failed", error)
                 backupScope.launch(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_backup_restore_failed) +
-                            ": " + transferErrorMessage(error),
-                        Toast.LENGTH_LONG
-                    ).show()
+                    context.toast(context.getString(R.string.settings_backup_restore_failed) +
+                            ": " + transferErrorMessage(error), Toast.LENGTH_LONG)
                 }
             }
         }
     }
 
     // WebDAV backup state
-    val savedWebDavUrl by settingsManager.webDavUrl.collectAsState(initial = "")
-    val savedWebDavUser by settingsManager.webDavUsername.collectAsState(initial = "")
-    val savedWebDavPassword by settingsManager.webDavPassword.collectAsState(initial = "")
-    val savedWebDavBackupUrl by settingsManager.webDavBackupUrl.collectAsState(initial = "")
-    val savedWebDavBackupPath by settingsManager.webDavBackupPath.collectAsState(initial = "")
-    val savedWebDavBackupUser by settingsManager.webDavBackupUsername.collectAsState(initial = "")
-    val savedWebDavBackupPassword by settingsManager.webDavBackupPassword.collectAsState(initial = "")
-    val webDavAutoBackupEnabled by settingsManager.webDavAutoBackupEnabled.collectAsState(initial = false)
-    val webDavAutoBackupInterval by settingsManager.webDavAutoBackupIntervalHours.collectAsState(initial = 24)
-    val savedWebDavRestoreDefaultTypes by settingsManager.webDavRestoreDefaultTypes.collectAsState(initial = "")
+    val savedWebDavUrl by settingsManager.webDavUrl.collectAsStateSeeded(initial = "")
+    val savedWebDavUser by settingsManager.webDavUsername.collectAsStateSeeded(initial = "")
+    val savedWebDavPassword by settingsManager.webDavPassword.collectAsStateSeeded(initial = "")
+    val savedWebDavBackupUrl by settingsManager.webDavBackupUrl.collectAsStateSeeded(initial = "")
+    val savedWebDavBackupPath by settingsManager.webDavBackupPath.collectAsStateSeeded(initial = "")
+    val savedWebDavBackupUser by settingsManager.webDavBackupUsername.collectAsStateSeeded(initial = "")
+    val savedWebDavBackupPassword by settingsManager.webDavBackupPassword.collectAsStateSeeded(initial = "")
+    val webDavAutoBackupEnabled by settingsManager.webDavAutoBackupEnabled.collectAsStateSeeded(initial = false)
+    val webDavAutoBackupInterval by settingsManager.webDavAutoBackupIntervalHours.collectAsStateSeeded(initial = 24)
+    val savedWebDavRestoreDefaultTypes by settingsManager.webDavRestoreDefaultTypes.collectAsStateSeeded(initial = "")
+    val savedWebDavUploadTypes by settingsManager.webDavUploadTypes.collectAsStateSeeded(initial = "")
     var webDavBackupUrl by remember { mutableStateOf(savedWebDavBackupUrl) }
     var webDavBackupPath by remember { mutableStateOf(savedWebDavBackupPath) }
     var webDavBackupUser by remember { mutableStateOf(savedWebDavBackupUser.ifBlank { savedWebDavUser }) }
@@ -358,7 +344,7 @@ fun BackupSettingsScreen(
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -370,8 +356,8 @@ fun BackupSettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(settingsBackdrop)
-                .verticalScroll(rememberSettingsScrollState("settings_backup"))
+                .ellaLayerBackdrop(settingsBackdrop)
+                .verticalScroll(rememberSettingsScrollState("settings_backup", settingsBackdrop))
                 .padding(horizontal = 12.dp)
         ) {
             Spacer(modifier = Modifier.height(64.dp + WindowInsets.statusBars.asPaddingValues().calculateTopPadding()))
@@ -452,6 +438,129 @@ fun BackupSettingsScreen(
 
             SettingsCardGroup(highlight = highlightKey == "backup_webdav") {
                 Column {
+                    EllaMiuixListItem(
+                        title = stringResource(R.string.settings_backup_webdav_upload),
+                        summary = stringResource(R.string.settings_backup_webdav_upload_summary),
+                        enabled = !webDavUploading && !webDavDownloading,
+                        onClick = {
+                            backupScope.launch {
+                                val effectiveUrl = webDavBackupUrl.trim().ifBlank { savedWebDavUrl }
+                                if (effectiveUrl.isBlank()) {
+                                    context.toast(R.string.settings_backup_webdav_not_configured)
+                                    return@launch
+                                }
+                                val effectiveUser = webDavBackupUser.trim().ifBlank { savedWebDavUser }
+                                val effectivePassword = webDavBackupPassword.ifBlank { savedWebDavPassword }
+                                // Persist the backup URL and path
+                                settingsManager.setWebDavBackupUrl(effectiveUrl)
+                                settingsManager.setWebDavBackupPath(webDavBackupPath)
+                                settingsManager.setWebDavBackupCredentials(effectiveUser, effectivePassword)
+                                webDavUploading = true
+                                runCatching {
+                                    val config = WebDavConfig(
+                                        url = effectiveUrl,
+                                        username = effectiveUser,
+                                        password = effectivePassword,
+                                        customHeaders = settingsManager.webDavCustomHeaders.first()
+                                    )
+                                    val path = webDavBackupPath.trim().ifBlank { "halcyon_backup" }
+                                    val fileName = generateBackupFileName("zip")
+                                    val fullUrl = "${effectiveUrl.trimEnd('/')}/$path/$fileName"
+                                    val uploadTypes = savedWebDavUploadTypes.toWebDavRestoreTypes()
+                                        .ifEmpty { BackupType.entries.toSet() }
+                                    val archive = withContext(Dispatchers.IO) {
+                                        buildApplicationBackupZipFile(context, librarySongs = librarySongs, selectedTypes = uploadTypes)
+                                    }
+                                    withContext(Dispatchers.IO) {
+                                        try {
+                                            WebDavClient.uploadFileFromFile(fullUrl, config, archive)
+                                        } finally {
+                                            archive.delete()
+                                        }
+                                    }
+                                }.onSuccess {
+                                    context.toast(R.string.settings_backup_webdav_upload_success)
+                                }.onFailure {
+                                    context.toast(context.getString(R.string.settings_backup_webdav_upload_failed) + ": " + (it.message ?: ""), Toast.LENGTH_LONG)
+                                }
+                                webDavUploading = false
+                            }
+                        }
+                    )
+                    EllaMiuixListItem(
+                        title = stringResource(R.string.settings_backup_webdav_download),
+                        summary = stringResource(R.string.settings_backup_webdav_download_summary),
+                        enabled = !webDavUploading && !webDavDownloading,
+                        onClick = {
+                            backupScope.launch {
+                                val effectiveUrl = webDavBackupUrl.trim().ifBlank { savedWebDavUrl }
+                                if (effectiveUrl.isBlank()) {
+                                    context.toast(R.string.settings_backup_webdav_not_configured)
+                                    return@launch
+                                }
+                                val effectiveUser = webDavBackupUser.trim().ifBlank { savedWebDavUser }
+                                val effectivePassword = webDavBackupPassword.ifBlank { savedWebDavPassword }
+                                // Persist the backup URL and path
+                                settingsManager.setWebDavBackupUrl(effectiveUrl)
+                                settingsManager.setWebDavBackupPath(webDavBackupPath)
+                                settingsManager.setWebDavBackupCredentials(effectiveUser, effectivePassword)
+                                webDavDownloading = true
+                                runCatching {
+                                    val config = WebDavConfig(
+                                        url = effectiveUrl,
+                                        username = effectiveUser,
+                                        password = effectivePassword,
+                                        customHeaders = settingsManager.webDavCustomHeaders.first()
+                                    )
+                                    val path = webDavBackupPath.trim().ifBlank { "halcyon_backup" }
+                                    val backupDirUrl = "${effectiveUrl.trimEnd('/')}/$path/"
+                                    val items = withContext(Dispatchers.IO) {
+                                        WebDavClient.list(
+                                            config,
+                                            backupDirUrl,
+                                            forceRefresh = true,
+                                            includeNonAudioFiles = true
+                                        )
+                                    }
+                                    val backupFiles = items
+                                        .filterNot { it.isDirectory }
+                                        .filter {
+                                            (it.name.endsWith(".zip", ignoreCase = true) ||
+                                                it.name.endsWith(".json", ignoreCase = true)) &&
+                                                it.name.isHalcyonBackupFileName()
+                                        }
+                                        .sortedByDescending { it.name }
+                                    if (backupFiles.isEmpty()) {
+                                        throw IllegalStateException(context.getString(R.string.settings_backup_webdav_file_not_found))
+                                    }
+                                    webDavRestoreConfig = config
+                                    webDavBackupFiles = backupFiles
+                                }.onFailure {
+                                    webDavDownloading = false
+                                    context.toast(context.getString(R.string.settings_backup_webdav_download_failed) + ": " + (it.message ?: ""), Toast.LENGTH_LONG)
+                                }
+                            }
+                        }
+                    )
+
+                    // search-anchor:start
+                    SettingsSearchAnchor(R.string.settings_backup_webdav_upload_types_title) {
+                    ArrowPreference(
+                        title = stringResource(R.string.settings_backup_webdav_upload_types_title),
+                        summary = stringResource(R.string.settings_backup_webdav_upload_types_summary),
+                        onClick = { showWebDavUploadTypeSheet = true }
+                    )
+                    } // search-anchor:end
+
+                    // search-anchor:start
+                    SettingsSearchAnchor(R.string.settings_backup_webdav_restore_defaults_title) {
+                    ArrowPreference(
+                        title = stringResource(R.string.settings_backup_webdav_restore_defaults_title),
+                        summary = stringResource(R.string.settings_backup_webdav_restore_defaults_summary),
+                        onClick = { showWebDavDefaultTypeSheet = true }
+                    )
+                    } // search-anchor:end
+
                     SettingsFocusAnchor(active = highlightKey == "backup_webdav") {
                         // search-anchor:start
                         SettingsSearchAnchor(R.string.settings_backup_webdav_url_label) {
@@ -528,117 +637,6 @@ fun BackupSettingsScreen(
                     )
                     } // search-anchor:end
 
-                    // search-anchor:start
-                    SettingsSearchAnchor(R.string.settings_backup_webdav_restore_defaults_title) {
-                    ArrowPreference(
-                        title = stringResource(R.string.settings_backup_webdav_restore_defaults_title),
-                        summary = stringResource(R.string.settings_backup_webdav_restore_defaults_summary),
-                        onClick = { showWebDavDefaultTypeSheet = true }
-                    )
-                    } // search-anchor:end
-
-                    EllaMiuixListItem(
-                        title = stringResource(R.string.settings_backup_webdav_upload),
-                        summary = stringResource(R.string.settings_backup_webdav_upload_summary),
-                        enabled = !webDavUploading && !webDavDownloading,
-                        onClick = {
-                            backupScope.launch {
-                                val effectiveUrl = webDavBackupUrl.trim().ifBlank { savedWebDavUrl }
-                                if (effectiveUrl.isBlank()) {
-                                    Toast.makeText(context, context.getString(R.string.settings_backup_webdav_not_configured), Toast.LENGTH_SHORT).show()
-                                    return@launch
-                                }
-                                val effectiveUser = webDavBackupUser.trim().ifBlank { savedWebDavUser }
-                                val effectivePassword = webDavBackupPassword.ifBlank { savedWebDavPassword }
-                                // Persist the backup URL and path
-                                settingsManager.setWebDavBackupUrl(effectiveUrl)
-                                settingsManager.setWebDavBackupPath(webDavBackupPath)
-                                settingsManager.setWebDavBackupCredentials(effectiveUser, effectivePassword)
-                                webDavUploading = true
-                                runCatching {
-                                    val config = WebDavConfig(
-                                        url = effectiveUrl,
-                                        username = effectiveUser,
-                                        password = effectivePassword,
-                                        customHeaders = settingsManager.webDavCustomHeaders.first()
-                                    )
-                                    val path = webDavBackupPath.trim().ifBlank { "halcyon_backup" }
-                                    val fileName = generateBackupFileName("zip")
-                                    val fullUrl = "${effectiveUrl.trimEnd('/')}/$path/$fileName"
-                                    val archive = withContext(Dispatchers.IO) {
-                                        buildApplicationBackupZipFile(context, librarySongs = librarySongs)
-                                    }
-                                    withContext(Dispatchers.IO) {
-                                        try {
-                                            WebDavClient.uploadFileFromFile(fullUrl, config, archive)
-                                        } finally {
-                                            archive.delete()
-                                        }
-                                    }
-                                }.onSuccess {
-                                    Toast.makeText(context, context.getString(R.string.settings_backup_webdav_upload_success), Toast.LENGTH_SHORT).show()
-                                }.onFailure {
-                                    Toast.makeText(context, context.getString(R.string.settings_backup_webdav_upload_failed) + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show()
-                                }
-                                webDavUploading = false
-                            }
-                        }
-                    )
-                    EllaMiuixListItem(
-                        title = stringResource(R.string.settings_backup_webdav_download),
-                        summary = stringResource(R.string.settings_backup_webdav_download_summary),
-                        enabled = !webDavUploading && !webDavDownloading,
-                        onClick = {
-                            backupScope.launch {
-                                val effectiveUrl = webDavBackupUrl.trim().ifBlank { savedWebDavUrl }
-                                if (effectiveUrl.isBlank()) {
-                                    Toast.makeText(context, context.getString(R.string.settings_backup_webdav_not_configured), Toast.LENGTH_SHORT).show()
-                                    return@launch
-                                }
-                                val effectiveUser = webDavBackupUser.trim().ifBlank { savedWebDavUser }
-                                val effectivePassword = webDavBackupPassword.ifBlank { savedWebDavPassword }
-                                // Persist the backup URL and path
-                                settingsManager.setWebDavBackupUrl(effectiveUrl)
-                                settingsManager.setWebDavBackupPath(webDavBackupPath)
-                                settingsManager.setWebDavBackupCredentials(effectiveUser, effectivePassword)
-                                webDavDownloading = true
-                                runCatching {
-                                    val config = WebDavConfig(
-                                        url = effectiveUrl,
-                                        username = effectiveUser,
-                                        password = effectivePassword,
-                                        customHeaders = settingsManager.webDavCustomHeaders.first()
-                                    )
-                                    val path = webDavBackupPath.trim().ifBlank { "halcyon_backup" }
-                                    val backupDirUrl = "${effectiveUrl.trimEnd('/')}/$path/"
-                                    val items = withContext(Dispatchers.IO) {
-                                        WebDavClient.list(
-                                            config,
-                                            backupDirUrl,
-                                            forceRefresh = true,
-                                            includeNonAudioFiles = true
-                                        )
-                                    }
-                                    val backupFiles = items
-                                        .filterNot { it.isDirectory }
-                                        .filter {
-                                            (it.name.endsWith(".zip", ignoreCase = true) ||
-                                                it.name.endsWith(".json", ignoreCase = true)) &&
-                                                it.name.isHalcyonBackupFileName()
-                                        }
-                                        .sortedByDescending { it.name }
-                                    if (backupFiles.isEmpty()) {
-                                        throw IllegalStateException(context.getString(R.string.settings_backup_webdav_file_not_found))
-                                    }
-                                    webDavRestoreConfig = config
-                                    webDavBackupFiles = backupFiles
-                                }.onFailure {
-                                    webDavDownloading = false
-                                    Toast.makeText(context, context.getString(R.string.settings_backup_webdav_download_failed) + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    )
                 }
             }
 
@@ -694,7 +692,7 @@ fun BackupSettingsScreen(
                             }
                         }.onSuccess {
                         }.onFailure {
-                            Toast.makeText(context, context.getString(R.string.settings_backup_webdav_download_failed) + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show()
+                            context.toast(context.getString(R.string.settings_backup_webdav_download_failed) + ": " + (it.message ?: ""), Toast.LENGTH_LONG)
                             webDavDownloading = false
                         }
                     }
@@ -785,6 +783,20 @@ fun BackupSettingsScreen(
             compatibilityRestore?.let {
                 cleanupApplicationBackupAssets(context, it.root)
                 it.onFinished()
+            }
+        }
+    )
+
+    BackupTypeSelectionSheet(
+        show = showWebDavUploadTypeSheet,
+        title = stringResource(R.string.settings_backup_webdav_upload_types_title),
+        confirmText = stringResource(R.string.common_save),
+        onDismiss = { showWebDavUploadTypeSheet = false },
+        initialSelected = savedWebDavUploadTypes.toWebDavRestoreTypes()
+            .ifEmpty { BackupType.entries.toSet() },
+        onConfirm = { selectedTypes ->
+            backupScope.launch {
+                settingsManager.setWebDavUploadTypes(selectedTypes.toWebDavRestoreSetting())
             }
         }
     )

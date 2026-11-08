@@ -1,5 +1,6 @@
 package com.ella.music.ui.album
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -33,14 +34,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -70,6 +75,7 @@ import com.ella.music.ui.components.rememberSongListVideoActions
 import com.ella.music.ui.components.RatingStarIcon
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.SelectionCheck
+import com.ella.music.ui.components.scaledRatingStarSize
 import com.ella.music.ui.components.startDraggingLocalSongs
 import com.ella.music.ui.artist.rememberArtistCoverModel
 import com.ella.music.viewmodel.MainViewModel
@@ -78,10 +84,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -95,6 +97,7 @@ internal fun AlbumCopyrightFooter(
     composers: List<AlbumMetadataDisplayItem>,
     arrangers: List<AlbumMetadataDisplayItem>,
     lyricists: List<AlbumMetadataDisplayItem>,
+    producers: List<AlbumMetadataDisplayItem>,
     mainViewModel: MainViewModel,
     artistCoverFolderUri: String,
     onGenreClick: (String) -> Unit,
@@ -102,6 +105,7 @@ internal fun AlbumCopyrightFooter(
     onComposerClick: (String) -> Unit,
     onArrangerClick: (String) -> Unit,
     onLyricistClick: (String) -> Unit,
+    onProducerClick: (String) -> Unit,
     onYearClick: (String) -> Unit,
     showReleaseDateSection: Boolean = true
 ) {
@@ -182,6 +186,14 @@ internal fun AlbumCopyrightFooter(
             mainViewModel = mainViewModel,
             artistCoverFolderUri = artistCoverFolderUri,
             onItemClick = onLyricistClick
+        )
+        AlbumMetadataSection(
+            title = stringResource(R.string.player_detail_producer),
+            items = producers,
+            circularCover = true,
+            mainViewModel = mainViewModel,
+            artistCoverFolderUri = artistCoverFolderUri,
+            onItemClick = onProducerClick
         )
     }
 }
@@ -481,7 +493,7 @@ private fun AlbumTrackRow(
                     RatingStarIcon(
                         filled = true,
                         tint = Color(0xFFFFB703),
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(12.dp.scaledRatingStarSize())
                     )
                     Spacer(modifier = Modifier.width(2.dp))
                     Text(text = rating.toString(), fontSize = 11.sp, color = Color(0xFFFFB703))
@@ -518,7 +530,7 @@ private fun AlbumTrackRow(
                     label = stringResource(R.string.online_mv),
                     contentDescription = stringResource(R.string.online_mv),
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    onClick = { MusicVideoLauncher.openNetease(context, song, Uri.parse(url).getQueryParameter("id").orEmpty()) }
+                    onClick = { MusicVideoLauncher.openOnline(context, song, url) }
                 )
                 Spacer(modifier = Modifier.width(6.dp))
             }
@@ -543,7 +555,7 @@ private fun AlbumTrackRow(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.More,
+                    imageVector = EllaIcons.More,
                     contentDescription = stringResource(R.string.player_quick_more),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.size(20.dp)
@@ -572,7 +584,13 @@ internal fun AlbumHeader(
     onReleaseYearClick: () -> Unit = {},
     immersivePlayButtonColor: Color? = null,
     immersiveDynamicCover: Boolean = false,
-    dynamicCoverSource: DynamicCoverSource? = null
+    dynamicCoverSource: DynamicCoverSource? = null,
+    compactCoverBoundsChanged: ((Float, Float) -> Unit)? = null,
+    compactTitleBottomChanged: ((Float) -> Unit)? = null,
+    compactUsesListTopInset: Boolean = false,
+    immersiveHeaderBoundsChanged: ((Float, Float) -> Unit)? = null,
+    immersiveTitleBottomChanged: ((Float) -> Unit)? = null,
+    immersiveTitleAlpha: Float = 1f
 ) {
     // Immersive only when caller says so AND (resolved video source OR confirmed sidecar hint).
     // Never treat name-index match alone as immersive — that painted full-bleed static art.
@@ -590,7 +608,10 @@ internal fun AlbumHeader(
             onShuffle = onShuffle,
             onAddToPlaylist = onAddToPlaylist,
             dynamicCoverSource = dynamicCoverSource,
-            playButtonColor = immersivePlayButtonColor
+            playButtonColor = immersivePlayButtonColor,
+            headerBoundsChanged = immersiveHeaderBoundsChanged,
+            titleBottomChanged = immersiveTitleBottomChanged,
+            titleAlpha = immersiveTitleAlpha
         )
     } else {
         CompactAlbumHeader(
@@ -607,7 +628,10 @@ internal fun AlbumHeader(
             onAddToPlaylist = onAddToPlaylist,
             yearText = yearText,
             releaseDate = releaseDate,
-            onReleaseYearClick = onReleaseYearClick
+            onReleaseYearClick = onReleaseYearClick,
+            coverBoundsChanged = compactCoverBoundsChanged,
+            titleBottomChanged = compactTitleBottomChanged,
+            usesListTopInset = compactUsesListTopInset
         )
     }
 }
@@ -628,7 +652,10 @@ private fun CompactAlbumHeader(
     onAddToPlaylist: () -> Unit,
     yearText: String? = null,
     releaseDate: String? = null,
-    onReleaseYearClick: () -> Unit = {}
+    onReleaseYearClick: () -> Unit = {},
+    coverBoundsChanged: ((Float, Float) -> Unit)? = null,
+    titleBottomChanged: ((Float) -> Unit)? = null,
+    usesListTopInset: Boolean = false
 ) {
     // Compact (non-dynamic): cover | album title → album artist → release date → 介绍.
     // An album artist is a distinct tag — do not substitute the track artist when missing (#570).
@@ -642,8 +669,8 @@ private fun CompactAlbumHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = 26.dp, end = 26.dp, top = 82.dp, bottom = 22.dp),
+            .then(if (usesListTopInset) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars))
+            .padding(start = 26.dp, end = 26.dp, top = if (usesListTopInset) 26.dp else 82.dp, bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         Row(
@@ -655,6 +682,14 @@ private fun CompactAlbumHeader(
                     .size(124.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(MiuixTheme.colorScheme.surfaceContainer)
+                    .then(
+                        if (coverBoundsChanged != null) {
+                            Modifier.onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInRoot()
+                                coverBoundsChanged(bounds.top, bounds.bottom)
+                            }
+                        } else Modifier
+                    )
                     .clickable(onClick = onCoverClick),
                 contentAlignment = Alignment.Center
             ) {
@@ -685,7 +720,12 @@ private fun CompactAlbumHeader(
                     fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (titleBottomChanged != null) {
+                        Modifier.onGloballyPositioned { coordinates ->
+                            titleBottomChanged(coordinates.boundsInRoot().bottom)
+                        }
+                    } else Modifier
                 )
                 if (!albumArtist.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -729,7 +769,7 @@ private fun CompactAlbumHeader(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                     Icon(
-                        imageVector = MiuixIcons.Basic.ArrowRight,
+                        imageVector = EllaIcons.ChevronForward,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(13.dp)
@@ -748,7 +788,7 @@ private fun CompactAlbumHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(MiuixIcons.Regular.Play, null, modifier = Modifier.size(20.dp))
+                Icon(EllaIcons.Play, null, modifier = Modifier.size(20.dp))
                 Text(stringResource(R.string.album_play_all), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             if (hasNeteaseAlbum) {
@@ -767,6 +807,9 @@ private fun CompactAlbumHeader(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ImmersiveAlbumHeader(
+    headerBoundsChanged: ((Float, Float) -> Unit)? = null,
+    titleBottomChanged: ((Float) -> Unit)? = null,
+    titleAlpha: Float = 1f,
     album: Album?,
     albumCoverModel: Any?,
     hasNeteaseAlbum: Boolean,
@@ -800,6 +843,14 @@ private fun ImmersiveAlbumHeader(
         modifier = Modifier
             .fillMaxWidth()
             .height(468.dp)
+            .then(
+                if (headerBoundsChanged != null) {
+                    Modifier.onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.boundsInRoot()
+                        headerBoundsChanged(bounds.top, bounds.bottom)
+                    }
+                } else Modifier
+            )
     ) {
         Box(
             modifier = Modifier
@@ -888,7 +939,16 @@ private fun ImmersiveAlbumHeader(
                 color = headerTextColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .alpha(titleAlpha)
+                    .then(
+                        if (titleBottomChanged != null) {
+                            Modifier.onGloballyPositioned { coordinates ->
+                                titleBottomChanged(coordinates.boundsInRoot().bottom)
+                            }
+                        } else Modifier
+                    )
             )
 
             if (!albumArtist.isNullOrBlank()) {
@@ -926,7 +986,7 @@ private fun ImmersiveAlbumHeader(
                     color = headerSubTextColor
                 )
                 Icon(
-                    imageVector = MiuixIcons.Basic.ArrowRight,
+                    imageVector = EllaIcons.ChevronForward,
                     contentDescription = null,
                     tint = headerSubTextColor,
                     modifier = Modifier.size(16.dp)
@@ -988,7 +1048,7 @@ private fun AlbumAmCircularActions(
         verticalAlignment = Alignment.CenterVertically
     ) {
         AlbumAmCircleButton(
-            drawableRes = R.drawable.ic_shuffle,
+            imageVector = com.ella.music.ui.home.HomeDailyShuffleIcon,
             contentDescription = stringResource(R.string.shuffle),
             size = 48.dp,
             iconSize = 22.dp,
@@ -1021,7 +1081,8 @@ private fun AlbumAmCircularActions(
 
 @Composable
 private fun AlbumAmCircleButton(
-    drawableRes: Int,
+    drawableRes: Int? = null,
+    imageVector: ImageVector? = null,
     contentDescription: String,
     size: androidx.compose.ui.unit.Dp,
     iconSize: androidx.compose.ui.unit.Dp,
@@ -1037,12 +1098,21 @@ private fun AlbumAmCircleButton(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            painter = painterResource(id = drawableRes),
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize)
-        )
+        if (imageVector != null) {
+            Icon(
+                imageVector = imageVector,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(iconSize)
+            )
+        } else {
+            Icon(
+                painter = painterResource(id = requireNotNull(drawableRes)),
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }
 

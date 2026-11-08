@@ -76,8 +76,9 @@ fun <T : Any> Modifier.dragSelectList(state: LazyListState, enabled: Boolean, or
     excludedStartWidth: Dp = 0.dp, onDragEnd: ((Set<T>) -> Unit)? = null): Modifier = dragSelection(
     state, enabled, orderedIds, selectedIds, onSelectionChange, onToggle, itemIdsByKey, columns, excludedEndWidth, excludedStartWidth, onDragEnd,
     viewport = { width -> state.layoutInfo.let { info ->
+        val startPadding = info.beforeContentPadding.toFloat()
         DragSelectionViewport(0f, (info.viewportSize.height - info.afterContentPadding).coerceAtLeast(info.viewportSize.height / 2).toFloat(),
-            info.visibleItemsInfo.map { DragSelectionItem(it.key, 0f, it.offset.toFloat(), width, it.size.toFloat()) })
+            info.visibleItemsInfo.map { DragSelectionItem(it.key, 0f, it.offset + startPadding, width, it.size.toFloat()) })
     } }, scroll = { state.scrollBy(it) })
 
 @Composable
@@ -86,8 +87,9 @@ fun <T : Any> Modifier.dragSelectGrid(state: LazyGridState, enabled: Boolean, or
     itemIdsByKey: Map<Any, List<T>>? = null): Modifier = dragSelection(
     state, enabled, orderedIds, selectedIds, onSelectionChange, onToggle, itemIdsByKey, 1, 0.dp, 0.dp, null,
     viewport = { _ -> state.layoutInfo.let { info ->
+        val startPadding = info.beforeContentPadding.toFloat()
         DragSelectionViewport(0f, (info.viewportSize.height - info.afterContentPadding).coerceAtLeast(info.viewportSize.height / 2).toFloat(),
-            info.visibleItemsInfo.map { DragSelectionItem(it.key, it.offset.x.toFloat(), it.offset.y.toFloat(),
+            info.visibleItemsInfo.map { DragSelectionItem(it.key, it.offset.x.toFloat(), it.offset.y + startPadding,
                 it.size.width.toFloat(), it.size.height.toFloat()) })
     } }, scroll = { state.scrollBy(it) })
 

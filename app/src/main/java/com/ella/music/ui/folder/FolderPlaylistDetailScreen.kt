@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.ella.music.ui.folder
 
+import com.ella.music.ui.components.EllaIcons
 import com.ella.music.ui.components.dragSelectList
 import com.ella.music.ui.components.dragSelectGrid
 
@@ -17,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -57,12 +59,11 @@ import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.EllaMiuixActionMenuGroup
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.EllaMiuixMenuItem
+import com.ella.music.ui.components.toast
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import com.ella.music.ui.components.ActionMenuCommonIcons
 import com.ella.music.ui.components.actionMenuIcon
 import com.ella.music.data.ActionMenuIds
-import top.yukonga.miuix.kmp.icon.extended.Hide
-import top.yukonga.miuix.kmp.icon.extended.Show
 import com.ella.music.ui.components.FolderOutlineIcon
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.UserPlaylist
@@ -73,7 +74,8 @@ import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
-import com.ella.music.ui.components.RestoreListScrollAfterSearch
+import com.ella.music.ui.components.rememberSearchListState
+import com.ella.music.ui.components.rememberSettledActiveListState
 import com.ella.music.ui.components.rememberSongDeleteRequester
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.SelectionCheck
@@ -105,15 +107,12 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.SelectAll
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.basic.Search
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import androidx.compose.ui.graphics.Color
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import sh.calvin.reorderable.ReorderableItem
+import com.ella.music.ui.components.ellaLayerBackdrop
 import com.ella.music.ui.components.rememberEllaReorderableLazyListState
 
 @Composable
@@ -149,19 +148,47 @@ fun FolderPlaylistDetailScreen(
     val playlist = remember(playlists, playlistId) {
         playlists.firstOrNull { it.id == playlistId || it.name == playlistId }
     }
-    val allPlaylistSongs = remember(playlist, songs) {
-        playlist?.let { songs.songsForFolderPlaylist(it.folders) }.orEmpty()
-    }
-    val playlistSongs = remember(allPlaylistSongs, playlist?.hiddenFolders) {
-        val hiddenFolders = playlist?.hiddenFolders.orEmpty().map { it.normalizeFolderPath() }
-        allPlaylistSongs.filterNot { song ->
-            val songFolder = song.folderPath().normalizeFolderPath()
-            hiddenFolders.any { hidden ->
-                songFolder.equals(hidden, ignoreCase = true) ||
-                    songFolder.startsWith("${hidden.trimEnd('/')}/", ignoreCase = true)
+    // Library-size × folder-count derivations ran inside composition; on a large library each
+    // `songs` emission used to freeze a whole frame. Compute them off the main thread.
+    val folderPlaylistDerived by produceState(
+        initialValue = FolderPlaylistDerived.Empty,
+        playlist,
+        songs
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val allSongs = playlist?.let { songs.songsForFolderPlaylist(it.folders) }.orEmpty()
+            val hiddenFolders = playlist?.hiddenFolders.orEmpty().map { it.normalizeFolderPath() }
+            val plSongs = if (hiddenFolders.isEmpty()) allSongs else allSongs.filterNot { song ->
+                val songFolder = song.folderPath().normalizeFolderPath()
+                hiddenFolders.any { hidden ->
+                    songFolder.equals(hidden, ignoreCase = true) ||
+                        songFolder.startsWith("${hidden.trimEnd('/')}/", ignoreCase = true)
+                }
             }
+            val fEntries = playlist?.folders.orEmpty().mapNotNull { folderPath ->
+                val normalized = folderPath.normalizeFolderPath()
+                val folderSongs = songs.filter {
+                    val songFolder = it.folderPath().normalizeFolderPath()
+                    songFolder.equals(normalized, ignoreCase = true) ||
+                        songFolder.startsWith("${normalized.trimEnd('/')}/", ignoreCase = true)
+                }
+                if (folderSongs.isEmpty()) return@mapNotNull null
+                FolderPlaylistFolderEntry(
+                    path = folderPath,
+                    displayName = folderPath.folderDisplayName(""),
+                    songCount = folderSongs.size,
+                    albumCount = folderSongs.map { it.album }.distinct().size,
+                    duration = folderSongs.sumOf { it.duration },
+                    dateModified = folderSongs.maxOfOrNull { it.dateModified } ?: 0L,
+                    coverModel = folderSongs.firstOrNull().folderPlaylistCoverModel()
+                )
+            }
+            FolderPlaylistDerived(allSongs, plSongs, fEntries)
         }
     }
+    val allPlaylistSongs = folderPlaylistDerived.allSongs
+    val playlistSongs = folderPlaylistDerived.playlistSongs
+    val folderEntries = folderPlaylistDerived.folderEntries
     var selectedTab by rememberSaveable(playlistId) { mutableStateOf(FolderPlaylistTab.Songs) }
     var searchExpanded by rememberSaveable(playlistId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(playlistId) { mutableStateOf("") }
@@ -188,6 +215,7 @@ fun FolderPlaylistDetailScreen(
     var draggedKey by remember { mutableStateOf<String?>(null) }
     var pressedDragHandleKey by remember { mutableStateOf<String?>(null) }
     var playlistPickerSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var batchEditSongs by remember { mutableStateOf<List<Song>?>(null) }
     var createPlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
     val requestDeleteSongs = rememberSongDeleteRequester(mainViewModel)
     val userPlaylists by mainViewModel.playlists.collectAsState()
@@ -198,26 +226,6 @@ fun FolderPlaylistDetailScreen(
     val songSortMode = FolderPlaylistSongSortMode.entries.getOrElse(songSortIndex) { FolderPlaylistSongSortMode.Custom }
     val folderSortMode = FolderPlaylistFolderSortMode.entries.getOrElse(folderSortIndex) { FolderPlaylistFolderSortMode.Custom }
     val detailQuery = searchQuery.trim()
-    val folderEntries = remember(playlist, songs) {
-        playlist?.folders.orEmpty().mapNotNull { folderPath ->
-            val normalized = folderPath.normalizeFolderPath()
-            val folderSongs = songs.filter {
-                val songFolder = it.folderPath().normalizeFolderPath()
-                songFolder.equals(normalized, ignoreCase = true) ||
-                    songFolder.startsWith("${normalized.trimEnd('/')}/", ignoreCase = true)
-            }
-            if (folderSongs.isEmpty()) return@mapNotNull null
-            FolderPlaylistFolderEntry(
-                path = folderPath,
-                displayName = folderPath.folderDisplayName(""),
-                songCount = folderSongs.size,
-                albumCount = folderSongs.map { it.album }.distinct().size,
-                duration = folderSongs.sumOf { it.duration },
-                dateModified = folderSongs.maxOfOrNull { it.dateModified } ?: 0L,
-                coverModel = folderSongs.firstOrNull().folderPlaylistCoverModel()
-            )
-        }
-    }
     val activeFavoriteSongKeys = if (ratingFilter.requiresFavoriteKeys()) favoriteSongKeys else emptySet()
     val activeRatingRevision = if (ratingFilter.hasRatingConstraint()) ratingRevision else 0
     val ratingFilteredPlaylistSongs by produceState(
@@ -236,7 +244,7 @@ fun FolderPlaylistDetailScreen(
             }
         }
     }
-    val sortedPlaylistSongs = remember(ratingFilteredPlaylistSongs, songSortMode, playlist?.songOrder, com.ella.music.ui.LibrarySortUiState.randomSortSeed) {
+    val sortedPlaylistSongs = remember(ratingFilteredPlaylistSongs, songSortMode, playlist?.songOrder, com.ella.music.ui.LibrarySortUiState.randomSortVersion) {
         ratingFilteredPlaylistSongs.sortedForFolderPlaylistDetail(songSortMode, playlist?.songOrder.orEmpty())
     }
     val sortedFolderEntries = remember(folderEntries, folderSortMode, playlist?.folderOrder) {
@@ -305,27 +313,28 @@ fun FolderPlaylistDetailScreen(
             }
         }
     }
-    val randomFolderEntrySongs = remember(displayedFolderEntries, allPlaylistSongs) {
-        val normalizedFolders = displayedFolderEntries.map { it.path.normalizeFolderPath() }
+    val randomFolderEntrySongs by produceState(
+        initialValue = emptyList(),
+        displayedFolderEntries,
         allPlaylistSongs
-            .filter { song ->
-                val songFolder = song.folderPath().normalizeFolderPath()
-                normalizedFolders.any { folder -> songFolder.startsWith(folder) }
-            }
-            .distinctBy { it.id }
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val normalizedFolders = displayedFolderEntries.map { it.path.normalizeFolderPath() }
+            allPlaylistSongs
+                .filter { song ->
+                    val songFolder = song.folderPath().normalizeFolderPath()
+                    normalizedFolders.any { folder -> songFolder.startsWith(folder) }
+                }
+                .distinctBy { it.id }
+        }
     }
-    val songsListState = rememberLazyListState()
-    val foldersListState = rememberLazyListState()
-    RestoreListScrollAfterSearch(
-        searchExpanded = searchExpanded,
-        query = searchQuery,
-        listState = songsListState
-    )
-    RestoreListScrollAfterSearch(
-        searchExpanded = searchExpanded,
-        query = searchQuery,
-        listState = foldersListState
-    )
+    val songsListState = com.ella.music.ui.components.rememberDetailListState(playlistId, storageKey = "detail_scroll_songs")
+    val foldersListState = com.ella.music.ui.components.rememberDetailListState(playlistId, storageKey = "detail_scroll_folders")
+    // #777: expanded search gets its own scroll container — a "search page" inside
+    // the screen — so result scrolling can never overwrite the page position.
+    val searchListState = rememberSearchListState(searchExpanded, searchQuery)
+    val activeSongsListState = rememberSettledActiveListState(searchExpanded, searchListState, songsListState, displayedSongs.size + displayedFolderEntries.size)
+    val activeFoldersListState = rememberSettledActiveListState(searchExpanded, searchListState, foldersListState, displayedSongs.size + displayedFolderEntries.size)
     val displayedSongIndexByKey = remember(displayedSongs) {
         buildMap {
             displayedSongs.forEachIndexed { index, song ->
@@ -403,7 +412,7 @@ fun FolderPlaylistDetailScreen(
         }
     }
     val songReorderableState = rememberEllaReorderableLazyListState(
-        lazyListState = songsListState,
+        lazyListState = activeSongsListState,
         onMove = { from, to ->
             if (!songReorderEnabled) return@rememberEllaReorderableLazyListState
             val fromSong = reorderableSongs.getOrNull(from.index - FolderPlaylistSongsHeaderCount)
@@ -428,7 +437,7 @@ fun FolderPlaylistDetailScreen(
         }
     )
     val folderReorderableState = rememberEllaReorderableLazyListState(
-        lazyListState = foldersListState,
+        lazyListState = activeFoldersListState,
         onMove = { from, to ->
             if (!folderReorderEnabled) return@rememberEllaReorderableLazyListState
             val fromEntry = reorderableFolderEntries.getOrNull(from.index - 1)
@@ -520,8 +529,16 @@ fun FolderPlaylistDetailScreen(
     }
 
     fun toggleKey(key: String) {
-        val selecting = key !in currentSelectedKeys
-        val next = if (selecting) currentSelectedKeys + key else currentSelectedKeys - key
+        // Read the backing state at click time instead of using the composition-time
+        // currentSelectedKeys snapshot. Drag-select taps can arrive before the previous
+        // toggle's recomposition has settled; the stale snapshot made each tap look like
+        // a fresh single selection (#825).
+        val current = when (selectedTab) {
+            FolderPlaylistTab.Songs -> selectedSongKeys
+            FolderPlaylistTab.Folders -> selectedFolderPaths
+        }
+        val selecting = key !in current
+        val next = if (selecting) current + key else current - key
         setSelectedKeys(next)
         updateAnchorsForManualSelection(key, selecting)
     }
@@ -591,23 +608,25 @@ fun FolderPlaylistDetailScreen(
         }
     }
 
+    val pageBackground = ellaPageBackground()
+    val folderBackdrop = rememberLayerBackdrop()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ellaPageBackground())
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .background(pageBackground)
     ) {
         EllaSmallTopAppBar(
+            backdrop = folderBackdrop,
             title = if (selectionMode) {
                 stringResource(R.string.library_selected_fraction, selectedVisibleCount, displayedKeysForTab.size)
             } else {
                 playlist?.name ?: stringResource(R.string.folder_playlist_title)
             },
-            color = ellaPageBackground(),
+            color = pageBackground,
             // The title owns a double-tap gesture layer. Reserve the full action row so that the
             // newly-added rating/favorite buttons remain the top-most pointer targets (#267).
             titleEndPadding = when {
-                selectionMode -> 168.dp
+                selectionMode -> 264.dp
                 selectedTab == FolderPlaylistTab.Songs ->
                     (168 + 48 * (if (showRatingFilter || showFavoriteFilter) 1 else 0)).dp
                 else -> 168.dp
@@ -615,15 +634,15 @@ fun FolderPlaylistDetailScreen(
             onDoubleTapTitle = {
                 scope.launch {
                     when (selectedTab) {
-                        FolderPlaylistTab.Songs -> songsListState.animateScrollToItem(0)
-                        FolderPlaylistTab.Folders -> foldersListState.animateScrollToItem(0)
+                        FolderPlaylistTab.Songs -> activeSongsListState.animateScrollToItem(0)
+                        FolderPlaylistTab.Folders -> activeFoldersListState.animateScrollToItem(0)
                     }
                 }
             },
             navigationIcon = {
                 IconButton(onClick = { if (selectionMode) exitSelection() else onBack() }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -632,51 +651,43 @@ fun FolderPlaylistDetailScreen(
             },
             actions = {
                 if (selectionMode) {
-                    IconButton(onClick = {
-                        val selected = selectedActionSongs()
-                        if (selected.isNotEmpty()) {
-                            playerViewModel.playNext(selected)
-                            Toast.makeText(context, context.getString(R.string.song_more_added_to_play_next), Toast.LENGTH_SHORT).show()
-                            exitSelection()
-                        }
-                    }) {
-                        com.ella.music.ui.components.PlayNextActionIcon(
-                            contentDescription = stringResource(R.string.song_more_play_next),
-                            tint = MiuixTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(onClick = {
-                        val selected = selectedActionSongs()
-                        if (selected.isNotEmpty()) playlistPickerSongs = selected
-                    }) {
-                        com.ella.music.ui.components.AddToPlaylistActionIcon(
-                            contentDescription = stringResource(R.string.player_add_to_playlist),
-                            tint = MiuixTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(onClick = {
-                        when (selectedTab) {
-                            FolderPlaylistTab.Songs -> {
-                                val selected = selectedActionSongs()
-                                if (selected.isNotEmpty()) {
-                                    requestDeleteSongs(selected)
-                                    exitSelection()
+                    com.ella.music.ui.components.SelectionActionButtons(
+                        onDownload = {
+                            com.ella.music.ui.components.downloadLibrarySongs(context, selectedActionSongs()) {
+                                mainViewModel.cacheSongsToLocal(it)
+                            }
+                        },
+                        onBatchEdit = {
+                            val selected = selectedActionSongs()
+                            if (selected.isNotEmpty()) batchEditSongs = selected
+                        },
+                        onPlayNext = {
+                            val selected = selectedActionSongs()
+                            if (selected.isNotEmpty()) {
+                                playerViewModel.playNext(selected)
+                                context.toast(R.string.song_more_added_to_play_next)
+                                exitSelection()
+                            }
+                        },
+                        onAddToPlaylist = {
+                            val selected = selectedActionSongs()
+                            if (selected.isNotEmpty()) playlistPickerSongs = selected
+                        },
+                        onDelete = {
+                            when (selectedTab) {
+                                FolderPlaylistTab.Songs -> {
+                                    val selected = selectedActionSongs()
+                                    if (selected.isNotEmpty()) {
+                                        requestDeleteSongs(selected)
+                                        exitSelection()
+                                    }
+                                }
+                                FolderPlaylistTab.Folders -> {
+                                    if (selectedFolderPaths.isNotEmpty()) removeSelectedFoldersFromPlaylist()
                                 }
                             }
-                            FolderPlaylistTab.Folders -> {
-                                if (selectedFolderPaths.isNotEmpty()) removeSelectedFoldersFromPlaylist()
-                            }
-                        }
-                    }) {
-                        Icon(
-                            imageVector = MiuixIcons.Regular.Delete,
-                            contentDescription = stringResource(
-                                if (selectedTab == FolderPlaylistTab.Folders) R.string.common_remove else R.string.common_delete
-                            ),
-                            tint = Color(0xFFE5484D),
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                        },
+                    )
                 } else {
                 if (selectedTab == FolderPlaylistTab.Songs) {
                     if (showRatingFilter || showFavoriteFilter) {
@@ -687,7 +698,10 @@ fun FolderPlaylistDetailScreen(
                                 HomeRatingFilterUiState.selection = it
                             },
                             showFavorite = showFavoriteFilter,
-                            showRating = showRatingFilter
+                            showRating = showRatingFilter,
+                            hasUnrated = remember(playlistSongs, ratingRevision) {
+                                playlistSongs.any { mainViewModel.getSongRating(it) <= 0 }
+                            }
                         )
                     }
                 }
@@ -697,7 +711,7 @@ fun FolderPlaylistDetailScreen(
                     selectedFolderPaths = emptySet()
                 }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.SelectAll,
+                        imageVector = EllaIcons.SelectAll,
                         contentDescription = stringResource(R.string.common_multi_select),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -708,7 +722,7 @@ fun FolderPlaylistDetailScreen(
                     if (!searchExpanded) searchQuery = ""
                 }) {
                     Icon(
-                        imageVector = MiuixIcons.Basic.Search,
+                        imageVector = EllaIcons.Search,
                         contentDescription = stringResource(R.string.common_search),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -867,8 +881,8 @@ fun FolderPlaylistDetailScreen(
         when (selectedTab) {
             FolderPlaylistTab.Songs -> {
                 LazyColumn(
-                    state = songsListState,
-                    modifier = Modifier.fillMaxSize().dragSelectList(songsListState, selectionMode, displayedKeysForTab, currentSelectedKeys, onSelectionChange = { setSelectedKeys(it); rangeAnchorKey = null; rangeTargetKey = null }, onToggle = ::toggleKey, excludedEndWidth = 112.dp),
+                    state = activeSongsListState,
+                    modifier = Modifier.fillMaxSize().ellaLayerBackdrop(folderBackdrop).dragSelectList(activeSongsListState, selectionMode, displayedKeysForTab, currentSelectedKeys, onSelectionChange = { setSelectedKeys(it); rangeAnchorKey = null; rangeTargetKey = null }, onToggle = ::toggleKey, excludedEndWidth = 112.dp),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 130.dp)
                 ) {
                     item {
@@ -879,13 +893,8 @@ fun FolderPlaylistDetailScreen(
                             ShuffleAllSummaryButton(
                                 visible = !selectionMode && displayedSongs.isNotEmpty(),
                                 onClick = {
-                                    val queueSongs = if (songSortMode == FolderPlaylistSongSortMode.Random) {
-                                        val seed = com.ella.music.ui.LibrarySortUiState.reshuffleRandomSort()
-                                        scope.launch { mainViewModel.settingsManager.setRandomSortSeed(seed) }
-                                        com.ella.music.ui.LibrarySortUiState.randomizedSongs(displayedSongs, seed)
-                                    } else {
-                                        displayedSongs.shuffled()
-                                    }
+                                    // #815: 随机播放不得改动列表的随机排序种子，否则正在显示的列表会被重排。
+                                    val queueSongs = com.ella.music.ui.LibrarySortUiState.songsInRandomPlayOrder(displayedSongs)
                                     if (queueSongs.isNotEmpty()) {
                                         playerViewModel.setShuffledPlaylist(
                                             queueSongs,
@@ -1020,8 +1029,8 @@ fun FolderPlaylistDetailScreen(
             }
             FolderPlaylistTab.Folders -> {
                 LazyColumn(
-                    state = foldersListState,
-                    modifier = Modifier.fillMaxSize().dragSelectList(foldersListState, selectionMode, displayedKeysForTab, currentSelectedKeys, onSelectionChange = { setSelectedKeys(it); rangeAnchorKey = null; rangeTargetKey = null }, onToggle = ::toggleKey, excludedEndWidth = 112.dp),
+                    state = activeFoldersListState,
+                    modifier = Modifier.fillMaxSize().ellaLayerBackdrop(folderBackdrop).dragSelectList(activeFoldersListState, selectionMode, displayedKeysForTab, currentSelectedKeys, onSelectionChange = { setSelectedKeys(it); rangeAnchorKey = null; rangeTargetKey = null }, onToggle = ::toggleKey, excludedEndWidth = 112.dp),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 130.dp)
                 ) {
                     item {
@@ -1147,7 +1156,7 @@ fun FolderPlaylistDetailScreen(
                                     } else if (!selectionMode) {
                                         IconButton(onClick = { folderActionTarget = entry }) {
                                             Icon(
-                                                imageVector = MiuixIcons.Regular.More,
+                                                imageVector = EllaIcons.More,
                                                 contentDescription = stringResource(R.string.player_more_actions),
                                                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                                 modifier = Modifier.size(22.dp)
@@ -1162,7 +1171,7 @@ fun FolderPlaylistDetailScreen(
             }
         }
             LocateCurrentSongFloatingButton(
-                listState = songsListState,
+                listState = activeSongsListState,
                 currentItemIndex = currentSongItemIndex,
                 locateRequest = locateCurrentSongRequest,
                 enabled = selectedTab == FolderPlaylistTab.Songs && !selectionMode,
@@ -1240,7 +1249,7 @@ fun FolderPlaylistDetailScreen(
                                     R.string.folder_playlist_hide
                                 }
                             ),
-                            icon = if (isHidden) MiuixIcons.Regular.Show else MiuixIcons.Regular.Hide,
+                            icon = if (isHidden) EllaIcons.Show else EllaIcons.Hide,
                             onClick = {
                                 val hidden = targetPlaylist.hiddenFolders.toMutableList()
                                 val existing = hidden.indexOfFirst { it.equals(entry.path, ignoreCase = true) }
@@ -1347,12 +1356,8 @@ fun FolderPlaylistDetailScreen(
                             (target.folders + sourceFolders).distinctBy { it.lowercase() }
                         )
                     }
-                    Toast.makeText(
-                        context,
-                        if (targets.size == 1) context.getString(R.string.folder_playlist_associate_done, targets.first().name)
-                        else context.getString(R.string.folder_playlist_associate_multi_done, targets.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(if (targets.size == 1) context.getString(R.string.folder_playlist_associate_done, targets.first().name)
+                        else context.getString(R.string.folder_playlist_associate_multi_done, targets.size))
                 }
                 associateFolderPaths = null
             },
@@ -1363,6 +1368,7 @@ fun FolderPlaylistDetailScreen(
         )
     }
 
+    com.ella.music.ui.category.SongBatchEditSheetHost(batchEditSongs, mainViewModel) { batchEditSongs = null }
     playlistPickerSongs?.let { songsToAdd ->
         EllaMiuixBottomSheet(
             show = true,
@@ -1384,11 +1390,7 @@ fun FolderPlaylistDetailScreen(
                     selectedPlaylists.forEach { targetPlaylist ->
                         mainViewModel.addSongsToPlaylist(targetPlaylist.id, songsToAdd, appendToEnd)
                     }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlists, selectedPlaylists.size))
                     playlistPickerSongs = null
                     exitSelection()
                 }
@@ -1402,11 +1404,7 @@ fun FolderPlaylistDetailScreen(
             onCreate = { name ->
                 mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { targetPlaylist ->
                     mainViewModel.addSongsToPlaylist(targetPlaylist.id, songsToAdd)
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlist_named, targetPlaylist.name),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlist_named, targetPlaylist.name))
                     createPlaylistSongs = null
                     exitSelection()
                 }
@@ -1421,3 +1419,13 @@ internal fun folderPlaylistSongListIndex(
     songIndex: Int,
     headerCount: Int = FolderPlaylistSongsHeaderCount
 ): Int = if (songIndex < 0) -1 else songIndex + headerCount
+
+private data class FolderPlaylistDerived(
+    val allSongs: List<Song>,
+    val playlistSongs: List<Song>,
+    val folderEntries: List<FolderPlaylistFolderEntry>
+) {
+    companion object {
+        val Empty = FolderPlaylistDerived(emptyList(), emptyList(), emptyList())
+    }
+}

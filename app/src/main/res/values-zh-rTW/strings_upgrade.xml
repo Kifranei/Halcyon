@@ -16,6 +16,4 @@
     <string name="backup_compat_same_version">此備份的設定結構與目前版本（%1$s）不一致。</string>
     <string name="backup_compat_details">偵測到 %1$d 項設定已不存在、%2$d 項新設定、%3$d 項格式已變更，建議重新設定。選擇「重新設定」將不還原設定項目，播放清單、聆聽記錄等其他已選內容仍會還原。</string>
     <string name="backup_compat_details_legacy">偵測到 %1$d 項設定已不存在、%2$d 項格式已變更；舊備份未記錄設定清單，無法統計新增的設定。建議重新設定。選擇「重新設定」將不還原設定項目，播放清單、聆聽記錄等其他已選內容仍會還原。</string>
-    <string name="backup_compat_reconfigure">重新設定（不還原設定）</string>
-    <string name="backup_compat_restore_anyway">仍要還原</string>
 </resources>

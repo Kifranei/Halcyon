@@ -42,11 +42,7 @@ internal fun SongMorePlaylistActionSheets(
                     selectedPlaylists.forEach { playlist ->
                         mainViewModel.addSongsToPlaylist(playlist.id, listOf(song), appendToEnd)
                     }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlists, selectedPlaylists.size),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlists, selectedPlaylists.size))
                     onPlaylistSongChange(null)
                 }
             )
@@ -59,11 +55,7 @@ internal fun SongMorePlaylistActionSheets(
             onCreate = { name ->
                 mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->
                     mainViewModel.addSongsToPlaylist(playlist.id, listOf(song))
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_added_to_playlist_named, playlist.name),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(context.getString(R.string.player_added_to_playlist_named, playlist.name))
                     onCreatePlaylistSongChange(null)
                 }
             }

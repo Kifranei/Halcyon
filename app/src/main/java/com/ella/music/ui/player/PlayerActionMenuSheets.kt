@@ -38,8 +38,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -196,7 +195,7 @@ private fun PlayerActionShortcut(
         com.ella.music.ui.settings.PlayerShortcutItemIcon(
             id = id,
             tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.82f),
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(com.ella.music.ui.components.actionMenuIconSize(id, 24.dp))
         )
         Spacer(modifier = Modifier.height(8.dp))
         val label = com.ella.music.ui.settings.playerShortcutLabel(id)
@@ -226,7 +225,7 @@ internal fun HalfSheetTitle(title: String, onBack: () -> Unit) {
             modifier = Modifier.align(Alignment.CenterStart)
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.Back,
+                imageVector = GlassChevronBackwardIcon,
                 contentDescription = stringResource(R.string.common_back),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.size(24.dp)

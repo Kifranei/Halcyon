@@ -9,6 +9,7 @@
     <string name="poster_lyric_clock">Clockwork</string>
     <string name="poster_lyric_color">Color fields</string>
     <string name="poster_lyric_glow">Luminous</string>
+    <string name="poster_lyric_flow">Flowing</string>
     <string name="poster_wall_title">Poster wall</string>
     <string name="poster_wall_summary">Explore music through a movable, zoomable cover wall</string>
     <string name="poster_wall_count">%1$d music posters</string>
@@ -17,7 +18,6 @@
     <string name="poster_wall_current">CURRENT TRACK</string>
     <string name="poster_wall_selected">MUSIC POSTER</string>
     <string name="poster_wall_expand">Expand music poster</string>
-    <string name="poster_wall_open_player">Open player</string>
     <string name="poster_wall_search">Search tracks, artists or albums</string>
     <string name="poster_wall_zoom_in">Zoom in</string>
     <string name="poster_wall_zoom_out">Zoom out</string>

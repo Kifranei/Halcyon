@@ -40,6 +40,7 @@ import com.ella.music.data.model.AudioInfo
 import com.ella.music.data.model.Song
 import com.ella.music.ui.components.PlayerQueueListIcon
 import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.components.toast
 import kotlinx.coroutines.launch
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Text
@@ -154,6 +155,9 @@ internal fun PlayerProgressBlock(
     )
     val longPressCyclesInfo by settingsManager.playerProgressLongPressCycle.collectAsState(initial = false)
     val separateGainChip by settingsManager.playerProgressInfoSeparated.collectAsState(initial = false)
+    val qualityChipOutline by settingsManager.playerQualityChipOutline.collectAsState(
+        initial = SettingsManager.DEFAULT_PLAYER_QUALITY_CHIP_OUTLINE
+    )
     var infoMode by remember { mutableIntStateOf(0) }
     var showAudioOutputSheet by remember { mutableStateOf(false) }
     var showOnlineQualitySheet by remember { mutableStateOf(false) }
@@ -162,7 +166,10 @@ internal fun PlayerProgressBlock(
     val neteasePlaybackProvider by settingsManager.neteasePlaybackProvider.collectAsState(initial = "official")
     val useOfficialNeteaseQuality = song?.onlineSource == "netease" &&
         com.ella.music.data.netease.NeteasePlaybackProvider.fromId(neteasePlaybackProvider) == com.ella.music.data.netease.NeteasePlaybackProvider.Official
-    var previewProgress by remember { mutableStateOf<Float?>(null) }
+    // #727: an externally provided preview state (lyric-row scrubs) overrides the local one so
+    // every seek bar previews the same drag position.
+    var previewProgress by (LocalPlayerSeekPreviewOverride.current
+        ?: remember { mutableStateOf<Float?>(null) })
     val qualitySummary = remember(audioInfo) { audioInfo?.let(::audioQualitySummary) }
     // NetEase tiers keep NetEase's own names (沉浸环绕声, 超清母带 ...) instead of generic Surround/MQ.
     val neteaseStreams by com.ella.music.data.netease.NeteaseLibraryStore.getInstance(context).streamInfo.collectAsState()
@@ -321,12 +328,12 @@ internal fun PlayerProgressBlock(
                             qualitySummary?.showWaveform == true,
                         showDolbyLogo = infoItem?.kind == PlayerProgressInfoKind.Quality &&
                             qualitySummary?.showDolbyLogo == true,
+                        showOutline = qualityChipOutline,
                         isAppleMusic = isAppleMusic,
                         palette = palette,
                         fontFamily = fontFamily,
                         onTap = {
-                            if (trialLabel != null) android.widget.Toast.makeText(context,
-                                R.string.netease_trial_playback_hint, android.widget.Toast.LENGTH_LONG).show()
+                            if (trialLabel != null) context.toast(R.string.netease_trial_playback_hint, android.widget.Toast.LENGTH_LONG)
                             else if (!longPressCyclesInfo) cycleInfo()
                         },
                         onLongPress = {
@@ -429,6 +436,7 @@ private fun PlayerQualityInfoChip(
     text: String,
     showWaveform: Boolean,
     showDolbyLogo: Boolean = false,
+    showOutline: Boolean = false,
     isAppleMusic: Boolean = false,
     palette: PlayerPalette,
     onTap: () -> Unit,
@@ -436,10 +444,16 @@ private fun PlayerQualityInfoChip(
     fontFamily: FontFamily? = null
 ) {
     val shape = if (isAppleMusic) RoundedCornerShape(5.dp) else RoundedCornerShape(12.dp)
-    Row(
-        modifier = Modifier
+    val outline = if (showOutline) {
+        Modifier
             .clip(shape)
             .background(palette.onBackground.copy(alpha = if (isAppleMusic) 0.12f else 0.10f))
+    } else {
+        Modifier
+    }
+    Row(
+        modifier = Modifier
+            .then(outline)
             .pointerInput(onTap, onLongPress) {
                 detectTapGestures(
                     onTap = { onTap() },
@@ -515,19 +529,20 @@ internal fun PlayerTransportControls(
     val showOutlines by settingsManager.transportButtonOutlines.collectAsState(
         initial = SettingsManager.DEFAULT_TRANSPORT_BUTTON_OUTLINES
     )
+    val gestures = LocalPlayerQuickGestures.current
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PlayerTransportIconButton(onClick = onCyclePlaybackMode) {
+        PlayerTransportIconButton(onClick = onCyclePlaybackMode, onLongClick = gestures.playbackMode) {
             PlaybackModeIcon(
                 shuffleEnabled = shuffleEnabled,
                 repeatMode = repeatMode,
                 color = palette.onBackground.copy(alpha = 0.92f)
             )
         }
-        PlayerTransportIconButton(onClick = onPrevious) {
+        PlayerTransportIconButton(onClick = onPrevious, onLongClick = gestures.previous) {
             Icon(
                 painter = painterResource(id = R.drawable.ic_skip_previous),
                 contentDescription = stringResource(R.string.common_previous),
@@ -540,7 +555,7 @@ internal fun PlayerTransportControls(
                 .size(64.dp)
                 .clip(CircleShape)
                 .then(if (showOutlines) Modifier.background(palette.onBackground.copy(alpha = 0.18f)) else Modifier)
-                .playerNoIndicationClick(onPlayPause),
+                .playerNoIndicationClick(onPlayPause, gestures.playPause),
             contentAlignment = Alignment.Center
         ) {
             CenteredPlayPauseGlyph(

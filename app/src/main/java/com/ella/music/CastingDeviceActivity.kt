@@ -68,8 +68,8 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class CastingDeviceActivity : FragmentActivity() {
@@ -173,7 +173,7 @@ private fun CastingDeviceScreen(controller: MediaController?, onBack: () -> Unit
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         modifier = Modifier.size(24.dp)
                     )
@@ -250,7 +250,7 @@ private fun CastingDeviceScreen(controller: MediaController?, onBack: () -> Unit
                     onClick = {
                         val mediaItem = controller?.currentMediaItem
                         if (mediaItem == null) {
-                            Toast.makeText(context, R.string.casting_no_current_song, Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.casting_no_current_song)
                         } else {
                             scope.launch {
                                 DlnaCastManager.play(
@@ -260,13 +260,9 @@ private fun CastingDeviceScreen(controller: MediaController?, onBack: () -> Unit
                                     positionMs = controller.currentPosition
                                 ).onSuccess {
                                     controller.pause()
-                                    Toast.makeText(context, R.string.casting_dlna_started, Toast.LENGTH_SHORT).show()
+                                    context.toast(R.string.casting_dlna_started)
                                 }.onFailure { error ->
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.casting_dlna_failed, error.message.orEmpty()),
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                    context.toast(context.getString(R.string.casting_dlna_failed, error.message.orEmpty()), Toast.LENGTH_LONG)
                                 }
                             }
                         }

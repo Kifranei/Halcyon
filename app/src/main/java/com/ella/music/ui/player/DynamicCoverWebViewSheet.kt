@@ -40,6 +40,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.ApplyHalcyonSystemBarsToCurrentWindow
+import com.ella.music.ui.components.toast
 import java.net.URLEncoder
 
 @Composable
@@ -64,20 +65,12 @@ fun DynamicCoverWebViewSheet(
             song = song,
             onDownloadComplete = {
                 scope.launch {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_dynamic_cover_downloaded),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(R.string.player_dynamic_cover_downloaded)
                 }
             },
             onDownloadFailed = { error ->
                 scope.launch {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.player_dynamic_cover_download_failed),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    context.toast(R.string.player_dynamic_cover_download_failed)
                     Log.e("DynamicCoverWebView", "Download failed", error)
                 }
             }

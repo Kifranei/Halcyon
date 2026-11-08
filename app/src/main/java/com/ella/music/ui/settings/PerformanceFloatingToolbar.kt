@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -53,8 +54,6 @@ import com.ella.music.ui.navigation.Screen
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
 
 /**
  * Process-wide performance tracking singleton that maintains the [FramePerformanceSampler]
@@ -326,7 +325,7 @@ internal fun PerformanceFloatingToolbarContent(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.Close,
+                imageVector = EllaIcons.Close,
                 contentDescription = "关闭",
                 tint = Color(0xCCFFFFFF),
                 modifier = Modifier.size(13.dp)

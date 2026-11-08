@@ -16,6 +16,4 @@
     <string name="backup_compat_same_version">The settings in this backup do not match the structure of the current version (%1$s).</string>
     <string name="backup_compat_details">Found %1$d settings that no longer exist, %2$d new settings and %3$d settings whose format changed. Reconfiguring is recommended. Reconfigure skips the settings; playlists, listening history and other selected content are still restored.</string>
     <string name="backup_compat_details_legacy">Found %1$d settings that no longer exist and %2$d settings whose format changed. This older backup does not record its settings list, so new settings cannot be counted. Reconfiguring is recommended. Reconfigure skips the settings; playlists, listening history and other selected content are still restored.</string>
-    <string name="backup_compat_reconfigure">Reconfigure (skip settings)</string>
-    <string name="backup_compat_restore_anyway">Restore anyway</string>
 </resources>

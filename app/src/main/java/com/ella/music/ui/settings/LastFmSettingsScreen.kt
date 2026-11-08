@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.zIndex
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -42,10 +41,11 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
+import com.ella.music.ui.components.EllaSpinnerPreference
+import com.ella.music.ui.components.ellaLayerBackdrop
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -78,16 +78,12 @@ fun LastFmSettingsScreen(onBack: () -> Unit) {
             runCatching { action() }
                 .onSuccess {
                     launch(Dispatchers.Main) {
-                        Toast.makeText(context, context.getString(R.string.lastfm_action_success), Toast.LENGTH_SHORT).show()
+                        context.toast(R.string.lastfm_action_success)
                     }
                 }
                 .onFailure { error ->
                     launch(Dispatchers.Main) {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.lastfm_action_failed, error.message.orEmpty()),
-                            Toast.LENGTH_LONG
-                        ).show()
+                        context.toast(context.getString(R.string.lastfm_action_failed, error.message.orEmpty()), Toast.LENGTH_LONG)
                     }
                 }
         }
@@ -98,18 +94,16 @@ fun LastFmSettingsScreen(onBack: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(ellaPageBackground())
-            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         EllaSmallTopAppBar(
             backdrop = settingsBackdrop,
             modifier = Modifier.zIndex(1f),
-            defaultWindowInsetsPadding = false,
             title = stringResource(R.string.settings_lastfm),
             color = ellaPageBackground(),
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -121,17 +115,18 @@ fun LastFmSettingsScreen(onBack: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(settingsBackdrop)
+                .ellaLayerBackdrop(settingsBackdrop)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp)
         ) {
+            Spacer(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars))
             Spacer(modifier = Modifier.height(56.dp))
             Spacer(modifier = Modifier.height(8.dp))
             SmallTitle(text = stringResource(R.string.lastfm_history_source))
             SettingsCardGroup {
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.lastfm_history_source) {
-                WindowSpinnerPreference(
+                EllaSpinnerPreference(
                     title = stringResource(R.string.lastfm_history_source),
                     summary = stringResource(R.string.lastfm_history_source_summary),
                     items = sourceOptions.map { DropdownItem(title = it.second) },
@@ -209,20 +204,12 @@ fun LastFmSettingsScreen(onBack: () -> Unit) {
                                 }.onSuccess { authorization ->
                                     authorization.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     context.startActivity(authorization)
-                                    Toast.makeText(
-                                        context,
-                                        R.string.lastfm_action_success,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    context.toast(R.string.lastfm_action_success)
                                 }.onFailure { error ->
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(
+                                    context.toast(context.getString(
                                             R.string.lastfm_action_failed,
                                             error.message.orEmpty()
-                                        ),
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                        ), Toast.LENGTH_LONG)
                                 }
                             }
                         }
@@ -266,7 +253,7 @@ fun LastFmSettingsScreen(onBack: () -> Unit) {
                             summary = stringResource(R.string.lastfm_disconnect_summary),
                             onClick = {
                                 historyStore.clearAuthorization()
-                                Toast.makeText(context, R.string.lastfm_disconnected, Toast.LENGTH_SHORT).show()
+                                context.toast(R.string.lastfm_disconnected)
                             }
                         )
                         } // search-anchor:end

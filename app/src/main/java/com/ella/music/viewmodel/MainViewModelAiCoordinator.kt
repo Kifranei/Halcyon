@@ -47,42 +47,6 @@ internal class MainViewModelAiCoordinator(
         )
     }
 
-    suspend fun recommendPlaylist(
-        librarySongs: List<Song>,
-        playbackStats: List<SongPlaybackStats>,
-        playbackHistory: List<PlaybackHistoryEntry>,
-        maxItems: Int
-    ): AiPlaylistRecommendationResult = withContext(Dispatchers.IO) {
-        if (librarySongs.isEmpty()) error(application.getString(R.string.error_library_empty))
-
-        val candidates = buildOpenAiRecommendationCandidates(
-            library = librarySongs,
-            stats = playbackStats,
-            history = playbackHistory
-        )
-        val recommendation = playlistRecommender.recommend(
-            config = openAiConfig(),
-            input = OpenAiPlaylistRecommendationInput(
-                songs = candidates,
-                playbackStats = playbackStats,
-                playbackHistory = playbackHistory,
-                maxItems = maxItems.coerceIn(5, 50)
-            )
-        )
-        val libraryByKey = librarySongs.associateBy { it.playlistIdentityKey() }
-        val recommendedSongs = recommendation.songKeys
-            .mapNotNull { key -> libraryByKey[key] }
-            .distinctBy { it.playlistIdentityKey() }
-            .take(maxItems.coerceAtLeast(1))
-        if (recommendedSongs.isEmpty()) error(application.getString(R.string.error_ai_no_playable_songs))
-
-        AiPlaylistRecommendationResult(
-            title = recommendation.title.ifBlank { application.getString(R.string.ai_default_playlist_title) },
-            reason = recommendation.reason,
-            songs = recommendedSongs
-        )
-    }
-
     suspend fun chatWithLibrary(
         librarySongs: List<Song>,
         playbackStats: List<SongPlaybackStats>,

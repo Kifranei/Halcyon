@@ -96,8 +96,6 @@ internal object PlaybackSourceNavigation {
         if (songSources.remove(songKey) != null) persist()
     }
 
-    fun sourceForSong(songKey: String): String? = resolvedSourceKey(songKey)
-
     fun request() {
         if (isNavigableSourceKey(resolvedSourceKey())) _requests.tryEmit(Unit)
     }

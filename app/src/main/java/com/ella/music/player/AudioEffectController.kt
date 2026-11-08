@@ -63,7 +63,15 @@ data class AudioEffectSettings(
     val bassBoostStrength: Int = 0,
     val virtualizerEnabled: Boolean = false,
     val virtualizerStrength: Int = 0,
-    val reverbPreset: Int = REVERB_PRESET_OFF
+    val reverbPreset: Int = REVERB_PRESET_OFF,
+    /**
+     * Parametric equalizer from the RawS-Music port: 10 to 40 bands of any filter type, stored as
+     * JSON in RawS's own format so presets exported from RawS can be imported unchanged.
+     * [peqPreampTenthsDb] is the headroom in front of the filters, in tenths of a dB.
+     */
+    val peqEnabled: Boolean = false,
+    val peqBands: String = "",
+    val peqPreampTenthsDb: Int = 0
 ) {
     companion object {
         const val PRESET_CUSTOM = -1

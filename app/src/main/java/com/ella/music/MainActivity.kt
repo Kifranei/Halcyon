@@ -66,6 +66,7 @@ import com.ella.music.ui.theme.EllaTheme
 import com.ella.music.ui.components.ScriptFontPaths
 import com.ella.music.ui.components.applyHalcyonSystemBars
 import com.ella.music.ui.components.currentAppSystemBarsMode
+import com.ella.music.ui.components.toast
 import com.ella.music.ui.theme.MONET_COVER
 import com.ella.music.ui.theme.THEME_DARK
 import com.ella.music.ui.theme.THEME_FOLLOW_SYSTEM
@@ -87,6 +88,18 @@ class MainActivity : ComponentActivity() {
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
+        requestLocalNetworkPermissionIfNeeded()
+    }
+
+    private var localNetworkPermissionRequestInFlight = false
+
+    private val localNetworkPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        localNetworkPermissionRequestInFlight = false
+        lifecycleScope.launch {
+            SettingsManager.getInstance(applicationContext).setLocalNetworkPermissionPromptHandled(true)
+        }
         requestNotificationPermissionIfNeeded()
     }
 
@@ -96,11 +109,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             SettingsManager.getInstance(applicationContext).setNotificationPermissionPromptHandled(true)
             if (!granted) {
-                Toast.makeText(
-                    this@MainActivity,
-                    getString(R.string.notification_permission_denied_hint),
-                    Toast.LENGTH_LONG
-                ).show()
+                this@MainActivity.toast(R.string.notification_permission_denied_hint, Toast.LENGTH_LONG)
             }
             notificationPermissionRequestInFlight = false
         }
@@ -290,7 +299,11 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
-                checkAndRequestPermissions()
+                // No permission dialogs ahead of the setup wizard — its authorization
+                // toggles own the first-run grants. Requests resume after completion.
+                if (settingsManager.setupWizardCompleted.first()) {
+                    checkAndRequestPermissions()
+                }
             }
 
             LaunchedEffect(mainVm, playerVm) {
@@ -321,8 +334,6 @@ class MainActivity : ComponentActivity() {
                 keyColor = coverSeed,
                 systemDarkOverride = systemDark
             ) {
-                com.ella.music.ui.player.NeteaseWebSheetHost()
-                com.ella.music.ui.player.NeteaseNativeCommentsHost(monetSong)
                 val televisionDevice = remember { isTelevisionDevice() }
                 val televisionFocusRequester = remember { FocusRequester() }
                 val rootHiddenBarsModifier = Modifier
@@ -403,6 +414,11 @@ class MainActivity : ComponentActivity() {
                                 televisionFocusRequester = televisionFocusRequester.takeIf { televisionDevice }
                             )
                         }
+                        // Global NetEase sheets must compose after the opaque app root. Miuix
+                        // sheets are inline overlay content now; hosting them before the root
+                        // leaves album/MV native comments hidden underneath it (#829).
+                        com.ella.music.ui.player.NeteaseWebSheetHost()
+                        com.ella.music.ui.player.NeteaseNativeCommentsHost(monetSong)
                     }
                 }
             }
@@ -415,7 +431,7 @@ class MainActivity : ComponentActivity() {
             window.applyHalcyonSystemBars(currentAppSystemBarsMode, appliedSystemBarsReserveSpace)
             // Some OEM permission controllers ignore a launcher call made while the first
             // Activity window is still losing focus. Retry from the first focused frame.
-            requestNotificationPermissionIfNeeded()
+            requestLocalNetworkPermissionIfNeeded()
         }
     }
 
@@ -427,7 +443,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
-        requestNotificationPermissionIfNeeded()
+        requestLocalNetworkPermissionIfNeeded()
     }
 
     private fun checkAndRequestPermissions(): Boolean {
@@ -456,6 +472,44 @@ class MainActivity : ComponentActivity() {
      * several Android/OEM permission controllers. The audio permission callback retries this
      * after a competing permission dialog has finished.
      */
+    /**
+     * Android 17 (API 37) gates local-network access — which SMB/FTP library sources and DLNA
+     * casting rely on — behind the ACCESS_LOCAL_NETWORK runtime permission. Ask once on first
+     * launch, chained after the audio permission so the dialogs do not compete.
+     */
+    private fun requestLocalNetworkPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < 37) {
+            requestNotificationPermissionIfNeeded()
+            return
+        }
+        if (localNetworkPermissionRequestInFlight || isFinishing || isDestroyed) return
+        lifecycleScope.launch {
+            val settings = SettingsManager.getInstance(applicationContext)
+            val wizardPending = withContext(Dispatchers.IO) { !settings.setupWizardCompleted.first() }
+            if (wizardPending) return@launch
+            val handled = withContext(Dispatchers.IO) {
+                settings.localNetworkPermissionPromptHandled.first()
+            }
+            val granted = ContextCompat.checkSelfPermission(
+                this@MainActivity,
+                Manifest.permission.ACCESS_LOCAL_NETWORK
+            ) == PackageManager.PERMISSION_GRANTED
+            if (handled || granted) {
+                if (!handled) settings.setLocalNetworkPermissionPromptHandled(true)
+                requestNotificationPermissionIfNeeded()
+                return@launch
+            }
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || isFinishing || isDestroyed) return@launch
+            localNetworkPermissionRequestInFlight = true
+            runCatching {
+                localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+            }.onFailure {
+                localNetworkPermissionRequestInFlight = false
+                requestNotificationPermissionIfNeeded()
+            }
+        }
+    }
+
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             isFinishing ||
@@ -468,6 +522,11 @@ class MainActivity : ComponentActivity() {
         notificationPermissionRequestInFlight = true
         lifecycleScope.launch {
             val settings = SettingsManager.getInstance(applicationContext)
+            val wizardPending = withContext(Dispatchers.IO) { !settings.setupWizardCompleted.first() }
+            if (wizardPending) {
+                notificationPermissionRequestInFlight = false
+                return@launch
+            }
             val handled = withContext(Dispatchers.IO) {
                 settings.notificationPermissionPromptHandled.first()
             }

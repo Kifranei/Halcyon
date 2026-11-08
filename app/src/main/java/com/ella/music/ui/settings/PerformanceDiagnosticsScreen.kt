@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -63,11 +64,9 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Copy
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Share
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.ella.music.ui.components.ellaLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -556,6 +555,7 @@ internal fun PerformanceDiagnosticsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pageBackground = diagnosticsPageBackground()
+    val settingsBackdrop = rememberLayerBackdrop()
     val sampler = remember { PerformanceTracker.get(context) }
     val isToolbarShowing by PerformanceFloatingToolbarManager.isShowingState
     val snapshot by sampler.snapshot
@@ -603,12 +603,13 @@ internal fun PerformanceDiagnosticsScreen(
             .background(pageBackground)
     ) {
         EllaSmallTopAppBar(
+            backdrop = settingsBackdrop,
             title = stringResource(R.string.settings_performance_diagnostics),
             color = pageBackground,
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
@@ -617,19 +618,19 @@ internal fun PerformanceDiagnosticsScreen(
             actions = {
                 IconButton(enabled = logs.isNotEmpty(), onClick = { copyLogs(filteredLogs) }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Copy,
+                        imageVector = EllaIcons.Copy,
                         contentDescription = stringResource(R.string.logs_copy_action)
                     )
                 }
                 IconButton(enabled = logs.isNotEmpty(), onClick = { shareLogs(filteredLogs) }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Share,
+                        imageVector = EllaIcons.Share,
                         contentDescription = stringResource(R.string.logs_share_action)
                     )
                 }
                 IconButton(enabled = logs.isNotEmpty(), onClick = sampler::reset) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Delete,
+                        imageVector = EllaIcons.Delete,
                         contentDescription = stringResource(R.string.logs_clear_action),
                         tint = MiuixTheme.colorScheme.error
                     )
@@ -637,7 +638,7 @@ internal fun PerformanceDiagnosticsScreen(
             }
         )
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().ellaLayerBackdrop(settingsBackdrop),
             contentPadding = PaddingValues(top = 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -834,7 +835,7 @@ internal fun PerformanceDiagnosticsScreen(
             endAction = {
                 IconButton(onClick = { copyLogs(listOf(entry)) }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Copy,
+                        imageVector = EllaIcons.Copy,
                         contentDescription = stringResource(R.string.logs_copy_action)
                     )
                 }

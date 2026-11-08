@@ -37,23 +37,15 @@ fun rememberSongDeleteRequester(mainViewModel: MainViewModel): (List<Song>) -> U
         pendingSystemDeleteSongs = emptyList()
         if (result.resultCode == Activity.RESULT_OK && songsToDelete.isNotEmpty()) {
             mainViewModel.removeSongsFromLibrary(songsToDelete)
-            Toast.makeText(
-                context,
-                context.getString(R.string.library_deleted_songs, songsToDelete.size),
-                Toast.LENGTH_SHORT
-            ).show()
+            context.toast(context.getString(R.string.library_deleted_songs, songsToDelete.size))
         } else if (songsToDelete.isNotEmpty()) {
-            Toast.makeText(context, context.getString(R.string.library_delete_cancelled), Toast.LENGTH_SHORT).show()
+            context.toast(R.string.library_delete_cancelled)
         }
     }
 
     fun deleteDirectly(songs: List<Song>) {
         mainViewModel.deleteSongs(songs)
-        Toast.makeText(
-            context,
-            context.getString(R.string.library_deleting_songs, songs.size),
-            Toast.LENGTH_SHORT
-        ).show()
+        context.toast(context.getString(R.string.library_deleting_songs, songs.size))
     }
 
     return { songsToDelete ->
@@ -102,10 +94,10 @@ fun rememberSongDeleteResultHandler(
         pendingSystemDeleteSongs = emptyList()
         if (result.resultCode == Activity.RESULT_OK && songsToDelete.isNotEmpty()) {
             mainViewModel.removeSongsFromLibrary(songsToDelete)
-            Toast.makeText(context, context.getString(R.string.library_deleted_songs, songsToDelete.size), Toast.LENGTH_SHORT).show()
+            context.toast(context.getString(R.string.library_deleted_songs, songsToDelete.size))
             onDeleted()
         } else if (songsToDelete.isNotEmpty()) {
-            Toast.makeText(context, context.getString(R.string.library_delete_cancelled), Toast.LENGTH_SHORT).show()
+            context.toast(R.string.library_delete_cancelled)
         }
     }
     return { songsToDelete ->
@@ -113,7 +105,7 @@ fun rememberSongDeleteResultHandler(
             scope.launch {
                 val result = mainViewModel.deleteSongsResult(songsToDelete)
                 if (result.isSuccess) {
-                    Toast.makeText(context, context.getString(R.string.library_deleted_songs, songsToDelete.size), Toast.LENGTH_SHORT).show()
+                    context.toast(context.getString(R.string.library_deleted_songs, songsToDelete.size))
                     onDeleted()
                     return@launch
                 }
@@ -122,7 +114,7 @@ fun rememberSongDeleteResultHandler(
                     pendingSystemDeleteSongs = songsToDelete
                     deleteRequestLauncher.launch(IntentSenderRequest.Builder(error.intentSender).build())
                 } else {
-                    Toast.makeText(context, error?.localizedMessage ?: context.getString(R.string.song_more_metadata_save_failed), Toast.LENGTH_SHORT).show()
+                    context.toast(error?.localizedMessage ?: context.getString(R.string.song_more_metadata_save_failed))
                 }
             }
         }

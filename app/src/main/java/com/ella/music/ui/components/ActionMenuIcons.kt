@@ -6,43 +6,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ella.music.data.ActionMenuIds
 import com.ella.music.ui.player.PlayerExtraActionIds
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Album
-import top.yukonga.miuix.kmp.icon.extended.Hide
-import top.yukonga.miuix.kmp.icon.extended.CloudFill
-import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.Favorites
-import top.yukonga.miuix.kmp.icon.extended.Help
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.HorizontalSplit
-import top.yukonga.miuix.kmp.icon.extended.Image
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Link
-import top.yukonga.miuix.kmp.icon.extended.ListView
-import top.yukonga.miuix.kmp.icon.extended.Notes
-import top.yukonga.miuix.kmp.icon.extended.Pin
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.icon.extended.Playlist
-import top.yukonga.miuix.kmp.icon.extended.Remove
-import top.yukonga.miuix.kmp.icon.extended.Reset
-import top.yukonga.miuix.kmp.icon.extended.ScreenMirroring
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.icon.extended.Share
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import top.yukonga.miuix.kmp.icon.extended.Show
-import top.yukonga.miuix.kmp.icon.extended.Stopwatch
-import top.yukonga.miuix.kmp.icon.extended.Timer
-import top.yukonga.miuix.kmp.icon.extended.Tune
-import top.yukonga.miuix.kmp.icon.extended.Unpin
-import top.yukonga.miuix.kmp.icon.extended.VolumeUp
 
 // HyperOS 风格星星图标（对应 drawable/ic_rating_star_fill）
 private val MenuRatingStarIcon: ImageVector by lazy {
@@ -427,63 +396,76 @@ private val MenuEqualizerIcon: ImageVector by lazy {
 
 internal fun actionMenuIcon(id: String): ImageVector? = when (id) {
     ActionMenuIds.ADD_TO_PLAYLIST -> AddToPlaylistVectorIcon
-    ActionMenuIds.ADD_TO_QUEUE -> MiuixIcons.Regular.Playlist
+    ActionMenuIds.ADD_TO_QUEUE -> EllaIcons.Playlist
     ActionMenuIds.PLAY_NEXT -> PlayNextListIcon
-    ActionMenuIds.SHARE -> MiuixIcons.Regular.Share
-    ActionMenuIds.SPECTRUM -> MiuixIcons.Regular.Tune
-    ActionMenuIds.AI -> MiuixIcons.Regular.Help
-    ActionMenuIds.INFO -> MiuixIcons.Regular.Info
+    ActionMenuIds.SHARE -> EllaIcons.Share
+    ActionMenuIds.SPECTRUM -> EllaIcons.Tune
+    ActionMenuIds.AI -> EllaIcons.Help
+    ActionMenuIds.INFO -> EllaIcons.Info
     ActionMenuIds.RATING -> MenuRatingStarIcon
-    ActionMenuIds.EDIT_TAGS -> MiuixIcons.Regular.Edit
-    ActionMenuIds.LYRIC_TIMING -> MiuixIcons.Regular.Notes
+    ActionMenuIds.SONG_AUDIO -> MenuEqualizerIcon
+    ActionMenuIds.EDIT_TAGS -> EllaIcons.Edit
+    ActionMenuIds.LYRIC_TIMING -> EllaIcons.NotesOutline
     ActionMenuIds.AUDIO_TOOLS -> MenuAudioToolsIcon
-    ActionMenuIds.REMOVE_FROM_PLAYLIST -> MiuixIcons.Regular.Remove
-    ActionMenuIds.REMOVE_FROM_RECENT_PLAYBACK -> MiuixIcons.Regular.Delete
-    ActionMenuIds.DELETE_SINGLE_RECENT_PLAYBACK -> MiuixIcons.Regular.Delete
-    ActionMenuIds.CLEAR_RECENT_PLAYBACK -> MiuixIcons.Regular.Delete
-    ActionMenuIds.DELETE -> MiuixIcons.Regular.Delete
-    ActionMenuIds.AUDIO_OUTPUT -> MiuixIcons.Regular.VolumeUp
-    ActionMenuIds.CASTING -> MiuixIcons.Regular.ScreenMirroring
-    ActionMenuIds.AB_REPEAT -> MiuixIcons.Regular.Reset
-    ActionMenuIds.REMOTE_QUALITY -> MiuixIcons.Regular.CloudFill
-    ActionMenuIds.LANDSCAPE -> MiuixIcons.Regular.HorizontalSplit
+    ActionMenuIds.REMOVE_FROM_PLAYLIST -> EllaIcons.Remove
+    ActionMenuIds.REMOVE_FROM_RECENT_PLAYBACK -> EllaIcons.Delete
+    ActionMenuIds.DELETE_SINGLE_RECENT_PLAYBACK -> EllaIcons.Delete
+    ActionMenuIds.CLEAR_RECENT_PLAYBACK -> EllaIcons.Delete
+    ActionMenuIds.DELETE -> EllaIcons.Delete
+    ActionMenuIds.AUDIO_OUTPUT -> EllaIcons.VolumeUp
+    ActionMenuIds.CASTING -> EllaIcons.ScreenMirroring
+    ActionMenuIds.AB_REPEAT -> EllaIcons.Reset
+    ActionMenuIds.REMOTE_QUALITY -> EllaIcons.Cloud
+    ActionMenuIds.LANDSCAPE -> EllaIcons.HorizontalSplit
     ActionMenuIds.POSTER_WALL -> com.ella.music.ui.poster.PosterWallIcon
-    ActionMenuIds.LYRICS_DISPLAY -> MiuixIcons.Regular.Notes
-    ActionMenuIds.MINI_LYRICS_STYLE -> MiuixIcons.Regular.Notes
-    ActionMenuIds.DYNAMIC_COVER -> MiuixIcons.Regular.Image
+    ActionMenuIds.LYRIC_THEATER -> com.ella.music.ui.poster.PosterWallIcon
+    ActionMenuIds.LYRICS_DISPLAY -> EllaIcons.NotesOutline
+    ActionMenuIds.MINI_LYRICS_STYLE -> EllaIcons.NotesOutline
+    ActionMenuIds.DYNAMIC_COVER -> EllaIcons.ImageOutline
     ActionMenuIds.VISUALIZER -> MenuVisualizerIcon
-    ActionMenuIds.ONLINE_LYRICS -> MiuixIcons.Regular.Search
-    ActionMenuIds.LYRIC_OFFSET -> MiuixIcons.Regular.Timer
+    ActionMenuIds.ONLINE_LYRICS -> EllaIcons.Search
+    ActionMenuIds.LYRIC_OFFSET -> EllaIcons.Timer
     ActionMenuIds.SPEED -> MaterialSpeedIcon
     ActionMenuIds.EQUALIZER -> MenuEqualizerIcon
     ActionMenuIds.TIMER -> MenuSleepTimerIcon
-    ActionMenuIds.KEEP_SCREEN_ON -> MiuixIcons.Regular.Show
-    ActionMenuIds.DOWNLOAD_MV, ActionMenuIds.DOWNLOAD -> MiuixIcons.Regular.Download
+    ActionMenuIds.KEEP_SCREEN_ON -> EllaIcons.Show
+    ActionMenuIds.DOWNLOAD_MV, ActionMenuIds.DOWNLOAD -> EllaIcons.Download
     ActionMenuIds.VIEW_MV -> MenuMusicVideoIcon
-    ActionMenuIds.SONG_COMMENTS, ActionMenuIds.MV_COMMENTS, ActionMenuIds.SONG_WIKI -> MiuixIcons.Regular.Notes
-    PlayerExtraActionIds.LYRIC_SHARE -> MiuixIcons.Regular.Notes
+    ActionMenuIds.SONG_COMMENTS, ActionMenuIds.MV_COMMENTS, ActionMenuIds.SONG_WIKI -> EllaIcons.NotesOutline
+    PlayerExtraActionIds.LYRIC_SHARE -> EllaIcons.NotesOutline
     else -> null
 }
 
+/**
+ * Size to draw an action-menu icon at. The rating star is enlarged by the shared factor so it
+ * carries the same visual weight as the heart-shaped favorites entry next to it (#815).
+ */
+internal fun actionMenuIconSize(id: String, baseSize: Dp): Dp =
+    if (id == ActionMenuIds.RATING) baseSize.scaledRatingStarSize() else baseSize
+
+/** Same as [actionMenuIconSize] for callers that only hold the vector returned by [actionMenuIcon]. */
+internal fun actionMenuIconSizeFor(vector: ImageVector?, baseSize: Dp): Dp =
+    if (vector === MenuRatingStarIcon) baseSize.scaledRatingStarSize() else baseSize
+
 internal object ActionMenuCommonIcons {
-    val add = MiuixIcons.Regular.Add
-    val album = MiuixIcons.Regular.Album
-    val artist = MiuixIcons.Regular.ContactsCircle
-    val block = MiuixIcons.Regular.Hide
-    val delete = MiuixIcons.Regular.Delete
-    val download = MiuixIcons.Regular.Download
-    val edit = MiuixIcons.Regular.Edit
-    val favorites = MiuixIcons.Regular.Favorites
-    val home = MiuixIcons.Regular.Home
-    val info = MiuixIcons.Regular.Info
-    val link = MiuixIcons.Regular.Link
-    val list = MiuixIcons.Regular.ListView
-    val notes = MiuixIcons.Regular.Notes
-    val pin = MiuixIcons.Regular.Pin
-    val play = MiuixIcons.Regular.Play
-    val playlist = MiuixIcons.Regular.Playlist
-    val share = MiuixIcons.Regular.Share
-    val stopwatch = MiuixIcons.Regular.Stopwatch
-    val tune = MiuixIcons.Regular.Tune
-    val unpin = MiuixIcons.Regular.Unpin
+    val add = EllaIcons.Add
+    val album = EllaIcons.Album
+    val artist = EllaIcons.ContactsCircle
+    val block = EllaIcons.Hide
+    val delete = EllaIcons.Delete
+    val download = EllaIcons.Download
+    val edit = EllaIcons.Edit
+    val favorites = EllaIcons.FavoriteOutline
+    val home = EllaIcons.HomeOutline
+    val info = EllaIcons.Info
+    val link = EllaIcons.Link
+    val list = EllaIcons.ListView
+    val notes = EllaIcons.NotesOutline
+    val pin = EllaIcons.Pin
+    val play = EllaIcons.Play
+    val playlist = EllaIcons.Playlist
+    val share = EllaIcons.Share
+    val stopwatch = EllaIcons.Stopwatch
+    val tune = EllaIcons.Tune
+    val unpin = EllaIcons.Unpin
 }

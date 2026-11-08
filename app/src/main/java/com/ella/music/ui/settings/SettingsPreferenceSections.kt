@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -22,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -34,12 +36,13 @@ import com.ella.music.data.repository.MusicRepository
 import com.ella.music.data.ai.AiProviderClient
 import com.ella.music.data.ai.OpenAiSongInterpretationConfig
 import com.ella.music.data.ai.resolveAiApiProtocol
-import com.ella.music.ui.components.TagEditorOptionIds
 import com.ella.music.ui.components.ellaOverlayCardColor
-import com.ella.music.ui.components.SpectrumViewerLauncher
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.EllaMiuixDialog
 import com.ella.music.ui.components.EllaMiuixDialogActions
+import com.ella.music.ui.components.SettingsEditSheet
+import com.ella.music.ui.components.ExternalAudioToolSettingsCategory
+import com.ella.music.ui.components.ExternalAudioToolSettingsSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,11 +53,11 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
+import com.ella.music.ui.components.EllaSpinnerPreference
+import com.ella.music.ui.components.toast
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -65,9 +68,9 @@ internal fun SettingsHomeCustomizeSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
-    val homeFeatureWallpaperUri by settingsManager.homeFeatureWallpaperUri.collectAsState(initial = "")
-    val continuePlaybackRowVisible by settingsManager.continuePlaybackRowVisible.collectAsState(initial = true)
-    val categoryContinuePlaybackRowVisible by settingsManager.categoryContinuePlaybackRowVisible.collectAsState(initial = true)
+    val homeFeatureWallpaperUri by settingsManager.homeFeatureWallpaperUri.collectAsStateSeeded(initial = "")
+    val continuePlaybackRowVisible by settingsManager.continuePlaybackRowVisible.collectAsStateSeeded(initial = true)
+    val categoryContinuePlaybackRowVisible by settingsManager.categoryContinuePlaybackRowVisible.collectAsStateSeeded(initial = true)
     val homeFeatureWallpaperPicker = rememberAppearanceImagePicker(
         currentUri = homeFeatureWallpaperUri,
         imageName = "home_feature_wallpaper",
@@ -159,13 +162,24 @@ internal fun SettingsLibrarySourceSection(
     onOpenWebDavConfig: (() -> Unit)? = null,
     onOpenSmbConfig: (() -> Unit)? = null,
     onOpenTransferConfig: ((String) -> Unit)? = null,
+    onOpenSourcePlugins: (() -> Unit)? = null,
     mainViewModel: com.ella.music.viewmodel.MainViewModel? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
-    val librarySource by settingsManager.librarySource.collectAsState(initial = "")
+    val librarySource by settingsManager.librarySource.collectAsStateSeeded(initial = "")
     var showNeteaseAccount by remember { mutableStateOf(false) }
+    val installedSourcePlugins by com.ella.music.data.sourceplugin.SourcePluginRegistry
+        .plugins(context).collectAsStateSeeded(initial = emptyList())
+    var pluginAccountTarget by remember {
+        mutableStateOf<com.ella.music.data.sourceplugin.SourcePluginConfig?>(null)
+    }
+    pluginAccountTarget?.let { target ->
+        com.ella.music.ui.online.SourcePluginAccountSheet(
+            target, onDismiss = { pluginAccountTarget = null }, mainViewModel = mainViewModel
+        )
+    }
     val neteaseSearchRequest = SettingsSearchFocus.request
     LaunchedEffect(neteaseSearchRequest) {
         if (neteaseSearchRequest?.sheet == "netease_quality") showNeteaseAccount = true
@@ -183,7 +197,9 @@ internal fun SettingsLibrarySourceSection(
         SettingsManager.LIBRARY_SOURCE_SMB to stringResource(R.string.smb_title),
         SettingsManager.LIBRARY_SOURCE_FTP to stringResource(R.string.ftp_library_title),
         SettingsManager.LIBRARY_SOURCE_SFTP to stringResource(R.string.sftp_library_title)
-    )
+    ) + installedSourcePlugins.map {
+        com.ella.music.data.sourceplugin.sourcePluginSourceKey(it.id) to it.name
+    }
     val librarySourceEntries = librarySourceOptions.map { DropdownItem(title = it.second) }
     val selectedLibrarySourceIndex = librarySourceOptions
         .indexOfFirst { it.first == librarySource }
@@ -197,7 +213,7 @@ internal fun SettingsLibrarySourceSection(
                 if (librarySource.isNotBlank() /* search-reveal */ || SettingsSearchFocus.reveals(R.string.settings_library_source)) {
                     // search-anchor:start
                     SettingsSearchAnchor(R.string.settings_library_source) {
-                    WindowSpinnerPreference(
+                    EllaSpinnerPreference(
                         title = stringResource(R.string.settings_library_source),
                         summary = stringResource(R.string.settings_library_source_summary),
                         items = librarySourceEntries,
@@ -311,7 +327,27 @@ internal fun SettingsLibrarySourceSection(
                     )
                     } // search-anchor:end
                 }
+                else -> {
+                    if (com.ella.music.data.sourceplugin.isSourcePluginKey(librarySource)) {
+                        val plugin = installedSourcePlugins.firstOrNull {
+                            it.id == com.ella.music.data.sourceplugin.sourcePluginKeyOf(librarySource)
+                        }
+                        ArrowPreference(
+                            title = plugin?.name ?: stringResource(R.string.source_plugin_settings_title),
+                            summary = stringResource(R.string.source_plugin_account_summary, plugin?.author.orEmpty()),
+                            onClick = { plugin?.let { pluginAccountTarget = it } }
+                        )
+                    }
+                }
             }
+            // search-anchor:start
+            SettingsSearchAnchor(R.string.source_plugin_manage_entry) {
+            ArrowPreference(
+                title = stringResource(R.string.source_plugin_manage_entry),
+                summary = stringResource(R.string.source_plugin_settings_summary),
+                onClick = { onOpenSourcePlugins?.invoke() }
+            )
+            } // search-anchor:end
         }
     }
 }
@@ -323,9 +359,9 @@ internal fun SettingsAiInterpretationSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
-    val openAiApiKey by settingsManager.openAiApiKey.collectAsState(initial = "")
-    val openAiBaseUrl by settingsManager.openAiBaseUrl.collectAsState(initial = SettingsManager.DEFAULT_OPENAI_BASE_URL)
-    val openAiModel by settingsManager.openAiModel.collectAsState(initial = SettingsManager.DEFAULT_OPENAI_MODEL)
+    val openAiApiKey by settingsManager.openAiApiKey.collectAsStateSeeded(initial = "")
+    val openAiBaseUrl by settingsManager.openAiBaseUrl.collectAsStateSeeded(initial = SettingsManager.DEFAULT_OPENAI_BASE_URL)
+    val openAiModel by settingsManager.openAiModel.collectAsStateSeeded(initial = SettingsManager.DEFAULT_OPENAI_MODEL)
     val aiApiProtocol by settingsManager.aiApiProtocol.collectAsState(
         initial = SettingsManager.AI_API_PROTOCOL_COMPATIBLE
     )
@@ -371,7 +407,7 @@ internal fun SettingsAiInterpretationSection(
 
             // search-anchor:start
             SettingsSearchAnchor(R.string.settings_ai_protocol) {
-            WindowSpinnerPreference(
+            EllaSpinnerPreference(
                 title = stringResource(R.string.settings_ai_protocol),
                 summary = protocolLabels[selectedProtocol],
                 items = protocolEntries,
@@ -409,22 +445,14 @@ internal fun SettingsAiInterpretationSection(
                                 }.onSuccess { models ->
                                     fetchedModels = models
                                     if (models.isEmpty()) {
-                                        Toast.makeText(
-                                            context,
-                                            R.string.settings_ai_models_empty,
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        context.toast(R.string.settings_ai_models_empty)
                                     } else {
                                         modelSheetVisible = true
                                     }
                                 }.onFailure { error ->
-                                    Toast.makeText(
-                                        context,
-                                        error.message.orEmpty().ifBlank {
+                                    context.toast(error.message.orEmpty().ifBlank {
                                             context.getString(R.string.settings_ai_models_fetch_failed)
-                                        },
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                        }, Toast.LENGTH_LONG)
                                 }
                                 fetchingModels = false
                             }
@@ -432,7 +460,7 @@ internal fun SettingsAiInterpretationSection(
                         enabled = canFetchModels
                     ) {
                         Icon(
-                            imageVector = MiuixIcons.Basic.Search,
+                            imageVector = EllaIcons.Search,
                             contentDescription = stringResource(R.string.settings_ai_fetch_models),
                             tint = if (canFetchModels) {
                                 MiuixTheme.colorScheme.primary
@@ -489,8 +517,8 @@ internal fun SettingsMcpSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
-    val mcpServerEnabled by settingsManager.mcpServerEnabled.collectAsState(initial = false)
-    val webMusicServerEnabled by settingsManager.webMusicServerEnabled.collectAsState(initial = false)
+    val mcpServerEnabled by settingsManager.mcpServerEnabled.collectAsStateSeeded(initial = false)
+    val webMusicServerEnabled by settingsManager.webMusicServerEnabled.collectAsStateSeeded(initial = false)
     val uriHandler = LocalUriHandler.current
     val webAddresses = remember(webMusicServerEnabled) {
         if (webMusicServerEnabled) com.ella.music.web.WebMusicService.accessAddresses() else emptyList()
@@ -530,7 +558,7 @@ internal fun SettingsMcpSection(
                     val token = com.ella.music.mcp.McpServerService.getOrCreateAuthToken(context)
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("Halcyon MCP bearer token", "Bearer $token"))
-                    Toast.makeText(context, R.string.settings_mcp_auth_token_copied, Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.settings_mcp_auth_token_copied)
                 }
             )
             } // search-anchor:end
@@ -554,11 +582,7 @@ internal fun SettingsMcpSection(
                             if (enabled) {
                                 if (!com.ella.music.web.WebMusicService.start(context)) {
                                     settingsManager.setWebMusicServerEnabled(false)
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        R.string.web_music_beta_start_failed,
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
+                                    context.toast(R.string.web_music_beta_start_failed, Toast.LENGTH_LONG)
                                 }
                             } else {
                                 com.ella.music.web.WebMusicService.stop(context)
@@ -611,8 +635,8 @@ internal fun SettingsLyricShareSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
-    val lyricShareCustomInfo by settingsManager.lyricShareCustomInfo.collectAsState(initial = "")
-    val lyricShareExportFolderUri by settingsManager.lyricShareExportFolderUri.collectAsState(initial = "")
+    val lyricShareCustomInfo by settingsManager.lyricShareCustomInfo.collectAsStateSeeded(initial = "")
+    val lyricShareExportFolderUri by settingsManager.lyricShareExportFolderUri.collectAsStateSeeded(initial = "")
     val lyricShareExportFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -620,7 +644,7 @@ internal fun SettingsLyricShareSection(
         val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching { context.contentResolver.takePersistableUriPermission(uri, readWrite) }
         scope.launch { settingsManager.setLyricShareExportFolderUri(uri.toString()) }
-        Toast.makeText(context, context.getString(R.string.settings_lyric_share_folder_saved), Toast.LENGTH_SHORT).show()
+        context.toast(R.string.settings_lyric_share_folder_saved)
     }
 
     SmallTitle(text = stringResource(R.string.settings_lyric_share_card))
@@ -658,7 +682,7 @@ internal fun SettingsLyricShareSection(
                     summary = stringResource(R.string.settings_lyric_share_folder_remove_summary),
                     onClick = {
                         scope.launch { settingsManager.setLyricShareExportFolderUri("") }
-                        Toast.makeText(context, context.getString(R.string.settings_lyric_share_folder_cleared), Toast.LENGTH_SHORT).show()
+                        context.toast(R.string.settings_lyric_share_folder_cleared)
                     }
                 )
                 } // search-anchor:end
@@ -675,55 +699,9 @@ internal fun SettingsTagScrapingSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
-    val metadataEditorId by settingsManager.metadataEditorId.collectAsState(initial = TagEditorOptionIds.ASK_EACH_TIME)
-    val lyricTimingEditorId by settingsManager.lyricTimingEditorId.collectAsState(initial = TagEditorOptionIds.ASK_EACH_TIME)
-    val spectrumViewerId by settingsManager.spectrumViewerId.collectAsState(initial = SpectrumViewerLauncher.BUILTIN)
-
-    val editorAskEveryTime = stringResource(R.string.settings_editor_ask_every_time)
-    val editorBuiltinCustomTag = stringResource(R.string.settings_editor_builtin_custom_tag)
-    val editorBuiltinLyricTiming = stringResource(R.string.settings_editor_builtin_lyric_timing)
-    val editorLunaBeatMetadata = stringResource(R.string.settings_editor_lunabeat_metadata)
-    val editorMusicTag = stringResource(R.string.settings_editor_music_tag)
-    val editorSpotiFlac = stringResource(R.string.settings_editor_spotiflac)
-    val editorLunaBeatLyricTiming = stringResource(R.string.settings_editor_lunabeat_lyric_timing)
-    val metadataEditorOptions = listOf(
-        TagEditorOptionIds.ASK_EACH_TIME to editorAskEveryTime,
-        TagEditorOptionIds.BUILTIN_CUSTOM_TAG to editorBuiltinCustomTag,
-        TagEditorOptionIds.LYRICO to "Lyrico",
-        TagEditorOptionIds.LUNABEAT_METADATA to editorLunaBeatMetadata,
-        TagEditorOptionIds.MUSIC_TAG to editorMusicTag,
-        TagEditorOptionIds.SPOTIFLAC to editorSpotiFlac
-    )
-    val lyricTimingEditorOptions = listOf(
-        TagEditorOptionIds.ASK_EACH_TIME to editorAskEveryTime,
-        TagEditorOptionIds.BUILTIN_LYRIC_TIMING to editorBuiltinLyricTiming,
-        TagEditorOptionIds.LUNABEAT_LYRIC_TIMING to editorLunaBeatLyricTiming
-    )
-    val spectrumViewerOptions = listOf(
-        SpectrumViewerLauncher.ASK_EACH_TIME to stringResource(R.string.settings_editor_ask_every_time),
-        SpectrumViewerLauncher.BUILTIN to stringResource(R.string.settings_spectrum_builtin),
-        SpectrumViewerLauncher.ASPECT_PRO to stringResource(R.string.settings_spectrum_aspect_pro),
-        SpectrumViewerLauncher.KASPEK to stringResource(R.string.settings_spectrum_kaspek),
-        SpectrumViewerLauncher.HEARUSY to stringResource(R.string.settings_spectrum_hearusy)
-    )
-    val metadataEditorIndex = metadataEditorOptions
-        .indexOfFirst { it.first == metadataEditorId }
-        .takeIf { it >= 0 }
-        ?: 0
-    val lyricTimingEditorIndex = lyricTimingEditorOptions
-        .indexOfFirst { it.first == lyricTimingEditorId }
-        .takeIf { it >= 0 }
-        ?: 0
-    val spectrumViewerIndex = spectrumViewerOptions.indexOfFirst { it.first == spectrumViewerId }.takeIf { it >= 0 } ?: 0
-    val metadataEditorEntries = remember(metadataEditorOptions) {
-        metadataEditorOptions.map { DropdownItem(title = it.second) }
-    }
-    val lyricTimingEditorEntries = remember(lyricTimingEditorOptions) {
-        lyricTimingEditorOptions.map { DropdownItem(title = it.second) }
-    }
-    val spectrumViewerEntries = remember(spectrumViewerOptions) {
-        spectrumViewerOptions.map { DropdownItem(title = it.second) }
-    }
+    val customFieldLabels by settingsManager.customFieldLabels.collectAsStateSeeded(initial = "")
+    var showCustomFieldLabelsEditor by remember { mutableStateOf(false) }
+    var externalToolCategory by remember { mutableStateOf<ExternalAudioToolSettingsCategory?>(null) }
 
     SmallTitle(text = stringResource(R.string.settings_tag_scraping))
 
@@ -734,62 +712,79 @@ internal fun SettingsTagScrapingSection(
             SettingsFocusAnchor(active = highlightKey == "tag_scraping") {
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.settings_metadata_editor) {
-                WindowSpinnerPreference(
+                ArrowPreference(
                     title = stringResource(R.string.settings_metadata_editor),
                     summary = stringResource(R.string.settings_metadata_editor_summary),
-                    items = metadataEditorEntries,
-                    selectedIndex = metadataEditorIndex,
-                    onSelectedIndexChange = { index ->
-                        scope.launch {
-                            settingsManager.setMetadataEditorId(
-                                metadataEditorOptions.getOrNull(index)?.first.orEmpty()
-                            )
-                        }
-                    }
+                    onClick = { externalToolCategory = ExternalAudioToolSettingsCategory.Metadata }
                 )
                 } // search-anchor:end
 
             }
             // search-anchor:start
             SettingsSearchAnchor(R.string.settings_lyric_timing_editor) {
-            WindowSpinnerPreference(
+            ArrowPreference(
                 title = stringResource(R.string.settings_lyric_timing_editor),
                 summary = stringResource(R.string.settings_lyric_timing_editor_summary),
-                items = lyricTimingEditorEntries,
-                selectedIndex = lyricTimingEditorIndex,
-                onSelectedIndexChange = { index ->
-                    scope.launch {
-                        settingsManager.setLyricTimingEditorId(
-                            lyricTimingEditorOptions.getOrNull(index)?.first.orEmpty()
-                        )
-                    }
-                }
+                onClick = { externalToolCategory = ExternalAudioToolSettingsCategory.LyricTiming }
+            )
+            } // search-anchor:end
+
+            // search-anchor:start
+            SettingsSearchAnchor(R.string.settings_custom_field_labels) {
+            ArrowPreference(
+                title = stringResource(R.string.settings_custom_field_labels),
+                summary = stringResource(R.string.settings_custom_field_labels_summary),
+                onClick = { showCustomFieldLabelsEditor = true }
             )
             } // search-anchor:end
 
             // search-anchor:start
             SettingsSearchAnchor(R.string.settings_spectrum_viewer) {
-            WindowSpinnerPreference(
+            ArrowPreference(
                 title = stringResource(R.string.settings_spectrum_viewer),
                 summary = stringResource(R.string.settings_spectrum_viewer_summary),
-                items = spectrumViewerEntries,
-                selectedIndex = spectrumViewerIndex,
-                onSelectedIndexChange = { index ->
-                    scope.launch {
-                        settingsManager.setSpectrumViewerId(spectrumViewerOptions.getOrNull(index)?.first.orEmpty())
-                    }
-                }
+                onClick = { externalToolCategory = ExternalAudioToolSettingsCategory.Spectrum }
             )
             } // search-anchor:end
 
         }
+    }
+    if (showCustomFieldLabelsEditor) {
+        var draft by rememberSaveable(customFieldLabels) { mutableStateOf(customFieldLabels) }
+        SettingsEditSheet(
+            show = true,
+            title = stringResource(R.string.settings_custom_field_labels),
+            subtitle = stringResource(R.string.settings_custom_field_labels_summary),
+            onDismissRequest = { showCustomFieldLabelsEditor = false },
+            onSave = {
+                scope.launch { settingsManager.setCustomFieldLabels(draft) }
+                showCustomFieldLabelsEditor = false
+            }
+        ) {
+            TextField(
+                value = draft,
+                onValueChange = { draft = it },
+                label = stringResource(R.string.settings_custom_field_labels),
+                singleLine = false,
+                minLines = 6,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            )
+        }
+    }
+
+    externalToolCategory?.let { category ->
+        ExternalAudioToolSettingsSheet(
+            category = category,
+            onDismissRequest = { externalToolCategory = null }
+        )
     }
 }
 
 
 private enum class ScanAdvancedSheet {
     SplitRules,
-    SearchScope
+    SearchScope,
+    AlbumMerge
 }
 
 @Composable
@@ -799,24 +794,27 @@ internal fun SettingsScanSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
-    val autoScanLocalPlaylists by settingsManager.autoScanLocalPlaylists.collectAsState(initial = false)
-    val coldStartAutoScan by settingsManager.coldStartAutoScan.collectAsState(initial = SettingsManager.DEFAULT_COLD_START_AUTO_SCAN)
-    val minDurationSec by settingsManager.minDurationSec.collectAsState(initial = 15)
-    val filterVideoFiles by settingsManager.filterVideoFiles.collectAsState(initial = true)
-    val folderNameAsAlbumWhenMissing by settingsManager.folderNameAsAlbumWhenMissing.collectAsState(initial = false)
+    val autoScanLocalPlaylists by settingsManager.autoScanLocalPlaylists.collectAsStateSeeded(initial = false)
+    val coldStartAutoScan by settingsManager.coldStartAutoScan.collectAsStateSeeded(initial = SettingsManager.DEFAULT_COLD_START_AUTO_SCAN)
+    val minDurationSec by settingsManager.minDurationSec.collectAsStateSeeded(initial = 15)
+    val filterVideoFiles by settingsManager.filterVideoFiles.collectAsStateSeeded(initial = true)
+    val folderNameAsAlbumWhenMissing by settingsManager.folderNameAsAlbumWhenMissing.collectAsStateSeeded(initial = false)
     var confirmAutoPlaylistScan by remember { mutableStateOf(false) }
     val artistSeparators by settingsManager.artistSeparators.collectAsState(
         initial = SettingsManager.DEFAULT_ARTIST_SEPARATORS
     )
-    val artistProtectedNames by settingsManager.artistProtectedNames.collectAsState(initial = "")
-    val parseFeaturedArtists by settingsManager.parseFeaturedArtists.collectAsState(initial = false)
+    val artistProtectedNames by settingsManager.artistProtectedNames.collectAsStateSeeded(initial = "")
+    val parseFeaturedArtists by settingsManager.parseFeaturedArtists.collectAsStateSeeded(initial = false)
     val genreSeparators by settingsManager.genreSeparators.collectAsState(
         initial = SettingsManager.DEFAULT_GENRE_SEPARATORS
     )
-    val genreProtectedNames by settingsManager.genreProtectedNames.collectAsState(initial = "")
-    val tagIgnoreCase by settingsManager.tagIgnoreCase.collectAsState(initial = false)
-    val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = true)
-    val showArtistIntroduction by settingsManager.showArtistIntroduction.collectAsState(initial = true)
+    val genreProtectedNames by settingsManager.genreProtectedNames.collectAsStateSeeded(initial = "")
+    val tagIgnoreCase by settingsManager.tagIgnoreCase.collectAsStateSeeded(initial = false)
+    val albumMergeFields by settingsManager.albumMergeFields.collectAsState(
+        initial = SettingsManager.DEFAULT_ALBUM_MERGE_FIELDS
+    )
+    val showAlbumArtists by settingsManager.showAlbumArtists.collectAsStateSeeded(initial = true)
+    val showArtistIntroduction by settingsManager.showArtistIntroduction.collectAsStateSeeded(initial = true)
     val artistBioDownload by settingsManager.artistBioDownload.collectAsState(
         initial = SettingsManager.DEFAULT_ARTIST_BIO_DOWNLOAD
     )
@@ -826,15 +824,12 @@ internal fun SettingsScanSection(
     val searchAllSongMatchTypes by settingsManager.searchAllSongMatchTypes.collectAsState(
         initial = SettingsManager.SEARCH_ALL_SONG_MATCH_TYPES
     )
-    val songRatingDisplayMode by settingsManager.songRatingDisplayMode.collectAsState(
-        initial = SettingsManager.SONG_RATING_DISPLAY_STAR_NUMBER
-    )
-
     var activeSheet by remember { mutableStateOf<ScanAdvancedSheet?>(null) }
     LaunchedEffect(highlightKey) {
         activeSheet = when (highlightKey) {
             "artist_separators", "artist_protected_names", "genre_separators", "genre_protected_names" ->
                 ScanAdvancedSheet.SplitRules
+            "album_merge_fields" -> ScanAdvancedSheet.AlbumMerge
             "search_all_categories", "search_all_song_match_types" -> ScanAdvancedSheet.SearchScope
             else -> null
         }
@@ -976,7 +971,7 @@ internal fun SettingsScanSection(
                     .coerceIn(bioLabels.indices)
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.settings_artist_bio_download) {
-                WindowSpinnerPreference(
+                EllaSpinnerPreference(
                     title = stringResource(R.string.settings_artist_bio_download),
                     summary = stringResource(R.string.settings_artist_bio_download_summary),
                     items = bioLabels.map { DropdownItem(title = it) },
@@ -989,29 +984,6 @@ internal fun SettingsScanSection(
 
             }
             ArtistBiographyRuleSettings(settingsManager)
-            SettingsFocusAnchor(active = highlightKey == "song_rating_display_stars") {
-                // search-anchor:start
-                SettingsSearchAnchor(R.string.settings_song_rating_display_stars) {
-                SwitchPreference(
-                    title = stringResource(R.string.settings_song_rating_display_stars),
-                    summary = if (songRatingDisplayMode == SettingsManager.SONG_RATING_DISPLAY_STARS) {
-                        stringResource(R.string.settings_song_rating_display_stars_summary)
-                    } else {
-                        stringResource(R.string.settings_song_rating_display_number_summary)
-                    },
-                    checked = songRatingDisplayMode == SettingsManager.SONG_RATING_DISPLAY_STARS,
-                    onCheckedChange = { enabled ->
-                        scope.launch {
-                            settingsManager.setSongRatingDisplayMode(
-                                if (enabled) SettingsManager.SONG_RATING_DISPLAY_STARS
-                                else SettingsManager.SONG_RATING_DISPLAY_STAR_NUMBER
-                            )
-                        }
-                    }
-                )
-                } // search-anchor:end
-
-            }
         }
     }
 
@@ -1048,6 +1020,17 @@ internal fun SettingsScanSection(
                 } // search-anchor:end
 
             }
+            SettingsFocusAnchor(active = highlightKey == "album_merge_fields") {
+                // search-anchor:start
+                SettingsSearchAnchor(R.string.settings_album_merge_strategy) {
+                ArrowPreference(
+                    title = stringResource(R.string.settings_album_merge_strategy),
+                    summary = stringResource(R.string.settings_album_merge_strategy_summary),
+                    onClick = { activeSheet = ScanAdvancedSheet.AlbumMerge }
+                )
+                } // search-anchor:end
+
+            }
             SettingsFocusAnchor(active = highlightKey == "search_all_categories" || highlightKey == "search_all_song_match_types") {
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.settings_search_all_categories) {
@@ -1073,6 +1056,40 @@ internal fun SettingsScanSection(
             settingsManager.setGenreProtectedNames(values[3])
         } }
     )
+
+    EllaMiuixBottomSheet(
+        show = activeSheet == ScanAdvancedSheet.AlbumMerge,
+        title = stringResource(R.string.settings_album_merge_strategy),
+        onDismissRequest = { activeSheet = null }
+    ) {
+        SettingsCardGroup {
+            Column {
+                top.yukonga.miuix.kmp.basic.Text(
+                    text = stringResource(R.string.custom_category_album_merge),
+                    color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 12.sp,
+                    modifier = androidx.compose.ui.Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp)
+                )
+                com.ella.music.data.CustomMetadataCategory.ALBUM_MERGE_FIELD_ORDER.forEach { field ->
+                    val locked = field == com.ella.music.data.CustomMetadataCategory.MERGE_ALBUM
+                    val enabled = locked || field in albumMergeFields.split(',')
+                    SwitchPreference(
+                        title = stringResource(albumMergeFieldLabel(field)),
+                        checked = enabled,
+                        enabled = !locked,
+                        onCheckedChange = { checked ->
+                            val current = albumMergeFields.split(',').filter { it.isNotBlank() }
+                            val next = com.ella.music.data.CustomMetadataCategory.ALBUM_MERGE_FIELD_ORDER.filter {
+                                it == com.ella.music.data.CustomMetadataCategory.MERGE_ALBUM ||
+                                    (if (checked) it in current + field else it in current - field)
+                            }
+                            scope.launch { settingsManager.setAlbumMergeFields(next.joinToString(",")) }
+                        }
+                    )
+                }
+            }
+        }
+    }
 
     EllaMiuixBottomSheet(
         show = activeSheet == ScanAdvancedSheet.SearchScope,
@@ -1120,6 +1137,7 @@ private fun SearchAllCategoryTypesPreference(
         "composer" to R.string.library_search_composers,
         "arranger" to R.string.library_search_arrangers,
         "lyricist" to R.string.library_search_lyricists,
+        "producer" to R.string.library_search_producers,
         "genre" to R.string.library_search_genres,
         "year" to R.string.library_search_years
     )
@@ -1162,6 +1180,7 @@ private fun SearchAllSongMatchTypesPreference(
         "lyricist" to R.string.library_search_match_lyricist,
         "composer" to R.string.library_search_match_composer,
         "arranger" to R.string.library_search_match_arranger,
+        "producer" to R.string.library_search_match_producer,
         "album_artist" to R.string.library_search_match_album_artist,
         "genre" to R.string.library_search_match_genre,
         "year" to R.string.library_search_match_year,

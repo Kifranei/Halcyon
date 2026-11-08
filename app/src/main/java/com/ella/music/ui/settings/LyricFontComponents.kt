@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,10 +32,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -164,7 +161,7 @@ internal fun SystemFontEntryCard(
                 }
             }
             Icon(
-                imageVector = MiuixIcons.Basic.ArrowRight,
+                imageVector = EllaIcons.ChevronForward,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp)
@@ -224,7 +221,7 @@ internal fun FontChoiceItem(
             }
             if (selected) {
                 Icon(
-                    imageVector = MiuixIcons.Basic.Check,
+                    imageVector = EllaIcons.Ok,
                     contentDescription = null,
                     tint = MiuixTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
@@ -235,7 +232,7 @@ internal fun FontChoiceItem(
                 Spacer(modifier = Modifier.width(12.dp))
                 IconButton(onClick = onDelete) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Delete,
+                        imageVector = EllaIcons.Delete,
                         contentDescription = stringResource(R.string.common_delete),
                         tint = MiuixTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)

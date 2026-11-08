@@ -33,7 +33,7 @@ internal fun MusicVideoActionMenu(
                 stringResource(R.string.song_more_artist_entry, artists.joinToString(" / ").ifBlank { stringResource(R.string.player_unknown_artist) }),
                 {
                     when (artists.size) {
-                        0 -> Toast.makeText(context, R.string.song_more_no_artist_jump, Toast.LENGTH_SHORT).show()
+                        0 -> context.toast(R.string.song_more_no_artist_jump)
                         1 -> { onDismiss(); onNavigateToArtist(artists.first()) }
                         else -> {
                             // Close this sheet before mounting the picker in the parent. Keeping

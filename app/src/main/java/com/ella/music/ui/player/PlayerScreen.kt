@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 
 package com.ella.music.ui.player
 
@@ -65,6 +65,7 @@ import com.ella.music.ui.components.copySelectedLyricText
 import com.ella.music.ui.components.LyricShareOptions
 import com.ella.music.ui.components.saveLyricCardToPictures
 import com.ella.music.ui.components.shareLyricCard
+import com.ella.music.ui.components.toast
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import com.ella.music.ui.settings.rememberMusicVideoSyncPermissionLauncher
@@ -462,7 +463,7 @@ fun PlayerScreen(
         val text = copySelectedLyricText(lines, options)
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.lyric_share_copy), text))
-        Toast.makeText(context, context.getString(R.string.lyric_share_copied), Toast.LENGTH_SHORT).show()
+        context.toast(R.string.lyric_share_copied)
     }
     fun saveSelectedLyrics(lines: List<LyricLine>, options: LyricShareOptions) {
         val request = lyricShareRequest ?: return
@@ -479,7 +480,7 @@ fun PlayerScreen(
                 options = options
             )
         ) {
-            Toast.makeText(context, context.getString(R.string.lyric_share_saved), Toast.LENGTH_SHORT).show()
+            context.toast(R.string.lyric_share_saved)
         }
     }
     var videoShareProgress by remember { mutableStateOf<LyricVideoProgress?>(null) }
@@ -524,7 +525,7 @@ fun PlayerScreen(
                 }
             } else {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, context.getString(R.string.lyric_video_share_failed), Toast.LENGTH_SHORT).show()
+                    context.toast(R.string.lyric_video_share_failed)
                 }
             }
         }
@@ -547,7 +548,7 @@ fun PlayerScreen(
         }
             .distinctBy { it.tagIdentityKey() }
         when (artists.size) {
-            0 -> Toast.makeText(context, context.getString(R.string.player_no_artist_jump), Toast.LENGTH_SHORT).show()
+            0 -> context.toast(R.string.player_no_artist_jump)
             1 -> onNavigateToArtist(artists.first())
             else -> uiState.artistChoices = artists
         }
@@ -555,7 +556,7 @@ fun PlayerScreen(
 
     fun openNetease(url: String?) {
         if (url.isNullOrBlank()) {
-            Toast.makeText(context, context.getString(R.string.player_no_netease_jump), Toast.LENGTH_SHORT).show()
+            context.toast(R.string.player_no_netease_jump)
         } else {
             uriHandler.openUri(url)
         }
@@ -661,6 +662,9 @@ fun PlayerScreen(
               LocalPlayerSurfaceActive provides playerVisible,
               LocalPlayerCoverVisualizerHost provides coverVisualizerHost,
               LocalPlayerLyricPositionProvider provides remember(playerViewModel) { playerViewModel::livePositionMs },
+              // #727: lyric-driven scrubs (the opening blank row) write their preview
+              // fraction here so every seek bar inside the player shows it.
+              LocalPlayerSeekPreviewOverride provides remember { mutableStateOf<Float?>(null) },
               LocalAppleMusicLyricsViewPreferences provides appleMusicLyricsViewPreferences
           ) {
             // Keep one background composed for both pages. Recreating Apple/Beautiful Lyrics
@@ -869,8 +873,10 @@ fun PlayerScreen(
                             }
                             landscapeState.expanded = it
                         },
+                        onLyricTheaterExpandedChange = { uiState.lyricTheaterExpanded = it },
                         onSongInfoExpandedChange = { uiState.songInfoExpanded = it },
                         onRatingSheetSongChange = { uiState.ratingSheetSong = it },
+                        onSongAudioSheetSongChange = { uiState.songAudioSheetSong = it },
                         onAiSheetSongChange = { uiState.aiSheetSong = it },
                         onTagEditorSongChange = { uiState.tagEditorSong = it },
                         onTagEditorKindChange = { uiState.tagEditorKind = it },
@@ -887,11 +893,7 @@ fun PlayerScreen(
                         onLyricShare = {
                             currentLyricLine?.let(::openLyricSharePicker)
                                 ?: lyrics.firstOrNull()?.let(::openLyricSharePicker)
-                                ?: Toast.makeText(
-                                    context,
-                                    context.getString(R.string.player_no_song_playing),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                ?: context.toast(R.string.player_no_song_playing)
                         },
                         navigateToArtistOrChoose = ::navigateToArtistOrChoose,
                         onShowLyrics = onShowLyrics,
@@ -950,6 +952,7 @@ fun PlayerScreen(
                             { }
                         },
                         navigateToArtistOrChoose = ::navigateToArtistOrChoose,
+                        onNavigateToAlbum = onNavigateToAlbum,
                         onDismissLyrics = onDismissLyrics,
                         enableSwipeDismiss = enableSwipeDismiss,
                         backEnabled = backEnabled,
@@ -1103,6 +1106,14 @@ fun PlayerScreen(
                     landscapeState.expanded = false
                 }
             )
+            // Poster-wall lyric theater as a standalone player action (#698). Opening it keeps
+            // the player page visible, so the "播放页隐藏桌面歌词" setting applies unchanged.
+            if (uiState.lyricTheaterExpanded) {
+                com.ella.music.ui.poster.PosterLyricTheaterScreen(
+                    playerViewModel = playerViewModel,
+                    onBack = { uiState.lyricTheaterExpanded = false }
+                )
+            }
             // A draw-only overlay: shared by portrait, AM/Halcyon wide layouts and the
             // expanded landscape host, without reserving a row below the transport controls.
             AudioVisualizer(
@@ -1136,6 +1147,8 @@ fun PlayerScreen(
                 onDynamicCoverSheetSongChange = { uiState.dynamicCoverSheetSong = it },
                 ratingSheetSong = uiState.ratingSheetSong,
                 onRatingSheetSongChange = { uiState.ratingSheetSong = it },
+                songAudioSheetSong = uiState.songAudioSheetSong,
+                onSongAudioSheetSongChange = { uiState.songAudioSheetSong = it },
                 aiSheetSong = uiState.aiSheetSong,
                 onAiSheetSongChange = { uiState.aiSheetSong = it },
                 deleteConfirmSong = uiState.deleteConfirmSong,

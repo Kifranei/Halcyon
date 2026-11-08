@@ -95,6 +95,91 @@ fun neteaseAlbumUrl(id: String): String = "https://y.music.163.com/m/album?id=$i
 
 fun neteaseArtistUrl(id: String): String = "https://y.music.163.com/m/artist?id=$id"
 
+
+fun encodeNeteaseKeyJson(json: JSONObject): String {
+    val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(NETEASE_KEY_AES_KEY.toByteArray(Charsets.UTF_8), "AES"))
+    val payload = "music:" + json.toString()
+    return "163 key(Don't modify):" + Base64.getEncoder().encodeToString(cipher.doFinal(payload.toByteArray(Charsets.UTF_8)))
+}
+
+fun updateNeteaseKeyJson(
+    decodedJson: String,
+    musicId: String,
+    musicName: String,
+    translatedNames: List<String>,
+    aliases: List<String>,
+    artists: List<NeteaseArtist>,
+    albumName: String,
+    albumId: String,
+    mvId: String
+): JSONObject? = runCatching {
+    val json = JSONObject(decodedJson)
+    json.putEditableId("musicId", musicId, "songId", "id")
+    json.put("musicName", musicName.trim())
+    json.put("transNames", JSONArray(translatedNames))
+    json.put("alias", JSONArray(aliases))
+    json.putEditableId("albumId", albumId, "alId")
+    json.putEditableId("mvId", mvId, "mvid", "mv_id", "mvID")
+
+    when (val album = json.opt("album")) {
+        is JSONArray -> {
+            if (album.length() == 0) album.put(albumName.trim()) else album.put(0, albumName.trim())
+            album.put(1, editableIdValue(albumId, album.opt(1)))
+        }
+        is JSONObject -> {
+            val nameKey = if (album.has("albumName")) "albumName" else "name"
+            val idKey = when {
+                album.has("albumId") -> "albumId"
+                album.has("alId") -> "alId"
+                else -> "id"
+            }
+            album.put(nameKey, albumName.trim())
+            album.put(idKey, editableIdValue(albumId, album.opt(idKey)))
+        }
+        else -> json.put("album", albumName.trim())
+    }
+
+    val artistArray = JSONArray()
+    val existing = json.opt("artist") as? JSONArray
+    artists.forEachIndexed { index, artist ->
+        val old = existing?.opt(index)
+        val idTemplate = when (old) {
+            is JSONArray -> old.opt(1)
+            is JSONObject -> old.opt("id")
+            else -> null
+        }
+        val idValue = editableIdValue(artist.id, idTemplate)
+        when (old) {
+            is JSONArray -> {
+                val updated = JSONArray(old.toString())
+                if (updated.length() == 0) updated.put(artist.name.trim()) else updated.put(0, artist.name.trim())
+                if (updated.length() < 2) updated.put(idValue) else updated.put(1, idValue)
+                artistArray.put(updated)
+            }
+            is JSONObject -> artistArray.put(JSONObject(old.toString()).put("name", artist.name.trim()).put("id", idValue))
+            else -> artistArray.put(JSONArray().put(artist.name.trim()).put(idValue))
+        }
+    }
+    json.put("artist", artistArray)
+    json
+}.getOrNull()
+
+private fun JSONObject.putEditableId(primary: String, value: String, vararg aliases: String) {
+    val key = listOf(primary, *aliases).firstOrNull { has(it) } ?: primary
+    val trimmed = value.trim()
+    put(key, editableIdValue(trimmed, opt(key)))
+}
+
+private fun editableIdValue(value: String, template: Any?): Any {
+    val trimmed = value.trim()
+    if (trimmed.isBlank()) return JSONObject.NULL
+    return when (template) {
+        is String -> trimmed
+        else -> trimmed.toLongOrNull() ?: trimmed
+    }
+}
+
 private fun decryptNeteaseKeyPayload(payload: String): String? {
     return runCatching {
         val encrypted = Base64.getDecoder().decode(payload)

@@ -1,18 +1,44 @@
 package com.ella.music.ui.components
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ella.music.R
+import com.ella.music.data.ExternalAudioToolConfig
+import com.ella.music.data.ExternalAudioToolLaunchMode
+import com.ella.music.data.SettingsManager
+import com.ella.music.data.decodeExternalAudioToolCustomApps
+import com.ella.music.data.model.Song
 
 @Composable
 internal fun SpectrumViewerChoiceSheet(
     show: Boolean,
+    song: Song,
     onDismiss: () -> Unit,
-    onSelect: (String) -> Unit,
     externalOnly: Boolean = false
 ) {
-    val options = SpectrumViewerLauncher.viewerIds.filterNot { externalOnly && it == "builtin" }
+    val context = LocalContext.current
+    val settings = remember(context) { SettingsManager.getInstance(context) }
+    val rawConfig by settings.spectrumViewerId.collectAsState(initial = SpectrumViewerLauncher.BUILTIN)
+    val rawCustomApps by settings.externalAudioToolCustomApps.collectAsState(initial = "")
+    val customApps = remember(rawCustomApps) { decodeExternalAudioToolCustomApps(rawCustomApps) }
+    val availableIds = remember(customApps) { SpectrumViewerLauncher.viewerIds + customApps.map { it.id } }
+    val toolConfig = remember(rawConfig, availableIds) {
+        ExternalAudioToolConfig.parse(
+            raw = rawConfig,
+            defaultOrder = availableIds,
+            defaultLaunchMode = ExternalAudioToolLaunchMode.NewTaskExcludeRecents
+        )
+    }
+    val options = remember(toolConfig, availableIds, externalOnly) {
+        val configured = toolConfig.visibleIds(availableIds).filter { it in availableIds }
+        (configured.ifEmpty { availableIds })
+            .filterNot { externalOnly && it == SpectrumViewerLauncher.BUILTIN }
+    }
     EllaMiuixBottomSheet(
         show = show,
         enableNestedScroll = false,
@@ -22,13 +48,17 @@ internal fun SpectrumViewerChoiceSheet(
         EllaMiuixSheetColumn(verticalPadding = 8.dp, spacing = 0.dp, showHandle = false) {
             EllaMiuixActionMenuGroup {
                 options.forEach { id ->
-                    val label = when (id) {
-                        "builtin" -> R.string.settings_spectrum_builtin
-                        SpectrumViewerLauncher.ASPECT_PRO -> R.string.settings_spectrum_aspect_pro
-                        SpectrumViewerLauncher.KASPEK -> R.string.settings_spectrum_kaspek
-                        else -> R.string.settings_spectrum_hearusy
+                    val custom = customApps.firstOrNull { it.id == id }
+                    val label = custom?.label ?: when (id) {
+                        SpectrumViewerLauncher.BUILTIN -> stringResource(R.string.settings_spectrum_builtin)
+                        SpectrumViewerLauncher.ASPECT_PRO -> stringResource(R.string.settings_spectrum_aspect_pro)
+                        SpectrumViewerLauncher.KASPEK -> stringResource(R.string.settings_spectrum_kaspek)
+                        else -> stringResource(R.string.settings_spectrum_salt)
                     }
-                    SongMenuItem(stringResource(label), onClick = { onSelect(id) })
+                    SongMenuItem(label, onClick = {
+                        SpectrumViewerLauncher.open(context, song, id, toolConfig.launchMode, custom)
+                        onDismiss()
+                    })
                 }
             }
         }

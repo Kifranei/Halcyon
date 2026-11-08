@@ -19,8 +19,3 @@ internal interface DisplaySpec<T> {
     fun displayTitleFor(item: T): String
 }
 
-internal data class ListScreenIdentity(
-    val screen: String,
-    val entityId: String = "",
-    val sortKey: String = ""
-)

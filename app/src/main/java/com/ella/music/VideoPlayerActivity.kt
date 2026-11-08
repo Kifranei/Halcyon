@@ -1,5 +1,6 @@
 package com.ella.music
 
+import com.ella.music.ui.components.toast
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -61,7 +62,7 @@ class VideoPlayerActivity : ComponentActivity() {
                 MusicVideoLauncher.openVideo(this@VideoPlayerActivity, Uri.parse(item.uri), item.title, item.mimeType)
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) {
-                Toast.makeText(this@VideoPlayerActivity, failure.message ?: getString(R.string.video_invalid_source), Toast.LENGTH_LONG).show()
+                this@VideoPlayerActivity.toast(failure.message ?: getString(R.string.video_invalid_source), Toast.LENGTH_LONG)
             } finally { finish() }
         }
     }

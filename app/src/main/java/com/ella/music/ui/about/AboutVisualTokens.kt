@@ -31,5 +31,3 @@ internal fun aboutCardBlendColors(isDark: Boolean): List<BlendColorEntry> =
         )
     }
 
-internal fun aboutCardFallbackColor(isDark: Boolean): Color =
-    if (isDark) Color(0xFF252528) else Color.White

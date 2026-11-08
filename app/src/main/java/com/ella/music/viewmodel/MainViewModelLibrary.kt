@@ -15,54 +15,6 @@ import com.ella.music.data.splitArtistNames
 import com.ella.music.data.tagIdentityKey
 import com.ella.music.ui.components.selectMetadataCategoryCoverSong
 
-internal fun buildArtists(
-    songs: List<Song>,
-    albums: List<Album>,
-    includeAlbumArtists: Boolean,
-    includeFeaturedArtists: Boolean = NameSplitConfigStore.parseFeaturedArtists
-): List<Artist> {
-    val counts = linkedMapOf<String, ArtistAccumulator>()
-    val albumIdsByArtist = mutableMapOf<String, MutableSet<Long>>()
-
-    songs.forEach { song ->
-        artistNamesForSong(song, includeFeaturedArtists).forEach { rawName ->
-            val key = rawName.tagIdentityKey()
-            val accumulator = counts.getOrPut(key) { ArtistAccumulator(rawName) }
-            accumulator.songCount += 1
-            albumIdsByArtist.getOrPut(key) { mutableSetOf() } += song.albumIdentityId()
-        }
-        if (includeAlbumArtists) {
-            splitArtistNames(song.albumArtist).forEach { rawName ->
-                val key = rawName.tagIdentityKey()
-                counts.getOrPut(key) { ArtistAccumulator(rawName) }
-                albumIdsByArtist.getOrPut(key) { mutableSetOf() } += song.albumIdentityId()
-            }
-        }
-    }
-
-    if (includeAlbumArtists) {
-        albums.forEach { album ->
-            splitArtistNames(album.albumArtist).forEach { rawName ->
-                val key = rawName.tagIdentityKey()
-                counts.getOrPut(key) { ArtistAccumulator(rawName) }
-                if (album.id > 0L) {
-                    albumIdsByArtist.getOrPut(key) { mutableSetOf() } += album.id
-                }
-            }
-        }
-    }
-
-    return counts
-        .map { (key, accumulator) ->
-            Artist(
-                name = accumulator.name,
-                songCount = accumulator.songCount,
-                albumCount = albumIdsByArtist[key]?.size ?: 0
-            )
-        }
-        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-}
-
 internal fun buildMetadataCategoryItems(
     songs: List<Song>,
     type: String
@@ -75,7 +27,7 @@ internal fun buildMetadataCategoryItems(
         }
     }
     val albumArtistSongsByKey = linkedMapOf<String, MutableList<Song>>()
-    if (type in setOf("composer", "arranger", "lyricist")) {
+    if (type in setOf("composer", "arranger", "lyricist", "producer")) {
         songs.forEach { song ->
             splitArtistNames(song.albumArtist).forEach { name ->
                 albumArtistSongsByKey.getOrPut(name.tagIdentityKey()) { mutableListOf() } += song

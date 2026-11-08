@@ -10,10 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -24,6 +21,7 @@ import com.ella.music.R
 import com.ella.music.ui.components.ellaPageBackground
 import com.ella.music.ui.components.isAppWallpaperVisible
 import com.ella.music.ui.components.wallpaperAwareCardColor
+import com.ella.music.ui.components.toast
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,7 +29,6 @@ import java.util.Locale
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -94,14 +91,13 @@ fun DiagnosticsSearchBar(
     modifier: Modifier = Modifier,
     label: String = stringResource(R.string.logs_search_label)
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    InputField(
+    com.ella.music.ui.components.EllaSearchBar(
         query = query,
         onQueryChange = onQueryChange,
+        placeholder = label,
         onSearch = {},
-        expanded = expanded,
-        onExpandedChange = { if (it) expanded = true },
-        label = label,
+        autoFocus = false,
+        glass = false,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
@@ -146,7 +142,7 @@ fun shareDiagnosticsTextFile(
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         )
     }.onFailure {
-        Toast.makeText(context, noAppMessage, Toast.LENGTH_SHORT).show()
+        context.toast(noAppMessage)
     }
 }
 
@@ -165,8 +161,8 @@ fun copyDiagnosticsText(
         text.take(com.ella.music.data.AppLogStore.MAX_CLIPBOARD_CHARS)
     } else text
     runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, bounded)) }
-        .onFailure { Toast.makeText(context, it.message ?: it.javaClass.simpleName, Toast.LENGTH_SHORT).show(); return }
-    Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
+        .onFailure { context.toast(it.message ?: it.javaClass.simpleName); return }
+    context.toast(toastMessage)
 }
 
 /**

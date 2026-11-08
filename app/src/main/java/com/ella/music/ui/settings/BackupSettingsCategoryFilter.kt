@@ -83,7 +83,11 @@ private fun String.isEqualizerSettingKey(): Boolean =
         startsWith("audio_surround_360_") ||
         startsWith("audio_bass_boost_") ||
         startsWith("audio_virtualizer_") ||
-        startsWith("audio_reverb_")
+        startsWith("audio_reverb_") ||
+        // Saved custom presets and the per-song equalizer / volume profiles.
+        this == "eq_custom_presets" ||
+        this == "song_audio_mode" ||
+        this == "song_audio_profiles"
 
 private fun String.isOnlineSourceSettingKey(): Boolean =
     startsWith("webdav_") || startsWith("smb_") || startsWith("ftp_") || startsWith("sftp_") ||
@@ -117,6 +121,7 @@ private fun String.isLibraryAndScanSettingKey(): Boolean =
         this == "initial_scan_prompt_handled" ||
         this == "local_playlist_scan_prompt_handled" ||
         this == "custom_metadata_categories" ||
+        this == "custom_field_labels" ||
         this == "artist_separators" ||
         this == "artist_protected_names" ||
         this == "genre_separators" ||

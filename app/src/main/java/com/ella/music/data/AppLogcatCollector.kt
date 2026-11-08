@@ -117,18 +117,6 @@ internal object AppLogcatParser {
     private val threadTimeRegex =
         Regex("""(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}\.\d+)\s+(\d+)\s+(\d+)\s+([VDIWEF])\s+([^:]+):\s?(.*)""")
 
-    fun parseDump(text: String, pid: String? = null): List<AppLogEntry> {
-        var pending: AppLogEntry? = null
-        val result = ArrayList<AppLogEntry>()
-        text.lineSequence().forEach { line ->
-            val (completed, nextPending) = consumeLine(line, pending, pid)
-            pending = nextPending
-            completed?.let(result::add)
-        }
-        pending?.let(result::add)
-        return result
-    }
-
     fun consumeLine(
         line: String,
         pending: AppLogEntry?,

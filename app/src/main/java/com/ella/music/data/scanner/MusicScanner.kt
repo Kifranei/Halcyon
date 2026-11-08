@@ -9,6 +9,7 @@ import android.util.Log
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.metadata.LyricoAudioTagReaderWriter
+import com.ella.music.data.metadata.MislabelledTagText
 import com.ella.music.data.LibraryNormalizer
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.Song
@@ -165,9 +166,12 @@ class MusicScanner(private val context: Context) {
 
                     items += MediaStoreAudioItem(
                         id = cursor.getLong(idCol),
-                        title = cursor.getString(titleCol).orEmpty(),
-                        artist = cursor.getString(artistCol).orEmpty(),
-                        album = cursor.getString(albumCol).orEmpty(),
+                        // The system media library reads ID3v2.3 frames labelled Latin-1 as Latin-1,
+                        // so files whose tags are really GBK come out as mojibake. Repair them here,
+                        // because this path never opens the file's tags itself.
+                        title = MislabelledTagText.fix(cursor.getString(titleCol)).orEmpty(),
+                        artist = MislabelledTagText.fix(cursor.getString(artistCol)).orEmpty(),
+                        album = MislabelledTagText.fix(cursor.getString(albumCol)).orEmpty(),
                         albumId = cursor.getLong(albumIdCol),
                         duration = cursor.getLong(durationCol),
                         path = path,
@@ -435,6 +439,7 @@ class MusicScanner(private val context: Context) {
                     var composer = ""
                     var arranger = ""
                     var lyricist = ""
+                    var producer = ""
                     var duration = 0L
                     var trackNumber = 0
                     var discNumber = 0
@@ -490,7 +495,8 @@ class MusicScanner(private val context: Context) {
                                 year = year,
                                 composer = composer,
                                 arranger = arranger,
-                                lyricist = lyricist
+                                lyricist = lyricist,
+                                producer = producer
                             )
                         )
                         onProgress?.invoke(songs.size)

@@ -10,6 +10,8 @@ import com.ella.music.data.model.Song
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.RatingSheet
+import com.ella.music.ui.components.SongAudioSheet
+import com.ella.music.ui.components.toast
 import com.ella.music.viewmodel.MainViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -21,10 +23,26 @@ internal fun PlayerLibraryActionSheets(
     mainViewModel: MainViewModel,
     ratingSheetSong: Song?,
     onRatingSheetSongChange: (Song?) -> Unit,
+    songAudioSheetSong: Song?,
+    onSongAudioSheetSongChange: (Song?) -> Unit,
     deleteConfirmSong: Song?,
     onDeleteConfirmSongChange: (Song?) -> Unit,
     onWritePermissionRequired: (WritePermissionRequiredException, suspend () -> Unit) -> Unit
 ) {
+    songAudioSheetSong?.let { currentSong ->
+        EllaMiuixBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = stringResource(R.string.song_audio_sheet_title),
+            onDismissRequest = { onSongAudioSheetSongChange(null) }
+        ) {
+            SongAudioSheet(
+                song = currentSong,
+                onDismiss = { onSongAudioSheetSongChange(null) }
+            )
+        }
+    }
+
     ratingSheetSong?.let { currentSong ->
         EllaMiuixBottomSheet(
             show = true,
@@ -40,29 +58,21 @@ internal fun PlayerLibraryActionSheets(
                     scope.launch {
                         val result = mainViewModel.writeSongRating(currentSong, rating)
                         if (result.isSuccess) {
-                            Toast.makeText(context, context.getString(R.string.song_more_rating_saved), Toast.LENGTH_SHORT).show()
+                            context.toast(R.string.song_more_rating_saved)
                         } else {
                             val error = result.exceptionOrNull()
                             if (error is WritePermissionRequiredException) {
                                 onWritePermissionRequired(error) {
                                     val retryResult = mainViewModel.writeSongRating(currentSong, rating)
                                     if (retryResult.isSuccess) {
-                                        Toast.makeText(context, context.getString(R.string.song_more_rating_saved), Toast.LENGTH_SHORT).show()
+                                        context.toast(R.string.song_more_rating_saved)
                                     } else {
-                                        Toast.makeText(
-                                            context,
-                                            retryResult.exceptionOrNull()?.localizedMessage
-                                                ?: context.getString(R.string.song_more_rating_failed),
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        context.toast(retryResult.exceptionOrNull()?.localizedMessage
+                                                ?: context.getString(R.string.song_more_rating_failed))
                                     }
                                 }
                             } else {
-                                Toast.makeText(
-                                    context,
-                                    error?.localizedMessage ?: context.getString(R.string.song_more_rating_failed),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                context.toast(error?.localizedMessage ?: context.getString(R.string.song_more_rating_failed))
                             }
                         }
                     }
@@ -88,20 +98,16 @@ internal fun PlayerLibraryActionSheets(
             scope.launch {
                 val result = mainViewModel.deleteSongsResult(listOf(currentSong))
                 if (result.isSuccess) {
-                    Toast.makeText(context, context.getString(R.string.library_deleted_songs, 1), Toast.LENGTH_SHORT).show()
+                    context.toast(context.getString(R.string.library_deleted_songs, 1))
                 } else {
                     val error = result.exceptionOrNull()
                     if (error is WritePermissionRequiredException) {
                         onWritePermissionRequired(error) {
                             mainViewModel.removeSongsFromLibrary(listOf(currentSong))
-                            Toast.makeText(context, context.getString(R.string.library_deleted_songs, 1), Toast.LENGTH_SHORT).show()
+                            context.toast(context.getString(R.string.library_deleted_songs, 1))
                         }
                     } else {
-                        Toast.makeText(
-                            context,
-                            error?.localizedMessage ?: context.getString(R.string.song_more_metadata_save_failed),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        context.toast(error?.localizedMessage ?: context.getString(R.string.song_more_metadata_save_failed))
                     }
                 }
             }

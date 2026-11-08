@@ -16,6 +16,4 @@
     <string name="backup_compat_same_version">Die Einstellungen in diesem Backup passen nicht zur Struktur der aktuellen Version (%1$s).</string>
     <string name="backup_compat_details">Gefunden: %1$d nicht mehr vorhandene Einstellungen, %2$d neue Einstellungen und %3$d Einstellungen mit geändertem Format. Eine Neukonfiguration wird empfohlen. Bei Neu konfigurieren werden die Einstellungen übersprungen; Playlists, Hörverlauf und andere ausgewählte Inhalte werden weiterhin wiederhergestellt.</string>
     <string name="backup_compat_details_legacy">Gefunden: %1$d nicht mehr vorhandene Einstellungen und %2$d Einstellungen mit geändertem Format. Dieses ältere Backup enthält keine Einstellungsliste, daher können neue Einstellungen nicht gezählt werden. Eine Neukonfiguration wird empfohlen. Bei Neu konfigurieren werden die Einstellungen übersprungen; Playlists, Hörverlauf und andere ausgewählte Inhalte werden weiterhin wiederhergestellt.</string>
-    <string name="backup_compat_reconfigure">Neu konfigurieren (ohne Einstellungen)</string>
-    <string name="backup_compat_restore_anyway">Trotzdem wiederherstellen</string>
 </resources>
