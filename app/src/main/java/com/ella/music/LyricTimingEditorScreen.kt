@@ -1,5 +1,6 @@
 package com.ella.music
 
+import com.ella.music.ui.components.EllaIcons
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -81,15 +82,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.File
-import top.yukonga.miuix.kmp.icon.extended.Pause
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.icon.extended.Ok
-import top.yukonga.miuix.kmp.icon.extended.Undo
-import top.yukonga.miuix.kmp.icon.extended.Redo
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private enum class TimingMode { Line, Word }
@@ -488,30 +481,27 @@ internal fun LyricTimingEditorScreen(
         Modifier
             .fillMaxSize()
             .background(pageBackground)
-            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         EllaSmallTopAppBar(
             title = stringResource(R.string.settings_lyric_timing_editor),
             color = pageBackground,
-            defaultWindowInsetsPadding = false,
-            titleWindowInsetsPadding = false,
             titleEndPadding = 120.dp,
             navigationIcon = {
                 IconButton(onClick = onBack) {
-                    Icon(MiuixIcons.Regular.Back, stringResource(R.string.common_back), tint = MiuixTheme.colorScheme.onSurface)
+                    Icon(GlassChevronBackwardIcon, stringResource(R.string.common_back), tint = MiuixTheme.colorScheme.onSurface)
                 }
             },
             actions = {
                 IconButton(onClick = { showExportFormatDialog = true }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Download,
+                        imageVector = EllaIcons.Download,
                         contentDescription = stringResource(R.string.common_export),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
                 }
                 IconButton(onClick = { scope.launch { saveTiming() } }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Ok,
+                        imageVector = EllaIcons.Ok,
                         contentDescription = stringResource(R.string.common_save),
                         tint = MiuixTheme.colorScheme.primary
                     )
@@ -684,7 +674,7 @@ internal fun LyricTimingEditorScreen(
                     ) {
                         Text(format.name.uppercase(), fontWeight = FontWeight.SemiBold)
                         Icon(
-                            imageVector = MiuixIcons.Regular.File,
+                            imageVector = EllaIcons.File,
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.primary
                         )
@@ -729,14 +719,14 @@ private fun EditorHistoryBar(canUndo: Boolean, canRedo: Boolean, onUndo: () -> U
     ) {
         IconButton(onClick = { if (canUndo) onUndo() }) {
             Icon(
-                MiuixIcons.Regular.Undo,
+                EllaIcons.Undo,
                 stringResource(R.string.lyric_timing_editor_undo),
                 tint = if (canUndo) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.38f)
             )
         }
         IconButton(onClick = { if (canRedo) onRedo() }) {
             Icon(
-                MiuixIcons.Regular.Redo,
+                EllaIcons.Redo,
                 stringResource(R.string.lyric_timing_editor_redo),
                 tint = if (canRedo) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.38f)
             )
@@ -1036,7 +1026,7 @@ private fun TimingTransportBar(
             EditorTransportTextButton("-2s", onSeekBack)
             IconButton(onClick = onTogglePlay) {
                 Icon(
-                    imageVector = if (isPlaying) MiuixIcons.Regular.Pause else MiuixIcons.Regular.Play,
+                    imageVector = if (isPlaying) EllaIcons.Pause else EllaIcons.Play,
                     contentDescription = stringResource(if (isPlaying) R.string.common_pause else R.string.common_play),
                     tint = MiuixTheme.colorScheme.primary,
                     modifier = Modifier.size(28.dp)

@@ -74,7 +74,7 @@ internal object LibraryListSorter {
                 if (sortSpec.direction == SortDirection.Descending) songs.asReversed() else songs
             )
             SongSortField.Random -> SortedListResult(
-                songs.shuffled(kotlin.random.Random(LibrarySortUiState.randomSortSeed))
+                LibrarySortUiState.applyRandomSort(songs)
             )
         }
 }

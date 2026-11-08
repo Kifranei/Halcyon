@@ -118,6 +118,7 @@ internal fun String?.toCurrentTabRoute(): String? {
         this.isTopLevelRoute(Screen.Album.baseRoute) -> Screen.Album.createRoute(fromDock = true)
         this.isDockSettingsRoute() -> Screen.Settings.createRoute(fromDock = true)
         this.isDockScanSettingsRoute() -> Screen.ScanSettings.createRoute(fromDock = true)
+        this.isSettingsGraphRoute() || this == Screen.About.route -> Screen.Settings.createRoute(fromDock = true)
         this == Screen.Analytics.route -> Screen.Analytics.route
         this == Screen.LibraryAnalysis.route -> Screen.LibraryAnalysis.route
         this.metadataCategoryType() != null -> Screen.MetadataCategory.createRoute(this.metadataCategoryType().orEmpty(), fromDock = true)
@@ -150,6 +151,10 @@ internal fun String?.isSettingsGraphRoute(): Boolean {
         path == "cover_media_settings" ||
         path == "settings_wizard" ||
         path == "settings_maintenance" ||
+        path == "other_settings" ||
+        path == "experimental_settings" ||
+        path == "video_player" ||
+        path == "performance_diagnostics" ||
         path == "navidrome_server_settings" ||
         path == "opensubsonic_server_settings" ||
         path == "emby_server_settings" ||
@@ -157,9 +162,23 @@ internal fun String?.isSettingsGraphRoute(): Boolean {
         path.startsWith("remote_server_editor/") ||
         path == "lx_source_settings" ||
         path == "webdav" ||
+        path == "webdav_library" ||
+        path == "smb" ||
+        path == "smb_library" ||
+        path == "transfer_library" ||
+        path.startsWith("transfer_library/") ||
+        path == "source_plugin_settings" ||
+        path == "musicfree_plugins" ||
+        path == "update" ||
         path == "logs" ||
         path == "appearance_subpage" ||
         path.startsWith("appearance_subpage/")
+}
+
+internal fun String?.keepsNavigationRailRoute(): Boolean {
+    // The setup wizard is a full-screen OOBE page — the nav capsule must not sit on top of it.
+    if (this?.substringBefore('?') == Screen.SettingsWizard.route) return false
+    return isBottomDockRoute() || isSettingsGraphRoute() || this == Screen.About.route
 }
 
 internal fun String?.isSearchRoute(): Boolean {
@@ -363,6 +382,24 @@ internal fun NavHostController.navigateBottomDockRoute(
 }
 
 /**
+ * Shortcuts, deeplinks and launcher entries stack the target on top of the page the user was
+ * on, so Back returns there instead of the dock tab that was selected before the jump (#745).
+ * A cold start, Home, or the tab already on screen still settles inside the main pager.
+ */
+internal fun NavHostController.navigateShortcutRoute(
+    route: String,
+    selectedMainRoute: String?,
+    coldStart: Boolean
+) {
+    val onMainPages = currentDestination?.route == MAIN_PAGES_ROUTE
+    val sameTab = onMainPages && selectedMainRoute != null &&
+        mainPageIdentity(selectedMainRoute) == mainPageIdentity(route) && !route.isSearchRoute()
+    if ((route == Screen.Home.route || sameTab || (coldStart && onMainPages)) &&
+        MainPageNavigation.select(this, route)) return
+    navigate(route) { launchSingleTop = true }
+}
+
+/**
  * Routes emitted by shared song-information surfaces may be either a real detail page or one of
  * the first-level destinations. Keep both cases on the same navigation policy as the bottom dock
  * so a jump cannot accidentally leave a stale search/settings entry on top of the destination.
@@ -423,7 +460,7 @@ private fun String?.metadataCategoryType(): String? {
     val parts = route.split('/')
     if (parts.size != 2 || parts[0] != Screen.MetadataCategory.baseRoute) return null
     return parts[1].urlDecode().takeIf { type ->
-        type in setOf("folder", "genre", "year", "composer", "arranger", "lyricist")
+        type in setOf("folder", "genre", "year", "composer", "arranger", "lyricist", "producer")
     }
 }
 

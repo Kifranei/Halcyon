@@ -73,7 +73,7 @@ internal fun List<Song>.sortedForAlbumDetail(mode: AlbumDetailSongSortMode): Lis
         AlbumDetailSongSortMode.DateAddedAsc -> sortedBy { it.dateAdded }
         AlbumDetailSongSortMode.DateModified -> sortedByDescending { it.dateModified }
         AlbumDetailSongSortMode.DateModifiedAsc -> sortedBy { it.dateModified }
-        AlbumDetailSongSortMode.Random -> shuffled(kotlin.random.Random(com.ella.music.ui.LibrarySortUiState.randomSortSeed))
+        AlbumDetailSongSortMode.Random -> let { com.ella.music.ui.LibrarySortUiState.applyRandomSort(it) }
     }
 }
 

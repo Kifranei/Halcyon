@@ -13,6 +13,20 @@ internal class DesktopLyricSettings(private val dataStore: DataStore<Preferences
         const val MIN_WIDTH_PERCENT = 30
         const val MAX_WIDTH_PERCENT = 100
 
+        /**
+         * #815 ⑥-③: visual style of the floating desktop lyric. [STYLE_CLASSIC] is the shared
+         * player-page karaoke row; the other three reproduce the poster wall's highlight
+         * full-screen lyric scenes (凝彩 / 绘光 / 商籁) on the overlay window.
+         */
+        const val STYLE_CLASSIC = 0
+        /** 凝彩 — poster-wall "color field" PV-style cut composition. */
+        const val STYLE_COLOR_FIELD = 1
+        /** 绘光 — poster-wall "glow" warm light-field scene. */
+        const val STYLE_GLOW = 2
+        /** 商籁 — poster-wall "sonnet" editorial print composition. */
+        const val STYLE_SONNET = 3
+        const val STYLE_MAX = STYLE_SONNET
+
         val KEY_DESKTOP_LYRIC_ENABLED = booleanPreferencesKey("desktop_lyric_enabled")
         val KEY_DESKTOP_LYRIC_WORD_LIFT = booleanPreferencesKey("desktop_lyric_word_lift")
         val KEY_DESKTOP_LYRIC_HIDE_WHEN_PAUSED = booleanPreferencesKey("desktop_lyric_hide_when_paused")
@@ -46,6 +60,13 @@ internal class DesktopLyricSettings(private val dataStore: DataStore<Preferences
         val KEY_DESKTOP_LYRIC_BACKGROUND_MODE = intPreferencesKey("desktop_lyric_background_mode")
         val KEY_DESKTOP_LYRIC_BACKGROUND_OPACITY = intPreferencesKey("desktop_lyric_background_opacity")
         val KEY_DESKTOP_LYRIC_SYNC_COVER_CONTENT_COLOR = booleanPreferencesKey("desktop_lyric_sync_cover_content_color")
+        val KEY_DESKTOP_LYRIC_GLOW_RADIUS_TENTHS = intPreferencesKey("desktop_lyric_glow_radius_tenths")
+        val KEY_DESKTOP_LYRIC_CURRENT_LINE_POSITION = intPreferencesKey("desktop_lyric_current_line_position")
+        val KEY_DESKTOP_LYRIC_UNSUNG_OPACITY = intPreferencesKey("desktop_lyric_unsung_opacity_tenths")
+        /** #815.4: synthesize per-word karaoke timings for line-timed lyrics in the overlay. */
+        val KEY_DESKTOP_LYRIC_FAUX_WORD_TIMING = booleanPreferencesKey("desktop_lyric_faux_word_timing")
+        /** #815 ⑥-③: visual style, see [STYLE_CLASSIC]..[STYLE_SONNET]. */
+        val KEY_DESKTOP_LYRIC_STYLE = intPreferencesKey("desktop_lyric_style")
         val KEY_DESKTOP_LYRIC_X = intPreferencesKey("desktop_lyric_x")
         val KEY_DESKTOP_LYRIC_Y = intPreferencesKey("desktop_lyric_y")
     }
@@ -95,6 +116,30 @@ internal class DesktopLyricSettings(private val dataStore: DataStore<Preferences
     }
     val desktopLyricSyncCoverContentColor: Flow<Boolean> = dataStore.data.map {
         it[KEY_DESKTOP_LYRIC_SYNC_COVER_CONTENT_COLOR] ?: false
+    }
+    /** Glow blur radius in tenths of a percent of the default (1000 = 100.0%). */
+    val desktopLyricGlowRadiusTenths: Flow<Int> = dataStore.data.map {
+        (it[KEY_DESKTOP_LYRIC_GLOW_RADIUS_TENTHS] ?: 1000).coerceIn(0, 2000)
+    }
+    val desktopLyricCurrentLinePosition: Flow<Int> = dataStore.data.map {
+        (it[KEY_DESKTOP_LYRIC_CURRENT_LINE_POSITION]
+            ?: SettingsManager.DESKTOP_LYRIC_LINE_POSITION_CENTER)
+            .coerceIn(0, SettingsManager.DESKTOP_LYRIC_LINE_POSITION_MAIN)
+    }
+    /**
+     * Unsung-word karaoke opacity in tenths of a percent (1000 = 100.0%), or -1 to follow the
+     * shared `lyric_unsung_opacity` setting (#727).
+     */
+    val desktopLyricUnsungOpacityTenths: Flow<Int> = dataStore.data.map {
+        (it[KEY_DESKTOP_LYRIC_UNSUNG_OPACITY] ?: -1).coerceIn(-1, 1000)
+    }
+    /** #815.4 「逐行歌词逐字化」 for the floating desktop lyric; mirrors the player-page option. */
+    val desktopLyricFauxWordTiming: Flow<Boolean> = dataStore.data.map {
+        it[KEY_DESKTOP_LYRIC_FAUX_WORD_TIMING] ?: false
+    }
+    /** #815 ⑥-③: selected desktop lyric style, clamped to the known range. */
+    val desktopLyricStyle: Flow<Int> = dataStore.data.map {
+        (it[KEY_DESKTOP_LYRIC_STYLE] ?: STYLE_CLASSIC).coerceIn(STYLE_CLASSIC, STYLE_MAX)
     }
     val desktopLyricX: Flow<Int> = dataStore.data.map { it[KEY_DESKTOP_LYRIC_X] ?: Int.MIN_VALUE }
     val desktopLyricY: Flow<Int> = dataStore.data.map { it[KEY_DESKTOP_LYRIC_Y] ?: Int.MIN_VALUE }
@@ -235,6 +280,30 @@ internal class DesktopLyricSettings(private val dataStore: DataStore<Preferences
 
     suspend fun setDesktopLyricSyncCoverContentColor(enabled: Boolean) {
         dataStore.edit { it[KEY_DESKTOP_LYRIC_SYNC_COVER_CONTENT_COLOR] = enabled }
+    }
+
+    suspend fun setDesktopLyricGlowRadiusTenths(tenths: Int) {
+        dataStore.edit { it[KEY_DESKTOP_LYRIC_GLOW_RADIUS_TENTHS] = tenths.coerceIn(0, 2000) }
+    }
+
+    suspend fun setDesktopLyricCurrentLinePosition(position: Int) {
+        dataStore.edit {
+            it[KEY_DESKTOP_LYRIC_CURRENT_LINE_POSITION] =
+                position.coerceIn(0, SettingsManager.DESKTOP_LYRIC_LINE_POSITION_MAIN)
+        }
+    }
+
+    /** Pass -1 to make the floating lyric follow the shared unsung-opacity setting again. */
+    suspend fun setDesktopLyricUnsungOpacityTenths(tenths: Int) {
+        dataStore.edit { it[KEY_DESKTOP_LYRIC_UNSUNG_OPACITY] = tenths.coerceIn(-1, 1000) }
+    }
+
+    suspend fun setDesktopLyricFauxWordTiming(enabled: Boolean) {
+        dataStore.edit { it[KEY_DESKTOP_LYRIC_FAUX_WORD_TIMING] = enabled }
+    }
+
+    suspend fun setDesktopLyricStyle(style: Int) {
+        dataStore.edit { it[KEY_DESKTOP_LYRIC_STYLE] = style.coerceIn(STYLE_CLASSIC, STYLE_MAX) }
     }
 
     suspend fun setDesktopLyricPosition(x: Int, y: Int) {

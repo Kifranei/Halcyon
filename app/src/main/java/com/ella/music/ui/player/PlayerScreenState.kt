@@ -21,6 +21,7 @@ internal class PlayerScreenUiState(
     createPlaylistSong: Song? = null,
     createPlaylistSongs: List<Song>? = null,
     ratingSheetSong: Song? = null,
+    songAudioSheetSong: Song? = null,
     aiSheetSong: Song? = null,
     deleteConfirmSong: Song? = null,
     tagEditorSong: Song? = null,
@@ -30,7 +31,8 @@ internal class PlayerScreenUiState(
     dynamicCoverFailedPath: String? = null,
     lyricMatchSong: Song? = null,
     musicVideoVisible: Boolean = false,
-    musicVideoOwnerKey: String? = null
+    musicVideoOwnerKey: String? = null,
+    lyricTheaterExpanded: Boolean = false
 ) {
     var menuExpanded by mutableStateOf(menuExpanded)
     var dynamicCoverSheetSong by mutableStateOf(dynamicCoverSheetSong)
@@ -42,6 +44,7 @@ internal class PlayerScreenUiState(
     var createPlaylistSong by mutableStateOf(createPlaylistSong)
     var createPlaylistSongs by mutableStateOf(createPlaylistSongs)
     var ratingSheetSong by mutableStateOf(ratingSheetSong)
+    var songAudioSheetSong by mutableStateOf(songAudioSheetSong)
     var aiSheetSong by mutableStateOf(aiSheetSong)
     var deleteConfirmSong by mutableStateOf(deleteConfirmSong)
     var tagEditorSong by mutableStateOf(tagEditorSong)
@@ -54,6 +57,8 @@ internal class PlayerScreenUiState(
     var musicVideoVisible by mutableStateOf(musicVideoVisible)
     /** The song instance for which the MV switch was enabled. */
     var musicVideoOwnerKey by mutableStateOf(musicVideoOwnerKey)
+    /** Poster-wall lyric theater opened as a player action (#698). */
+    var lyricTheaterExpanded by mutableStateOf(lyricTheaterExpanded)
 }
 
 internal class PlayerLandscapeUiState(

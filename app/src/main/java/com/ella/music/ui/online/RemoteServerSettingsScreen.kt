@@ -1,5 +1,6 @@
 package com.ella.music.ui.online
 
+import com.ella.music.ui.components.EllaIcons
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -51,17 +52,17 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Ok
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.ella.music.ui.components.ellaLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -99,21 +100,22 @@ fun RemoteServerSettingsScreen(
 
     var pendingDelete by remember { mutableStateOf<SavedRemoteServer?>(null) }
     val pageBackground = ellaPageBackground()
-    val listState = rememberSettingsLazyListState("settings_remote_${provider.name}")
+    val settingsBackdrop = rememberLayerBackdrop()
+    val listState = rememberSettingsLazyListState("settings_remote_${provider.name}", settingsBackdrop)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
-            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         EllaSmallTopAppBar(
+            backdrop = settingsBackdrop,
             title = stringResource(R.string.remote_server_manage_title, providerName),
             color = pageBackground,
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -124,7 +126,7 @@ fun RemoteServerSettingsScreen(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().ellaLayerBackdrop(settingsBackdrop),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
         ) {
             if (servers.isEmpty()) {
@@ -366,19 +368,20 @@ fun RemoteServerEditorScreen(
 
     BackHandler(onBack = onBack)
 
+    val editorBackdrop = rememberLayerBackdrop()
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
-            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         EllaSmallTopAppBar(
+            backdrop = editorBackdrop,
             title = stringResource(if (serverId == null) R.string.remote_server_add else R.string.remote_server_edit),
             color = pageBackground,
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -391,7 +394,7 @@ fun RemoteServerEditorScreen(
                     enabled = !saving && url.isNotBlank()
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Ok,
+                        imageVector = EllaIcons.Ok,
                         contentDescription = stringResource(R.string.common_save),
                         tint = if (!saving && url.isNotBlank()) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(24.dp)
@@ -404,6 +407,7 @@ fun RemoteServerEditorScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .ellaLayerBackdrop(editorBackdrop)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {

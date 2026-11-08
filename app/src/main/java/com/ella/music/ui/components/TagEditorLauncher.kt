@@ -14,6 +14,8 @@ import androidx.core.content.FileProvider
 import com.ella.music.R
 import com.ella.music.data.AppLogStore
 import com.ella.music.data.AppLogType
+import com.ella.music.data.ExternalAudioToolCustomApp
+import com.ella.music.data.ExternalAudioToolLaunchMode
 import com.ella.music.data.isHttpAudioSource
 import com.ella.music.data.model.Song
 import java.io.File
@@ -63,7 +65,11 @@ object TagEditorEditTracker {
     }
 }
 
-fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
+fun buildTagEditorOptions(
+    context: Context,
+    song: Song,
+    customApps: List<ExternalAudioToolCustomApp> = emptyList()
+): List<TagEditorOption> {
     if (song.path.isHttpAudioSource()) {
         return emptyList()
     }
@@ -121,7 +127,6 @@ fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
             putExtra("content_uri", contentUri.toString())
             mediaStoreUri?.let { putExtra("mediaStoreUri", it.toString()) }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            addFlags(tagEditorActivityFlags())
             clipData = ClipData.newUri(context.contentResolver, label, dataUri)
         }
     }
@@ -163,7 +168,6 @@ fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
                 putExtra("uri", it.toString())
                 putExtra("mediaStoreUri", it.toString())
             }
-            addFlags(tagEditorActivityFlags())
         }
     }
 
@@ -195,7 +199,6 @@ fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
             putExtra("content_uri", defaultEditUri.toString())
             mediaStoreUri?.let { putExtra("mediaStoreUri", it.toString()) }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            addFlags(tagEditorActivityFlags())
             clipData = ClipData.newUri(context.contentResolver, "LunaBeat", defaultEditUri)
         }
     }
@@ -318,13 +321,108 @@ fun buildTagEditorOptions(context: Context, song: Song): List<TagEditorOption> {
     ).mapNotNull { option ->
         option.copy(intents = option.intents.filter { it.canOpen() })
             .takeIf { it.intents.isNotEmpty() }
+    } + customApps.flatMap { app ->
+        val component = ComponentName(app.packageName, app.className)
+        listOf(TagEditorOptionKind.Metadata, TagEditorOptionKind.LyricTiming).map { kind ->
+            TagEditorOption(
+                id = app.id,
+                label = app.label,
+                summary = app.packageName,
+                kind = kind,
+                intents = customTagEditorIntents(
+                    context = context,
+                    label = app.label,
+                    component = component,
+                    song = song,
+                    uri = defaultEditUri,
+                    mimeType = mimeType,
+                    mediaStoreUri = mediaStoreUri
+                ),
+                sourceSong = song
+            )
+        }
+    }.mapNotNull { option ->
+        option.copy(intents = option.intents.filter { it.canOpen() })
+            .takeIf { it.intents.isNotEmpty() }
     }
 }
 
-fun launchTagEditorOption(context: Context, option: TagEditorOption) {
+/**
+ * Intent shapes tried, in order, for a user-defined tool. A single hard-coded action only works
+ * when the target activity happens to declare a matching intent-filter, which is why some custom
+ * apps failed with "cannot open" while the system share sheet could reach them.
+ *
+ * 1. ACTION_EDIT with the content URI: the conventional "edit this file" request.
+ * 2. ACTION_VIEW with the content URI: tools that only declare a viewer filter.
+ * 3. ACTION_SEND to the explicit component: the same request the system share sheet makes.
+ */
+private fun customTagEditorIntents(
+    context: Context,
+    label: String,
+    component: ComponentName,
+    song: Song,
+    uri: Uri,
+    mimeType: String,
+    mediaStoreUri: Uri?
+): List<Intent> {
+    fun dataIntent(action: String): Intent = Intent(action).apply {
+        this.component = component
+        addCategory(Intent.CATEGORY_DEFAULT)
+        setDataAndType(uri, mimeType)
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TITLE, "${song.title} - ${song.artist}")
+        putExtra("title", song.title)
+        putExtra("artist", song.artist)
+        putExtra("album", song.album)
+        putExtra("path", song.path)
+        putExtra("filePath", song.path)
+        putExtra("id", song.id)
+        putExtra("songId", song.id)
+        putExtra("mediaId", song.id)
+        putExtra("uri", uri.toString())
+        putExtra("contentUrl", uri.toString())
+        putExtra("contentUri", uri.toString())
+        putExtra("contenturl", uri.toString())
+        putExtra("content_uri", uri.toString())
+        mediaStoreUri?.let { putExtra("mediaStoreUri", it.toString()) }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        clipData = ClipData.newUri(context.contentResolver, label, uri)
+    }
+
+    fun sendIntent(mime: String): Intent = Intent(Intent.ACTION_SEND).apply {
+        this.component = component
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TITLE, "${song.title} - ${song.artist}")
+        putExtra("title", song.title)
+        putExtra("artist", song.artist)
+        putExtra("album", song.album)
+        putExtra("path", song.path)
+        putExtra("filePath", song.path)
+        putExtra("id", song.id)
+        putExtra("songId", song.id)
+        putExtra("mediaId", song.id)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        clipData = ClipData.newUri(context.contentResolver, label, uri)
+    }
+
+    // Some apps register a narrower MIME type (audio/mpeg, audio/flac, ...) than the wildcard.
+    val sendTypes = listOf(mimeType, song.shareAudioMimeType()).distinct()
+    return listOfNotNull(
+        dataIntent(Intent.ACTION_EDIT),
+        dataIntent(Intent.ACTION_VIEW),
+        *sendTypes.map(::sendIntent).toTypedArray()
+    )
+}
+
+fun launchTagEditorOption(
+    context: Context,
+    option: TagEditorOption,
+    launchMode: ExternalAudioToolLaunchMode = ExternalAudioToolLaunchMode.CurrentTask
+) {
     val launched = option.intents.any { intent ->
         runCatching {
-            intent.addFlags(tagEditorActivityFlags())
+            intent.applyExternalAudioToolLaunchMode(launchMode)
             val targetPackage = intent.component?.packageName ?: intent.`package`
             targetPackage?.let { packageName ->
                 context.grantTagEditorUriPermission(packageName, intent.data)
@@ -359,8 +457,6 @@ fun launchTagEditorOption(context: Context, option: TagEditorOption) {
         Toast.makeText(context, R.string.tag_editor_open_failed, Toast.LENGTH_SHORT).show()
     }
 }
-
-private fun tagEditorActivityFlags(): Int = 0
 
 private fun Context.grantTagEditorUriPermission(packageName: String, uri: Uri?) {
     if (uri == null) return

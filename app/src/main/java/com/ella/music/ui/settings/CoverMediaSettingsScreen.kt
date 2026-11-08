@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.verticalScroll
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -50,11 +49,11 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
+import com.ella.music.ui.components.EllaSpinnerPreference
+import com.ella.music.ui.components.ellaLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -92,8 +91,8 @@ fun CoverMediaSettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(settingsBackdrop)
-                .verticalScroll(rememberSettingsScrollState("settings_cover_media"))
+                .ellaLayerBackdrop(settingsBackdrop)
+                .verticalScroll(rememberSettingsScrollState("settings_cover_media", settingsBackdrop))
                 .padding(horizontal = 12.dp)
         ) {
             Spacer(modifier = Modifier.height(topBarHeight + 8.dp))
@@ -114,7 +113,7 @@ fun CoverMediaSettingsScreen(
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -158,7 +157,7 @@ internal fun SettingsArtistImageSection(highlightKey: String? = null) {
     )
     val selectedDownloadMode = downloadOptions.indexOfFirst { it.first == SettingsManager.normalizeArtistImageDownload(downloadMode) }
         .coerceAtLeast(0)
-    val spotifyRegion by settingsManager.artistSpotifyRegion.collectAsState(initial = "US")
+    val spotifyRegion by settingsManager.artistSpotifyRegion.collectAsStateSeeded(initial = "US")
     val selectedImageRegion = com.ella.music.data.lastfm.normalizeArtistImageLastFmRegion(imageRegion)
     val selectedImageRegionIndex = com.ella.music.data.lastfm.ARTIST_IMAGE_LASTFM_REGIONS.indexOfFirst { it.code == selectedImageRegion }
         .takeIf { it >= 0 } ?: 0
@@ -215,7 +214,7 @@ internal fun SettingsArtistImageSection(highlightKey: String? = null) {
             SettingsFocusAnchor(active = highlightKey == "artist_image_download") {
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.settings_artist_image_download) {
-                WindowSpinnerPreference(
+                EllaSpinnerPreference(
                     title = stringResource(R.string.settings_artist_image_download),
                     summary = stringResource(R.string.settings_artist_image_download_summary),
                     items = downloadOptions.map { DropdownItem(title = it.second) },
@@ -232,7 +231,7 @@ internal fun SettingsArtistImageSection(highlightKey: String? = null) {
             SettingsFocusAnchor(active = highlightKey == "artist_image_region") {
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.settings_artist_image_region) {
-                WindowSpinnerPreference(
+                EllaSpinnerPreference(
                     title = stringResource(R.string.settings_artist_image_region),
                     summary = stringResource(R.string.settings_artist_image_region_summary),
                     items = com.ella.music.data.lastfm.ARTIST_IMAGE_LASTFM_REGIONS.map {
@@ -250,7 +249,7 @@ internal fun SettingsArtistImageSection(highlightKey: String? = null) {
             }
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.settings_artist_spotify_region) {
-                WindowSpinnerPreference(
+                EllaSpinnerPreference(
                     title = stringResource(R.string.settings_artist_spotify_region),
                     summary = stringResource(R.string.settings_artist_spotify_region_summary),
                     items = com.ella.music.data.lastfm.SPOTIFY_ARTIST_REGIONS.map { DropdownItem(title = stringResource(it.countryNameRes)) },
@@ -330,6 +329,19 @@ internal fun SettingsArtistCoverSection(highlightKey: String? = null) {
     val settingsManager = remember { SettingsManager.getInstance(context) }
     var confirmRemoveFolder by remember { mutableStateOf(false) }
     val artistCoverFolderUri by settingsManager.artistCoverFolderUri.collectCachedAsState("artistCoverFolderUri", "")
+    val artistWordmarkFolderUri by settingsManager.artistWordmarkFolderUri.collectCachedAsState("artistWordmarkFolderUri", "")
+    val artistWordmarkDownload by settingsManager.artistWordmarkDownload.collectCachedAsState(
+        "artistWordmarkDownload",
+        SettingsManager.DEFAULT_ARTIST_WORDMARK_DOWNLOAD
+    )
+    val wordmarkDownloadOptions = listOf(
+        SettingsManager.ARTIST_WORDMARK_DOWNLOAD_ALWAYS to stringResource(R.string.settings_artist_image_download_always),
+        SettingsManager.ARTIST_WORDMARK_DOWNLOAD_WIFI to stringResource(R.string.settings_artist_image_download_wifi),
+        SettingsManager.ARTIST_WORDMARK_DOWNLOAD_NEVER to stringResource(R.string.settings_artist_image_download_never)
+    )
+    val selectedWordmarkDownloadMode = wordmarkDownloadOptions.indexOfFirst {
+        it.first == SettingsManager.normalizeArtistWordmarkDownload(artistWordmarkDownload)
+    }.coerceAtLeast(0)
     val artistCoverDownloadFolderUri by settingsManager.artistCoverDownloadFolderUri.collectCachedAsState("artistCoverDownloadFolderUri", "")
     val artistCoverCarousel by settingsManager.artistCoverCarousel.collectCachedAsState("artistCoverCarousel", true)
     val artistCoverFolderPicker = rememberLauncherForActivityResult(
@@ -353,6 +365,19 @@ internal fun SettingsArtistCoverSection(highlightKey: String? = null) {
         scope.launch { settingsManager.setArtistCoverFolderUri(uri.toString()) }
         Toast.makeText(context, context.getString(R.string.settings_artist_cover_folder_saved), Toast.LENGTH_SHORT).show()
     }
+    val artistWordmarkFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        scope.launch { settingsManager.setArtistWordmarkFolderUri(uri.toString()) }
+        Toast.makeText(context, context.getString(R.string.settings_artist_wordmark_folder_saved), Toast.LENGTH_SHORT).show()
+    }
     val artistCoverDownloadFolderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -372,7 +397,7 @@ internal fun SettingsArtistCoverSection(highlightKey: String? = null) {
 
     SmallTitle(text = stringResource(R.string.settings_artist_cover_folder))
     SettingsCardGroup(
-        highlight = highlightKey in setOf("artist_cover_folder", "artist_cover_download_folder", "artist_cover_carousel", "cover_export_folder", "cover_media")
+        highlight = highlightKey in setOf("artist_cover_folder", "artist_cover_download_folder", "artist_cover_carousel", "artist_wordmark_download", "cover_export_folder", "cover_media")
     ) {
         Column {
             // search-anchor:start
@@ -413,7 +438,7 @@ internal fun SettingsArtistCoverSection(highlightKey: String? = null) {
             }
             // search-anchor:start
             SettingsSearchAnchor(R.string.settings_artist_cover_download_folder) {
-            WindowSpinnerPreference(
+            EllaSpinnerPreference(
                 title = stringResource(R.string.settings_artist_cover_download_folder),
                 items = listOf(
                     DropdownItem(stringResource(R.string.settings_artist_cover_folder)),
@@ -435,6 +460,49 @@ internal fun SettingsArtistCoverSection(highlightKey: String? = null) {
             )
             } // search-anchor:end
 
+            // search-anchor:start
+            SettingsSearchAnchor(R.string.settings_artist_wordmark_folder) {
+            ArrowPreference(
+                title = stringResource(R.string.settings_artist_wordmark_folder),
+                summary = if (artistWordmarkFolderUri.isBlank()) {
+                    stringResource(R.string.settings_artist_wordmark_folder_summary)
+                } else {
+                    stringResource(R.string.settings_artist_wordmark_folder_selected)
+                },
+                onClick = { artistWordmarkFolderPicker.launch(null) }
+            )
+            } // search-anchor:end
+
+            SettingsFocusAnchor(active = highlightKey == "artist_wordmark_download") {
+                // search-anchor:start
+                SettingsSearchAnchor(R.string.settings_artist_wordmark_download) {
+                EllaSpinnerPreference(
+                    title = stringResource(R.string.settings_artist_wordmark_download),
+                    summary = stringResource(R.string.settings_artist_wordmark_download_summary),
+                    items = wordmarkDownloadOptions.map { DropdownItem(title = it.second) },
+                    selectedIndex = selectedWordmarkDownloadMode,
+                    onSelectedIndexChange = { index ->
+                        wordmarkDownloadOptions.getOrNull(index)?.first?.let { mode ->
+                            scope.launch { settingsManager.setArtistWordmarkDownload(mode) }
+                        }
+                    }
+                )
+                } // search-anchor:end
+
+            }
+            if (artistWordmarkFolderUri.isNotBlank() /* search-reveal */ || SettingsSearchFocus.reveals(R.string.settings_artist_wordmark_folder_remove)) {
+                // search-anchor:start
+                SettingsSearchAnchor(R.string.settings_artist_wordmark_folder_remove) {
+                ArrowPreference(
+                    title = stringResource(R.string.settings_artist_wordmark_folder_remove),
+                    summary = stringResource(R.string.settings_artist_wordmark_folder_remove_summary),
+                    onClick = {
+                        scope.launch { settingsManager.setArtistWordmarkFolderUri("") }
+                    }
+                )
+                } // search-anchor:end
+
+            }
 
         }
     }
@@ -468,6 +536,7 @@ internal fun SettingsDynamicCoverSection(highlightKey: String? = null) {
         "dynamicCoverCustomFolders",
         ""
     )
+    val albumCaseEffect by settingsManager.albumCaseEffect.collectCachedAsState("albumCaseEffect", true)
     val dynamicCoverPermissionLauncher = rememberDynamicCoverPermissionLauncher(settingsManager)
     val dynamicCoverFolderPicker = rememberDynamicCoverFolderPicker(
         currentFolders = dynamicCoverCustomFolders,
@@ -504,6 +573,16 @@ internal fun SettingsDynamicCoverSection(highlightKey: String? = null) {
                     )
                 },
                 onClick = { dynamicCoverFolderPicker.launch(null) }
+            )
+            } // search-anchor:end
+
+            // search-anchor:start
+            SettingsSearchAnchor(R.string.settings_album_case_effect) {
+            SwitchPreference(
+                title = stringResource(R.string.settings_album_case_effect),
+                summary = stringResource(R.string.settings_album_case_effect_summary),
+                checked = albumCaseEffect,
+                onCheckedChange = { scope.launch { settingsManager.setAlbumCaseEffect(it) } }
             )
             } // search-anchor:end
 
@@ -669,7 +748,7 @@ internal fun SettingsMusicVideoSection(highlightKey: String? = null) {
 
             // search-anchor:start
             SettingsSearchAnchor(R.string.settings_music_video_orientation) {
-            WindowSpinnerPreference(
+            EllaSpinnerPreference(
                 title = stringResource(R.string.settings_music_video_orientation),
                 summary = stringResource(R.string.settings_music_video_orientation_summary),
                 items = musicVideoOrientationEntries,
@@ -780,7 +859,7 @@ internal fun SettingsMusicVideoSection(highlightKey: String? = null) {
 
             // search-anchor:start
             SettingsSearchAnchor(R.string.netease_link_mv_open_mode) {
-            WindowSpinnerPreference(
+            EllaSpinnerPreference(
                 title = stringResource(R.string.netease_link_mv_open_mode),
                 summary = stringResource(R.string.netease_link_mv_open_mode_summary),
                 items = listOf(
@@ -796,7 +875,7 @@ internal fun SettingsMusicVideoSection(highlightKey: String? = null) {
 
             // search-anchor:start
             SettingsSearchAnchor(R.string.netease_comments_default_tab) {
-            WindowSpinnerPreference(
+            EllaSpinnerPreference(
                 title = stringResource(R.string.netease_comments_default_tab),
                 summary = stringResource(R.string.netease_comments_default_tab_summary),
                 items = listOf(
@@ -815,7 +894,7 @@ internal fun SettingsMusicVideoSection(highlightKey: String? = null) {
 
             // search-anchor:start
             SettingsSearchAnchor(R.string.netease_link_target) {
-            WindowSpinnerPreference(
+            EllaSpinnerPreference(
                 title = stringResource(R.string.netease_link_target),
                 summary = stringResource(R.string.netease_link_target_summary),
                 items = com.ella.music.data.netease.NeteaseLinkTarget.entries.map { DropdownItem(title = stringResource(it.titleRes)) },

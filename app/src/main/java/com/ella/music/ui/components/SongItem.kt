@@ -58,9 +58,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -272,7 +269,7 @@ fun SongItem(
                         painter = painterResource(id = R.drawable.ic_notification_favorite_filled),
                         contentDescription = stringResource(R.string.common_favorite),
                         tint = Color(0xFFFF4D6D),
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(SONG_ROW_FAVORITE_HEART_SIZE)
                     )
                 }
                 if (rating > 0) {
@@ -360,7 +357,7 @@ fun SongItem(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = MiuixIcons.Regular.More,
+                                imageVector = EllaIcons.More,
                                 contentDescription = stringResource(R.string.player_quick_more),
                                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 modifier = Modifier.size(18.dp)
@@ -388,7 +385,7 @@ fun SongItem(
                     label = stringResource(R.string.online_mv),
                     contentDescription = onlineMusicVideoDescription,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    onClick = { MusicVideoLauncher.openNetease(context, song, Uri.parse(url).getQueryParameter("id").orEmpty()) }
+                    onClick = { MusicVideoLauncher.openOnline(context, song, url) }
                 )
                 Spacer(modifier = Modifier.width(8.dp))
             }
@@ -423,7 +420,7 @@ fun SongItem(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Download,
+                    imageVector = EllaIcons.Download,
                     contentDescription = stringResource(R.string.player_download_lx_song),
                     tint = MiuixTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
@@ -457,7 +454,7 @@ fun SongItem(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.More,
+                    imageVector = EllaIcons.More,
                     contentDescription = stringResource(R.string.player_quick_more),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.size(20.dp)

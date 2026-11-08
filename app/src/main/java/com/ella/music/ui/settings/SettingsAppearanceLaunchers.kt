@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -37,8 +38,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -174,7 +173,7 @@ internal fun rememberAppearanceImagePicker(
                         }
                     ) {
                         top.yukonga.miuix.kmp.basic.Icon(
-                            imageVector = top.yukonga.miuix.kmp.icon.MiuixIcons.Regular.Ok,
+                            imageVector = EllaIcons.Ok,
                             contentDescription = androidx.compose.ui.res.stringResource(R.string.common_save),
                             tint = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary
                         )

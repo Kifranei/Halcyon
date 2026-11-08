@@ -1,5 +1,6 @@
 package com.ella.music.ui.search
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,16 +15,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ella.music.R
+import com.ella.music.railCollapsedCapsuleTopOffset
 import com.ella.music.ui.components.EllaSearchBar
 import com.ella.music.ui.components.SongSelectionActionRow
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Playlist
-import top.yukonga.miuix.kmp.icon.extended.Share
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -42,6 +39,7 @@ internal fun LibrarySearchTopBar(
 ) {
     Row(
         modifier = modifier
+            .railCollapsedCapsuleTopOffset()
             .fillMaxWidth()
             .padding(
                 start = if (showBackButton) 4.dp else 12.dp,
@@ -54,7 +52,7 @@ internal fun LibrarySearchTopBar(
         if (showBackButton) {
             IconButton(onClick = onBack) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Back,
+                    imageVector = GlassChevronBackwardIcon,
                     contentDescription = stringResource(R.string.common_back),
                     tint = MiuixTheme.colorScheme.onSurface,
                     modifier = Modifier.size(24.dp)
@@ -117,6 +115,7 @@ internal fun LibrarySearchFilterBar(
                 SearchFilter.Composers -> categoryResultsByType["composer"].orEmpty().size
                 SearchFilter.Arrangers -> categoryResultsByType["arranger"].orEmpty().size
                 SearchFilter.Lyricists -> categoryResultsByType["lyricist"].orEmpty().size
+                SearchFilter.Producers -> categoryResultsByType["producer"].orEmpty().size
                 SearchFilter.Genres -> categoryResultsByType["genre"].orEmpty().size
                 SearchFilter.Years -> categoryResultsByType["year"].orEmpty().size
             }
@@ -245,6 +244,7 @@ internal fun LibrarySearchSelectionToolbar(
     onRangeSelect: () -> Unit,
     onSelectAll: () -> Unit,
     onInvertSelection: () -> Unit,
+    onBatchEdit: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onAddToQueue: () -> Unit,
@@ -269,6 +269,7 @@ internal fun LibrarySearchSelectionToolbar(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        com.ella.music.ui.components.SelectionBatchEditButton(onClick = onBatchEdit)
         IconButton(onClick = onPlayNext) {
             com.ella.music.ui.components.PlayNextActionIcon(
                 contentDescription = stringResource(R.string.song_more_play_next),
@@ -283,7 +284,7 @@ internal fun LibrarySearchSelectionToolbar(
         }
         IconButton(onClick = onAddToQueue) {
             Icon(
-                imageVector = MiuixIcons.Regular.Playlist,
+                imageVector = EllaIcons.Playlist,
                 contentDescription = stringResource(R.string.common_add_to_queue),
                 tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(28.dp)
@@ -291,7 +292,7 @@ internal fun LibrarySearchSelectionToolbar(
         }
         IconButton(onClick = onShare) {
             Icon(
-                imageVector = MiuixIcons.Regular.Share,
+                imageVector = EllaIcons.Share,
                 contentDescription = stringResource(R.string.common_share),
                 tint = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.size(24.dp)
@@ -299,7 +300,7 @@ internal fun LibrarySearchSelectionToolbar(
         }
         IconButton(onClick = onDelete) {
             Icon(
-                imageVector = MiuixIcons.Regular.Delete,
+                imageVector = EllaIcons.Delete,
                 contentDescription = stringResource(R.string.common_delete),
                 tint = androidx.compose.ui.graphics.Color(0xFFE5484D),
                 modifier = Modifier.size(24.dp)
@@ -307,7 +308,7 @@ internal fun LibrarySearchSelectionToolbar(
         }
         IconButton(onClick = onFinishSelection) {
             Icon(
-                imageVector = MiuixIcons.Regular.Close,
+                imageVector = EllaIcons.Close,
                 contentDescription = stringResource(R.string.common_exit_selection),
                 tint = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.size(24.dp)

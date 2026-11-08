@@ -3,6 +3,7 @@ package com.ella.music.ui.navigation
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,11 @@ internal class NavigationPageBackground(val layer: GraphicsLayer) {
 
 internal val LocalNavigationPageBackground = staticCompositionLocalOf<NavigationPageBackground?> { null }
 internal val LocalNavigationViewportOrigin = staticCompositionLocalOf { Offset.Zero }
+
+/** Start clearance reserved for the expanded glass rail. Applied inside each page so the page
+ * background still spans the full viewport under the panel (and feeds its blur), mirroring the
+ * miuix demo's `pageInsets.overlayStart`. */
+internal val LocalNavigationRailContentInset = staticCompositionLocalOf { 0.dp }
 
 @Composable
 internal fun rememberNavigationPageBackground(): NavigationPageBackground {
@@ -78,7 +84,11 @@ internal fun NavigationPageSurface(content: @Composable () -> Unit) {
         if (background != null) {
             translate(-origin.x, -origin.y) { drawLayer(background.layer) }
         }
-    }) { content() }
+    }) {
+        Box(Modifier.fillMaxSize().padding(start = LocalNavigationRailContentInset.current)) {
+            content()
+        }
+    }
 }
 
 internal fun NavGraphBuilder.navigationPage(

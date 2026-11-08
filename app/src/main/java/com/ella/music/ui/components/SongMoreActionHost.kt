@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +53,8 @@ import androidx.compose.ui.Alignment
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -87,6 +90,7 @@ fun SongMoreActionHost(
     val selectArtistTitle = stringResource(R.string.song_more_select_artist)
     val addToPlaylistTitle = stringResource(R.string.song_more_add_to_playlist_title)
     val editTagTitle = stringResource(R.string.song_more_edit_tags_title)
+    val songAudioTitle = stringResource(R.string.song_audio_sheet_title)
     val lyricTimingTitle = stringResource(R.string.song_more_lyric_timing)
     val aiInterpretTitle = stringResource(R.string.song_more_ai_title)
     val playlists by mainViewModel.playlists.collectAsState(initial = emptyList())
@@ -102,6 +106,7 @@ fun SongMoreActionHost(
     var lyricTimingEditorSong by remember { mutableStateOf<Song?>(null) }
     var audioToolsSong by remember { mutableStateOf<Song?>(null) }
     var ratingSong by remember { mutableStateOf<Song?>(null) }
+    var songAudioSong by remember { mutableStateOf<Song?>(null) }
     var infoSong by remember { mutableStateOf<Song?>(null) }
     var aiSong by remember { mutableStateOf<Song?>(null) }
     var coverPreviewSong by remember { mutableStateOf<Song?>(null) }
@@ -260,6 +265,10 @@ fun SongMoreActionHost(
                     ratingSong = song
                     closeAction()
                 },
+                onSongAudio = {
+                    songAudioSong = song
+                    closeAction()
+                },
                 onAiInterpret = {
                     aiSong = song
                     closeAction()
@@ -408,12 +417,23 @@ fun SongMoreActionHost(
     spectrumSong?.let { song ->
         SpectrumViewerChoiceSheet(
             show = true,
-            onDismiss = { spectrumSong = null },
-            onSelect = { viewerId ->
-                spectrumSong = null
-                SpectrumViewerLauncher.open(context, song, viewerId)
-            }
+            song = song,
+            onDismiss = { spectrumSong = null }
         )
+    }
+
+    songAudioSong?.let { song ->
+        EllaMiuixBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = songAudioTitle,
+            onDismissRequest = { songAudioSong = null }
+        ) {
+            SongAudioSheet(
+                song = song,
+                onDismiss = { songAudioSong = null }
+            )
+        }
     }
 
     SongMorePlaylistActionSheets(
@@ -506,10 +526,7 @@ private fun SongMoreCoverPreview(
     onArtist: () -> Unit,
     onAlbum: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.defaultColors(color = ellaOverlayCardColor())
-    ) {
+    val content: @Composable ColumnScope.() -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -584,5 +601,19 @@ private fun SongMoreCoverPreview(
                 }
             }
         }
+    }
+    if (LocalInBottomSheet.current || LocalInDialog.current) {
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            insideMargin = PaddingValues(0.dp),
+            colors = GlassCardDefaults.colors(),
+            content = content
+        )
+    } else {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.defaultColors(color = ellaOverlayCardColor()),
+            content = content
+        )
     }
 }

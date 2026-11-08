@@ -103,7 +103,7 @@ internal fun List<Song>.sortedForFolderPlaylistDetail(
     FolderPlaylistSongSortMode.DateAddedAsc -> sortedBy { it.dateAdded }
     FolderPlaylistSongSortMode.DateModified -> sortedByDescending { it.dateModified }
     FolderPlaylistSongSortMode.DateModifiedAsc -> sortedBy { it.dateModified }
-    FolderPlaylistSongSortMode.Random -> shuffled(kotlin.random.Random(com.ella.music.ui.LibrarySortUiState.randomSortSeed))
+    FolderPlaylistSongSortMode.Random -> let { com.ella.music.ui.LibrarySortUiState.applyRandomSort(it) }
 }
 
 internal fun List<FolderPlaylistFolderEntry>.sortedForFolderPlaylistDetail(

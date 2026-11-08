@@ -17,8 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.platform.LocalWindowInfo
-import top.yukonga.miuix.kmp.basic.NavigationRailValue
-import top.yukonga.miuix.kmp.basic.rememberNavigationRailState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
@@ -96,9 +94,14 @@ import com.ella.music.ui.components.LocalSettingsCardFrosting
 import com.ella.music.ui.components.SettingsCardFrosting
 import com.ella.music.ui.components.LocalSharedAppBackgroundVisible
 import com.ella.music.ui.components.LocalBackdrop
+import com.ella.music.ui.components.LocalOverlayBackdrop
+import com.ella.music.ui.components.EllaDropdownPopupHost
+import com.ella.music.ui.components.LocalEllaDropdownPopupHost
+import com.ella.music.ui.components.LocalBottomDockHeight
 import com.ella.music.ui.components.LocalTopBarBlurStyle
 import com.ella.music.ui.components.SafeCoverImage
-import top.yukonga.miuix.kmp.shader.isRenderEffectSupported
+import com.ella.music.ui.components.ellaPageCanvasColor
+import top.yukonga.miuix.kmp.material.isRenderEffectSupported
 import com.ella.music.ui.components.TagEditorEditTracker
 import com.ella.music.ui.components.supportsNowPlayingFlowBackground
 import com.ella.music.ui.components.updateEllaDynamicShortcuts
@@ -106,6 +109,7 @@ import com.ella.music.ui.navigation.AppNavigation
 import com.ella.music.ui.navigation.EXTRA_SHORTCUT_ROUTE
 import com.ella.music.ui.navigation.LocalAppNavigator
 import com.ella.music.ui.navigation.LocalNavigationPageBackground
+import com.ella.music.ui.navigation.LocalNavigationRailContentInset
 import com.ella.music.ui.navigation.rememberNavigationPageBackground
 import com.ella.music.ui.navigation.recordNavigationPageBackground
 import com.ella.music.ui.navigation.Screen
@@ -127,7 +131,18 @@ import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import top.yukonga.miuix.kmp.blur.layerBackdrop as layerMiuixBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop as rememberMiuixLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDropdownPopup
+import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
+import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.foundation.layout.padding
+
+// Recording the whole content layer every frame feeds the rail/dock/dropdown glass.
+// Kept unconditional: measured at ~0.5ms/frame on RenderThread (unlike the per-page
+// scrollable recordings, which ellaLayerBackdrop now records at half resolution).
+private const val ENABLE_CONTENT_BACKDROP_RECORDING = true
 
 @Composable
 fun EllaApp(
@@ -204,7 +219,8 @@ fun EllaApp(
     val webDavRestoreDefaults by settingsManager.webDavRestoreDefaultTypes.collectAsState(initial = "")
     var webDavRestoreBusy by remember { mutableStateOf(false) }
     val mainActivity = context as? MainActivity
-    val currentProcessingIntent = remember { mutableStateOf(activity?.intent) }
+    val launchIntent = remember { activity?.intent }
+    val currentProcessingIntent = remember { mutableStateOf(launchIntent) }
     var pendingShuffleAllConfirmation by remember { mutableStateOf(false) }
     DisposableEffect(mainActivity) {
         mainActivity?.onNewIntentCallback = { intent -> currentProcessingIntent.value = intent }
@@ -260,8 +276,16 @@ fun EllaApp(
             },
             metadataCategoryType = entry?.arguments?.getString("type")
         )
+        // Inside the main pager a tab switch keeps the `main_pages` entry — the pager's
+        // selected route is the effective destination. Waiting on the back-stack entry
+        // alone would stall the locate request for the whole timeout (#756).
+        val effectiveDestinationRoute = {
+            val current = navController.currentBackStackEntry
+            if (current?.destination?.route == MAIN_PAGES_ROUTE) mainPageState.selectedRoute
+            else current?.destination?.route
+        }
         val alreadyThere = isAtPlaybackSourceRoute(
-            destinationRoute = entry?.destination?.route,
+            destinationRoute = effectiveDestinationRoute(),
             argument = { name -> entry?.arguments.navArgument(name) },
             target = route
         )
@@ -272,13 +296,14 @@ fun EllaApp(
             )
         }
         withTimeoutOrNull(1_200L) {
-            snapshotFlow { navController.currentBackStackEntry }.first { current ->
-                isAtPlaybackSourceRoute(
-                    destinationRoute = current?.destination?.route,
-                    argument = { name -> current?.arguments.navArgument(name) },
-                    target = route
-                )
-            }
+            snapshotFlow { effectiveDestinationRoute() to navController.currentBackStackEntry }
+                .first { (destination, current) ->
+                    isAtPlaybackSourceRoute(
+                        destinationRoute = destination,
+                        argument = { name -> current?.arguments.navArgument(name) },
+                        target = route
+                    )
+                }
         }
         snapPlayerOverlay = true
         showPlayerOverlay = false
@@ -298,6 +323,7 @@ fun EllaApp(
         argument = { name -> navBackStackEntry?.arguments.navArgument(name) }
     )
     var returnToPlayerRoute by remember { mutableStateOf<String?>(null) }
+    var returnToPlayerEntryId by remember { mutableStateOf<String?>(null) }
     val previousRouteIdentity = remember(navBackStackEntry, mainPageState.selectedRoute) {
         val previous = navController.previousBackStackEntry
         if (previous?.destination?.route == MAIN_PAGES_ROUTE) mainPageIdentity(mainPageState.selectedRoute) else navRouteIdentity(
@@ -314,10 +340,11 @@ fun EllaApp(
         playerDismissProgress = 0f
         navController.popBackStack()
     }
-    LaunchedEffect(currentRouteIdentity) {
+    LaunchedEffect(currentRouteIdentity, navBackStackEntry?.id) {
         val saved = returnToPlayerRoute ?: return@LaunchedEffect
-        if (currentRouteIdentity == saved) {
+        if (currentRouteIdentity == saved && navBackStackEntry?.id == returnToPlayerEntryId) {
             returnToPlayerRoute = null
+            returnToPlayerEntryId = null
             playerDismissProgress = 0f
             // Snap the resident overlay back instead of playing the open animation.
             // Animating made returning from artist/album/lyrics feel like a close + reopen (#469).
@@ -325,7 +352,8 @@ fun EllaApp(
             showPlayerOverlay = true
         } else if (showPlayerOverlay) {
             // Wait until the destination has painted. Hiding on the same frame as the
-            // route change flashes Home under the overlay (#495, #564).
+            // route change flashes Home under the overlay (#495, #564). This also covers
+            // pushing an identical destination: same identity, different entry id (#761).
             androidx.compose.runtime.withFrameNanos { }
             androidx.compose.runtime.withFrameNanos { }
             snapPlayerOverlay = true
@@ -523,12 +551,11 @@ fun EllaApp(
         val shortcutRoute = currentProcessingIntent.value?.resolveShortcutRoute().orEmpty()
         if (shortcutRoute.isNotBlank()) {
             runCatching {
-                navController.navigate(shortcutRoute) {
-                    popUpTo(navController.graph.findStartDestination().id) {
-                        saveState = false
-                    }
-                    launchSingleTop = true
-                }
+                navController.navigateShortcutRoute(
+                    route = shortcutRoute,
+                    selectedMainRoute = mainPageState.selectedRoute,
+                    coldStart = currentProcessingIntent.value === launchIntent
+                )
             }
         }
         currentProcessingIntent.value?.removeExtra(EXTRA_SHORTCUT_ACTION)
@@ -568,27 +595,41 @@ fun EllaApp(
     val isTabletDevice = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val showBottomBar = currentRoute.isBottomDockRoute()
     val windowSize = LocalWindowInfo.current.containerSize
-    val showNavigationRail = showBottomBar && with(LocalDensity.current) {
-        useNavigationRail(
-            style = bottomBarStyle,
-            windowWidthDp = windowSize.width.toDp().value,
-            windowHeightDp = windowSize.height.toDp().value,
-            tablet = isTabletDevice
-        )
+    val homeSearchPreference by settingsManager.homeSearchTarget.collectAsState(initial = "local")
+    val searchLibrarySource by settingsManager.librarySource.collectAsState(initial = SettingsManager.LIBRARY_SOURCE_LOCAL)
+    val homeSearchRoute = when (com.ella.music.data.resolveHomeSearchTarget(searchLibrarySource, homeSearchPreference)) {
+        "netease" -> Screen.NeteaseSearch.route
+        "sourceplugin" -> Screen.SourcePluginSearch.route
+        "lx" -> Screen.LxOnline.route
+        "musicfree" -> Screen.MusicFreeOnline.route
+        else -> Screen.LibrarySearch.createRoute(localOnly = true)
     }
+    // The rail's search destination can resolve to an online-source page (lx_online etc.), which
+    // is not a dock route; keep the rail mounted there or the rail's own search icon unmounts it.
+    val onConfiguredSearchRoute = currentRoute != null && currentRoute.matchesRoute(homeSearchRoute)
+    val showNavigationRail = (currentRoute.keepsNavigationRailRoute() || onConfiguredSearchRoute) &&
+        with(LocalDensity.current) {
+            useNavigationRail(
+                style = bottomBarStyle,
+                windowWidthDp = windowSize.width.toDp().value,
+                windowHeightDp = windowSize.height.toDp().value,
+                tablet = isTabletDevice
+            )
+        }
     val effectiveBottomBarStyle = bottomBarStyle
     val canCompactBottomDock = showBottomBar && !showNavigationRail
     var bottomDockMode by rememberSaveable { mutableStateOf(BottomDockMode.Expanded) }
     var bottomDockHeightPx by remember { mutableIntStateOf(0) }
+    var expandedBottomDockHeightPx by remember { mutableIntStateOf(0) }
     var posterWallFullscreen by rememberSaveable { mutableStateOf(false) }
 
     val currentSong by playerViewModel.currentSong.collectAsState()
     val isPlaying by playerViewModel.isPlaying.collectAsState()
     val librarySongs by mainViewModel.songs.collectAsState()
-
-    LaunchedEffect(currentRoute, canCompactBottomDock) {
-        bottomDockMode = BottomDockMode.Expanded
-    }
+    val showAlbumArtists by settingsManager.showAlbumArtists.collectAsState(initial = true)
+    val parseFeaturedArtists by settingsManager.parseFeaturedArtists.collectAsState(initial = false)
+    val artistWordmarkDownload by settingsManager.artistWordmarkDownload.collectAsState(initial = null)
+    val nameSplitRevision by com.ella.music.data.NameSplitConfigStore.revision.collectAsState()
 
     LaunchedEffect(
         libraryCacheLoaded,
@@ -642,6 +683,43 @@ fun EllaApp(
             localPlaylistAutoScanHandled = true
             mainViewModel.scanLocalPlaylistFiles()
         }
+    }
+
+    LaunchedEffect(
+        libraryCacheLoaded,
+        setupWizardCompleted,
+        librarySongs,
+        showAlbumArtists,
+        parseFeaturedArtists,
+        artistWordmarkDownload,
+        nameSplitRevision
+    ) {
+        if (!libraryCacheLoaded || !setupWizardCompleted || librarySongs.isEmpty()) return@LaunchedEffect
+        val mode = artistWordmarkDownload ?: return@LaunchedEffect
+        val networkAllowed = when (mode) {
+            SettingsManager.ARTIST_WORDMARK_DOWNLOAD_ALWAYS -> true
+            SettingsManager.ARTIST_WORDMARK_DOWNLOAD_WIFI -> com.ella.music.data.lastfm.isWifiConnected(context)
+            else -> false
+        }
+        if (!networkAllowed) {
+            com.ella.music.data.AppleMusicArtistWordmarkRepository.cancelPrecache()
+            return@LaunchedEffect
+        }
+        val artistNames = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            linkedSetOf<String>().also { names ->
+                librarySongs.forEach { song ->
+                    com.ella.music.data.artistNamesForSong(song, parseFeaturedArtists).forEach(names::add)
+                    if (showAlbumArtists) {
+                        com.ella.music.data.splitArtistNames(song.albumArtist).forEach(names::add)
+                    }
+                }
+            }
+        }
+        com.ella.music.data.AppleMusicArtistWordmarkRepository.ensurePrecache(
+            context = context.applicationContext,
+            artistNames = artistNames,
+            allowNetwork = true
+        )
     }
 
     DisposableEffect(lifecycleOwner, mainViewModel, playerViewModel) {
@@ -793,22 +871,31 @@ fun EllaApp(
                 bottomDockSpecs[SettingsManager.BOTTOM_DOCK_ITEM_PLAYLISTS]
             )
         }
-    val railState = rememberNavigationRailState(NavigationRailValue.Collapsed)
+    // Reset the compact dock on real navigation, but not on horizontal tab swipes between
+    // main-pager pages: no vertical scrolling is involved there, so the dock keeps whatever
+    // collapsed state the user's scroll left it in.
+    val dockTabRoutes = remember(tabs) { tabs.map { it.route }.toSet() }
+    var previousRouteForDockReset by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentRoute, canCompactBottomDock) {
+        val previousRoute = previousRouteForDockReset
+        previousRouteForDockReset = currentRoute
+        val tabSwipe = previousRoute != null && previousRoute in dockTabRoutes && currentRoute in dockTabRoutes
+        if (!tabSwipe) bottomDockMode = BottomDockMode.Expanded
+    }
     val currentTabRoute = currentRoute.toCurrentTabRoute()
+    // While the user drags the tab pager, the floating dock bubble tracks the destination
+    // page mid-gesture (Miuix demo behaviour) instead of waiting for the route to settle.
+    val liveDockTabRoute = if (navigationRoute == MAIN_PAGES_ROUTE) mainPageState.livePagerRoute else null
+    // A shortcut/deeplink search stacked over another page returns there instead of a tab (#745).
+    val searchStacked = navigationRoute != MAIN_PAGES_ROUTE && currentRoute.isSearchRoute()
+    val searchPreviousRoute = if (searchStacked) navController.previousBackStackEntry?.destination?.route else null
     val renderedBottomBarGlassEffect = when (effectiveBottomBarStyle) {
         BottomBarStyle.Floating -> BottomBarGlassEffect.Blur
         BottomBarStyle.LiquidGlass -> BottomBarGlassEffect.LiquidGlass
+        BottomBarStyle.FloatingPill -> BottomBarGlassEffect.Blur
         BottomBarStyle.Normal -> bottomBarGlassEffect
     }
 
-    val homeSearchPreference by settingsManager.homeSearchTarget.collectAsState(initial = "local")
-    val searchLibrarySource by settingsManager.librarySource.collectAsState(initial = SettingsManager.LIBRARY_SOURCE_LOCAL)
-    val homeSearchRoute = when (com.ella.music.data.resolveHomeSearchTarget(searchLibrarySource, homeSearchPreference)) {
-        "netease" -> Screen.NeteaseSearch.route
-        "lx" -> Screen.LxOnline.route
-        "musicfree" -> Screen.MusicFreeOnline.route
-        else -> Screen.LibrarySearch.createRoute(localOnly = true)
-    }
     val wallpaperVisible = appWallpaperEnabled && appWallpaperUri.isNotBlank()
     val nowPlayingFlowVisible = !wallpaperVisible &&
         appNowPlayingFlowBackground &&
@@ -862,7 +949,12 @@ fun EllaApp(
     val contentModifier = Modifier
         .fillMaxSize()
         .then(if (sharedAppBackgroundVisible) Modifier else Modifier.background(MiuixTheme.colorScheme.background))
-    val bottomDockHeight = with(LocalDensity.current) { bottomDockHeightPx.toDp() }
+    val stableBottomDockHeightPx = if (showMiniPlayer) {
+        maxOf(bottomDockHeightPx, expandedBottomDockHeightPx)
+    } else {
+        bottomDockHeightPx
+    }
+    val bottomDockHeight = with(LocalDensity.current) { stableBottomDockHeightPx.toDp() }
     val appNavigationModifier = contentModifier
         .nestedScroll(dockScrollConnection)
 
@@ -894,6 +986,8 @@ fun EllaApp(
         } else {
             val librarySearchDockState = rememberLibrarySearchDockState()
             val sharedBackgroundBackdrop = rememberMiuixLayerBackdrop()
+            val railState = rememberGlassNavigationRailState(initialExpanded = false)
+            val dropdownPopupHost = remember { EllaDropdownPopupHost() }
             val hasSharedBackground = wallpaperVisible || nowPlayingFlowVisible
             val navigationPageBackground = rememberNavigationPageBackground()
             // The dock still samples both page content and the now full-window background.
@@ -911,6 +1005,7 @@ fun EllaApp(
                 LocalAppNavigator provides { route ->
                     if (showPlayerOverlay) {
                         returnToPlayerRoute = currentRouteIdentity
+                        returnToPlayerEntryId = navBackStackEntry?.id
                         snapPlayerOverlay = true
                         showPlayerOverlay = false
                         playerDismissProgress = 0f
@@ -921,7 +1016,16 @@ fun EllaApp(
                 LocalSharedAppBackgroundVisible provides sharedAppBackgroundVisible,
                 LocalNavigationPageBackground provides (if (hasSharedBackground) navigationPageBackground else null),
                 LocalTopBarBlurStyle provides topBarBlurStyle,
+                LocalBottomDockHeight provides bottomDockHeight,
                 LocalBackdrop provides (if (hasSharedBackground) sharedBackgroundBackdrop else null),
+                LocalOverlayBackdrop provides (if (hasSharedBackground) contentWithBackgroundBackdrop else miuixBackdrop),
+                LocalNavigationRailState provides (if (showNavigationRail) railState else null),
+                LocalNavigationRailContentInset provides (
+                    if (showNavigationRail) {
+                        (GlassNavigationRailDefaults.Margin + GlassNavigationRailDefaults.ExpandedWidth) * railState.progress
+                    } else 0.dp
+                ),
+                LocalEllaDropdownPopupHost provides dropdownPopupHost,
                 LocalSettingsCardFrosting provides (if (hasSharedBackground) settingsFrosting else null)
             ) {
             Box(Modifier.fillMaxSize()) {
@@ -1002,41 +1106,34 @@ fun EllaApp(
                     }
                 }
             // Keep one navigation/content composition across window changes; only the rail's
-            // measured width changes, so page state and the mini-player survive rotation.
-            Row(Modifier.fillMaxSize()) {
-                if (showNavigationRail) {
-                    MainNavigationRail(
-                        state = railState,
-                        backdrop = if (hasSharedBackground) sharedBackgroundBackdrop else null,
-                        tabs = tabs,
-                        currentTabRoute = currentTabRoute,
-                        currentRoute = currentRoute,
-                        mergeSearch = bottomDockMergeSearch,
-                        onNavigate = { route ->
-                            bottomDockMode = BottomDockMode.Expanded
-                            if (!currentRoute.matchesRoute(route)) {
-                                navController.navigateBottomDockRoute(route, currentRoute)
-                            }
-                        },
-                        onNavigateSearch = {
-                            val route = homeSearchRoute
-                            if (!currentRoute.matchesRoute(route)) {
-                                navController.navigateBottomDockRoute(route, currentRoute)
-                            }
-                        }
-                    )
-                }
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().then(
-                        if (showNavigationRail) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
-                        else Modifier
-                    )
-                ) {
+            // clearance changes, so page state and the mini-player survive rotation. The glass
+            // rail is a full-space overlay (collapsed top capsule -> expanded start panel), not
+            // a width-reserving Row child, so content slides right with railState.progress.
+            // The recorded layer stays full-width with the page canvas underneath, so the
+            // expanded rail's glass panel has something to blur instead of dead window black;
+            // with a shared background the transparent strip lets the wallpaper show through.
+            Box(
+                Modifier.fillMaxSize().then(
+                    if (showNavigationRail) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End))
+                    else Modifier
+                )
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerMiuixBackdrop(miuixBackdrop)
+                    .then(
+                        if (showNavigationRail && !hasSharedBackground) {
+                            Modifier.background(ellaPageCanvasColor())
+                        } else Modifier
+                    )
+                    .then(
+                        if (ENABLE_CONTENT_BACKDROP_RECORDING) Modifier.layerMiuixBackdrop(miuixBackdrop) else Modifier
+                    )
             ) {
+            // Page content keeps the full viewport width; each page pads its own start edge by
+            // LocalNavigationRailContentInset, so the page background stays recorded underneath
+            // the expanded rail's glass panel (which samples it) instead of exposing window black.
+            Box(Modifier.fillMaxSize()) {
                 AppNavigation(
                     navController = navController,
                     mainViewModel = mainViewModel,
@@ -1058,6 +1155,11 @@ fun EllaApp(
                     }
                 )
             }
+            }
+            // The dock is a sibling of the recorded layer, not a child: its glass surfaces
+            // sample miuixBackdrop, which must not contain its own draw calls or the RenderNode
+            // tree self-references (RenderThread stack overflow).
+            Box(Modifier.fillMaxSize().padding(start = LocalNavigationRailContentInset.current)) {
                 FloatingBottomControls(
                     showMiniPlayer = showMiniPlayer,
                     showBottomBar = showBottomBar && !showNavigationRail,
@@ -1076,8 +1178,12 @@ fun EllaApp(
                     tabs = tabs,
                     currentTabRoute = currentTabRoute,
                     currentRoute = currentRoute,
+                    liveTabRoute = liveDockTabRoute,
                     bottomDockMode = bottomDockMode,
-                    searchReturnRoute = mainPageState.searchReturnRoute,
+                    searchReturnRoute = if (searchStacked && searchPreviousRoute == MAIN_PAGES_ROUTE) {
+                        mainPageState.selectedRoute
+                    } else mainPageState.searchReturnRoute,
+                    searchReturnsBack = searchStacked && searchPreviousRoute != null && searchPreviousRoute != MAIN_PAGES_ROUTE,
                     canCompact = canCompactBottomDock,
                     backdrop = if (hasSharedBackground) contentWithBackgroundBackdrop else miuixBackdrop,
                     bottomBarStyle = effectiveBottomBarStyle,
@@ -1128,12 +1234,71 @@ fun EllaApp(
                             .align(androidx.compose.ui.Alignment.BottomCenter)
                     } else {
                         Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
-                    }).onSizeChanged { size -> bottomDockHeightPx = size.height }.graphicsLayer {
+                    }).onSizeChanged { size ->
+                        bottomDockHeightPx = size.height
+                        val measuringExpandedDock = bottomDockMode == BottomDockMode.Expanded ||
+                            effectiveBottomBarStyle == BottomBarStyle.Normal ||
+                            !canCompactBottomDock
+                        if (showMiniPlayer && !inSearchDock && measuringExpandedDock) {
+                            expandedBottomDockHeightPx = maxOf(expandedBottomDockHeightPx, size.height)
+                        }
+                    }.graphicsLayer {
                         val openProgress = playerMorph.progress
                         translationY = 0f
                         alpha = (1f - openProgress * 2.2f).coerceIn(0f, 1f)
                     }
                 )
+            }
+            }
+            if (showNavigationRail) {
+                MainNavigationRail(
+                    state = railState,
+                    backdrop = if (hasSharedBackground) contentWithBackgroundBackdrop else miuixBackdrop,
+                    tabs = tabs,
+                    currentTabRoute = currentTabRoute,
+                    currentRoute = currentRoute,
+                    searching = currentRoute.isSearchRoute() || onConfiguredSearchRoute,
+                    mergeSearch = bottomDockMergeSearch,
+                    onNavigate = { route ->
+                        bottomDockMode = BottomDockMode.Expanded
+                        if (!currentRoute.matchesRoute(route)) {
+                            navController.navigateBottomDockRoute(route, currentRoute)
+                        }
+                    },
+                    onNavigateSearch = {
+                        val route = homeSearchRoute
+                        if (!currentRoute.matchesRoute(route)) {
+                            navController.navigateBottomDockRoute(route, currentRoute)
+                        }
+                    }
+                )
+            }
+            // Glass dropdowns registered by pages render here — same window as the recorded
+            // layer, outside it, above the rail — so the panel can sample the backdrop.
+            dropdownPopupHost.specs.values.forEach { spec ->
+                if (spec.entries != null && spec.anchor != null && spec.anchorContent != null) {
+                    GlassIconDropdownMenu(
+                        show = spec.show,
+                        onDismissRequest = spec.onDismissRequest,
+                        anchor = spec.anchor,
+                        anchorContent = spec.anchorContent,
+                        entries = spec.entries,
+                        backdrop = LocalOverlayBackdrop.current,
+                        sizing = GlassPopupSizing(maxHeight = spec.maxHeight),
+                        modifier = spec.modifier,
+                        collapseOnSelection = spec.collapseOnSelection,
+                    )
+                } else if (spec.content != null) {
+                    GlassDropdownPopup(
+                        show = spec.show,
+                        onDismissRequest = spec.onDismissRequest,
+                        anchorBounds = spec.anchorBounds,
+                        backdrop = LocalOverlayBackdrop.current,
+                        sizing = GlassPopupSizing(maxHeight = spec.maxHeight),
+                        modifier = spec.modifier,
+                        anchor = spec.anchor,
+                        content = spec.content,
+                    )
                 }
             }
             }
@@ -1169,18 +1334,22 @@ fun EllaApp(
                             },
                             onNavigateToAlbum = { albumId ->
                                 returnToPlayerRoute = currentRouteIdentity
+                                returnToPlayerEntryId = navBackStackEntry?.id
                                 navController.navigate(Screen.AlbumDetail.createRoute(albumId))
                             },
                             onNavigateToArtist = { artistName ->
                                 returnToPlayerRoute = currentRouteIdentity
+                                returnToPlayerEntryId = navBackStackEntry?.id
                                 navController.navigate(Screen.ArtistDetail.createRoute(artistName))
                             },
                             onNavigateToMetadataCategory = { type, name ->
                                 returnToPlayerRoute = currentRouteIdentity
+                                returnToPlayerEntryId = navBackStackEntry?.id
                                 navController.navigate(Screen.MetadataCategoryDetail.createRoute(type, name))
                             },
                             onNavigateToEqualizer = {
                                 returnToPlayerRoute = currentRouteIdentity
+                                returnToPlayerEntryId = navBackStackEntry?.id
                                 navController.navigate(Screen.Equalizer.createRoute())
                             },
                             onDismissProgressChange = { progress ->

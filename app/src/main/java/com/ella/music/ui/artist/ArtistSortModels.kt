@@ -64,7 +64,7 @@ internal fun List<Song>.sortedForArtistDetail(mode: ArtistDetailSongSortMode): L
         ArtistDetailSongSortMode.DateAddedAsc -> sortedBy { it.dateAdded }
         ArtistDetailSongSortMode.DateModified -> sortedByDescending { it.dateModified }
         ArtistDetailSongSortMode.DateModifiedAsc -> sortedBy { it.dateModified }
-        ArtistDetailSongSortMode.Random -> shuffled(kotlin.random.Random(com.ella.music.ui.LibrarySortUiState.randomSortSeed))
+        ArtistDetailSongSortMode.Random -> let { com.ella.music.ui.LibrarySortUiState.applyRandomSort(it) }
     }
 }
 

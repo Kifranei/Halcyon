@@ -1,5 +1,6 @@
 package com.ella.music.ui.about
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -44,10 +45,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -94,7 +91,7 @@ internal fun HyperOsNoUpdateView(
                     )
 
                     Icon(
-                        imageVector = MiuixIcons.Regular.Refresh,
+                        imageVector = EllaIcons.Refresh,
                         contentDescription = null,
                         modifier = Modifier
                             .size(15.dp)
@@ -136,7 +133,7 @@ internal fun HyperOsNoUpdateView(
                             fontWeight = FontWeight.Medium
                         )
                         Icon(
-                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            imageVector = EllaIcons.ChevronForward,
                             contentDescription = null,
                             modifier = Modifier.size(12.dp),
                             tint = linkColor
@@ -293,7 +290,7 @@ internal fun HyperOsChangelogCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Basic.Check,
+                        imageVector = EllaIcons.Ok,
                         contentDescription = null,
                         modifier = Modifier.size(13.dp),
                         tint = MiuixTheme.colorScheme.primary

@@ -1,4 +1,5 @@
 package com.ella.music.ui.home
+import com.ella.music.ui.components.EllaIcons
 import kotlinx.coroutines.flow.first
 
 import android.content.Context
@@ -66,8 +67,6 @@ import coil3.compose.AsyncImage
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Play
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -358,7 +357,7 @@ private fun HomeShortcutTile(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = tile.icon ?: MiuixIcons.Regular.Play,
+                    imageVector = tile.icon ?: EllaIcons.Play,
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier.size(27.dp)

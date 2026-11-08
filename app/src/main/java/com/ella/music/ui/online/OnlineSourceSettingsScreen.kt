@@ -1,5 +1,6 @@
 package com.ella.music.ui.online
 
+import com.ella.music.ui.components.EllaIcons
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,10 +58,9 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Import
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.ella.music.ui.components.ellaLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -181,19 +181,21 @@ private fun SourceSettingsScaffold(
     onUrlImport: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val pageBackground = ellaPageBackground()
+    val settingsBackdrop = rememberLayerBackdrop()
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ellaPageBackground())
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .background(pageBackground)
     ) {
         EllaSmallTopAppBar(
+            backdrop = settingsBackdrop,
             title = title,
-            color = Color.Transparent,
+            color = pageBackground,
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
@@ -205,6 +207,7 @@ private fun SourceSettingsScaffold(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .ellaLayerBackdrop(settingsBackdrop)
                 .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp)
         ) {
@@ -227,7 +230,7 @@ private fun SourceSettingsScaffold(
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(enabled = !isBusy && importUrl.isNotBlank(), onClick = onUrlImport) {
                             Icon(
-                                imageVector = MiuixIcons.Regular.Import,
+                                imageVector = EllaIcons.Import,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -261,7 +264,8 @@ private fun LxSourceManageRow(
 ) {
     SourceManageRow(
         title = source.name,
-        summary = source.url,
+        summary = listOfNotNull(scriptCreditSummary(source.script), source.url.ifBlank { null })
+            .joinToString(" · "),
         selected = selected,
         enabled = enabled,
         onSelect = onSelect,
@@ -302,7 +306,7 @@ private fun SourceManageRow(
                 onClick = onRemove
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Regular.Delete,
+                    imageVector = EllaIcons.Delete,
                     contentDescription = stringResource(R.string.common_delete),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                     modifier = Modifier.size(22.dp)
@@ -442,7 +446,8 @@ private fun MusicFreePluginManageRow(
 ) {
     SourceManageRow(
         title = plugin.name,
-        summary = plugin.url,
+        summary = listOfNotNull(scriptCreditSummary(plugin.script), plugin.url.ifBlank { null })
+            .joinToString(" · "),
         selected = selected,
         enabled = enabled,
         onSelect = onSelect,

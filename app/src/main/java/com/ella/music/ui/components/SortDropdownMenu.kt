@@ -21,15 +21,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.ella.music.R
 import com.ella.music.ui.listmodel.SortDirection
-import top.yukonga.miuix.kmp.basic.DropdownImpl
+import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Sort
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowListPopup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,10 +37,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,7 +49,6 @@ import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.basic.Check
 
 internal data class SortDropdownItem(
     val text: String,
@@ -64,7 +58,12 @@ internal data class SortDropdownItem(
     val onReshuffle: (() -> Unit)? = null,
     val direction: SortDirection? = null,
     val onSelectAscending: (() -> Unit)? = null,
-    val onSelectDescending: (() -> Unit)? = null
+    val onSelectDescending: (() -> Unit)? = null,
+    /**
+     * 选中条目再次点击时是否切换方向。#836 跟随模式下「随机 · 升序」要求点击仅关闭菜单、
+     * 维持原顺序，此时传 false——方向只能通过升降序按钮切换。
+     */
+    val togglesDirectionOnRowClick: Boolean = true
 )
 
 internal data class DirectionalSortField<T>(
@@ -153,7 +152,32 @@ internal fun randomSortDropdownItem(
     val context = LocalContext.current
     val settingsManager = remember(context) { SettingsManager.getInstance(context) }
     val sortMenuStyle by settingsManager.sortMenuStyle.collectAsState(initial = SettingsManager.SORT_MENU_STYLE_DROPDOWN)
+    val followPlayback by settingsManager.randomSortFollowsPlayback.collectAsState(initial = false)
     val scope = rememberCoroutineScope()
+
+    // #836 跟随模式：随机条目变成普通方向字段——升序=队列顺序、降序=队列逆序，
+    // BottomSheet 显示升降序按钮（替代「重新随机」），点击已选中条目仅关闭菜单。
+    if (followPlayback) {
+        return SortDropdownItem(
+            text = randomText,
+            selected = selected,
+            direction = if (com.ella.music.ui.LibrarySortUiState.randomSortDescending) {
+                SortDirection.Descending
+            } else {
+                SortDirection.Ascending
+            },
+            togglesDirectionOnRowClick = false,
+            onSelectAscending = {
+                com.ella.music.ui.LibrarySortUiState.updateRandomSortDescending(false)
+                if (!selected) onSelect()
+            },
+            onSelectDescending = {
+                com.ella.music.ui.LibrarySortUiState.updateRandomSortDescending(true)
+                if (!selected) onSelect()
+            },
+            onClick = { if (!selected) onSelect() }
+        )
+    }
     fun reshuffle() {
         val seed = com.ella.music.ui.LibrarySortUiState.reshuffleRandomSort()
         scope.launch { settingsManager.setRandomSortSeed(seed) }
@@ -188,7 +212,6 @@ internal fun randomSortDropdownItem(
 internal fun SortDropdownMenu(
     items: List<SortDropdownItem>,
     modifier: Modifier = Modifier,
-    alignment: PopupPositionProvider.Align = PopupPositionProvider.Align.End,
     tint: Color = MiuixTheme.colorScheme.onSurface,
     contentDescription: String = stringResource(R.string.common_sort)
 ) {
@@ -199,10 +222,17 @@ internal fun SortDropdownMenu(
     val settingsManager = remember(context) { SettingsManager.getInstance(context) }
     val sortMenuStyle by settingsManager.sortMenuStyle.collectAsState(initial = SettingsManager.SORT_MENU_STYLE_DROPDOWN)
 
+    // The icon morphs into the opened panel (GlassIconDropdownMenu), matching the miuix demo's
+    // top-bar menus; the anchor modifiers report the button's circle and icon to the morph.
+    val sortAnchor = rememberGlassPopupAnchor()
+    val maxDropdownHeight = rememberDropdownMaxHeight()
+    val ascendingLabel = stringResource(R.string.common_sort_ascending)
+    val descendingLabel = stringResource(R.string.common_sort_descending)
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
                 .size(48.dp)
+                .glassPopupAnchor(anchor = sortAnchor, cornerRadius = 24.dp, floating = true)
                 .clip(CircleShape)
                 .clickable {
                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -211,10 +241,10 @@ internal fun SortDropdownMenu(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = MiuixIcons.Regular.Sort,
+                imageVector = EllaIcons.Sort,
                 contentDescription = contentDescription,
                 tint = tint,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(24.dp).glassPopupAnchorContent(sortAnchor)
             )
         }
         if (sortMenuStyle == SettingsManager.SORT_MENU_STYLE_BOTTOM_SHEET) {
@@ -224,142 +254,58 @@ internal fun SortDropdownMenu(
                 onDismissRequest = { menuVisible = false }
             )
         } else {
-            SortListPopup(
+            EllaIconDropdownMenu(
                 show = menuVisible,
-                items = items,
-                alignment = alignment,
-                onDismissRequest = { menuVisible = false }
-            )
-        }
-    }
-}
-
-private fun PopupPositionProvider.Align.resolve(layoutDirection: LayoutDirection): PopupPositionProvider.Align {
-    if (layoutDirection == LayoutDirection.Ltr) return this
-    return when (this) {
-        PopupPositionProvider.Align.Start -> PopupPositionProvider.Align.End
-        PopupPositionProvider.Align.End -> PopupPositionProvider.Align.Start
-        PopupPositionProvider.Align.TopStart -> PopupPositionProvider.Align.TopEnd
-        PopupPositionProvider.Align.TopEnd -> PopupPositionProvider.Align.TopStart
-        PopupPositionProvider.Align.BottomStart -> PopupPositionProvider.Align.BottomEnd
-        PopupPositionProvider.Align.BottomEnd -> PopupPositionProvider.Align.BottomStart
-    }
-}
-
-internal val SafeDropdownPositionProvider = object : PopupPositionProvider {
-    private val margins = PaddingValues(horizontal = 0.dp, vertical = 8.dp)
-
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowBounds: IntRect,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-        popupMargin: IntRect,
-        alignment: PopupPositionProvider.Align,
-    ): IntOffset {
-        val isEnd = alignment.resolve(layoutDirection) == PopupPositionProvider.Align.End
-        val offsetX = if (isEnd) {
-            anchorBounds.right - popupContentSize.width - popupMargin.right
-        } else {
-            anchorBounds.left + popupMargin.left
-        }
-
-        val spaceBelow = windowBounds.bottom - anchorBounds.bottom - popupMargin.bottom
-        val spaceAbove = anchorBounds.top - windowBounds.top - popupMargin.top
-
-        val offsetY = if (spaceBelow >= popupContentSize.height) {
-            anchorBounds.bottom + popupMargin.bottom
-        } else if (spaceAbove >= popupContentSize.height) {
-            anchorBounds.top - popupContentSize.height - popupMargin.top
-        } else if (spaceBelow >= spaceAbove) {
-            anchorBounds.bottom + popupMargin.bottom
-        } else {
-            anchorBounds.top - popupContentSize.height - popupMargin.top
-        }
-
-        val minX = windowBounds.left
-        val maxX = (windowBounds.right - popupContentSize.width - popupMargin.right).coerceAtLeast(minX)
-        val minY = windowBounds.top + popupMargin.top
-        val maxY = (windowBounds.bottom - popupContentSize.height - popupMargin.bottom).coerceAtLeast(minY)
-
-        return IntOffset(
-            x = offsetX.coerceIn(minX, maxX),
-            y = offsetY.coerceIn(minY, maxY),
-        )
-    }
-
-    override fun getMargins(): PaddingValues = margins
-}
-
-@Composable
-private fun SortListPopup(
-    show: Boolean,
-    items: List<SortDropdownItem>,
-    alignment: PopupPositionProvider.Align = PopupPositionProvider.Align.End,
-    onDismissRequest: () -> Unit
-) {
-    val view = LocalView.current
-    val maxDropdownHeight = rememberDropdownMaxHeight()
-    val ascendingLabel = stringResource(R.string.common_sort_ascending)
-    val descendingLabel = stringResource(R.string.common_sort_descending)
-    val resortText = stringResource(R.string.common_sort_random_resort)
-    WindowListPopup(
-        show = show,
-        popupPositionProvider = SafeDropdownPositionProvider,
-        alignment = alignment,
-        maxHeight = maxDropdownHeight,
-        onDismissRequest = onDismissRequest
-    ) {
-        ApplyHalcyonSystemBarsToCurrentWindow()
-        ListPopupColumn {
-            items.forEachIndexed { index, item ->
-                val hasDirectionChoices = item.onSelectAscending != null || item.onSelectDescending != null
-                val summary = when {
-                    hasDirectionChoices ->
-                        if (item.direction == SortDirection.Descending) descendingLabel else ascendingLabel
-                    else -> item.summary
-                }
-                DropdownImpl(
-                    item = DropdownItem(
-                        text = item.text,
-                        summary = summary,
-                        selected = item.selected
-                    ),
-                    optionSize = items.size,
-                    isSelected = item.selected,
-                    index = index,
-                    onSelectedIndexChange = {
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        val togglingSelectedField = item.selected &&
-                            item.onSelectAscending != null &&
-                            item.onSelectDescending != null
-                        if (togglingSelectedField) {
-                            if (item.direction == SortDirection.Descending) {
-                                item.onSelectAscending()
-                            } else {
-                                item.onSelectDescending()
-                            }
-                        } else {
-                            item.onClick()
-                        }
-                    }
-                )
-                item.onReshuffle?.let { reshuffle ->
-                    Text(
-                        text = resortText,
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                reshuffle()
-                                onDismissRequest()
-                            }
-                            .padding(start = 48.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
+                onDismissRequest = { menuVisible = false },
+                anchor = sortAnchor,
+                anchorContent = {
+                    Icon(
+                        imageVector = EllaIcons.Sort,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(24.dp)
                     )
-                }
-            }
+                },
+                // collapseOnSelection stays false: item onClick decides dismissal so toggling
+                // a selected field's direction keeps the panel open for the in-place flip.
+                collapseOnSelection = false,
+                maxHeight = maxDropdownHeight,
+                entries = listOf(
+                    DropdownEntry(
+                        items = items.map { item ->
+                            val hasDirectionChoices =
+                                item.onSelectAscending != null || item.onSelectDescending != null
+                            DropdownItem(
+                                text = item.text,
+                                summary = when {
+                                    hasDirectionChoices ->
+                                        if (item.direction == SortDirection.Descending) descendingLabel
+                                        else ascendingLabel
+                                    else -> item.summary
+                                },
+                                selected = item.selected,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    val togglingSelectedField = item.selected &&
+                                        item.togglesDirectionOnRowClick &&
+                                        item.onSelectAscending != null &&
+                                        item.onSelectDescending != null
+                                    if (togglingSelectedField) {
+                                        if (item.direction == SortDirection.Descending) {
+                                            item.onSelectAscending()
+                                        } else {
+                                            item.onSelectDescending()
+                                        }
+                                    } else {
+                                        item.onClick()
+                                        menuVisible = false
+                                    }
+                                }
+                            )
+                        }
+                    )
+                ),
+            )
         }
     }
 }
@@ -446,6 +392,7 @@ private fun SortBottomSheet(
                         .clickable {
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             val togglingSelectedField = item.selected &&
+                                item.togglesDirectionOnRowClick &&
                                 item.onSelectAscending != null &&
                                 item.onSelectDescending != null
                             if (togglingSelectedField) {
@@ -516,7 +463,7 @@ private fun SortBottomSheet(
                         }
                         if (item.selected) {
                             Icon(
-                                imageVector = MiuixIcons.Basic.Check,
+                                imageVector = EllaIcons.Ok,
                                 contentDescription = null,
                                 tint = MiuixTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
@@ -532,7 +479,6 @@ private fun SortBottomSheet(
 @Composable
 internal fun SortDropdownMenuContent(
     items: List<SortDropdownItem>,
-    alignment: PopupPositionProvider.Align = PopupPositionProvider.Align.End,
     content: @Composable () -> Unit
 ) {
     if (items.isEmpty()) {
@@ -557,12 +503,42 @@ internal fun SortDropdownMenuContent(
                 onDismissRequest = { menuVisible = false }
             )
         } else {
-            SortListPopup(
+            EllaGlassListPopup(
                 show = menuVisible,
-                items = items,
-                alignment = alignment,
+                maxHeight = rememberDropdownMaxHeight(),
                 onDismissRequest = { menuVisible = false }
-            )
+            ) {
+                val ascendingLabel = stringResource(R.string.common_sort_ascending)
+                val descendingLabel = stringResource(R.string.common_sort_descending)
+                items.forEach { item ->
+                    val hasDirectionChoices = item.onSelectAscending != null || item.onSelectDescending != null
+                    GlassPopupItem(
+                        text = item.text,
+                        summary = when {
+                            hasDirectionChoices ->
+                                if (item.direction == SortDirection.Descending) descendingLabel else ascendingLabel
+                            else -> item.summary
+                        },
+                        selected = item.selected,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            val togglingSelectedField = item.selected &&
+                                item.onSelectAscending != null &&
+                                item.onSelectDescending != null
+                            if (togglingSelectedField) {
+                                if (item.direction == SortDirection.Descending) {
+                                    item.onSelectAscending()
+                                } else {
+                                    item.onSelectDescending()
+                                }
+                            } else {
+                                item.onClick()
+                                menuVisible = false
+                            }
+                        }
+                    )
+                }
+            }
         }
     }
 }

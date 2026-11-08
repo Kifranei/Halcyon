@@ -42,6 +42,9 @@ private val explicitTitleToken = Regex("(?i)\\bexplicit\\b")
 private val emptyTitleBracket = Regex("[\\(\\[\\{]\\s*[\\)\\]\\}]")
 private val repeatedTitleWhitespace = Regex("\\s{2,}")
 
+/** Heart size used for the favorite marker in song rows and the play queue. */
+internal val SONG_ROW_FAVORITE_HEART_SIZE: Dp = 13.dp
+
 /**
  * Normalizes distributor-added Explicit markers into a dedicated content-advisory badge.
  * The raw title remains untouched for metadata, matching, sharing, and file operations.
@@ -162,12 +165,16 @@ internal fun RatingStarIcon(
     )
 }
 
+/**
+ * @param iconSize size of each star. Defaults to the size that visually matches the 13.dp
+ * favorite heart drawn next to it in song rows and the play queue (see [ratingStarSize]).
+ */
 @Composable
 internal fun SongRatingIndicator(
     rating: Int,
     displayMode: Int,
     modifier: Modifier = Modifier,
-    iconSize: Dp = 15.dp,
+    iconSize: Dp = ratingStarSize(SONG_ROW_FAVORITE_HEART_SIZE),
     numberSize: TextUnit = 14.sp
 ) {
     val safeRating = rating.coerceIn(0, 5)

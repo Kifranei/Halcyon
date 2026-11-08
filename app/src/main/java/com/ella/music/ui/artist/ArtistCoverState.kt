@@ -47,6 +47,51 @@ internal fun rememberArtistCoverUri(
 }
 
 /**
+ * Artist-page wordmark resolution. A user-picked folder wins; otherwise the Apple Music
+ * pre-cache is used and, when its independent network policy allows, the current artist can
+ * join/fill that cache without blocking composition.
+ */
+@Composable
+internal fun rememberArtistWordmarkModel(
+    artistName: String,
+    folderLocation: String,
+    mainViewModel: MainViewModel
+): Any? {
+    val context = LocalContext.current
+    val customWordmarkUri = rememberArtistCoverUri(
+        artistName = artistName,
+        folderLocation = folderLocation,
+        mainViewModel = mainViewModel
+    )
+    val settingsManager = mainViewModel.settingsManager
+    // Null until DataStore emits: do not accidentally download once before the user's mode is known.
+    val downloadMode by settingsManager.artistWordmarkDownload.collectAsState(initial = null)
+    val generation by com.ella.music.data.AppleMusicArtistWordmarkRepository.generation.collectAsState()
+    val networkDownloadAllowed = when (downloadMode) {
+        SettingsManager.ARTIST_WORDMARK_DOWNLOAD_ALWAYS -> true
+        SettingsManager.ARTIST_WORDMARK_DOWNLOAD_WIFI -> isWifiConnected(context)
+        else -> false
+    }
+    val appleWordmarkUri by produceState<Uri?>(
+        initialValue = null,
+        artistName,
+        networkDownloadAllowed,
+        generation
+    ) {
+        value = if (artistName.isBlank()) {
+            null
+        } else {
+            com.ella.music.data.AppleMusicArtistWordmarkRepository.resolve(
+                context = context.applicationContext,
+                artistName = artistName,
+                allowNetwork = networkDownloadAllowed
+            )
+        }
+    }
+    return customWordmarkUri ?: appleWordmarkUri
+}
+
+/**
  * Resolves every artist image through the same chain: a custom artist asset first, then the
  * caller's policy-selected library song artwork. Keeping the custom-asset check here prevents
  * search cards, detail metadata and the artist list from drifting apart again.
@@ -87,9 +132,9 @@ internal fun rememberArtistCoverResolution(
     if (!coversEnabled) return ArtistCoverResolution(null)
     val context = LocalContext.current
     val settingsManager = mainViewModel.settingsManager
-    val artistImageDownload by settingsManager.artistImageDownload.collectAsState(
-        initial = SettingsManager.DEFAULT_ARTIST_IMAGE_DOWNLOAD
-    )
+    // Null until DataStore emits — never default to an allowed mode, otherwise the first
+    // composition on wifi silently downloads once even when the user picked 从不 (#758).
+    val artistImageDownload by settingsManager.artistImageDownload.collectAsState(initial = null)
     val artistImageSourceOrder by settingsManager.artistImageSourceOrder.collectAsState(
         initial = SettingsManager.DEFAULT_ARTIST_IMAGE_SOURCES
     )
@@ -129,8 +174,12 @@ internal fun rememberArtistCoverResolution(
         mainViewModel = mainViewModel
     )
     val librarySource by settingsManager.librarySource.collectAsState(initial = "")
-    val neteaseArtistImage by produceState<String?>(initialValue = null, artistName, librarySource) {
-        value = if (librarySource == SettingsManager.LIBRARY_SOURCE_NETEASE && artistName.isNotBlank()) {
+    val neteaseArtistImage by produceState<String?>(
+        initialValue = null, artistName, librarySource, networkDownloadAllowed
+    ) {
+        // The NetEase library lookup is still an automatic artist image fetch, so it must
+        // obey the same download-mode switch as the other sources (#753).
+        value = if (librarySource == SettingsManager.LIBRARY_SOURCE_NETEASE && artistName.isNotBlank() && networkDownloadAllowed) {
             neteaseArtistImageCache[artistName] ?: com.ella.music.data.lastfm.fetchNeteaseArtistImage(artistName)
                 ?.replaceFirst("http://", "https://")
                 ?.also { neteaseArtistImageCache[artistName] = it }

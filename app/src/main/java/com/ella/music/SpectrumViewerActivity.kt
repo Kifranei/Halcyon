@@ -1,5 +1,6 @@
 package com.ella.music
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -78,9 +79,7 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Refresh
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Shows an offline spectrogram generated from the selected local audio file. */
@@ -128,18 +127,15 @@ private fun SpectrumViewerScreen(song: Song, onBack: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(MiuixTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         EllaSmallTopAppBar(
             title = stringResource(R.string.song_more_view_spectrum),
             color = Color.Transparent,
             titleColor = MiuixTheme.colorScheme.onSurface,
-            defaultWindowInsetsPadding = false,
-            titleWindowInsetsPadding = false,
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
-                        MiuixIcons.Regular.Back,
+                        GlassChevronBackwardIcon,
                         stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
@@ -161,7 +157,7 @@ private fun SpectrumViewerScreen(song: Song, onBack: () -> Unit) {
                 }
                 IconButton(onClick = { scanToken++ }) {
                     Icon(
-                        MiuixIcons.Regular.Refresh,
+                        EllaIcons.Refresh,
                         stringResource(R.string.spectrum_rescan),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
@@ -286,12 +282,9 @@ private fun SpectrumViewerScreen(song: Song, onBack: () -> Unit) {
     }
     SpectrumViewerChoiceSheet(
         show = showExternalApps,
+        song = song,
         externalOnly = true,
-        onDismiss = { showExternalApps = false },
-        onSelect = { viewerId ->
-            showExternalApps = false
-            SpectrumViewerLauncher.open(context, song, viewerId)
-        }
+        onDismiss = { showExternalApps = false }
     )
 }
 

@@ -1,5 +1,6 @@
 package com.ella.music.ui.album
 
+import com.ella.music.ui.components.EllaIcons
 import com.ella.music.ui.components.dragSelectList
 import com.ella.music.ui.components.dragSelectGrid
 
@@ -33,6 +34,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,6 +44,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -78,7 +84,8 @@ import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
 import com.ella.music.ui.components.ScrollIndicatorListEndPadding
-import com.ella.music.ui.components.RestoreListScrollAfterSearch
+import com.ella.music.ui.components.rememberSearchListState
+import com.ella.music.ui.components.rememberSettledActiveListState
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.SongMoreActionHost
 import com.ella.music.ui.components.DirectionalSortModeField
@@ -100,17 +107,14 @@ import com.ella.music.viewmodel.PlayerViewModel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.SelectAll
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.ella.music.ui.components.ellaLayerBackdrop
 import java.util.Locale
 
 @Composable
@@ -160,11 +164,12 @@ fun AlbumDetailScreen(
     val sortMode = AlbumDetailSongSortMode.entries.getOrElse(sortIndex) { AlbumDetailSongSortMode.Track }
     val scope = rememberCoroutineScope()
     var sortExpanded by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val selection = rememberLibrarySelectionState<Long>()
     var actionSong by remember { mutableStateOf<Song?>(null) }
     var playlistPickerSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var batchEditSongs by remember { mutableStateOf<List<Song>?>(null) }
     var createPlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
     var pendingDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var albumArtistChoices by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -188,15 +193,10 @@ fun AlbumDetailScreen(
             }
         }
     }
-    val sortedAlbumSongs = remember(filteredAlbumSongs, sortMode, com.ella.music.ui.LibrarySortUiState.randomSortSeed) { filteredAlbumSongs.sortedForAlbumDetail(sortMode) }
+    val sortedAlbumSongs = remember(filteredAlbumSongs, sortMode, com.ella.music.ui.LibrarySortUiState.randomSortVersion) { filteredAlbumSongs.sortedForAlbumDetail(sortMode) }
     fun shuffleAlbumAndStart() {
-        val queueSongs = if (sortMode == AlbumDetailSongSortMode.Random) {
-            val seed = LibrarySortUiState.reshuffleRandomSort()
-            scope.launch { mainViewModel.settingsManager.setRandomSortSeed(seed) }
-            LibrarySortUiState.randomizedSongs(filteredAlbumSongs, seed)
-        } else {
-            filteredAlbumSongs.shuffled()
-        }
+        // #815: 随机播放不得改动列表的随机排序种子，否则正在显示的列表会被重排。
+        val queueSongs = LibrarySortUiState.songsInRandomPlayOrder(filteredAlbumSongs)
         if (queueSongs.isNotEmpty()) {
             playerViewModel.setShuffledPlaylist(
                 queueSongs,
@@ -311,6 +311,69 @@ fun AlbumDetailScreen(
     val albumBackgroundPalette = remember(albumPaletteBitmap, useLightAlbumPalette) {
         PlayerPalette.from(albumPaletteBitmap, light = useLightAlbumPalette)
     }
+    val albumBackdrop = rememberLayerBackdrop()
+    val albumTopBarBlurOff = com.ella.music.ui.components.LocalTopBarBlurStyle.current == SettingsManager.TOP_BAR_BLUR_OFF
+    val albumTopBarHeight = com.ella.music.ui.components.ellaSmallTopBarHeight()
+    val albumDensity = androidx.compose.ui.platform.LocalDensity.current
+    val albumTopBarHeightPx = with(albumDensity) { albumTopBarHeight.toPx() }
+    var albumCoverTopPx by remember { mutableFloatStateOf(Float.NaN) }
+    var albumCoverBottomPx by remember { mutableFloatStateOf(Float.NaN) }
+    var albumTitleBottomPx by remember { mutableFloatStateOf(Float.NaN) }
+    var albumImmersiveHeaderBottomPx by remember { mutableFloatStateOf(Float.NaN) }
+    var albumImmersiveTitleBottomPx by remember { mutableFloatStateOf(Float.NaN) }
+    var albumControlsTopPx by remember { mutableFloatStateOf(Float.NaN) }
+    var albumPinnedControlsHeightPx by remember { mutableIntStateOf(0) }
+    val albumCoverScrollAlpha = if (!albumUsesImmersiveHeader && !albumCoverTopPx.isNaN() && !albumCoverBottomPx.isNaN()) {
+        val coverHeight = (albumCoverBottomPx - albumCoverTopPx).coerceAtLeast(1f)
+        ((albumTopBarHeightPx - albumCoverTopPx) / coverHeight).coerceIn(0f, 1f)
+    } else if (!albumUsesImmersiveHeader) {
+        0f
+    } else {
+        1f
+    }
+    val albumUseFlatChrome = albumTopBarBlurOff
+    val albumTitleFadeRangePx = with(albumDensity) { 120.dp.toPx() }
+    val albumImmersiveTitleFadeStartPx = albumTopBarHeightPx + albumTitleFadeRangePx
+    val albumImmersiveTitleFadeProgress = if (albumImmersiveTitleBottomPx.isNaN()) {
+        0f
+    } else {
+        ((albumImmersiveTitleFadeStartPx - albumImmersiveTitleBottomPx) / albumTitleFadeRangePx).coerceIn(0f, 1f)
+    }
+    val albumImmersiveHeroTitleAlpha = if (albumUseFlatChrome && albumUsesImmersiveHeader) {
+        1f - (albumImmersiveTitleFadeProgress * 2f).coerceAtMost(1f)
+    } else {
+        1f
+    }
+    val albumTopBarTitleAlpha = if (albumUseFlatChrome && albumUsesImmersiveHeader) {
+        ((albumImmersiveTitleFadeProgress - 0.5f) * 2f).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+    val albumSurfaceFadeRangePx = with(albumDensity) { 72.dp.toPx() }
+    val albumImmersiveSurfaceAlpha = if (albumImmersiveHeaderBottomPx.isNaN()) {
+        0f
+    } else {
+        ((albumTopBarHeightPx - albumImmersiveHeaderBottomPx) / albumSurfaceFadeRangePx).coerceIn(0f, 1f)
+    }
+    val albumTitleCovered = albumUseFlatChrome && if (albumUsesImmersiveHeader) {
+        true
+    } else {
+        !albumTitleBottomPx.isNaN() && albumTitleBottomPx <= albumTopBarHeightPx
+    }
+    val albumControlsPinned = albumUseFlatChrome && !albumControlsTopPx.isNaN() &&
+        albumControlsTopPx <= albumTopBarHeightPx
+    val albumChromeSurfaceAlpha = if (!albumUseFlatChrome) {
+        1f
+    } else if (albumControlsPinned) {
+        1f
+    } else if (albumUsesImmersiveHeader) {
+        albumImmersiveSurfaceAlpha
+    } else {
+        albumCoverScrollAlpha
+    }
+    val albumPinnedControlsHeight = with(albumDensity) { albumPinnedControlsHeightPx.toDp() }
+    val albumSideIndexTopPadding = albumTopBarHeight +
+        if (albumControlsPinned) albumPinnedControlsHeight else 0.dp
     val neteaseAlbumUrl by produceState<String?>(initialValue = null, albumId, albumSongs) {
         value = mainViewModel.getNeteaseAlbumUrlForAlbum(albumId)
     }
@@ -381,6 +444,11 @@ fun AlbumDetailScreen(
     val participatingLyricists = remember(albumSongs, nameSplitRevision) {
         albumSongs
             .flatMap { splitArtistNames(it.lyricist) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+    }
+    val participatingProducers = remember(albumSongs, nameSplitRevision) {
+        albumSongs
+            .flatMap { splitArtistNames(it.producer) }
             .distinctBy { it.lowercase(Locale.ROOT) }
     }
     val yearDisplayItem = remember(albumRecordedYear, albumSongs) {
@@ -473,12 +541,25 @@ fun AlbumDetailScreen(
             )
         }
     }
-    val listState = rememberLazyListState()
-    RestoreListScrollAfterSearch(
-        searchExpanded = searchExpanded,
-        query = searchQuery,
-        listState = listState
-    )
+    val producerDisplayItems = remember(participatingProducers, albumSongs, librarySongs) {
+        participatingProducers.map { producer ->
+            buildAlbumMetadataDisplayItem(
+                name = producer,
+                songs = mainViewModel.getSongsForMetadataCategory("producer", producer),
+                mainViewModel = mainViewModel,
+                fallbackSong = albumSongs.firstOrNull(),
+                categoryType = "producer",
+                coverCandidates = librarySongs,
+                artistCoverName = producer,
+                artistCoverSong = selectMetadataCategoryCoverSong(librarySongs, "producer", producer) ?: selectArtistCoverSong(librarySongs, producer)
+            )
+        }
+    }
+    val listState = com.ella.music.ui.components.rememberDetailListState(albumId)
+    // #777: expanded search gets its own scroll container — a "search page" inside
+    // the screen — so result scrolling can never overwrite the page position.
+    val searchListState = rememberSearchListState(searchExpanded, searchQuery)
+    val activeListState = rememberSettledActiveListState(searchExpanded, searchListState, listState, sortedAlbumSongs.size)
     val albumSongHeaderCount = 2
     val showSongSideIndex = !selection.selectionMode &&
         sortMode in setOf(
@@ -565,7 +646,7 @@ fun AlbumDetailScreen(
     }
 
     LaunchedEffect(scrollToTopRequest) {
-        if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
+        if (scrollToTopRequest > 0) activeListState.animateScrollToItem(0)
     }
     LaunchedEffect(selection.selectionMode, sortedAlbumSongs) {
         if (!selection.selectionMode) return@LaunchedEffect
@@ -573,6 +654,48 @@ fun AlbumDetailScreen(
         selection.selectedIds = selection.selectedIds.filterTo(mutableSetOf()) { it in visibleIds }
         if (selection.rangeAnchorId !in visibleIds) selection.rangeAnchorId = null
         if (selection.rangeTargetId !in visibleIds) selection.rangeTargetId = null
+    }
+
+    val albumSortSummaryContent: @Composable () -> Unit = {
+                com.ella.music.ui.components.SortSummaryHeader(
+                    text = stringResource(
+                        R.string.album_sort_summary,
+                        sortedAlbumSongs.size,
+                        albumDuration.formatPlaybackDuration(),
+                        com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
+                    ),
+                    leadingContent = {
+                        com.ella.music.ui.components.ShuffleAllSummaryButton(
+                            visible = !albumUsesImmersiveHeader && sortedAlbumSongs.isNotEmpty(),
+                            onClick = ::shuffleAlbumAndStart
+                        )
+                    },
+                )
+    }
+    val albumContinuePlaybackContent: @Composable () -> Unit = {
+                com.ella.music.ui.components.ContinuePlaybackRow(
+                    songs = sortedAlbumSongs,
+                    categoryKey = com.ella.music.data.CategoryResumeKeys.album(albumId),
+                    playbackStats = playbackStats,
+                    currentSong = currentSong,
+                    onContinue = { index ->
+                        if (sortMode == AlbumDetailSongSortMode.Random) {
+                            playerViewModel.setShuffledPlaylist(
+                                sortedAlbumSongs,
+                                index,
+                                resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.album(albumId),
+                                preserveOrder = true
+                            )
+                        } else {
+                            playerViewModel.setPlaylist(
+                                sortedAlbumSongs,
+                                index,
+                                resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.album(albumId)
+                            )
+                        }
+                        if (openPlayerOnPlay) onNavigateToPlayer()
+                    }
+                )
     }
 
     Box(
@@ -598,9 +721,13 @@ fun AlbumDetailScreen(
             // look like it had erased the album the user navigated to.
             EllaCenteredLoadingIndicator()
         } else LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().dragSelectList(listState, selection, remember(sortedAlbumSongs) { sortedAlbumSongs.map { it.id } }),
-            contentPadding = PaddingValues(bottom = 120.dp, end = if (showScrollIndicator) ScrollIndicatorListEndPadding else 0.dp)
+            state = activeListState,
+            modifier = Modifier.fillMaxSize().ellaLayerBackdrop(albumBackdrop).dragSelectList(activeListState, selection, remember(sortedAlbumSongs) { sortedAlbumSongs.map { it.id } }),
+            contentPadding = PaddingValues(
+                top = 0.dp,
+                bottom = 120.dp,
+                end = if (showScrollIndicator) ScrollIndicatorListEndPadding else 0.dp
+            )
         ) {
             item {
                 AlbumHeader(
@@ -657,51 +784,37 @@ fun AlbumDetailScreen(
                     },
                     immersivePlayButtonColor = albumBackgroundPalette.accent,
                     immersiveDynamicCover = albumUsesImmersiveHeader,
-                    dynamicCoverSource = albumDynamicCoverSource
-                )
-            }
-
-            item {
-                com.ella.music.ui.components.SortSummaryHeader(
-                    text = stringResource(
-                        R.string.album_sort_summary,
-                        sortedAlbumSongs.size,
-                        albumDuration.formatPlaybackDuration(),
-                        com.ella.music.ui.components.sortLabel(sortMode.labelRes, sortMode.isDescending())
-                    ),
-                    leadingContent = {
-                        com.ella.music.ui.components.ShuffleAllSummaryButton(
-                            visible = !albumUsesImmersiveHeader && sortedAlbumSongs.isNotEmpty(),
-                            onClick = ::shuffleAlbumAndStart
-                        )
+                    dynamicCoverSource = albumDynamicCoverSource,
+                    compactCoverBoundsChanged = { top, bottom ->
+                        albumCoverTopPx = top
+                        albumCoverBottomPx = bottom
                     },
+                    compactTitleBottomChanged = { bottom ->
+                        albumTitleBottomPx = bottom
+                    },
+                    compactUsesListTopInset = false,
+                    immersiveHeaderBoundsChanged = { _, bottom ->
+                        albumImmersiveHeaderBottomPx = bottom
+                    },
+                    immersiveTitleBottomChanged = { bottom ->
+                        albumImmersiveTitleBottomPx = bottom
+                    },
+                    immersiveTitleAlpha = albumImmersiveHeroTitleAlpha
                 )
             }
 
             item {
-                com.ella.music.ui.components.ContinuePlaybackRow(
-                    songs = sortedAlbumSongs,
-                    categoryKey = com.ella.music.data.CategoryResumeKeys.album(albumId),
-                    playbackStats = playbackStats,
-                    currentSong = currentSong,
-                    onContinue = { index ->
-                        if (sortMode == AlbumDetailSongSortMode.Random) {
-                            playerViewModel.setShuffledPlaylist(
-                                sortedAlbumSongs,
-                                index,
-                                resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.album(albumId),
-                                preserveOrder = true
-                            )
-                        } else {
-                            playerViewModel.setPlaylist(
-                                sortedAlbumSongs,
-                                index,
-                                resumeCategoryKey = com.ella.music.data.CategoryResumeKeys.album(albumId)
-                            )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coordinates ->
+                            albumControlsTopPx = coordinates.boundsInRoot().top
                         }
-                        if (openPlayerOnPlay) onNavigateToPlayer()
-                    }
-                )
+                        .onSizeChanged { albumPinnedControlsHeightPx = it.height }
+                ) {
+                    albumSortSummaryContent()
+                    albumContinuePlaybackContent()
+                }
             }
 
             if (useDiscSections) {
@@ -794,6 +907,7 @@ fun AlbumDetailScreen(
                 participatingComposers.isNotEmpty() ||
                 participatingArrangers.isNotEmpty() ||
                 participatingLyricists.isNotEmpty() ||
+                participatingProducers.isNotEmpty() ||
                 (showFooterReleaseDate && albumRecordedYear != null)
             ) {
                 item(key = "album-extra-info") {
@@ -806,6 +920,7 @@ fun AlbumDetailScreen(
                         composers = composerDisplayItems,
                         arrangers = arrangerDisplayItems,
                         lyricists = lyricistDisplayItems,
+                        producers = producerDisplayItems,
                         year = yearDisplayItem,
                         mainViewModel = mainViewModel,
                         artistCoverFolderUri = artistCoverFolderUri,
@@ -814,10 +929,25 @@ fun AlbumDetailScreen(
                         onComposerClick = { composer -> onNavigateToMetadataCategory("composer", composer) },
                         onArrangerClick = { arranger -> onNavigateToMetadataCategory("arranger", arranger) },
                         onLyricistClick = { lyricist -> onNavigateToMetadataCategory("lyricist", lyricist) },
+                        onProducerClick = { producer -> onNavigateToMetadataCategory("producer", producer) },
                         onYearClick = { year -> onNavigateToMetadataCategory("year", year) },
                         showReleaseDateSection = showFooterReleaseDate
                     )
                 }
+            }
+        }
+
+        if (albumControlsPinned) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = albumTopBarHeight)
+                    .fillMaxWidth()
+                    .onSizeChanged { albumPinnedControlsHeightPx = it.height }
+                    .background(ellaPageBackground())
+            ) {
+                albumSortSummaryContent()
+                albumContinuePlaybackContent()
             }
         }
 
@@ -828,39 +958,50 @@ fun AlbumDetailScreen(
                     sortMode == AlbumDetailSongSortMode.FileNameDesc,
                 onLetterClick = { letter ->
                     songFastIndexData.firstOrNull { it.first == letter }?.second?.let { itemIndex ->
-                        scope.launch { listState.scrollToItem(itemIndex) }
+                        scope.launch { activeListState.scrollToItem(itemIndex) }
                     }
                 },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(top = 80.dp, bottom = 118.dp)
+                    .padding(top = albumSideIndexTopPadding)
             )
         } else if (showScrollIndicator) {
             LazyListScrollIndicator(
-                state = listState,
+                state = activeListState,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(top = 80.dp, bottom = 118.dp)
+                    .padding(top = albumSideIndexTopPadding)
             )
         }
 
-        val albumChromeTint = if (albumUsesImmersiveHeader) Color.White else MiuixTheme.colorScheme.onSurface
+        val albumChromeTint = if (albumUsesImmersiveHeader && !albumUseFlatChrome) Color.White else MiuixTheme.colorScheme.onSurface
         EllaSmallTopAppBar(
             title = if (selection.selectionMode) {
                 stringResource(R.string.library_selected_fraction, selection.selectedIds.size, sortedAlbumSongs.size)
+            } else if (albumTitleCovered) {
+                album?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.player_unknown_album)
             } else {
                 ""
             },
             color = Color.Transparent,
-            titleColor = albumChromeTint,
+            surfaceAlpha = albumChromeSurfaceAlpha,
+            backdrop = albumBackdrop,
+            titleColor = run {
+                val baseColor = if (albumUsesImmersiveHeader) {
+                    MiuixTheme.colorScheme.onSurface
+                } else {
+                    albumChromeTint
+                }
+                if (selection.selectionMode) baseColor else baseColor.copy(alpha = albumTopBarTitleAlpha)
+            },
             titleStartPadding = 64.dp,
-            titleEndPadding = if (selection.selectionMode) 216.dp else 160.dp,
+            titleEndPadding = if (selection.selectionMode) 264.dp else 160.dp,
             modifier = Modifier.align(Alignment.TopCenter),
             onDoubleTapTitle = { scrollToTopRequest++ },
             navigationIcon = {
                 IconButton(onClick = { if (selection.selectionMode) selection.finishSelectionMode() else onBack() }) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = albumChromeTint,
                         modifier = Modifier.size(26.dp)
@@ -883,7 +1024,7 @@ fun AlbumDetailScreen(
                         }
                     }) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.Download,
+                            imageVector = EllaIcons.Download,
                             contentDescription = stringResource(R.string.library_cache_to_local),
                             tint = albumChromeTint,
                             modifier = Modifier.size(24.dp)
@@ -900,6 +1041,13 @@ fun AlbumDetailScreen(
                             modifier = Modifier.size(27.dp)
                         )
                     }
+                    com.ella.music.ui.components.SelectionBatchEditButton(
+                        onClick = {
+                            val selected = selectedSongs()
+                            if (selected.isNotEmpty()) batchEditSongs = selected
+                        },
+                        tint = albumChromeTint,
+                    )
                     IconButton(onClick = {
                         val selected = selectedSongs()
                         if (selected.isNotEmpty()) {
@@ -919,7 +1067,7 @@ fun AlbumDetailScreen(
                         if (selected.isNotEmpty()) pendingDeleteSongs = selected
                     }) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.Delete,
+                            imageVector = EllaIcons.Delete,
                             contentDescription = stringResource(R.string.common_delete),
                             tint = Color(0xFFE5484D),
                             modifier = Modifier.size(24.dp)
@@ -933,7 +1081,7 @@ fun AlbumDetailScreen(
                         selection.rangeTargetId = null
                     }) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.SelectAll,
+                            imageVector = EllaIcons.SelectAll,
                             contentDescription = stringResource(R.string.common_multi_select),
                             tint = albumChromeTint,
                             modifier = Modifier.size(24.dp)
@@ -944,7 +1092,7 @@ fun AlbumDetailScreen(
                         if (!searchExpanded) searchQuery = ""
                     }) {
                         Icon(
-                            imageVector = MiuixIcons.Basic.Search,
+                            imageVector = EllaIcons.Search,
                             contentDescription = stringResource(R.string.common_search),
                             tint = albumChromeTint,
                             modifier = Modifier.size(24.dp)
@@ -1072,9 +1220,11 @@ fun AlbumDetailScreen(
         }
 
         LocateCurrentSongFloatingButton(
-            listState = listState,
+            listState = activeListState,
             currentItemIndex = currentSongItemIndex,
             locateRequest = locateCurrentSongRequest,
+            additionalTopClearance = albumTopBarHeight + if (albumUseFlatChrome) albumPinnedControlsHeight else 0.dp,
+            topClearanceReady = !albumUseFlatChrome || albumPinnedControlsHeightPx > 0,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
@@ -1119,6 +1269,7 @@ fun AlbumDetailScreen(
             }
         }
 
+        com.ella.music.ui.category.SongBatchEditSheetHost(batchEditSongs, mainViewModel) { batchEditSongs = null }
         playlistPickerSongs?.let { songsToAdd ->
             EllaMiuixBottomSheet(
                 show = true,

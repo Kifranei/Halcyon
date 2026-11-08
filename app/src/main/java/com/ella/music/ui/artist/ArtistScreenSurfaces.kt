@@ -165,8 +165,8 @@ internal fun ArtistScreenSurfaces(
             ArtistTagEditorMenu(
                 song = song,
                 onDismiss = { onTagEditorSongChange(null) },
-                onOptionClick = { option ->
-                    launchTagEditorOption(context, option)
+                onOptionClick = { option, launchMode ->
+                    launchTagEditorOption(context, option, launchMode)
                     onTagEditorSongChange(null)
                 }
             )

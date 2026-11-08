@@ -4,9 +4,12 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import com.ella.music.R
 import com.ella.music.data.exception.WritePermissionRequiredException
+import com.ella.music.data.decodeExternalAudioToolCustomApps
 import com.ella.music.data.model.Song
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -32,6 +35,8 @@ internal fun SongMoreTagActionSheets(
     onLyricTimingEditorSongChange: (Song?) -> Unit,
     onWritePermissionRequired: (WritePermissionRequiredException, suspend () -> Unit) -> Unit
 ) {
+    val rawCustomApps by mainViewModel.settingsManager.externalAudioToolCustomApps.collectAsState(initial = "")
+    val customApps = remember(rawCustomApps) { decodeExternalAudioToolCustomApps(rawCustomApps) }
     tagEditorSong?.let { song ->
         val builtinOption = remember(song.id, tagEditorKind) {
             TagEditorOption(
@@ -53,28 +58,30 @@ internal fun SongMoreTagActionSheets(
                 sourceSong = song
             )
         }
-        val tagOptions = remember(song.id, song.path, song.mimeType, tagEditorKind, builtinOption) {
-            val external = buildTagEditorOptions(context, song)
-                .filter { it.kind == tagEditorKind }
-            when (tagEditorKind) {
-                TagEditorOptionKind.Metadata -> listOf(builtinOption) + external
-                TagEditorOptionKind.LyricTiming -> listOf(builtinLyricTimingOption) + external
-            }
-        }
         val preferredEditorId = if (tagEditorKind == TagEditorOptionKind.LyricTiming) {
             lyricTimingEditorId
         } else {
             metadataEditorId
         }
-        val preferredOption = remember(tagOptions, preferredEditorId) {
-            tagOptions.firstOrNull { it.id == preferredEditorId }
+        val toolConfig = remember(preferredEditorId, tagEditorKind, customApps) {
+            ExternalAudioToolCatalog.tagConfig(preferredEditorId, tagEditorKind, customApps)
         }
-        LaunchedEffect(song.id, preferredEditorId, preferredOption, tagEditorKind) {
-            if (preferredEditorId.isNotBlank() && preferredOption != null) {
-                when (preferredOption.id) {
+        val tagOptions = remember(
+            song.id, song.path, song.mimeType, tagEditorKind, builtinOption, preferredEditorId, customApps
+        ) {
+            val allOptions = when (tagEditorKind) {
+                TagEditorOptionKind.Metadata -> listOf(builtinOption) + buildTagEditorOptions(context, song, customApps)
+                TagEditorOptionKind.LyricTiming -> listOf(builtinLyricTimingOption) + buildTagEditorOptions(context, song, customApps)
+            }
+            ExternalAudioToolCatalog.orderedVisibleTagOptions(allOptions, tagEditorKind, preferredEditorId, customApps)
+        }
+        val singleOption = tagOptions.singleOrNull()
+        LaunchedEffect(song.id, preferredEditorId, singleOption, tagEditorKind) {
+            if (singleOption != null) {
+                when (singleOption.id) {
                     TagEditorOptionIds.BUILTIN_CUSTOM_TAG -> onMetadataEditorSongChange(song)
                     TagEditorOptionIds.BUILTIN_LYRIC_TIMING -> onLyricTimingEditorSongChange(song)
-                    else -> launchTagEditorOption(context, preferredOption)
+                    else -> launchTagEditorOption(context, singleOption, toolConfig.launchMode)
                 }
                 onTagEditorSongChange(null)
             }
@@ -93,7 +100,7 @@ internal fun SongMoreTagActionSheets(
                     when (option.id) {
                         TagEditorOptionIds.BUILTIN_CUSTOM_TAG -> onMetadataEditorSongChange(song)
                         TagEditorOptionIds.BUILTIN_LYRIC_TIMING -> onLyricTimingEditorSongChange(song)
-                        else -> launchTagEditorOption(context, option)
+                        else -> launchTagEditorOption(context, option, toolConfig.launchMode)
                     }
                     onTagEditorSongChange(null)
                 }
@@ -107,7 +114,7 @@ internal fun SongMoreTagActionSheets(
             mainViewModel = mainViewModel,
             onDismiss = { onMetadataEditorSongChange(null) },
             onWritePermissionRequired = onWritePermissionRequired,
-            onSave = { tags, cover, coverChanged ->
+            onSave = { tags, cover, coverChanged, keepModifiedTime ->
                 scope.launch {
                     val result = mainViewModel.writeSongMetadata(song, tags)
                     if (result.isSuccess) {
@@ -117,8 +124,9 @@ internal fun SongMoreTagActionSheets(
                             Result.success(result.getOrNull())
                         }
                         if (coverResult.isSuccess) {
-                            Toast.makeText(context, context.getString(R.string.song_more_metadata_saved), Toast.LENGTH_SHORT).show()
-                            onMetadataEditorSongChange(null)
+                            completeMetadataSave(mainViewModel, song, keepModifiedTime, context) {
+                                onMetadataEditorSongChange(null)
+                            }
                         } else {
                             handleMetadataSaveError(
                                 context = context,
@@ -127,8 +135,9 @@ internal fun SongMoreTagActionSheets(
                                 retry = {
                                     val retryResult = mainViewModel.writeSongEmbeddedCover(song, cover)
                                     if (retryResult.isSuccess) {
-                                        Toast.makeText(context, context.getString(R.string.song_more_metadata_saved), Toast.LENGTH_SHORT).show()
-                                        onMetadataEditorSongChange(null)
+                                        completeMetadataSave(mainViewModel, song, keepModifiedTime, context) {
+                                            onMetadataEditorSongChange(null)
+                                        }
                                     } else {
                                         Toast.makeText(
                                             context,
@@ -155,8 +164,9 @@ internal fun SongMoreTagActionSheets(
                                         Result.success(retryResult.getOrNull())
                                     }
                                     if (coverResult.isSuccess) {
-                                        Toast.makeText(context, context.getString(R.string.song_more_metadata_saved), Toast.LENGTH_SHORT).show()
-                                        onMetadataEditorSongChange(null)
+                                        completeMetadataSave(mainViewModel, song, keepModifiedTime, context) {
+                                            onMetadataEditorSongChange(null)
+                                        }
                                     } else {
                                         Toast.makeText(
                                             context,
@@ -189,6 +199,18 @@ internal fun SongMoreTagActionSheets(
             onLyricTimingEditorSongChange(null)
         }
     }
+}
+
+private suspend fun completeMetadataSave(
+    mainViewModel: MainViewModel,
+    song: Song,
+    keepModifiedTime: Boolean,
+    context: Context,
+    onDismiss: () -> Unit,
+) {
+    if (keepModifiedTime) mainViewModel.keepSongModifiedTime(song)
+    Toast.makeText(context, context.getString(R.string.song_more_metadata_saved), Toast.LENGTH_SHORT).show()
+    onDismiss()
 }
 
 private fun handleMetadataSaveError(

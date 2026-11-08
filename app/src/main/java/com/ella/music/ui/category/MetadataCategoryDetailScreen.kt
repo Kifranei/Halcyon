@@ -1,5 +1,6 @@
 package com.ella.music.ui.category
 
+import com.ella.music.ui.components.EllaIcons
 import com.ella.music.ui.components.dragSelectList
 import com.ella.music.ui.components.dragSelectGrid
 
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.ella.music.R
 import com.ella.music.data.LibraryAlbumAggregator
+import com.ella.music.data.customCategoryTagKey
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.playlistIdentityKey
@@ -66,7 +68,8 @@ import com.ella.music.ui.components.FloatingSelectionControls
 import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LazyListScrollIndicator
-import com.ella.music.ui.components.RestoreListScrollAfterSearch
+import com.ella.music.ui.components.rememberSearchListState
+import com.ella.music.ui.components.rememberSettledActiveListState
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
 import com.ella.music.ui.components.ShuffleAllSummaryButton
 import com.ella.music.ui.components.SideIndexListEndPadding
@@ -84,11 +87,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.SelectAll
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
@@ -136,12 +135,13 @@ fun MetadataCategoryDetailScreen(
             if (type == "folder" && mode == MetadataDetailSongSortMode.AlbumTrack) MetadataDetailSongSortMode.Title else mode
         }
     val albumSortMode = MetadataDetailAlbumSortMode.entries.getOrElse(albumSortIndex) { MetadataDetailAlbumSortMode.YearAsc }
-    var searchExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedTab by rememberSaveable(type, name) { mutableStateOf(MetadataDetailTab.Songs) }
     var actionSong by remember { mutableStateOf<com.ella.music.data.model.Song?>(null) }
     val selection = rememberLibrarySelectionState<Long>()
     var playlistPickerSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var batchEditSongs by remember { mutableStateOf<List<Song>?>(null) }
     var createPlaylistSongs by remember { mutableStateOf<List<Song>?>(null) }
     var pendingDeleteSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     val detailQuery = searchQuery.trim()
@@ -159,12 +159,14 @@ fun MetadataCategoryDetailScreen(
             }
         }
     }
-    val sortedSongs by produceState(emptyList<Song>(), filteredSongs, sortMode, com.ella.music.ui.LibrarySortUiState.randomSortSeed) {
+    val sortedSongs by produceState(emptyList<Song>(), filteredSongs, sortMode, com.ella.music.ui.LibrarySortUiState.randomSortVersion) {
         value = withContext(Dispatchers.Default) {
             filteredSongs.sortedForMetadataDetail(sortMode)
         }
     }
-    val showAlbumTab = type == "genre" || type == "year" || type in PERSON_METADATA_CATEGORY_TYPES
+    val customCategories by mainViewModel.settingsManager.customMetadataCategories.collectAsState(initial = emptyList())
+    val showAlbumTab = type == "genre" || type == "year" || type in PERSON_METADATA_CATEGORY_TYPES ||
+        customCategories.any { it.type == type && it.albumTab }
     val shouldBuildAlbumTabContent = showAlbumTab && selectedTab == MetadataDetailTab.Albums
     val detailAlbums = remember(songs, libraryAlbums, shouldBuildAlbumTabContent) {
         if (shouldBuildAlbumTabContent) {
@@ -223,18 +225,29 @@ fun MetadataCategoryDetailScreen(
             type != "lyricist" &&
             mainViewModel.getSongsForMetadataCategory("lyricist", name).isNotEmpty()
     }
+    val hasSameNameProducer = remember(type, name, librarySongs) {
+        type in PERSON_METADATA_CATEGORY_TYPES &&
+            type != "producer" &&
+            mainViewModel.getSongsForMetadataCategory("producer", name).isNotEmpty()
+    }
     val pageBackground = ellaPageBackground()
     val folderRootName = stringResource(R.string.folder_root)
     val defaultCategoryTitle = type.categoryTitle()
-    val pageTitle = remember(type, name, folderRootName, defaultCategoryTitle) {
-        if (type == "folder") name.folderDisplayName(folderRootName) else name.ifBlank { defaultCategoryTitle }
+    val pageTitle = remember(type, name, songs, folderRootName, defaultCategoryTitle) {
+        when {
+            type == "folder" -> name.folderDisplayName(folderRootName)
+            customCategoryTagKey(type) == "ALBUM" -> {
+                songs.firstOrNull()?.album?.takeIf(String::isNotBlank)
+                    ?: name.substringBefore(" · ").ifBlank { defaultCategoryTitle }
+            }
+            else -> name.ifBlank { defaultCategoryTitle }
+        }
     }
-    val listState = rememberLazyListState()
-    RestoreListScrollAfterSearch(
-        searchExpanded = searchExpanded,
-        query = searchQuery,
-        listState = listState
-    )
+    val listState = com.ella.music.ui.components.rememberDetailListState(type, name)
+    // #777: expanded search gets its own scroll container — a "search page" inside
+    // the screen — so result scrolling can never overwrite the page position.
+    val searchListState = rememberSearchListState(searchExpanded, searchQuery)
+    val activeListState = rememberSettledActiveListState(searchExpanded, searchListState, listState, sortedSongs.size)
     val scope = rememberCoroutineScope()
     val saveScope = context.findComponentActivity()?.lifecycleScope ?: scope
     var fastScrollJob by remember { mutableStateOf<Job?>(null) }
@@ -256,15 +269,8 @@ fun MetadataCategoryDetailScreen(
         }
     }
     fun shuffleMetadataSongsAndStart() {
-        val queueSongs = if (selectedTab == MetadataDetailTab.Songs &&
-            sortMode == MetadataDetailSongSortMode.Random
-        ) {
-            val seed = LibrarySortUiState.reshuffleRandomSort()
-            saveScope.launch { mainViewModel.settingsManager.setRandomSortSeed(seed) }
-            LibrarySortUiState.randomizedSongs(randomDetailSongs, seed)
-        } else {
-            randomDetailSongs.shuffled()
-        }
+        // #815: 随机播放不得改动列表的随机排序种子，否则正在显示的列表会被重排。
+        val queueSongs = LibrarySortUiState.songsInRandomPlayOrder(randomDetailSongs)
         if (queueSongs.isNotEmpty()) {
             playerViewModel.setShuffledPlaylist(
                 queueSongs,
@@ -371,17 +377,21 @@ fun MetadataCategoryDetailScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
-            .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Box {
             EllaSmallTopAppBar(
-                title = pageTitle,
+                title = if (selection.selectionMode) {
+                    stringResource(R.string.library_selected_fraction, selection.selectedIds.size, currentSelectionIds.size)
+                } else {
+                    pageTitle
+                },
                 color = pageBackground,
-                onDoubleTapTitle = { scope.launch { listState.animateScrollToItem(0) } },
+                titleEndPadding = if (selection.selectionMode) 192.dp else 128.dp,
+                onDoubleTapTitle = { scope.launch { activeListState.animateScrollToItem(0) } },
                 navigationIcon = {
                     IconButton(onClick = { if (selection.selectionMode) selection.finishSelectionMode() else onBack() }) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.Back,
+                            imageVector = GlassChevronBackwardIcon,
                             contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
@@ -390,6 +400,14 @@ fun MetadataCategoryDetailScreen(
                 },
                 actions = {
                     if (selection.selectionMode) {
+                        com.ella.music.ui.components.SelectionBatchEditButton(onClick = {
+                            val selectedSongs = selectedActionSongs()
+                            if (selectedSongs.isEmpty()) {
+                                Toast.makeText(context, context.getString(R.string.library_select_songs_first), Toast.LENGTH_SHORT).show()
+                            } else {
+                                batchEditSongs = selectedSongs
+                            }
+                        })
                         IconButton(onClick = {
                             val selectedSongs = selectedActionSongs()
                             if (selectedSongs.isEmpty()) {
@@ -427,7 +445,7 @@ fun MetadataCategoryDetailScreen(
                             }
                         }) {
                             Icon(
-                                imageVector = MiuixIcons.Regular.Delete,
+                                imageVector = EllaIcons.Delete,
                                 contentDescription = stringResource(R.string.common_delete),
                                 tint = Color(0xFFE5484D),
                                 modifier = Modifier.size(24.dp)
@@ -441,7 +459,7 @@ fun MetadataCategoryDetailScreen(
                             selection.rangeTargetId = null
                         }) {
                             Icon(
-                                imageVector = MiuixIcons.Regular.SelectAll,
+                                imageVector = EllaIcons.SelectAll,
                                 contentDescription = stringResource(R.string.common_multi_select),
                                 tint = MiuixTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(24.dp)
@@ -452,7 +470,7 @@ fun MetadataCategoryDetailScreen(
                             if (!searchExpanded) searchQuery = ""
                         }) {
                             Icon(
-                                imageVector = MiuixIcons.Basic.Search,
+                                imageVector = EllaIcons.Search,
                                 contentDescription = stringResource(R.string.common_search),
                                 tint = MiuixTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(24.dp)
@@ -628,8 +646,8 @@ fun MetadataCategoryDetailScreen(
                 EllaCenteredLoadingIndicator()
             } else {
             LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().dragSelectList(listState, selection, currentSelectionIds),
+                state = activeListState,
+                modifier = Modifier.fillMaxSize().dragSelectList(activeListState, selection, currentSelectionIds),
                 contentPadding = PaddingValues(
                     end = when {
                         !showSongSideIndex -> 0.dp
@@ -642,9 +660,7 @@ fun MetadataCategoryDetailScreen(
             ) {
                 item {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        val summaryText = if (selection.selectionMode) {
-                            stringResource(R.string.library_selected_fraction, selection.selectedIds.size, currentSelectionIds.size)
-                        } else if (selectedTab == MetadataDetailTab.Albums) {
+                        val summaryText = if (selectedTab == MetadataDetailTab.Albums) {
                             stringResource(
                                 R.string.category_album_summary,
                                 sortedAlbums.size,
@@ -688,24 +704,32 @@ fun MetadataCategoryDetailScreen(
                                         onClick = { onMetadataCategoryClick("lyricist", name) }
                                     )
                                 }
+                                if (hasSameNameProducer) {
+                                    MetadataDetailLinkChip(
+                                        text = stringResource(R.string.category_producer_page),
+                                        onClick = { onMetadataCategoryClick("producer", name) }
+                                    )
+                                }
                             }
                         }
                         if (showAlbumTab) {
+                            val detailTabColors = top.yukonga.miuix.kmp.glass.GlassTabRowDefaults.neutralColors()
                             Row(
                                 modifier = Modifier.padding(bottom = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 MetadataDetailTab.entries.forEach { tab ->
+                                    val selected = selectedTab == tab
                                     Text(
                                         text = tab.label(),
                                         fontSize = 13.sp,
-                                        fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (selectedTab == tab) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (selected) detailTabColors.selectedContentColor else detailTabColors.contentColor,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(
-                                                if (selectedTab == tab) MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                                else Color.Transparent
+                                                if (selected) detailTabColors.selectedContainerColor
+                                                else detailTabColors.restingContainerColor
                                             )
                                             .clickable { selectedTab = tab }
                                             .padding(horizontal = 12.dp, vertical = 7.dp)
@@ -875,22 +899,22 @@ fun MetadataCategoryDetailScreen(
                             val index = fastIndexTargets[letter]
                             if (index != null) {
                                 fastScrollJob?.cancel()
-                                fastScrollJob = scope.launch { listState.scrollToItem(index) }
+                                fastScrollJob = scope.launch { activeListState.scrollToItem(index) }
                             }
                         }
                     )
                 } else {
                     LazyListScrollIndicator(
-                        state = listState,
+                        state = activeListState,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .fillMaxHeight()
+                            .fillMaxHeight().padding(top = com.ella.music.ui.components.ellaSmallTopBarHeight())
                     )
                 }
             }
 
             LocateCurrentSongFloatingButton(
-                listState = listState,
+                listState = activeListState,
                 currentItemIndex = currentSongItemIndex,
                 locateRequest = locateCurrentSongRequest,
                 modifier = Modifier
@@ -909,6 +933,7 @@ fun MetadataCategoryDetailScreen(
                     .padding(end = LibraryFloatingControlsEndPadding, bottom = LibraryFloatingControlsBottomPadding)
             )
 
+            SongBatchEditSheetHost(batchEditSongs, mainViewModel) { batchEditSongs = null }
             MetadataCategoryDetailScreenSurfaces(
                 context = context,
                 mainViewModel = mainViewModel,

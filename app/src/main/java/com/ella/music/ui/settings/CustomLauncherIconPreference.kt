@@ -1,5 +1,6 @@
 package com.ella.music.ui.settings
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -56,10 +57,6 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Pin
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
@@ -273,7 +270,7 @@ internal fun CustomLauncherIconSheet(
                                     }
                                 ) {
                                     Icon(
-                                        imageVector = MiuixIcons.Regular.Pin,
+                                        imageVector = EllaIcons.Pin,
                                         contentDescription = stringResource(R.string.playlist_shortcut_requested, item.label),
                                         tint = MiuixTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
@@ -283,7 +280,7 @@ internal fun CustomLauncherIconSheet(
                                     onClick = { pendingDeleteItem = item }
                                 ) {
                                     Icon(
-                                        imageVector = MiuixIcons.Regular.Delete,
+                                        imageVector = EllaIcons.Delete,
                                         contentDescription = stringResource(R.string.custom_launcher_icon_delete),
                                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         modifier = Modifier.size(20.dp)

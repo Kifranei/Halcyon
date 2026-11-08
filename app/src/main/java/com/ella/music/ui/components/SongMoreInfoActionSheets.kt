@@ -90,7 +90,8 @@ internal fun SongMoreInfoActionSheets(
                     openSongWithMediaInfo(context, song)
                 },
                 onDismiss = { onInfoSongChange(null) },
-                onUpdateModifiedTime = { mainViewModel.updateSongModifiedTime(song, it) }
+                onUpdateModifiedTime = { mainViewModel.updateSongModifiedTime(song, it) },
+                onWritePermissionRequired = onWritePermissionRequired
             )
         }
     }

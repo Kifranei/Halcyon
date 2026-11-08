@@ -3,6 +3,8 @@ package com.ella.music.ui.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,7 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import com.ella.music.data.SettingsManager
+import com.ella.music.ui.navigation.LocalAppNavigator
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
@@ -55,12 +60,14 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
-import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassCardDefaults
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
+import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 val LocalInBottomSheet = androidx.compose.runtime.compositionLocalOf { false }
 
@@ -121,29 +128,39 @@ fun EllaMiuixBottomSheet(
     modifier: Modifier = Modifier,
     startAction: @Composable (() -> Unit)? = null,
     endAction: @Composable (() -> Unit)? = null,
+    headerBottomContent: @Composable () -> Unit = {},
     onDismissFinished: (() -> Unit)? = null,
     enableNestedScroll: Boolean = true,
     insideMargin: DpSize = DpSize(12.dp, 18.dp),
     content: @Composable () -> Unit
 ) {
-    // MIUIX window surfaces create a separate composition. Re-provide the caller's adjusted
-    // density so global interface/font scaling also reaches player and lyric action sheets.
+    // MIUIX overlay surfaces render in the root Scaffold's dialog layer, outside the caller's
+    // CompositionLocal subtree. Capture the locals the sheet content needs at the call site and
+    // re-provide them when the root overlay invokes the content.
     val inheritedDensity = LocalDensity.current
-    WindowBottomSheet(
+    val inheritedNavigator = LocalAppNavigator.current
+    val inheritedTopBarBlurStyle = LocalTopBarBlurStyle.current
+    val headerBlurEnabled = inheritedTopBarBlurStyle != SettingsManager.TOP_BAR_BLUR_OFF
+    GlassBottomSheet(
         show = show,
+        onDismissRequest = onDismissRequest,
+        backdrop = LocalOverlayBackdrop.current,
+        modifier = modifier,
         title = title,
         startAction = startAction,
         endAction = endAction,
-        onDismissRequest = onDismissRequest,
-        onDismissFinished = onDismissFinished,
+        headerBottomContent = headerBottomContent,
         enableNestedScroll = enableNestedScroll,
+        progressiveBlur = headerBlurEnabled,
         cornerRadius = 28.dp,
         insideMargin = insideMargin,
-        backgroundColor = ellaBottomSheetCanvasColor(),
-        modifier = modifier,
-        content = {
+        containerColor = ellaBottomSheetCanvasColor(),
+        onDismissFinished = onDismissFinished,
+    ) { sheetContentPadding ->
             CompositionLocalProvider(
                 LocalDensity provides inheritedDensity,
+                LocalAppNavigator provides inheritedNavigator,
+                LocalTopBarBlurStyle provides inheritedTopBarBlurStyle,
                 LocalSettingsCardFrosting provides null,
                 LocalSharedAppBackgroundVisible provides false,
                 LocalInBottomSheet provides true
@@ -161,17 +178,19 @@ fun EllaMiuixBottomSheet(
                 )
                 ApplyHalcyonSystemBarsToCurrentWindow()
                 Box(
-                    modifier = if (shouldReserveNav) {
+                    // The overlaid glass header hands its height down as padding. When the app
+                    // disables top-bar blur the standard sheet header is stacked instead and the
+                    // padding is zero.
+                    modifier = (if (shouldReserveNav) {
                         Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
                     } else {
                         Modifier
-                    }
+                    }).padding(top = sheetContentPadding.calculateTopPadding())
                 ) {
                     content()
                 }
             }
-        }
-    )
+    }
 }
 
 @Composable
@@ -184,13 +203,15 @@ fun EllaMiuixDialog(
     content: @Composable () -> Unit
 ) {
     val inheritedDensity = LocalDensity.current
-    WindowDialog(
+    GlassDialog(
         show = show,
         title = title,
         summary = summary,
         onDismissRequest = onDismissRequest,
-        backgroundColor = ellaDialogCanvasColor(),
+        backdrop = LocalOverlayBackdrop.current,
         insideMargin = DpSize(22.dp, 20.dp),
+        cornerRadius = 32.dp,
+        containerColor = ellaDialogCanvasColor(),
         modifier = modifier,
         content = {
             CompositionLocalProvider(
@@ -317,7 +338,7 @@ fun SelectionCheck(
     ) {
         if (selected) {
             Icon(
-                imageVector = MiuixIcons.Basic.Check,
+                imageVector = EllaIcons.Ok,
                 contentDescription = null,
                 tint = checkColor,
                 modifier = Modifier.size(size * 0.66f)
@@ -334,6 +355,17 @@ fun EllaMiuixSurfaceCard(
     contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (LocalInBottomSheet.current || LocalInDialog.current) {
+        // On a glass surface, the melox-style translucent GlassCard keeps the frosted
+        // material visible while still reading as a raised group.
+        GlassCard(
+            modifier = modifier,
+            insideMargin = contentPadding,
+            colors = GlassCardDefaults.colors(),
+            content = content
+        )
+        return
+    }
     Column(
         modifier = modifier
             .clip(shape)
@@ -525,7 +557,7 @@ fun EllaMiuixMenuItem(
                     imageVector = image,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(actionMenuIconSizeFor(image, 22.dp))
                 )
             }
         }
@@ -538,6 +570,15 @@ fun EllaMiuixActionMenuGroup(
     insideMargin: PaddingValues? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (LocalInBottomSheet.current || LocalInDialog.current) {
+        GlassCard(
+            modifier = modifier.fillMaxWidth(),
+            insideMargin = insideMargin ?: GlassCardDefaults.InsideMargin,
+            colors = GlassCardDefaults.colors(),
+            content = content
+        )
+        return
+    }
     if (insideMargin == null) {
         Card(
             modifier = modifier.fillMaxWidth(),
@@ -563,6 +604,16 @@ fun EllaSheetCardGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (LocalInBottomSheet.current || LocalInDialog.current) {
+        GlassCard(
+            modifier = modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            insideMargin = PaddingValues(0.dp),
+            colors = GlassCardDefaults.colors(),
+            content = content
+        )
+        return
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
         cornerRadius = 16.dp,
@@ -601,7 +652,7 @@ fun <T> EllaCheckOptionGroup(
                 )
                 if (isSelected) {
                     top.yukonga.miuix.kmp.basic.Icon(
-                        imageVector = MiuixIcons.Regular.Ok,
+                        imageVector = EllaIcons.Ok,
                         contentDescription = null,
                         tint = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary,
                         modifier = Modifier.padding(start = 12.dp).size(22.dp)
@@ -610,4 +661,59 @@ fun <T> EllaCheckOptionGroup(
             }
         }
     }
+}
+
+/**
+ * A single glass pill tab matching miuix's [top.yukonga.miuix.kmp.glass.GlassTabRow] look, for
+ * scrollable rows whose tabs wrap their label width instead of sharing the row equally. The
+ * selected tab is the OS4 neutral (white-on-dark) pill; unselected tabs ride the shared backdrop
+ * material and fall back to the resting fill when no backdrop is available.
+ */
+@Composable
+fun EllaGlassPillTab(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = GlassTabRowDefaults.neutralColors()
+    val backdrop = LocalBackdrop.current
+    val shape = GlassTabRowDefaults.shape()
+    val interactionSource = androidx.compose.runtime.remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    top.yukonga.miuix.kmp.basic.Text(
+        text = text,
+        fontSize = 14.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = if (selected) colors.selectedContentColor else colors.contentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Clip,
+        modifier = modifier
+            .wrapContentWidth()
+            .then(
+                if (!selected && backdrop != null && isRuntimeShaderSupported()) {
+                    Modifier.glassPanel(
+                        backdrop = backdrop,
+                        shape = shape,
+                        material = GlassTabRowDefaults.material(),
+                        stroke = GlassTabRowDefaults.stroke(),
+                        shading = false,
+                        fallback = Modifier.clip(shape).background(colors.restingContainerColor),
+                    )
+                } else {
+                    Modifier.clip(shape).background(
+                        if (selected) colors.selectedContainerColor else colors.restingContainerColor
+                    )
+                }
+            )
+            .drawBehind {
+                if (pressed && !selected) drawRect(colors.pressedOverlayColor)
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    )
 }

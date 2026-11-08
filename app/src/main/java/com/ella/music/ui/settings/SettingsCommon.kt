@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
@@ -20,6 +22,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
+import com.ella.music.ui.components.topBarScrollReporter
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -31,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.ui.components.EllaMiuixDialog
+import com.ella.music.ui.components.LocalBottomDockHeight
 import com.ella.music.ui.components.EllaMiuixDialogActions
 import top.yukonga.miuix.kmp.basic.TextField
 import kotlinx.coroutines.delay
@@ -63,15 +69,37 @@ internal fun <T> kotlinx.coroutines.flow.Flow<T>.collectCachedAsState(
 }
 
 @Composable
-internal fun rememberSettingsScrollState(key: String): ScrollState {
+internal fun rememberSettingsScrollState(key: String, backdrop: LayerBackdrop? = null): ScrollState {
     // The navigation entry owns this saved state: opening a child preserves the viewport, while
     // popping this page and entering it again creates a fresh state at the top (#161, #473).
-    return rememberSaveable(key, saver = ScrollState.Saver) { ScrollState(0) }
+    val state = rememberSaveable(key, saver = ScrollState.Saver) { ScrollState(0) }
+    // A restored scroll position emits no nested-scroll deltas, so the top-bar reporter would
+    // still think the page is at the top after coming back from a child page — feed the real
+    // offset whenever it changes instead.
+    if (backdrop != null) {
+        val reporter = topBarScrollReporter(backdrop)
+        LaunchedEffect(reporter) {
+            snapshotFlow { state.value }.collect { reporter.reportScrollPosition(it.toFloat()) }
+        }
+    }
+    return state
 }
 
 @Composable
-internal fun rememberSettingsLazyListState(key: String): LazyListState {
-    return rememberSaveable(key, saver = LazyListState.Saver) { LazyListState(0, 0) }
+internal fun rememberSettingsLazyListState(key: String, backdrop: LayerBackdrop? = null): LazyListState {
+    val state = rememberSaveable(key, saver = LazyListState.Saver) { LazyListState(0, 0) }
+    if (backdrop != null) {
+        val reporter = topBarScrollReporter(backdrop)
+        LaunchedEffect(reporter) {
+            snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }
+                .collect { (index, offset) ->
+                    // Only the 56dp fade threshold matters: once item 0 is gone the bar is
+                    // fully revealed, so an index-based sentinel is exact enough.
+                    reporter.reportScrollPosition(index * 100_000f + offset)
+                }
+        }
+    }
+    return state
 }
 
 internal typealias SettingsCardFrosting = com.ella.music.ui.components.SettingsCardFrosting
@@ -130,10 +158,13 @@ internal fun SettingsFocusAnchor(
         MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
     }
     var lit by remember(active) { mutableStateOf(false) }
+    val bottomDockHeight = LocalBottomDockHeight.current
+    var reserveDockClearance by remember(active, requestToken) { mutableStateOf(active) }
     LaunchedEffect(active, requestToken) {
         if (!active) return@LaunchedEffect
         delay(180)
         bringIntoViewRequester.bringIntoView()
+        reserveDockClearance = false
         repeat(2) {
             lit = true
             delay(280)
@@ -148,6 +179,9 @@ internal fun SettingsFocusAnchor(
             .bringIntoViewRequester(bringIntoViewRequester)
     ) {
         content()
+        if (reserveDockClearance && bottomDockHeight > 0.dp) {
+            Spacer(modifier = Modifier.height(bottomDockHeight + 20.dp))
+        }
     }
 }
 

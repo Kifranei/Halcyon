@@ -1,5 +1,6 @@
 package com.ella.music.ui.playlist
 
+import com.ella.music.ui.components.EllaIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -20,12 +21,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.ui.components.EllaSearchBar
+import com.ella.music.ui.components.EllaSearchCloseButton
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import com.ella.music.ui.components.AddToPlaylistActionIcon
 import com.ella.music.ui.components.PlayNextActionIcon
@@ -36,20 +40,12 @@ import com.ella.music.ui.components.ellaPageBackground
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Pin
-import top.yukonga.miuix.kmp.icon.extended.Playlist
-import top.yukonga.miuix.kmp.icon.extended.SelectAll
-import top.yukonga.miuix.kmp.icon.extended.Share
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun PlaylistScreenTopBar(
+    backdrop: top.yukonga.miuix.kmp.blur.Backdrop? = null,
     selectionMode: Boolean,
     selectedCount: Int,
     totalCount: Int,
@@ -66,9 +62,11 @@ internal fun PlaylistScreenTopBar(
     onImportClick: () -> Unit,
     onExportAllClick: () -> Unit,
     onlineReadOnly: Boolean = false,
-    onDoubleTapTitle: (() -> Unit)? = null
+    onDoubleTapTitle: (() -> Unit)? = null,
+    bottomContent: @Composable () -> Unit = {}
 ) {
     EllaSmallTopAppBar(
+        backdrop = backdrop,
         title = if (selectionMode) {
             stringResource(R.string.library_selected_fraction, selectedCount, totalCount)
         } else {
@@ -79,7 +77,7 @@ internal fun PlaylistScreenTopBar(
             if (showBackButton || selectionMode) {
                 IconButton(onClick = onBackClick) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Back,
+                        imageVector = GlassChevronBackwardIcon,
                         contentDescription = stringResource(R.string.common_back),
                         tint = MiuixTheme.colorScheme.onSurface
                     )
@@ -91,11 +89,12 @@ internal fun PlaylistScreenTopBar(
         // title end inset is too small here and can consume the first action's tap.
         titleEndPadding = if (selectionMode) 280.dp else 240.dp,
         onDoubleTapTitle = onDoubleTapTitle,
+        bottomContent = bottomContent,
         actions = {
             if (selectionMode) {
                 IconButton(onClick = onPinSelectedClick) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Pin,
+                        imageVector = EllaIcons.Pin,
                         contentDescription = stringResource(R.string.common_pin_to_top),
                         tint = MiuixTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
@@ -103,7 +102,7 @@ internal fun PlaylistScreenTopBar(
                 }
                 IconButton(onClick = onExportSelectedClick) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Share,
+                        imageVector = EllaIcons.Share,
                         contentDescription = stringResource(R.string.playlist_export_title),
                         tint = MiuixTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
@@ -117,7 +116,7 @@ internal fun PlaylistScreenTopBar(
                 }
                 IconButton(onClick = onAddSelectedToQueueClick) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Playlist,
+                        imageVector = EllaIcons.Playlist,
                         contentDescription = stringResource(R.string.player_queue_title),
                         tint = MiuixTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
@@ -131,7 +130,7 @@ internal fun PlaylistScreenTopBar(
                 }
                 IconButton(onClick = onDeleteSelectedClick) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Delete,
+                        imageVector = EllaIcons.Delete,
                         contentDescription = stringResource(R.string.common_delete),
                         tint = Color(0xFFE5484D),
                         modifier = Modifier.size(24.dp)
@@ -139,17 +138,17 @@ internal fun PlaylistScreenTopBar(
                 }
             } else {
                 if (!onlineReadOnly) PlaylistTopBarIcon(
-                    icon = MiuixIcons.Regular.Share,
+                    icon = EllaIcons.Share,
                     contentDescription = stringResource(R.string.playlist_export_all_title),
                     onClick = onExportAllClick
                 )
                 if (!onlineReadOnly) PlaylistTopBarIcon(
-                    icon = MiuixIcons.Regular.Download,
+                    icon = EllaIcons.Download,
                     contentDescription = stringResource(R.string.playlist_import_title),
                     onClick = onImportClick
                 )
                 PlaylistTopBarIcon(
-                    icon = MiuixIcons.Basic.Search,
+                    icon = EllaIcons.Search,
                     contentDescription = stringResource(R.string.common_search),
                     onClick = onSearchClick
                 )
@@ -171,6 +170,44 @@ private fun PlaylistTopBarIcon(
             contentDescription = contentDescription,
             tint = MiuixTheme.colorScheme.onSurface,
             modifier = Modifier.size(24.dp)
+        )
+    }
+}
+
+@Composable
+internal fun PlaylistFloatingSearchBar(
+    visible: Boolean,
+    query: String,
+    placeholderRes: Int,
+    backdrop: top.yukonga.miuix.kmp.blur.Backdrop?,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onCancel: () -> Unit
+) {
+    if (!visible) return
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        EllaSearchBar(
+            query = query,
+            onQueryChange = onQueryChange,
+            onSearch = onSearch,
+            placeholder = stringResource(placeholderRes),
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        EllaSearchCloseButton(
+            onClick = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                onCancel()
+            },
+            backdrop = backdrop
         )
     }
 }
@@ -268,13 +305,13 @@ internal fun PlaylistListSummaryRow(
         )
         if (!selectionMode && !onlineReadOnly) {
             PlaylistToolbarChip(
-                icon = MiuixIcons.Regular.Add,
+                icon = EllaIcons.Add,
                 label = stringResource(R.string.playlist_create_title),
                 onClick = onCreateClick
             )
             Spacer(modifier = Modifier.width(8.dp))
             PlaylistToolbarChip(
-                icon = MiuixIcons.Regular.SelectAll,
+                icon = EllaIcons.SelectAll,
                 label = stringResource(R.string.common_multi_select),
                 onClick = onSelectAllClick
             )

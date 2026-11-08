@@ -10,6 +10,7 @@ import com.ella.music.data.model.Song
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.components.RatingSheet
+import com.ella.music.ui.components.SongAudioSheet
 import com.ella.music.viewmodel.MainViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -21,10 +22,26 @@ internal fun PlayerLibraryActionSheets(
     mainViewModel: MainViewModel,
     ratingSheetSong: Song?,
     onRatingSheetSongChange: (Song?) -> Unit,
+    songAudioSheetSong: Song?,
+    onSongAudioSheetSongChange: (Song?) -> Unit,
     deleteConfirmSong: Song?,
     onDeleteConfirmSongChange: (Song?) -> Unit,
     onWritePermissionRequired: (WritePermissionRequiredException, suspend () -> Unit) -> Unit
 ) {
+    songAudioSheetSong?.let { currentSong ->
+        EllaMiuixBottomSheet(
+            show = true,
+            enableNestedScroll = false,
+            title = stringResource(R.string.song_audio_sheet_title),
+            onDismissRequest = { onSongAudioSheetSongChange(null) }
+        ) {
+            SongAudioSheet(
+                song = currentSong,
+                onDismiss = { onSongAudioSheetSongChange(null) }
+            )
+        }
+    }
+
     ratingSheetSong?.let { currentSong ->
         EllaMiuixBottomSheet(
             show = true,

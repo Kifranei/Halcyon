@@ -40,6 +40,8 @@ internal fun PlayerScreenSheetHost(
     onDynamicCoverSheetSongChange: (Song?) -> Unit,
     ratingSheetSong: Song?,
     onRatingSheetSongChange: (Song?) -> Unit,
+    songAudioSheetSong: Song?,
+    onSongAudioSheetSongChange: (Song?) -> Unit,
     aiSheetSong: Song?,
     onAiSheetSongChange: (Song?) -> Unit,
     deleteConfirmSong: Song?,
@@ -106,7 +108,8 @@ internal fun PlayerScreenSheetHost(
                 onDismiss = { onSongInfoExpandedChange(false) },
                 onUpdateModifiedTime = { millis ->
                     song?.let { mainViewModel.updateSongModifiedTime(it, millis) } ?: false
-                }
+                },
+                onWritePermissionRequired = onWritePermissionRequired
             )
         }
     }
@@ -125,6 +128,8 @@ internal fun PlayerScreenSheetHost(
         mainViewModel = mainViewModel,
         ratingSheetSong = ratingSheetSong,
         onRatingSheetSongChange = onRatingSheetSongChange,
+        songAudioSheetSong = songAudioSheetSong,
+        onSongAudioSheetSongChange = onSongAudioSheetSongChange,
         deleteConfirmSong = deleteConfirmSong,
         onDeleteConfirmSongChange = onDeleteConfirmSongChange,
         onWritePermissionRequired = onWritePermissionRequired

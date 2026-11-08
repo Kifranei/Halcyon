@@ -1,5 +1,6 @@
 package com.ella.music.ui.folder
 
+import com.ella.music.ui.components.EllaIcons
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +32,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +56,8 @@ import com.ella.music.ui.components.ScrollIndicatorListEndPadding
 import com.ella.music.ui.components.LibraryFloatingControlsBottomPadding
 import com.ella.music.ui.components.LibraryFloatingControlsEndPadding
 import com.ella.music.ui.components.LocateCurrentSongFloatingButton
-import com.ella.music.ui.components.RestoreListScrollAfterSearch
+import com.ella.music.ui.components.rememberSearchListState
+import com.ella.music.ui.components.rememberSettledActiveListState
 import com.ella.music.ui.components.SortDropdownMenu
 import com.ella.music.ui.components.createPlaylistOrShowDuplicateToast
 import com.ella.music.ui.components.directionalSortDropdownItems
@@ -71,14 +73,13 @@ import com.ella.music.viewmodel.PlayerViewModel
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import com.ella.music.ui.components.EllaSmallTopAppBar
+import com.ella.music.ui.components.preserveScrollPositionAcrossReorder
 import top.yukonga.miuix.kmp.basic.Text
 import com.ella.music.R
 import com.ella.music.data.model.albumIdentityId
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Search
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Folder
-import top.yukonga.miuix.kmp.icon.extended.Settings
+import com.ella.music.ui.components.GlassChevronBackwardIcon
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import com.ella.music.ui.components.ellaLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -90,7 +91,8 @@ fun FolderScreen(
     onNavigateToPlayer: () -> Unit,
     onNavigateToLibraryAnalysis: () -> Unit,
     onNavigateToScanSettings: () -> Unit,
-    onFolderClick: (String) -> Unit
+    onFolderClick: (String) -> Unit,
+    onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -110,7 +112,6 @@ fun FolderScreen(
     val blockedFolders = remember(scanExcludeFolders) { scanExcludeFolders.toFolderSettingList() }
     val pinnedFolderPaths by mainViewModel.settingsManager.pinnedKeysFlow("folder").collectAsState(initial = emptyList())
     val listState = rememberLazyListState()
-    var unpinToTopPath by remember { mutableStateOf<String?>(null) }
     val folderSortIndex by mainViewModel.settingsManager.folderListSortIndex.collectAsState(initial = LibrarySortUiState.folderListSortIndex)
     val folderSortMode = FolderListSortMode.entries.getOrElse(folderSortIndex) { FolderListSortMode.Name }
     val folderDetailSongSortIndex by mainViewModel.settingsManager.folderDetailSongSortIndex.collectAsState(
@@ -128,8 +129,8 @@ fun FolderScreen(
     var playlistPickerSongs by remember { mutableStateOf<List<com.ella.music.data.model.Song>?>(null) }
     var createPlaylistSongs by remember { mutableStateOf<List<com.ella.music.data.model.Song>?>(null) }
     var sortExpanded by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var scrollToTopRequest by remember { mutableStateOf(0) }
 
     val rootFolderPath = remember(songs) { songs.commonFolderRoot() }
@@ -161,6 +162,7 @@ fun FolderScreen(
     }
 
     val pageBackground = ellaPageBackground()
+    val folderBackdrop = rememberLayerBackdrop()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -169,17 +171,17 @@ fun FolderScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
         ) {
         Box {
             EllaSmallTopAppBar(
                 title = stringResource(R.string.tab_folder),
-                color = ellaPageBackground(),
+                backdrop = folderBackdrop,
+                color = pageBackground,
                 navigationIcon = {
                     if (showBackButton) {
                         IconButton(onClick = onBack) {
                             Icon(
-                                imageVector = MiuixIcons.Regular.Back,
+                                imageVector = GlassChevronBackwardIcon,
                                 contentDescription = stringResource(R.string.common_back),
                                 tint = MiuixTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(24.dp)
@@ -201,7 +203,7 @@ fun FolderScreen(
 
                     IconButton(onClick = onNavigateToScanSettings) {
                         Icon(
-                            imageVector = MiuixIcons.Regular.Settings,
+                            imageVector = EllaIcons.SettingsOutline,
                             contentDescription = stringResource(R.string.folder_scan_settings),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
@@ -212,7 +214,7 @@ fun FolderScreen(
                         if (!searchExpanded) searchQuery = ""
                     }) {
                         Icon(
-                            imageVector = MiuixIcons.Basic.Search,
+                            imageVector = EllaIcons.Search,
                             contentDescription = stringResource(R.string.common_search),
                             tint = MiuixTheme.colorScheme.onSurface,
                             modifier = Modifier.size(24.dp)
@@ -245,6 +247,14 @@ fun FolderScreen(
                             saveScope.launch { mainViewModel.settingsManager.setFolderListSortIndex(mode.ordinal) }
                         }
                     )
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            imageVector = EllaIcons.Close,
+                            contentDescription = stringResource(R.string.common_close),
+                            tint = MiuixTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             )
         }
@@ -315,8 +325,15 @@ fun FolderScreen(
                 onTogglePin = {
                     val isPinned = pinnedFolderPaths.any { it.equals(folder.path, ignoreCase = true) }
                     folderMenuTarget = null
-                    if (isPinned) unpinToTopPath = folder.path
-                    scope.launch { mainViewModel.settingsManager.setPinned("folder", folder.path, !isPinned) }
+                    scope.launch {
+                        if (isPinned) {
+                            listState.preserveScrollPositionAcrossReorder {
+                                mainViewModel.settingsManager.setPinned("folder", folder.path, false)
+                            }
+                        } else {
+                            mainViewModel.settingsManager.setPinned("folder", folder.path, true)
+                        }
+                    }
                 },
                 onShare = {
                     shareLocalSongs(context, songsForFolder(folder))
@@ -462,7 +479,7 @@ fun FolderScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        imageVector = MiuixIcons.Regular.Folder,
+                        imageVector = EllaIcons.FolderOutline,
                         contentDescription = null,
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.size(48.dp)
@@ -510,25 +527,18 @@ fun FolderScreen(
             }
             val folderColumns = rememberFolderDisplaySettings().columns
             val folderRows = remember(folders, folderColumns) { folders.chunked(folderColumns) }
-            if (unpinToTopPath != null && pinnedFolderPaths.none { it.equals(unpinToTopPath, ignoreCase = true) }) {
-                androidx.compose.runtime.SideEffect {
-                    listState.requestScrollToItem(0)
-                    unpinToTopPath = null
-                }
-            }
-            RestoreListScrollAfterSearch(
-                searchExpanded = searchExpanded,
-                query = searchQuery,
-                listState = listState
-            )
+            // #777: expanded search gets its own scroll container — a "search page" inside
+            // the screen — so result scrolling can never overwrite the page position.
+            val searchListState = rememberSearchListState(searchExpanded, searchQuery)
+            val activeListState = rememberSettledActiveListState(searchExpanded, searchListState, listState, folders.size)
             LaunchedEffect(scrollToTopRequest) {
-                if (scrollToTopRequest > 0) listState.animateScrollToItem(0)
+                if (scrollToTopRequest > 0) activeListState.animateScrollToItem(0)
             }
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    state = activeListState,
+                    modifier = Modifier.fillMaxSize().ellaLayerBackdrop(folderBackdrop),
                     contentPadding = PaddingValues(bottom = 160.dp, end = if (folders.size > 30) ScrollIndicatorListEndPadding else 0.dp)
                 ) {
                     items(
@@ -547,10 +557,10 @@ fun FolderScreen(
                 }
                 if (folders.size > 30) {
                     LazyListScrollIndicator(
-                        state = listState,
+                        state = activeListState,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .fillMaxHeight()
+                            .fillMaxHeight().padding(top = com.ella.music.ui.components.ellaSmallTopBarHeight())
                     )
                 }
                 val currentFolderIndex = remember(folders, currentSong?.path) {
@@ -567,7 +577,7 @@ fun FolderScreen(
                     }
                 }
                 LocateCurrentSongFloatingButton(
-                    listState = listState,
+                    listState = activeListState,
                     currentItemIndex = if (currentFolderIndex < 0) -1 else currentFolderIndex / folderColumns,
                     locateRequest = locateCurrentSongRequest,
                     modifier = Modifier

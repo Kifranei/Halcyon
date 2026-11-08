@@ -1,5 +1,6 @@
 package com.ella.music
 
+import com.ella.music.ui.components.EllaIcons
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -115,17 +116,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.icon.extended.Pause
-import top.yukonga.miuix.kmp.icon.extended.Share
-import top.yukonga.miuix.kmp.icon.extended.Trim
-import top.yukonga.miuix.kmp.icon.extended.Lock
-import top.yukonga.miuix.kmp.icon.extended.Unlock
-import top.yukonga.miuix.kmp.icon.extended.Mic
-import top.yukonga.miuix.kmp.icon.basic.Check
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 
 @Composable
 internal fun DetailMusicVideoScreen(
@@ -253,7 +244,7 @@ internal fun DetailMusicVideoScreen(
                     .build(),
                 true
             )
-            if (source.scheme != "halcyon-netease-mv") {
+            if (source.scheme != "halcyon-netease-mv" && source.scheme != "halcyon-plugin-mv") {
                 setMediaItem(context.buildMusicVideoMediaItem(source, song.mimeType.takeIf { source.toString() == song.path && it.isNotBlank() }))
                 prepare()
                 playWhenReady = true
@@ -264,6 +255,34 @@ internal fun DetailMusicVideoScreen(
     var neteaseMvResolution by remember(source) { mutableStateOf<Int?>(null) }
     var showMvQualitySheet by remember { mutableStateOf(false) }
     LaunchedEffect(player, source, neteaseMvResolution) {
+        if (source.scheme == "halcyon-plugin-mv") {
+            try {
+                val pluginId = source.host.orEmpty()
+                val mvId = android.net.Uri.decode(source.lastPathSegment.orEmpty())
+                val config = com.ella.music.data.sourceplugin.SourcePluginRegistry.config(context, pluginId)
+                    ?: throw com.ella.music.data.sourceplugin.SourcePluginException(
+                        context.getString(R.string.source_plugin_not_installed))
+                val result = com.ella.music.data.sourceplugin.SourcePluginRegistry.client(context)
+                    .getMvUrl(config, song, mvId, neteaseMvResolution ?: 720)
+                val url = result.optString("url")
+                if (url.isBlank()) throw com.ella.music.data.sourceplugin.SourcePluginException(
+                    context.getString(R.string.source_plugin_no_url))
+                val headers = org.json.JSONObject().apply {
+                    result.optJSONObject("headers")?.let { put("headers", it) }
+                }
+                val marked = com.ella.music.data.musicfree.MusicFreeStreamHeaders
+                    .getInstance(context).register(url, headers)
+                val resumeAt = player.currentPosition.takeIf { player.mediaItemCount > 0 } ?: 0L
+                player.setMediaItem(context.buildMusicVideoMediaItem(Uri.parse(marked)), resumeAt)
+                player.prepare()
+                player.playWhenReady = true
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                Toast.makeText(context, R.string.music_video_play_failed, Toast.LENGTH_LONG).show()
+            }
+            return@LaunchedEffect
+        }
         if (source.scheme == "halcyon-netease-mv") {
             try {
                 val resolution = neteaseMvResolution ?: settingsManager.neteaseMvResolution.first().also { neteaseMvResolution = it }
@@ -735,10 +754,10 @@ private fun PortraitMusicVideoLayout(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    VideoIconButton(MiuixIcons.Regular.Back, stringResource(R.string.common_back), onBack)
+                    VideoIconButton(GlassChevronBackwardIcon, stringResource(R.string.common_back), onBack)
                     Row {
                     qualityLabel?.let { label -> VideoQualityButton(label, onQuality) }
-                    onDownload?.let { download -> VideoIconButton(MiuixIcons.Regular.Download, stringResource(R.string.netease_download_mv), download) }
+                    onDownload?.let { download -> VideoIconButton(EllaIcons.Download, stringResource(R.string.netease_download_mv), download) }
                     IconButton(onClick = onShare) {
                         com.ella.music.ui.player.QuickActionIcon(
                             kind = com.ella.music.ui.player.PlayerQuickActionKind.Share,
@@ -882,7 +901,7 @@ private fun LandscapeMusicVideoLayout(
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    VideoIconButton(MiuixIcons.Regular.Back, stringResource(R.string.common_back), onBack)
+                    VideoIconButton(GlassChevronBackwardIcon, stringResource(R.string.common_back), onBack)
                     Text(song.title.ifBlank { song.fileName }, color = ComposeColor.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
                     if (isMusicVideo) ArtistChip(song = song)
                     IconButton(onClick = onPictureInPicture) {
@@ -899,7 +918,7 @@ private fun LandscapeMusicVideoLayout(
                     }
                     Row {
                     qualityLabel?.let { label -> VideoQualityButton(label, onQuality) }
-                    onDownload?.let { download -> VideoIconButton(MiuixIcons.Regular.Download, stringResource(R.string.netease_download_mv), download) }
+                    onDownload?.let { download -> VideoIconButton(EllaIcons.Download, stringResource(R.string.netease_download_mv), download) }
                     IconButton(onClick = onShare) {
                         com.ella.music.ui.player.QuickActionIcon(
                             kind = com.ella.music.ui.player.PlayerQuickActionKind.Share,
@@ -942,17 +961,17 @@ private fun LandscapeMusicVideoLayout(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (isMusicVideo) VideoIconButton(
-                    MiuixIcons.Regular.Mic,
+                    EllaIcons.Mic,
                     stringResource(R.string.music_video_ktv),
                     onToggleKtvLyrics,
                     selected = ktvLyricsEnabled
                 )
-                VideoIconButton(MiuixIcons.Regular.Trim, stringResource(R.string.music_video_capture), onCapture)
+                VideoIconButton(EllaIcons.Trim, stringResource(R.string.music_video_capture), onCapture)
             }
         }
         if (controlsVisible || controlsLocked) {
             VideoIconButton(
-                icon = if (controlsLocked) MiuixIcons.Regular.Lock else MiuixIcons.Regular.Unlock,
+                icon = if (controlsLocked) EllaIcons.LockOutline else EllaIcons.UnlockOutline,
                 description = stringResource(
                     if (controlsLocked) R.string.music_video_unlock else R.string.music_video_lock
                 ),
@@ -1376,7 +1395,7 @@ private fun MusicVideoCaptionSettingsOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 VideoIconButton(
-                    icon = MiuixIcons.Regular.Back,
+                    icon = GlassChevronBackwardIcon,
                     description = stringResource(R.string.common_back),
                     onClick = onDismiss,
                     modifier = Modifier.padding(end = 8.dp)
@@ -1722,7 +1741,7 @@ private fun VideoTransport(
     showTrailing: Boolean = true
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        VideoIconButton(if (isPlaying) MiuixIcons.Regular.Pause else MiuixIcons.Regular.Play, stringResource(if (isPlaying) R.string.common_pause else R.string.common_play), onTogglePlay)
+        VideoIconButton(if (isPlaying) EllaIcons.Pause else EllaIcons.Play, stringResource(if (isPlaying) R.string.common_pause else R.string.common_play), onTogglePlay)
         Text(position.formatVideoTime(), color = ComposeColor.White.copy(alpha = 0.85f), fontSize = 12.sp)
         GlowSeekBar(
             value = position.toFloat() / duration.coerceAtLeast(1L).toFloat(),
@@ -1980,7 +1999,7 @@ private fun CaptureCaptionCheckbox(
         ) {
             if (checked) {
                 Icon(
-                    imageVector = MiuixIcons.Basic.Check,
+                    imageVector = EllaIcons.Ok,
                     contentDescription = null,
                     tint = ComposeColor.White,
                     modifier = Modifier.size(15.dp)
