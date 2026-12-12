@@ -967,7 +967,7 @@
     <string name="settings_lyric_source_priority">Priorité des sources de paroles</string>
     <string name="settings_lyric_source_priority_summary">Ouvrez-la, puis faites un appui long et glissez un élément pour ajuster l’ordre de chargement</string>
     <string name="settings_lyric_source_embedded_ttml">Paroles TTML intégrées</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">Lire d’abord les tags audio TTML LYRICS</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">Lire les paroles TTML dans les tags audio, puis à défaut dans une piste STPP du fichier MP4/M4A</string>
     <string name="settings_lyric_source_embedded_plain">Paroles intégrées</string>
     <string name="settings_lyric_source_embedded_plain_summary">Lire les tags audio LYRICS/SYNCEDLYRICS</string>
     <string name="settings_lyric_source_external_ttml">TTML externe</string>

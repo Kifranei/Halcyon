@@ -9,6 +9,7 @@ import com.ella.music.data.isHttpAudioSource
 import com.ella.music.data.looksLikeNeteaseKeyValue
 import com.ella.music.data.model.Song
 import com.ella.music.data.metadata.AudioTagInfo
+import com.ella.music.data.metadata.TtmlContentValidator
 import com.ella.music.data.webdav.WebDavClient
 import com.ella.music.data.webdav.WebDavConfig
 import kotlinx.coroutines.flow.first
@@ -205,33 +206,8 @@ private fun downloadHttpToFile(
     }
 }
 
-internal fun AudioTagInfo.embeddedLyricsContent(preferTtml: Boolean): String? {
-    if (preferTtml) {
-        ttmlLyrics?.takeIf { it.isNotBlank() && it.looksLikeTtmlLyrics() }?.let { return it }
-        val names = listOf(
-            "TTML LYRICS", "TTML LYRIC", "TTMLLYRICS", "TTMLLYRIC", "TTML",
-            "SYNCEDLYRICS", "LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS",
-            "USLT", "SYLT", "LYRIC", "LYR",
-            // iTunes / M4A extended lyric tags
-            "----:com.apple.iTunes:Lyrics", "ITUNESLYRICS"
-        )
-        names.forEach { target ->
-            customTags.firstMatchingTagValue(target)?.takeIf { it.looksLikeTtmlLyrics() }?.let { return it }
-        }
-        return lyrics?.takeIf { it.isNotBlank() && it.looksLikeTtmlLyrics() }
-    } else {
-        val names = listOf(
-            "SYNCEDLYRICS", "LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS",
-            "USLT", "SYLT", "LYRIC", "LYR",
-            // iTunes / M4A extended lyric tags
-            "----:com.apple.iTunes:Lyrics", "ITUNESLYRICS"
-        )
-        names.forEach { target ->
-            customTags.firstMatchingTagValue(target)?.takeIf { !it.looksLikeTtmlLyrics() }?.let { return it }
-        }
-        return lyrics?.takeIf { it.isNotBlank() && !it.looksLikeTtmlLyrics() }
-    }
-}
+internal fun AudioTagInfo.embeddedLyricsContent(preferTtml: Boolean): String? =
+    if (preferTtml) embeddedLyrics.ttmlLyrics else embeddedLyrics.lyrics
 
 internal fun Map<String, List<String>>.firstMatchingTagValue(target: String): String? {
     val normalizedTarget = target.normalizedTagName()
@@ -253,7 +229,7 @@ internal fun String.normalizedTagName(): String {
 }
 
 internal fun String.looksLikeTtmlLyrics(): Boolean =
-    contains("<tt", ignoreCase = true) && contains("</tt", ignoreCase = true)
+    TtmlContentValidator.isValidTtmlLyrics(this)
 
 internal fun findExternalLyricContentByFormat(songPath: String, preferTtml: Boolean): String? {
     val extensions = if (preferTtml) listOf("ttml") else listOf("lrc", "elrc")
@@ -317,8 +293,8 @@ internal fun AudioTagInfo.toSongTagInfo(): com.ella.music.data.model.SongTagInfo
         comment = comment.orEmpty(),
         copyright = copyright.orEmpty(),
         neteaseKey = neteaseKey.orEmpty(),
-        lyrics = lyrics.orEmpty(),
-        ttmlLyrics = ttmlLyrics.orEmpty().ifBlank { customTags.firstMatchingTagValue("TTMLLYRIC") ?: "" },
+        lyrics = embeddedLyrics.lyrics.orEmpty(),
+        ttmlLyrics = embeddedLyrics.ttmlLyrics.orEmpty(),
         songwriters = songwriters.orEmpty().ifBlank { customTags.firstMatchingTagValue("SONGWRITERS") ?: customTags.firstMatchingTagValue("SONGWRITER").orEmpty() },
         rating = rating.normalizeTagRatingToStars(),
         customTagText = customTags.flattenForSearch(),

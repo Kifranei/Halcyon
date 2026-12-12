@@ -1,12 +1,15 @@
 package com.ella.music.data.metadata
 
 import android.os.ParcelFileDescriptor
+import android.system.Os
 import android.util.Log
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
 /**
@@ -15,17 +18,45 @@ import java.nio.charset.StandardCharsets
  *
  * TagLib only inspects `moov/udta/meta/ilst` tag atoms and ignores timed-text subtitle tracks.
  * This reader walks top-level ISO BMFF boxes using positional [FileChannel] reads (skipping
- * media payloads without loading them into memory), parses `moov` in memory, and extracts the
- * single-sample TTML payload from the highest-priority valid `subt`/`stpp` track.
+ * media payloads without loading them into memory), parses `moov` in memory, verifies `stsc` to
+ * `stsd` sample-description mapping, and extracts the single-sample TTML payload from the
+ * highest-priority valid `subt`/`stpp` track.
  */
 object Mp4StppLyricsReader {
     private const val TAG = "Mp4StppLyricsReader"
+    private const val HEADER_PROBE_BYTES = 8
     private const val MAX_MOOV_BYTES = 16L * 1024L * 1024L
     private const val MAX_SAMPLE_BYTES = 4L * 1024L * 1024L
 
-    fun read(path: String): String? = read(File(path))
+    private val KNOWN_NON_MP4_MIME_TYPES = setOf(
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/flac",
+        "audio/x-flac",
+        "audio/ogg",
+        "application/ogg",
+        "audio/opus",
+        "audio/vorbis",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/vnd.wave",
+        "audio/aiff",
+        "audio/x-aiff",
+        "audio/x-ms-wma",
+        "audio/x-ape",
+        "audio/x-wavpack",
+        "audio/dsf",
+        "audio/x-dsf",
+        "audio/x-dff"
+    )
 
-    fun read(file: File): String? {
+    fun read(path: String, mimeType: String? = null): String? {
+        if (isKnownNonMp4MimeType(mimeType)) return null
+        return read(File(path))
+    }
+
+    fun read(file: File, mimeType: String? = null): String? {
+        if (isKnownNonMp4MimeType(mimeType)) return null
         if (!file.exists() || !file.isFile || file.length() < 16L) return null
         return runCatching {
             RandomAccessFile(file, "r").use { raf ->
@@ -36,24 +67,63 @@ object Mp4StppLyricsReader {
         }.getOrNull()
     }
 
-    fun read(pfd: ParcelFileDescriptor): String? {
+    fun read(pfd: ParcelFileDescriptor, mimeType: String? = null): String? {
+        if (isKnownNonMp4MimeType(mimeType)) return null
         return runCatching {
-            pfd.dup().use { dup ->
-                FileInputStream(dup.fileDescriptor).use { input ->
-                    read(input.channel)
+            readWithHeaderProbe(
+                probeHeader = { header -> preadFully(pfd.fileDescriptor, header, 0L) },
+                openAndRead = { probedHeader ->
+                    pfd.dup().use { dup ->
+                        FileInputStream(dup.fileDescriptor).use { input ->
+                            read(input.channel, probedFirstHeader = probedHeader)
+                        }
+                    }
                 }
-            }
+            )
         }.onFailure { error ->
             logDebug("Failed to read STPP lyrics from descriptor: ${error.message}")
         }.getOrNull()
     }
 
-    internal fun read(channel: FileChannel): String? {
+    internal fun isKnownNonMp4MimeType(mimeType: String?): Boolean {
+        if (mimeType.isNullOrBlank()) return false
+        val normalized = mimeType.substringBefore(';').trim().lowercase()
+        return normalized in KNOWN_NON_MP4_MIME_TYPES
+    }
+
+    internal fun readWithHeaderProbe(
+        probeHeader: (ByteArray) -> Boolean,
+        openAndRead: (ByteArray) -> String?
+    ): String? {
+        val header = ByteArray(HEADER_PROBE_BYTES)
+        val probed = runCatching { probeHeader(header) }.getOrDefault(false)
+        if (!probed || !hasMp4HeaderSignature(header)) return null
+        return openAndRead(header)
+    }
+
+    internal fun hasMp4HeaderSignature(header: ByteArray): Boolean {
+        if (header.size < HEADER_PROBE_BYTES) return false
+        val rawSize = readUInt32Be(header, 0)
+        if (rawSize in 2L..7L) return false
+        val firstBoxType = readFourCc(header, 4)
+        return firstBoxType == "ftyp" || firstBoxType == "moov"
+    }
+
+    internal fun read(channel: FileChannel, probedFirstHeader: ByteArray? = null): String? {
         val fileSize = channel.size()
         if (fileSize < 16L) return null
-        if (!hasMp4Signature(channel, fileSize)) return null
 
-        val topLevel = scanTopLevelBoxes(channel, fileSize) ?: return null
+        val firstHeader = if (probedFirstHeader != null) {
+            if (!hasMp4HeaderSignature(probedFirstHeader)) return null
+            probedFirstHeader
+        } else {
+            val header = ByteArray(HEADER_PROBE_BYTES)
+            if (!readFully(channel, 0L, header)) return null
+            if (!hasMp4HeaderSignature(header)) return null
+            header
+        }
+
+        val topLevel = scanTopLevelBoxes(channel, fileSize, firstHeader) ?: return null
         val moovRange = topLevel.moov ?: return null
         val moovSize = moovRange.endExclusive - moovRange.start
         if (moovSize <= 0L || moovSize > MAX_MOOV_BYTES) return null
@@ -65,17 +135,21 @@ object Mp4StppLyricsReader {
         if (candidates.isEmpty()) return null
 
         for (candidate in candidates) {
-            val sampleEnd = candidate.sampleOffset + candidate.sampleSize
-            if (candidate.sampleOffset < 0L || sampleEnd <= candidate.sampleOffset || sampleEnd > fileSize) {
+            if (candidate.sampleOffset < 0L ||
+                candidate.sampleSize <= 0L ||
+                candidate.sampleSize > MAX_SAMPLE_BYTES ||
+                candidate.sampleSize > fileSize - candidate.sampleOffset
+            ) {
                 continue
             }
+            val sampleEnd = candidate.sampleOffset + candidate.sampleSize
             if (topLevel.mdatRanges.none { candidate.sampleOffset >= it.start && sampleEnd <= it.endExclusive }) {
                 continue
             }
             val sampleBytes = ByteArray(candidate.sampleSize.toInt())
             if (!readFully(channel, candidate.sampleOffset, sampleBytes)) continue
-            val text = decodeUtf8StrippingBom(sampleBytes)
-            if (text.looksLikeTtml()) return text
+            val text = decodeUtf8StrippingBom(sampleBytes) ?: continue
+            if (TtmlContentValidator.isValidTtmlLyrics(text)) return text
         }
         return null
     }
@@ -103,23 +177,39 @@ object Mp4StppLyricsReader {
         val sampleSize: Long
     )
 
-    private fun hasMp4Signature(channel: FileChannel, fileSize: Long): Boolean {
-        if (fileSize < 12L) return false
-        val header = ByteArray(12)
-        if (!readFully(channel, 0L, header)) return false
-        val firstBoxType = readFourCc(header, 4)
-        return firstBoxType == "ftyp" || firstBoxType == "moov"
+    private fun preadFully(fd: FileDescriptor, destination: ByteArray, offset: Long): Boolean {
+        var totalRead = 0
+        while (totalRead < destination.size) {
+            val read = Os.pread(
+                fd,
+                destination,
+                totalRead,
+                destination.size - totalRead,
+                offset + totalRead
+            )
+            if (read <= 0) return false
+            totalRead += read
+        }
+        return true
     }
 
-    private fun scanTopLevelBoxes(channel: FileChannel, fileSize: Long): TopLevelLayout? {
+    private fun scanTopLevelBoxes(
+        channel: FileChannel,
+        fileSize: Long,
+        firstHeader: ByteArray
+    ): TopLevelLayout? {
         var pos = 0L
         var moov: ByteRange? = null
         val mdatRanges = ArrayList<ByteRange>()
-        val header = ByteArray(8)
+        val header = ByteArray(HEADER_PROBE_BYTES)
         val extSize = ByteArray(8)
 
         while (pos + 8L <= fileSize) {
-            if (!readFully(channel, pos, header)) return null
+            if (pos == 0L) {
+                System.arraycopy(firstHeader, 0, header, 0, HEADER_PROBE_BYTES)
+            } else if (!readFully(channel, pos, header)) {
+                return null
+            }
             val rawSize = readUInt32Be(header, 0)
             val type = readFourCc(header, 4)
             var headerSize = 8L
@@ -188,17 +278,22 @@ object Mp4StppLyricsReader {
         if (stblChildren.any { it.type == "subs" }) return null
 
         val stsd = stblChildren.firstOrNull { it.type == "stsd" } ?: return null
-        if (stsd.payloadSize < 8) return null
-        val stppEntry = parseChildBoxes(moov, stsd.payloadStart + 8, stsd.end)
-            .firstOrNull { it.type == "stpp" } ?: return null
+        val stsdEntries = parseStsdEntries(moov, stsd) ?: return null
+
+        val stsc = stblChildren.firstOrNull { it.type == "stsc" } ?: return null
+        val sampleDescriptionIndex = parseSingleChunkSampleDescriptionIndex(moov, stsc) ?: return null
+        if (sampleDescriptionIndex > stsdEntries.size.toLong()) return null
+
+        val selectedEntry = stsdEntries[(sampleDescriptionIndex - 1L).toInt()]
+        if (selectedEntry.type != "stpp") return null
 
         val stsz = stblChildren.firstOrNull { it.type == "stsz" } ?: return null
         val sampleSize = parseSingleSampleSize(moov, stsz) ?: return null
 
-        val sampleOffset = parseFirstChunkOffset(moov, stblChildren) ?: return null
+        val sampleOffset = parseSingleChunkOffset(moov, stblChildren) ?: return null
         val tkhd = trakChildren.firstOrNull { it.type == "tkhd" }
         val enabled = isTrackEnabled(moov, tkhd)
-        val hasTtmlNamespace = extractStppNamespace(moov, stppEntry)
+        val hasTtmlNamespace = extractStppNamespace(moov, selectedEntry)
             .contains("ttml", ignoreCase = true)
 
         return StppTrackCandidate(
@@ -210,6 +305,52 @@ object Mp4StppLyricsReader {
         )
     }
 
+    private fun parseStsdEntries(moov: ByteArray, stsd: MemoryBox): List<MemoryBox>? {
+        if (stsd.payloadSize < 8) return null
+        val entryCount = readUInt32Be(moov, stsd.payloadStart + 4)
+        if (entryCount < 1L) return null
+        val maxPossibleEntries = (stsd.payloadSize - 8) / 8L
+        if (entryCount > maxPossibleEntries) return null
+
+        val entries = ArrayList<MemoryBox>(entryCount.toInt())
+        var pos = stsd.payloadStart + 8
+        val end = stsd.end
+        while (entries.size.toLong() < entryCount) {
+            if (pos + 8 > end) return null
+            val rawSize = readUInt32Be(moov, pos)
+            val type = readFourCc(moov, pos + 4)
+            var headerSize = 8
+            val boxSize = when (rawSize) {
+                1L -> {
+                    if (pos + 16 > end) return null
+                    headerSize = 16
+                    readUInt64Be(moov, pos + 8).takeIf { it >= 16L } ?: return null
+                }
+                0L -> (end - pos).toLong()
+                else -> rawSize
+            }
+            if (boxSize < headerSize || boxSize > (end - pos).toLong()) return null
+            val boxEnd = pos + boxSize.toInt()
+            entries.add(MemoryBox(type = type, payloadStart = pos + headerSize, end = boxEnd))
+            pos = boxEnd
+        }
+        return entries.takeIf { pos == end }
+    }
+
+    private fun parseSingleChunkSampleDescriptionIndex(moov: ByteArray, stsc: MemoryBox): Long? {
+        if (stsc.payloadSize != 20) return null
+        val entryCount = readUInt32Be(moov, stsc.payloadStart + 4)
+        if (entryCount != 1L) return null
+
+        val firstChunk = readUInt32Be(moov, stsc.payloadStart + 8)
+        val samplesPerChunk = readUInt32Be(moov, stsc.payloadStart + 12)
+        val sampleDescriptionIndex = readUInt32Be(moov, stsc.payloadStart + 16)
+        if (firstChunk != 1L || samplesPerChunk != 1L || sampleDescriptionIndex < 1L) {
+            return null
+        }
+        return sampleDescriptionIndex
+    }
+
     private fun parseSingleSampleSize(moov: ByteArray, stsz: MemoryBox): Long? {
         if (stsz.payloadSize < 12) return null
         val uniformSize = readUInt32Be(moov, stsz.payloadStart + 4)
@@ -219,27 +360,27 @@ object Mp4StppLyricsReader {
             return null
         }
         val size = if (uniformSize > 0L) {
+            if (stsz.payloadSize != 12) return null
             uniformSize
         } else {
-            if (stsz.payloadSize < 16) return null
+            if (stsz.payloadSize != 16) return null
             readUInt32Be(moov, stsz.payloadStart + 12)
         }
         return size.takeIf { it in 1L..MAX_SAMPLE_BYTES }
     }
 
-    private fun parseFirstChunkOffset(moov: ByteArray, stblChildren: List<MemoryBox>): Long? {
-        val co64 = stblChildren.firstOrNull { it.type == "co64" }
-        if (co64 != null) {
-            if (co64.payloadSize < 16) return null
-            val entryCount = readUInt32Be(moov, co64.payloadStart + 4)
-            if (entryCount < 1L) return null
-            return readUInt64Be(moov, co64.payloadStart + 8).takeIf { it >= 0L }
+    private fun parseSingleChunkOffset(moov: ByteArray, stblChildren: List<MemoryBox>): Long? {
+        val offsets = stblChildren.singleOrNull { it.type == "co64" || it.type == "stco" } ?: return null
+        if (offsets.type == "co64") {
+            if (offsets.payloadSize != 16) return null
+            val entryCount = readUInt32Be(moov, offsets.payloadStart + 4)
+            if (entryCount != 1L) return null
+            return readUInt64Be(moov, offsets.payloadStart + 8).takeIf { it >= 0L }
         }
-        val stco = stblChildren.firstOrNull { it.type == "stco" } ?: return null
-        if (stco.payloadSize < 12) return null
-        val entryCount = readUInt32Be(moov, stco.payloadStart + 4)
-        if (entryCount < 1L) return null
-        return readUInt32Be(moov, stco.payloadStart + 8)
+        if (offsets.payloadSize != 12) return null
+        val entryCount = readUInt32Be(moov, offsets.payloadStart + 4)
+        if (entryCount != 1L) return null
+        return readUInt32Be(moov, offsets.payloadStart + 8)
     }
 
     private fun isTrackEnabled(moov: ByteArray, tkhd: MemoryBox?): Boolean {
@@ -312,19 +453,27 @@ object Mp4StppLyricsReader {
         return (high shl 32) or low
     }
 
-    private fun decodeUtf8StrippingBom(bytes: ByteArray): String {
+    private fun decodeUtf8StrippingBom(bytes: ByteArray): String? {
         val hasBom = bytes.size >= 3 &&
             bytes[0] == 0xEF.toByte() &&
             bytes[1] == 0xBB.toByte() &&
             bytes[2] == 0xBF.toByte()
         val offset = if (hasBom) 3 else 0
-        return String(bytes, offset, bytes.size - offset, StandardCharsets.UTF_8).trim()
+        return runCatching {
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes, offset, bytes.size - offset))
+                .toString()
+                .trim()
+        }.getOrNull()
     }
 
-    private fun String.looksLikeTtml(): Boolean =
-        contains("<tt", ignoreCase = true) && contains("</tt", ignoreCase = true)
-
     private fun logDebug(message: String) {
-        runCatching { Log.d(TAG, message) }
+        try {
+            Log.d(TAG, message)
+        } catch (_: Throwable) {
+            // Unit tests run against unmocked android.util.Log stubs.
+        }
     }
 }

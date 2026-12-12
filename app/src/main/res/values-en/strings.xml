@@ -1277,8 +1277,8 @@
     <string name="settings_mini_player_lyrics_summary">Show the current lyric in the mini player while playing; disable it to show the song title and artist</string>
     <string name="settings_lyric_source_priority">Lyric source priority</string>
     <string name="settings_lyric_source_priority_summary">Open it, then long press and drag an item to adjust the loading order</string>
-    <string name="settings_lyric_source_embedded_ttml">Embedded TTMLLYRIC field</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">Read the TTMLLYRIC field from audio tags</string>
+    <string name="settings_lyric_source_embedded_ttml">Embedded TTML lyrics</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">Read TTML from audio tags first, then try an STPP track in MP4/M4A files</string>
     <string name="settings_lyric_source_embedded_plain">Embedded LYRICS and SYNCEDLYRICS fields</string>
     <string name="settings_lyric_source_embedded_plain_summary">Try LYRICS then SYNCEDLYRICS in audio tags</string>
     <string name="settings_lyric_source_external_ttml">External TTML lyric file</string>

@@ -1,5 +1,6 @@
 package com.ella.music.data.parser
 
+import com.ella.music.data.metadata.isTtmlCandidate
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.shiftedBy
@@ -179,7 +180,8 @@ private fun Element.relativeContainerBeginMs(clock: TtmlClock): Long {
 }
 
 internal fun parseTtml(content: String): LrcParser.LrcResult? {
-    if (!content.contains("<tt", ignoreCase = true)) return null
+    val xml = content.trim('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
+    if (!xml.isTtmlCandidate()) return null
     return runCatching {
         val document = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
@@ -188,9 +190,10 @@ internal fun parseTtml(content: String): LrcParser.LrcResult? {
             trySetFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
             trySetFeature("http://xml.org/sax/features/external-general-entities", false)
             trySetFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        }.newDocumentBuilder().parse(InputSource(StringReader(content.preformatTtml())))
+        }.newDocumentBuilder().parse(InputSource(StringReader(xml.preformatTtml())))
 
         val root = document.documentElement
+        if (root.localTagName() != "tt") return@runCatching null
         val clock = root.ttmlClock()
         val metadata = parseTtmlMetadata(root)
         // Positive offsets make lyrics appear earlier, matching LRC `[offset:]`.

@@ -966,8 +966,8 @@
     <string name="settings_mini_player_lyrics_summary">再生時にミニプレーヤーに現在の歌詞を表示。オフでは曲タイトルとアーティストを表示</string>
     <string name="settings_lyric_source_priority">歌詞ソースの優先順位</string>
     <string name="settings_lyric_source_priority_summary">有効にすると長押しでドラッグして読み込み順序を調整</string>
-    <string name="settings_lyric_source_embedded_ttml">TTML Lyrics 内蔵</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">オーディオタグの TTML LYRICS を優先読み込み</string>
+    <string name="settings_lyric_source_embedded_ttml">埋め込み TTML 歌詞</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">音声タグに TTML 歌詞がない場合は MP4/M4A の STPP トラックを読み取ります</string>
     <string name="settings_lyric_source_embedded_plain">Lyrics 内蔵</string>
     <string name="settings_lyric_source_embedded_plain_summary">オーディオタグの LYRICS/SYNCEDLYRICS を読み込み</string>
     <string name="settings_lyric_source_external_ttml">TTML 外部</string>

@@ -964,8 +964,8 @@
     <string name="settings_mini_player_lyrics_summary">Показывать текущий текст в мини-плеере во время игры; отключите его, чтобы показать название песни и исполнителя</string>
     <string name="settings_lyric_source_priority">Приоритет источника текста</string>
     <string name="settings_lyric_source_priority_summary">Откройте его, затем нажмите и удерживайте элемент и перетащите его, чтобы изменить порядок загрузки.</string>
-    <string name="settings_lyric_source_embedded_ttml">Тексты песен TTML встроены</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">Сначала прочтите TTML LYRICS из аудиотегов.</string>
+    <string name="settings_lyric_source_embedded_ttml">Встроенный текст TTML</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">Искать текст TTML сначала в тегах аудио, затем на дорожке STPP в файлах MP4/M4A</string>
     <string name="settings_lyric_source_embedded_plain">Текст встроен</string>
     <string name="settings_lyric_source_embedded_plain_summary">Чтение ТЕКСТА/СИНЦЕДЛИРИКИ из аудиотегов</string>
     <string name="settings_lyric_source_external_ttml">ТТМЛ внешний</string>

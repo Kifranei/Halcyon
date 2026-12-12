@@ -3,13 +3,20 @@ package com.ella.music.data.metadata
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.hasLyricMetadata
 import com.ella.music.data.model.hasTtmlLyricMetadata
+import com.ella.music.data.parser.parseTtml
+import com.ella.music.data.repository.embeddedLyricsContent
+import com.ella.music.data.repository.looksLikeTtmlLyrics
+import com.ella.music.data.repository.toSongTagInfo
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,6 +24,10 @@ import org.junit.Test
 class Mp4StppLyricsReaderTest {
     private val sampleTtml =
         """<?xml version="1.0" encoding="utf-8"?><tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="00:01.000" end="00:03.000">Hello STPP</p></body></tt>"""
+    private val fallbackTtml =
+        """<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="00:02.000" end="00:04.000">Valid Fallback</p></body></tt>"""
+
+    // --- Core container layout tests ---
 
     @Test
     fun readsTrailingMoovWithCo64Layout() {
@@ -38,6 +49,24 @@ class Mp4StppLyricsReaderTest {
             moovFirst = true
         )
         withTempFile(bytes, ".mp4") { file ->
+            assertEquals(sampleTtml, Mp4StppLyricsReader.read(file))
+        }
+    }
+
+    @Test
+    fun readsUniformStszSizeAnd64BitExtendedSizeBoxes() {
+        val bytes = buildMp4WithStpp(
+            tracks = listOf(
+                TrackSpec(
+                    payload = sampleTtml.toByteArray(StandardCharsets.UTF_8),
+                    uniformSampleSize = true
+                )
+            ),
+            useCo64 = false,
+            moovFirst = false,
+            useExtendedSizeBoxes = true
+        )
+        withTempFile(bytes, ".m4a") { file ->
             assertEquals(sampleTtml, Mp4StppLyricsReader.read(file))
         }
     }
@@ -72,6 +101,214 @@ class Mp4StppLyricsReaderTest {
         )
         withTempFile(bytes, ".m4a") { file ->
             assertEquals(preferredTtml, Mp4StppLyricsReader.read(file))
+        }
+    }
+
+    // --- Invalid candidate must not shadow valid track ---
+
+    @Test
+    fun invalidFirstTrackCandidatesFallBackToSecondValidTrack() {
+        val invalidPayloads = listOf(
+            "<ttx>no</ttx>".toByteArray(),
+            "<tt><body></tt>".toByteArray(),
+            "<tt></tt>".toByteArray(),
+            "<tt><body><p>   </p></body></tt>".toByteArray(),
+            "<tt><head><p>Not in body</p></head><body/></tt>".toByteArray(),
+            """<tt><body><p begin="1s">Truncated</p></body>""".toByteArray(),
+            """<!DOCTYPE tt [<!ENTITY xxe "bad">]><tt><body><p>&xxe;</p></body></tt>""".toByteArray(),
+            byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + sampleTtml.toByteArray()
+        )
+
+        for (badPayload in invalidPayloads) {
+            val dualTrack = buildMp4WithStpp(
+                tracks = listOf(
+                    TrackSpec(payload = badPayload),
+                    TrackSpec(payload = fallbackTtml.toByteArray())
+                ),
+                useCo64 = true,
+                moovFirst = false
+            )
+            withTempFile(dualTrack, ".m4a") { file ->
+                assertEquals(fallbackTtml, Mp4StppLyricsReader.read(file))
+            }
+
+            val badOnly = buildMp4WithStpp(
+                tracks = listOf(TrackSpec(payload = badPayload)),
+                useCo64 = true,
+                moovFirst = false
+            )
+            withTempFile(badOnly, ".m4a") { file ->
+                assertNull(Mp4StppLyricsReader.read(file))
+            }
+        }
+    }
+
+    @Test
+    fun ttmlValidationAgreesAcrossValidatorRepositoryUtilsAndParser() {
+        val wrongRoot = """<ttx><body><p begin="1s">Not TTML</p></body></ttx>"""
+        assertFalse(TtmlContentValidator.isValidTtmlLyrics(wrongRoot))
+        assertFalse(wrongRoot.looksLikeTtmlLyrics())
+        assertNull(parseTtml(wrongRoot))
+
+        val noBodyParagraph = """<tt><body></body></tt>"""
+        assertFalse(TtmlContentValidator.isValidTtmlLyrics(noBodyParagraph))
+        assertFalse(noBodyParagraph.looksLikeTtmlLyrics())
+        assertNull(parseTtml(noBodyParagraph))
+
+        val namespacedNoDecl = """<tt itunes:timing="Line"><body><p begin="00:01.000">Hi</p></body></tt>"""
+        assertTrue(TtmlContentValidator.isValidTtmlLyrics(namespacedNoDecl))
+        assertTrue(namespacedNoDecl.looksLikeTtmlLyrics())
+        assertNotNull(parseTtml(namespacedNoDecl))
+    }
+
+    @Test
+    fun prefixedTtmlRootSurvivesTrackSelectionAndPlaybackParsing() {
+        val xml = """<x:tt xmlns:x="http://www.w3.org/ns/ttml"><x:body><x:p begin="1s">Hi</x:p></x:body></x:tt>"""
+        val bytes = buildMp4WithStpp(listOf(TrackSpec(xml.toByteArray())), useCo64 = false, moovFirst = true)
+        withTempFile(bytes, ".m4a") { file ->
+            val extracted = Mp4StppLyricsReader.read(file)
+            assertEquals(xml, extracted)
+            assertEquals("Hi", parseTtml(extracted!!)!!.lyrics.single().text)
+        }
+    }
+
+    // --- stsc -> stsd sample description mapping & bounds ---
+
+    @Test
+    fun resolvesSecondStsdEntryByStscIndexAndUsesItsNamespaceForPriority() {
+        val genericFirstTrack = """<tt><body><p begin="1s">GenericFirst</p></body></tt>"""
+        val secondEntryTtml = """<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="1s">SecondStsdEntry</p></body></tt>"""
+
+        val bytes = buildMp4WithStpp(
+            tracks = listOf(
+                TrackSpec(
+                    payload = genericFirstTrack.toByteArray(),
+                    sampleDescriptions = listOf(SampleDescSpec("stpp", "urn:example:generic")),
+                    stsc = StscSpec.Single(firstChunk = 1, samplesPerChunk = 1, sampleDescriptionIndex = 1)
+                ),
+                TrackSpec(
+                    payload = secondEntryTtml.toByteArray(),
+                    sampleDescriptions = listOf(
+                        SampleDescSpec("wvtt", ""),
+                        SampleDescSpec("stpp", "http://www.w3.org/ns/ttml")
+                    ),
+                    stsc = StscSpec.Single(firstChunk = 1, samplesPerChunk = 1, sampleDescriptionIndex = 2)
+                )
+            ),
+            useCo64 = true,
+            moovFirst = false
+        )
+        withTempFile(bytes, ".m4a") { file ->
+            assertEquals(secondEntryTtml, Mp4StppLyricsReader.read(file))
+        }
+    }
+
+    @Test
+    fun skipsStsdWithMoreDescriptionsThanDeclared() {
+        val first = TrackSpec(
+            payload = sampleTtml.toByteArray(),
+            sampleDescriptions = listOf(SampleDescSpec(), SampleDescSpec("wvtt"))
+        )
+        val bytes = buildMp4WithStpp(
+            listOf(first, TrackSpec(fallbackTtml.toByteArray())),
+            useCo64 = true,
+            moovFirst = false
+        )
+        // Keep the second description in the box but exclude it from entry_count.
+        val countOffset = String(bytes, StandardCharsets.ISO_8859_1).indexOf("stsd") + 8
+        val buffer = ByteBuffer.wrap(bytes)
+        assertEquals(2, buffer.getInt(countOffset))
+        buffer.putInt(countOffset, 1)
+        withTempFile(bytes, ".m4a") { assertEquals(fallbackTtml, Mp4StppLyricsReader.read(it)) }
+    }
+
+    @Test
+    fun skipsTrackWhenStscReferencesNonStppEvenIfUnreferencedStppAndTtmlPayloadExist() {
+        val bytes = buildMp4WithStpp(
+            tracks = listOf(
+                TrackSpec(
+                    payload = sampleTtml.toByteArray(),
+                    sampleDescriptions = listOf(
+                        SampleDescSpec("stpp", "http://www.w3.org/ns/ttml"),
+                        SampleDescSpec("tx3g", "")
+                    ),
+                    stsc = StscSpec.Single(firstChunk = 1, samplesPerChunk = 1, sampleDescriptionIndex = 2)
+                )
+            ),
+            useCo64 = true,
+            moovFirst = false
+        )
+        withTempFile(bytes, ".m4a") { file ->
+            assertNull(Mp4StppLyricsReader.read(file))
+        }
+    }
+
+    @Test
+    fun skipsInvalidStscOrChunkCountAndFallsBackToSubsequentValidTrack() {
+        val badTracks = listOf(
+            // Missing stsc
+            TrackSpec(payload = sampleTtml.toByteArray(), stsc = StscSpec.Missing),
+            // Truncated stsc
+            TrackSpec(payload = sampleTtml.toByteArray(), stsc = StscSpec.Truncated),
+            // sample_description_index = 0
+            TrackSpec(
+                payload = sampleTtml.toByteArray(),
+                stsc = StscSpec.Single(firstChunk = 1, samplesPerChunk = 1, sampleDescriptionIndex = 0)
+            ),
+            // sample_description_index out of bounds
+            TrackSpec(
+                payload = sampleTtml.toByteArray(),
+                stsc = StscSpec.Single(firstChunk = 1, samplesPerChunk = 1, sampleDescriptionIndex = 2)
+            ),
+            // first_chunk != 1
+            TrackSpec(
+                payload = sampleTtml.toByteArray(),
+                stsc = StscSpec.Single(firstChunk = 2, samplesPerChunk = 1, sampleDescriptionIndex = 1)
+            ),
+            // samples_per_chunk != 1
+            TrackSpec(
+                payload = sampleTtml.toByteArray(),
+                stsc = StscSpec.Single(firstChunk = 1, samplesPerChunk = 2, sampleDescriptionIndex = 1)
+            ),
+            // chunk count > 1 in stco/co64
+            TrackSpec(payload = sampleTtml.toByteArray(), chunkEntryCount = 2)
+        )
+
+        for (badTrack in badTracks) {
+            val bytes = buildMp4WithStpp(
+                tracks = listOf(badTrack, TrackSpec(payload = fallbackTtml.toByteArray())),
+                useCo64 = true,
+                moovFirst = false
+            )
+            withTempFile(bytes, ".m4a") { file ->
+                assertEquals(fallbackTtml, Mp4StppLyricsReader.read(file))
+            }
+        }
+    }
+
+    @Test
+    fun skipsSampleOutsideMdatOrSpanningBoundaryOrOverflowOffsetOrExceedingSizeLimit() {
+        val payloadBytes = sampleTtml.toByteArray()
+        val invalidOffsetTracks = listOf(
+            // Points to offset 0 (inside ftyp, outside mdat)
+            TrackSpec(payload = payloadBytes, overrideSampleOffset = 0L),
+            // Spans past end of mdat
+            TrackSpec(payload = payloadBytes, overrideSampleSize = payloadBytes.size + 4),
+            // Offset overflow (Long.MAX_VALUE - 4 + payloadSize overflows signed Long)
+            TrackSpec(payload = payloadBytes, overrideSampleOffset = Long.MAX_VALUE - 4L),
+            // Sample size > 4 MiB limit
+            TrackSpec(payload = payloadBytes, overrideSampleSize = 4 * 1024 * 1024 + 1)
+        )
+
+        for (badTrack in invalidOffsetTracks) {
+            val bytes = buildMp4WithStpp(
+                tracks = listOf(badTrack),
+                useCo64 = true,
+                moovFirst = false
+            )
+            withTempFile(bytes, ".m4a") { file ->
+                assertNull(Mp4StppLyricsReader.read(file))
+            }
         }
     }
 
@@ -122,6 +359,248 @@ class Mp4StppLyricsReaderTest {
         }
     }
 
+    // --- Tag priority, fallback on corruption, LRC coexistence & library filters ---
+
+    @Test
+    fun ttmlSourcePriorityFallsBackFromCorruptedDedicatedAndStandardTagsToStpp() {
+        val dedicatedTtml = """<tt><body><p begin="1s">Dedicated</p></body></tt>"""
+        val standardTtml = """<tt><body><p begin="1s">StandardTag</p></body></tt>"""
+        val stppTtml = sampleTtml
+
+        // 1. All three valid -> dedicated wins, STPP is not probed
+        var stppCalls = 0
+        val allValid = resolveEmbeddedLyrics(
+            rawProperties = mapOf("TTMLLYRIC" to listOf(dedicatedTtml)),
+            standardLyrics = standardTtml,
+            readStppFallback = { stppCalls++; stppTtml }
+        )
+        assertEquals(dedicatedTtml, allValid.ttmlLyrics)
+        assertNull(allValid.lyrics)
+        assertEquals(0, stppCalls)
+
+        // 2. Dedicated corrupted -> falls back to standard tag TTML, STPP still not probed
+        stppCalls = 0
+        val dedicatedBroken = resolveEmbeddedLyrics(
+            rawProperties = mapOf("TTMLLYRIC" to listOf("<tt><body>broken")),
+            standardLyrics = standardTtml,
+            readStppFallback = { stppCalls++; stppTtml }
+        )
+        assertEquals(standardTtml, dedicatedBroken.ttmlLyrics)
+        assertNull(dedicatedBroken.lyrics)
+        assertEquals(0, stppCalls)
+
+        // 3. Dedicated & standard TTML both corrupted -> falls back to STPP
+        stppCalls = 0
+        val bothBroken = resolveEmbeddedLyrics(
+            rawProperties = mapOf("TTMLLYRIC" to listOf("<ttx>invalid</ttx>")),
+            standardLyrics = "<tt></tt>",
+            readStppFallback = { stppCalls++; stppTtml }
+        )
+        assertEquals(stppTtml, bothBroken.ttmlLyrics)
+        assertEquals(1, stppCalls)
+    }
+
+    @Test
+    fun searchesAllStandardTagsAndValuesBeforeProbingStpp() {
+        val plain = "[00:01.00]hello"
+        for (tags in listOf(
+            mapOf("LYRICS" to listOf(plain), "USLT" to listOf(sampleTtml)),
+            mapOf("LYRICS" to listOf("<tt></tt>", plain, sampleTtml)),
+            mapOf("LYRICS" to listOf(sampleTtml, plain))
+        )) {
+            val resolved = resolveEmbeddedLyrics(tags, tags.getValue("LYRICS").joinToString("/")) {
+                error("A valid TTML tag must suppress the STPP probe")
+            }
+            assertEquals(plain, resolved.lyrics)
+            assertEquals(sampleTtml, resolved.ttmlLyrics)
+            val info = AudioTagInfo(customTags = tags)
+            assertEquals(plain, info.embeddedLyricsContent(false))
+            assertEquals(sampleTtml, info.embeddedLyricsContent(true))
+        }
+    }
+
+    @Test
+    fun malformedStandardTtmlIsNotPlainLyricsOrASearchHit() {
+        for (broken in listOf("<tt></tt>", "<tt><body>broken", "<?xml version='1.0'?><x:tt>")) {
+            val tags = mapOf("LYRICS" to listOf(broken))
+            val resolved = resolveEmbeddedLyrics(tags, broken) { sampleTtml }
+            assertEquals(sampleTtml, resolved.ttmlLyrics)
+            assertNull(resolved.lyrics)
+            val info = AudioTagInfo(lyrics = broken, customTags = tags)
+            assertNull(info.embeddedLyricsContent(false))
+            assertNull(info.embeddedLyricsContent(true))
+            assertFalse(info.toSongTagInfo().hasLyricMetadata())
+            assertFalse(info.toSongTagInfo().hasTtmlLyricMetadata())
+        }
+    }
+
+    @Test
+    fun enhancedLrcStartingWithTimestampIsStillPlainLyrics() {
+        val elrc = "<00:01.00>Some<00:02.00> lyrics"
+        val resolved = resolveEmbeddedLyrics(emptyMap(), elrc) { sampleTtml }
+        assertEquals(elrc, resolved.lyrics)
+        assertEquals(sampleTtml, resolved.ttmlLyrics)
+    }
+
+    @Test
+    fun plainLrcAndStppCoexistAndCanBothBeSelected() {
+        val plainLrc = "[00:01.00]Hello Plain LRC"
+        val resolved = resolveEmbeddedLyrics(
+            rawProperties = emptyMap(),
+            standardLyrics = plainLrc,
+            readStppFallback = { sampleTtml }
+        )
+        assertEquals(plainLrc, resolved.lyrics)
+        assertEquals(sampleTtml, resolved.ttmlLyrics)
+
+        val tagInfo = AudioTagInfo(
+            title = "Song Title",
+            artist = "Song Artist",
+            lyrics = resolved.lyrics,
+            ttmlLyrics = resolved.ttmlLyrics
+        )
+        assertEquals(sampleTtml, tagInfo.embeddedLyricsContent(preferTtml = true))
+        assertEquals(plainLrc, tagInfo.embeddedLyricsContent(preferTtml = false))
+    }
+
+    @Test
+    fun corruptedTtmlTagDoesNotPolluteSongTagInfoOrBreakFiltersOrLoseMetadata() {
+        val corrupted = "<tt><body>broken"
+        val resolved = resolveEmbeddedLyrics(
+            rawProperties = mapOf("TTMLLYRIC" to listOf(corrupted)),
+            standardLyrics = null,
+            readStppFallback = { null }
+        )
+        assertNull(resolved.ttmlLyrics)
+        assertNull(resolved.lyrics)
+
+        val audioTags = AudioTagInfo(
+            title = "Keep Title",
+            artist = "Keep Artist",
+            lyrics = resolved.lyrics,
+            ttmlLyrics = resolved.ttmlLyrics,
+            customTags = mapOf("TTMLLYRIC" to listOf(corrupted))
+        )
+        val songTagInfo = audioTags.toSongTagInfo()
+        assertEquals("Keep Title", songTagInfo.title)
+        assertEquals("Keep Artist", songTagInfo.artist)
+        assertEquals("", songTagInfo.ttmlLyrics)
+        assertFalse(songTagInfo.hasTtmlLyricMetadata())
+        assertFalse(songTagInfo.hasLyricMetadata())
+        assertNull(audioTags.embeddedLyricsContent(preferTtml = true))
+    }
+
+    @Test
+    fun stppOnlySongIsPlayableAndMatchesLyricAndTtmlLibraryFilters() {
+        val bytes = buildMp4WithStpp(
+            tracks = listOf(TrackSpec(payload = sampleTtml.toByteArray(StandardCharsets.UTF_8))),
+            useCo64 = true,
+            moovFirst = false
+        )
+        withTempFile(bytes, ".m4a") { file ->
+            val extracted = Mp4StppLyricsReader.read(file)
+            assertEquals(sampleTtml, extracted)
+
+            val parsed = parseTtml(extracted!!)
+            assertNotNull(parsed)
+            assertEquals(1, parsed!!.lyrics.size)
+            assertEquals("Hello STPP", parsed.lyrics.first().text)
+
+            val audioTags = AudioTagInfo(title = "STPP Only", ttmlLyrics = extracted)
+            val songTagInfo = audioTags.toSongTagInfo()
+            assertTrue(songTagInfo.hasTtmlLyricMetadata())
+            assertTrue(songTagInfo.hasLyricMetadata())
+            assertEquals(sampleTtml, audioTags.embeddedLyricsContent(preferTtml = true))
+        }
+    }
+
+    // --- Non-MP4 scan overhead, renamed files, short/non-seekable descriptors ---
+
+    @Test
+    fun nonMp4FormatsRejectOnHeaderProbeWithoutOpeningChannelOrDuplicatingFd() {
+        val nonMp4Headers = listOf(
+            "ID3\u0003\u0000\u0000\u0000\u0000".toByteArray(), // MP3 ID3v2
+            "fLaC\u0000\u0000\u0000\u0022".toByteArray(),     // FLAC
+            "OggS\u0000\u0002\u0000\u0000".toByteArray()      // OGG
+        )
+        for (headerBytes in nonMp4Headers) {
+            var openCalls = 0
+            val result = Mp4StppLyricsReader.readWithHeaderProbe(
+                probeHeader = { dest ->
+                    System.arraycopy(headerBytes, 0, dest, 0, 8)
+                    true
+                },
+                openAndRead = {
+                    openCalls++
+                    sampleTtml
+                }
+            )
+            assertNull(result)
+            assertEquals(0, openCalls)
+        }
+    }
+
+    @Test
+    fun knownNonMp4MimeTypesSkipHeaderProbeCompletely() {
+        val bytes = buildMp4WithStpp(
+            tracks = listOf(TrackSpec(payload = sampleTtml.toByteArray(StandardCharsets.UTF_8))),
+            useCo64 = true,
+            moovFirst = false
+        )
+        withTempFile(bytes, ".m4a") { file ->
+            assertNull(Mp4StppLyricsReader.read(file, mimeType = "audio/flac"))
+            assertNull(Mp4StppLyricsReader.read(file, mimeType = "audio/mpeg"))
+            assertNull(Mp4StppLyricsReader.read(file, mimeType = "audio/ogg"))
+            assertEquals(sampleTtml, Mp4StppLyricsReader.read(file, mimeType = "audio/mp4"))
+            assertEquals(sampleTtml, Mp4StppLyricsReader.read(file, mimeType = null))
+        }
+    }
+
+    @Test
+    fun renamedOrExtensionlessM4aStillReadsStppAndPreservesChannelPosition() {
+        val bytes = buildMp4WithStpp(
+            tracks = listOf(TrackSpec(payload = sampleTtml.toByteArray(StandardCharsets.UTF_8))),
+            useCo64 = true,
+            moovFirst = false
+        )
+        for (suffix in listOf(".mp3", ".bin", "")) {
+            withTempFile(bytes, suffix) { file ->
+                assertEquals(sampleTtml, Mp4StppLyricsReader.read(file))
+                RandomAccessFile(file, "r").use { raf ->
+                    raf.seek(12L)
+                    val channel = raf.channel
+                    val probedHeader = ByteArray(8)
+                    assertEquals(8, channel.read(ByteBuffer.wrap(probedHeader), 0L))
+                    assertEquals(sampleTtml, Mp4StppLyricsReader.read(channel, probedFirstHeader = probedHeader))
+                    // Positional reads must not alter the descriptor's current offset.
+                    assertEquals(12L, channel.position())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun shortFileAndNonSeekableDescriptorReturnNullWithoutThrowing() {
+        var openCalls = 0
+        val shortResult = Mp4StppLyricsReader.readWithHeaderProbe(
+            probeHeader = { false },
+            openAndRead = { openCalls++; sampleTtml }
+        )
+        assertNull(shortResult)
+        assertEquals(0, openCalls)
+
+        val nonSeekableResult = Mp4StppLyricsReader.readWithHeaderProbe(
+            probeHeader = { throw IOException("ESPIPE: illegal seek") },
+            openAndRead = { openCalls++; sampleTtml }
+        )
+        assertNull(nonSeekableResult)
+        assertEquals(0, openCalls)
+
+        withTempFile(ByteArray(4), ".m4a") { file ->
+            assertNull(Mp4StppLyricsReader.read(file))
+        }
+    }
+
     @Test
     fun returnsNullForNonMp4OrTruncatedFile() {
         val flacHeader = "fLaC".toByteArray() + ByteArray(64)
@@ -151,44 +630,80 @@ class Mp4StppLyricsReaderTest {
         assertFalse(empty.hasLyricMetadata())
     }
 
+    // --- Synthetic MP4 / STPP test builder ---
+
+    private data class SampleDescSpec(
+        val type: String = "stpp",
+        val namespace: String = "http://www.w3.org/ns/ttml"
+    )
+
+    private sealed interface StscSpec {
+        data class Single(
+            val firstChunk: Int = 1,
+            val samplesPerChunk: Int = 1,
+            val sampleDescriptionIndex: Int = 1
+        ) : StscSpec
+
+        data object Missing : StscSpec
+        data object Truncated : StscSpec
+    }
+
     private data class TrackSpec(
         val payload: ByteArray,
         val enabled: Boolean = true,
         val namespace: String = "http://www.w3.org/ns/ttml",
         val sampleCount: Int = 1,
-        val includeSubs: Boolean = false
+        val uniformSampleSize: Boolean = false,
+        val includeSubs: Boolean = false,
+        val sampleDescriptions: List<SampleDescSpec>? = null,
+        val stsc: StscSpec = StscSpec.Single(),
+        val chunkEntryCount: Int = 1,
+        val overrideSampleOffset: Long? = null,
+        val overrideSampleSize: Int? = null
     )
 
     private fun buildMp4WithStpp(
         tracks: List<TrackSpec>,
         useCo64: Boolean,
         moovFirst: Boolean,
-        includeMvex: Boolean = false
+        includeMvex: Boolean = false,
+        useExtendedSizeBoxes: Boolean = false
     ): ByteArray {
-        val ftyp = box("ftyp", "M4A ".toByteArray() + int32(0) + "M4A isom".toByteArray())
-        val mdatPayloads = tracks.map { it.payload }
-        val mdatBoxes = mdatPayloads.map { box("mdat", it) }
+        val boxFn: (String, ByteArray) -> ByteArray =
+            if (useExtendedSizeBoxes) ::extendedBox else ::box
+        val headerSize = if (useExtendedSizeBoxes) 16L else 8L
+
+        val ftyp = boxFn("ftyp", "M4A ".toByteArray() + int32(0) + "M4A isom".toByteArray())
+        val mdatBoxes = tracks.map { boxFn("mdat", it.payload) }
 
         fun buildMoov(sampleOffsets: List<Long>): ByteArray {
             val content = ByteArrayOutputStream()
             // Include a dummy audio track before subtitle tracks to mirror real M4A files.
             content.write(buildDummyAudioTrack())
             tracks.forEachIndexed { index, spec ->
-                content.write(buildStppTrack(spec, sampleOffsets[index], trackId = index + 2, useCo64 = useCo64))
+                val effectiveOffset = spec.overrideSampleOffset ?: sampleOffsets[index]
+                content.write(
+                    buildStppTrack(
+                        spec = spec,
+                        sampleOffset = effectiveOffset,
+                        trackId = index + 2,
+                        useCo64 = useCo64,
+                        boxFn = boxFn
+                    )
+                )
             }
             if (includeMvex) {
-                content.write(box("mvex", ByteArray(0)))
+                content.write(boxFn("mvex", ByteArray(0)))
             }
-            return box("moov", content.toByteArray())
+            return boxFn("moov", content.toByteArray())
         }
 
         return if (moovFirst) {
-            // Two-pass sizing so chunk offsets point past ftyp + moov + each mdat header.
             val placeholderMoov = buildMoov(List(tracks.size) { 0L })
             val offsets = ArrayList<Long>(tracks.size)
             var cursor = ftyp.size.toLong() + placeholderMoov.size.toLong()
             for (mdat in mdatBoxes) {
-                offsets.add(cursor + 8L)
+                offsets.add(cursor + headerSize)
                 cursor += mdat.size.toLong()
             }
             val finalMoov = buildMoov(offsets)
@@ -201,7 +716,7 @@ class Mp4StppLyricsReaderTest {
             val offsets = ArrayList<Long>(tracks.size)
             var cursor = ftyp.size.toLong()
             for (mdat in mdatBoxes) {
-                offsets.add(cursor + 8L)
+                offsets.add(cursor + headerSize)
                 cursor += mdat.size.toLong()
             }
             val finalMoov = buildMoov(offsets)
@@ -224,7 +739,8 @@ class Mp4StppLyricsReaderTest {
         spec: TrackSpec,
         sampleOffset: Long,
         trackId: Int,
-        useCo64: Boolean
+        useCo64: Boolean,
+        boxFn: (String, ByteArray) -> ByteArray = ::box
     ): ByteArray {
         val tkhdFlags = if (spec.enabled) 7 else 0
         val tkhdPayload = ByteArrayOutputStream().apply {
@@ -236,46 +752,88 @@ class Mp4StppLyricsReaderTest {
             write(int32(1000)) // duration
             write(ByteArray(60))
         }.toByteArray()
-        val tkhd = box("tkhd", tkhdPayload)
+        val tkhd = boxFn("tkhd", tkhdPayload)
 
-        val stppEntry = box(
-            "stpp",
-            ByteArray(6) + short16(1) + spec.namespace.toByteArray(StandardCharsets.UTF_8) + byteArrayOf(0, 0, 0)
-        )
-        val stsd = box("stsd", fullBox(0, 0) + int32(1) + stppEntry)
+        val descriptors = spec.sampleDescriptions ?: listOf(SampleDescSpec("stpp", spec.namespace))
+        val stsdPayload = ByteArrayOutputStream().apply {
+            write(fullBox(0, 0))
+            write(int32(descriptors.size))
+            for (desc in descriptors) {
+                val entryPayload = if (desc.type == "stpp") {
+                    ByteArray(6) + short16(1) + desc.namespace.toByteArray(StandardCharsets.UTF_8) + byteArrayOf(0, 0, 0)
+                } else {
+                    ByteArray(6) + short16(1) + ByteArray(8)
+                }
+                write(boxFn(desc.type, entryPayload))
+            }
+        }.toByteArray()
+        val stsd = boxFn("stsd", stsdPayload)
 
+        val effectiveSampleSize = spec.overrideSampleSize ?: spec.payload.size
         val stszPayload = ByteArrayOutputStream().apply {
             write(fullBox(0, 0))
-            write(int32(0)) // per-sample sizes
-            write(int32(spec.sampleCount))
-            repeat(spec.sampleCount) { write(int32(spec.payload.size)) }
+            if (spec.uniformSampleSize) {
+                write(int32(effectiveSampleSize))
+                write(int32(spec.sampleCount))
+            } else {
+                write(int32(0)) // per-sample sizes
+                write(int32(spec.sampleCount))
+                repeat(spec.sampleCount) { write(int32(effectiveSampleSize)) }
+            }
         }.toByteArray()
-        val stsz = box("stsz", stszPayload)
+        val stsz = boxFn("stsz", stszPayload)
+
+        val stscBox = when (val stscSpec = spec.stsc) {
+            is StscSpec.Missing -> null
+            is StscSpec.Truncated -> boxFn("stsc", fullBox(0, 0) + int32(1) + int32(1))
+            is StscSpec.Single -> boxFn(
+                "stsc",
+                fullBox(0, 0) +
+                    int32(1) +
+                    int32(stscSpec.firstChunk) +
+                    int32(stscSpec.samplesPerChunk) +
+                    int32(stscSpec.sampleDescriptionIndex)
+            )
+        }
 
         val chunkBox = if (useCo64) {
-            box("co64", fullBox(0, 0) + int32(1) + int64(sampleOffset))
+            val payload = ByteArrayOutputStream().apply {
+                write(fullBox(0, 0))
+                write(int32(spec.chunkEntryCount))
+                repeat(spec.chunkEntryCount) { write(int64(sampleOffset)) }
+            }.toByteArray()
+            boxFn("co64", payload)
         } else {
-            box("stco", fullBox(0, 0) + int32(1) + int32(sampleOffset.toInt()))
+            val payload = ByteArrayOutputStream().apply {
+                write(fullBox(0, 0))
+                write(int32(spec.chunkEntryCount))
+                repeat(spec.chunkEntryCount) { write(int32(sampleOffset.toInt())) }
+            }.toByteArray()
+            boxFn("stco", payload)
         }
 
         val stblContent = ByteArrayOutputStream().apply {
             write(stsd)
+            stscBox?.let { write(it) }
             write(stsz)
             write(chunkBox)
             if (spec.includeSubs) {
-                write(box("subs", fullBox(0, 0) + int32(0)))
+                write(boxFn("subs", fullBox(0, 0) + int32(0)))
             }
         }.toByteArray()
 
-        val stbl = box("stbl", stblContent)
-        val minf = box("minf", stbl)
-        val hdlr = box("hdlr", fullBox(0, 0) + int32(0) + "subt".toByteArray() + ByteArray(12) + "TTML\u0000".toByteArray())
-        val mdia = box("mdia", hdlr + minf)
-        return box("trak", tkhd + mdia)
+        val stbl = boxFn("stbl", stblContent)
+        val minf = boxFn("minf", stbl)
+        val hdlr = boxFn("hdlr", fullBox(0, 0) + int32(0) + "subt".toByteArray() + ByteArray(12) + "TTML\u0000".toByteArray())
+        val mdia = boxFn("mdia", hdlr + minf)
+        return boxFn("trak", tkhd + mdia)
     }
 
     private fun box(type: String, payload: ByteArray): ByteArray =
         int32(8 + payload.size) + type.toByteArray(StandardCharsets.ISO_8859_1) + payload
+
+    private fun extendedBox(type: String, payload: ByteArray): ByteArray =
+        int32(1) + type.toByteArray(StandardCharsets.ISO_8859_1) + int64(16L + payload.size) + payload
 
     private fun fullBox(version: Int, flags: Int): ByteArray =
         byteArrayOf(

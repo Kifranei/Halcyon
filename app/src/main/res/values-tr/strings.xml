@@ -1560,8 +1560,8 @@
     <string name="settings_mini_player_lyrics_summary">Çalma sırasında mini oynatıcıda geçerli sözü gösterin; şarkı adını ve sanatçıyı göstermek için kapatın</string>
     <string name="settings_lyric_source_priority">Şarkı sözü kaynağı önceliği</string>
     <string name="settings_lyric_source_priority_summary">Açın, ardından yükleme sırasını ayarlamak için bir öğeye uzun basıp sürükleyin</string>
-    <string name="settings_lyric_source_embedded_ttml">Gömülü TTMLLYRIC alanı</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">Ses etiketlerindeki TTMLLYRIC alanını oku</string>
+    <string name="settings_lyric_source_embedded_ttml">Gömülü TTML şarkı sözleri</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">TTML şarkı sözlerini önce ses etiketlerinden, bulunamazsa MP4/M4A dosyasındaki STPP izinden oku</string>
     <string name="settings_lyric_source_embedded_plain">Gömülü LYRICS ve SYNCEDLYRICS alanları</string>
     <string name="settings_lyric_source_embedded_plain_summary">Ses etiketlerinde önce LYRICS, ardından SYNCEDLYRICS alanını dene</string>
     <string name="settings_lyric_source_external_ttml">Harici TTML şarkı sözü dosyası</string>
