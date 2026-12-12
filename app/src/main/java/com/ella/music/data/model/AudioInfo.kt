@@ -119,14 +119,15 @@ private val LYRIC_METADATA_TAGS = setOf(
 )
 
 fun SongTagInfo.hasLyricMetadata(): Boolean =
-    lyrics.isNotBlank() || customTags.any { (rawKey, values) ->
+    lyrics.isNotBlank() || ttmlLyrics.isNotBlank() || customTags.any { (rawKey, values) ->
         rawKey.normalizeMetadataTagKey() in LYRIC_METADATA_TAGS && values.any { it.isNotBlank() }
     }
 
-fun SongTagInfo.hasTtmlLyricMetadata(): Boolean = customTags.any { (rawKey, values) ->
-    rawKey.normalizeMetadataTagKey() in setOf("TTML", "TTMLLYRIC", "TTMLLYRICS") &&
-        values.any { it.isNotBlank() }
-}
+fun SongTagInfo.hasTtmlLyricMetadata(): Boolean =
+    ttmlLyrics.isNotBlank() || customTags.any { (rawKey, values) ->
+        rawKey.normalizeMetadataTagKey() in setOf("TTML", "TTMLLYRIC", "TTMLLYRICS") &&
+            values.any { it.isNotBlank() }
+    }
 
 private fun String.normalizeMetadataTagKey(): String =
     uppercase().filter(Char::isLetterOrDigit)

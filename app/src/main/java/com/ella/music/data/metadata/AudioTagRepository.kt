@@ -355,7 +355,7 @@ class LyricoAudioTagReaderWriter(context: Context? = null) : AudioTagReader, Aud
         val resolvedTtml = when {
             !rawTtml.isNullOrBlank() -> rawTtml
             rawStandard?.looksLikeTtmlLyrics() == true -> rawStandard
-            else -> null
+            else -> Mp4StppLyricsReader.read(pfd)?.cleanTagValue()
         }
         val resolvedLyrics = when {
             !rawStandard.isNullOrBlank() && !rawStandard.looksLikeTtmlLyrics() -> rawStandard
