@@ -1561,7 +1561,7 @@
     <string name="settings_lyric_source_priority">أولوية مصادر كلمات الأغاني</string>
     <string name="settings_lyric_source_priority_summary">افتح، ثم اضغط مطولاً واسحب أي عنصر لضبط ترتيب التحميل</string>
     <string name="settings_lyric_source_embedded_ttml">كلمات الأغاني المضمّنة بتنسيق TTML</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">قراءة كلمات TTML من وسوم الصوت أولًا، ثم من مسار STPP في ملفات MP4/M4A إذا لم تتوفر في الوسوم</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">قراءة كلمات TTML القابلة للتشغيل من وسوم الصوت أولًا، ثم تجربة مسارات STPP في ملفات MP4/M4A بالترتيب عند عدم العثور عليها</string>
     <string name="settings_lyric_source_embedded_plain">حقلا LYRICS و SYNCEDLYRICS المضمنان</string>
     <string name="settings_lyric_source_embedded_plain_summary">تجربة LYRICS ثم SYNCEDLYRICS في وسوم الصوت</string>
     <string name="settings_lyric_source_external_ttml">ملف كلمات TTML خارجي</string>

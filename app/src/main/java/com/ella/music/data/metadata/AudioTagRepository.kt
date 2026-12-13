@@ -49,7 +49,16 @@ data class AudioTagInfo(
     /** Stream duration in milliseconds; 0 when the reader could not determine it. */
     val durationMs: Long = 0L
 ) {
-    internal val embeddedLyrics by lazy { resolveEmbeddedLyrics(customTags, lyrics, ttmlLyrics) }
+    private var resolvedEmbeddedLyrics: ResolvedEmbeddedLyrics? = null
+    internal val embeddedLyrics by lazy {
+        resolvedEmbeddedLyrics ?: resolveEmbeddedLyrics(customTags, lyrics, ttmlLyrics)
+    }
+
+    // Reuse validation from this read. Data-class copies start fresh so edited lyrics are checked.
+    internal fun withResolvedEmbeddedLyrics(resolved: ResolvedEmbeddedLyrics): AudioTagInfo = apply {
+        check(lyrics == resolved.lyrics && ttmlLyrics == resolved.ttmlLyrics)
+        resolvedEmbeddedLyrics = resolved
+    }
 }
 
 data class AudioCoverInfo(
@@ -385,7 +394,7 @@ class LyricoAudioTagReaderWriter(context: Context? = null) : AudioTagReader, Aud
             replayGainReferenceLoudness = data.replayGainReferenceLoudness,
             customTags = raw,
             durationMs = data.durationMilliseconds.toLong()
-        )
+        ).withResolvedEmbeddedLyrics(embeddedLyrics)
     }
 
     override suspend fun readEmbeddedCover(path: String): AudioCoverInfo? =

@@ -1024,7 +1024,7 @@
     <string name="settings_lyric_source_priority">歌詞來源優先順序</string>
     <string name="settings_lyric_source_priority_summary">開啟後長按項目並拖曳，即可調整讀取順序</string>
     <string name="settings_lyric_source_embedded_ttml">內嵌 TTML 歌詞</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">優先讀取音訊標籤中的 TTML 歌詞，找不到時讀取 MP4/M4A 的 STPP 軌道</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">優先讀取音訊標籤中可播放的 TTML 歌詞，無可用歌詞時依序嘗試 MP4/M4A 的 STPP 軌道</string>
     <string name="settings_lyric_source_embedded_plain">Lyrics 內嵌</string>
     <string name="settings_lyric_source_embedded_plain_summary">讀取音訊標籤中的 LYRICS/SYNCEDLYRICS</string>
     <string name="settings_lyric_source_external_ttml">TTML 外部</string>

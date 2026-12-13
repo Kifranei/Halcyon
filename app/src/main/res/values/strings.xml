@@ -1608,7 +1608,7 @@
     <string name="settings_lyric_source_priority">歌词来源优先级</string>
     <string name="settings_lyric_source_priority_summary">打开后长按条目拖动调整读取顺序</string>
     <string name="settings_lyric_source_embedded_ttml">内嵌 TTML 歌词</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">优先读取音频标签中的 TTML 歌词，找不到时读取 MP4/M4A 的 STPP 轨道</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">优先读取音频标签中可播放的 TTML 歌词，无可用歌词时依次尝试 MP4/M4A 的 STPP 轨道</string>
     <string name="settings_lyric_source_embedded_plain">内嵌 LYRICS、SYNCEDLYRICS 歌词字段</string>
     <string name="settings_lyric_source_embedded_plain_summary">按顺序尝试读取音频标签中的 LYRICS/SYNCEDLYRICS 字段</string>
     <string name="settings_lyric_source_external_ttml">外部 TTML 歌词文件</string>

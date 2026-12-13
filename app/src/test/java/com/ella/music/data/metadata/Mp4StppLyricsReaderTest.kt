@@ -114,8 +114,10 @@ class Mp4StppLyricsReaderTest {
             "<tt></tt>".toByteArray(),
             "<tt><body><p>   </p></body></tt>".toByteArray(),
             "<tt><head><p>Not in body</p></head><body/></tt>".toByteArray(),
+            """<tt><head><p begin="1s">Timed outside body</p></head><body/></tt>""".toByteArray(),
             """<tt><body><p begin="1s">Truncated</p></body>""".toByteArray(),
             """<!DOCTYPE tt [<!ENTITY xxe "bad">]><tt><body><p>&xxe;</p></body></tt>""".toByteArray(),
+            """<!DOCTYPE tt SYSTEM "file:///nonexistent-ttml.dtd"><tt><body><p begin="1s">External DTD</p></body></tt>""".toByteArray(),
             byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + sampleTtml.toByteArray()
         )
 
@@ -360,6 +362,187 @@ class Mp4StppLyricsReaderTest {
     }
 
     // --- Tag priority, fallback on corruption, LRC coexistence & library filters ---
+
+    @Test
+    fun untimedDedicatedTagFallsBackToPlayableStpp() {
+        val tag = "<tt><body><p>Untimed</p></body></tt>"
+        var reads = 0
+        val result = resolveEmbeddedLyrics(mapOf("TTMLLYRIC" to listOf(tag)), null) {
+            reads++
+            sampleTtml
+        }
+        assertEquals(1, reads)
+        assertEquals(sampleTtml, result.ttmlLyrics)
+        val line = parseTtml(result.ttmlLyrics!!)!!.lyrics.single()
+        assertEquals("Hello STPP", line.text)
+        assertEquals(1000L, line.timeMs)
+    }
+
+    @Test
+    fun timedChildSpanKeepsDedicatedTagAheadOfStpp() {
+        for (begin in listOf("", " begin=\"invalid\"")) {
+            val tag = """<tt><body><p$begin><span begin="2s">Child</span></p></body></tt>"""
+            val result = resolveEmbeddedLyrics(mapOf("TTMLLYRIC" to listOf(tag)), null) {
+                error("Playable tag must skip STPP")
+            }
+            assertEquals(tag, result.ttmlLyrics)
+            val line = parseTtml(result.ttmlLyrics!!)!!.lyrics.single()
+            assertEquals("Child", line.text)
+            assertEquals(2000L, line.timeMs)
+        }
+    }
+
+    @Test
+    fun untimedDedicatedTagFallsBackToStandardTtmlWithoutReadingStpp() {
+        val result = resolveEmbeddedLyrics(
+            mapOf(
+                "TTMLLYRIC" to listOf("<tt><body><p>Untimed</p></body></tt>"),
+                "LYRICS" to listOf(sampleTtml)
+            ),
+            null
+        ) { error("Playable standard tag must skip STPP") }
+        assertNull(result.lyrics)
+        assertEquals(sampleTtml, result.ttmlLyrics)
+        assertEquals(1000L, parseTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
+    }
+
+    @Test
+    fun untimedStandardTtmlDoesNotReplaceLrcWhenFallingBackToStpp() {
+        val untimed = "<tt><body><p>Untimed</p></body></tt>"
+        val lrc = "[00:01.00]Plain LRC"
+        for (values in listOf(listOf(untimed, lrc), listOf(lrc, untimed))) {
+            var reads = 0
+            val result = resolveEmbeddedLyrics(mapOf("LYRICS" to values), untimed) {
+                reads++
+                sampleTtml
+            }
+            assertEquals(1, reads)
+            assertEquals(lrc, result.lyrics)
+            assertEquals(sampleTtml, result.ttmlLyrics)
+            assertEquals(1000L, parseTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
+        }
+    }
+
+    @Test
+    fun unplayablePrefilledTtmlDoesNotShadowPlayableTags() {
+        val result = resolveEmbeddedLyrics(
+            mapOf("TTMLLYRIC" to listOf(sampleTtml)),
+            null,
+            ttmlLyrics = "<tt><body><p>Untimed</p></body></tt>"
+        ) { error("Playable tag must skip STPP") }
+        assertEquals(sampleTtml, result.ttmlLyrics)
+        assertEquals(1000L, parseTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
+    }
+
+    @Test
+    fun resolvedLyricsAreReusedButCopiesValidateTheirOwnCandidates() {
+        val result = resolveEmbeddedLyrics(mapOf("TTMLLYRIC" to listOf(sampleTtml)), null)
+        val info = AudioTagInfo(lyrics = result.lyrics, ttmlLyrics = result.ttmlLyrics)
+            .withResolvedEmbeddedLyrics(result)
+        assertTrue(result === info.embeddedLyrics)
+        assertEquals(sampleTtml, info.embeddedLyricsContent(true))
+
+        val edited = info.copy(ttmlLyrics = "<tt><body><p>Untimed edit</p></body></tt>")
+        assertNull(edited.embeddedLyricsContent(true))
+        assertFalse(edited.toSongTagInfo().hasLyricMetadata())
+        assertFalse(edited.toSongTagInfo().hasTtmlLyricMetadata())
+        assertEquals(sampleTtml, info.embeddedLyricsContent(true))
+    }
+
+    @Test
+    fun unplayableDedicatedValuesDoNotShadowLaterPlayableValue() {
+        val result = resolveEmbeddedLyrics(
+            mapOf("TTMLLYRIC" to listOf(
+                "<tt><body><p>Untimed</p></body></tt>",
+                """<tt><body><p begin="invalid">Invalid time</p></body></tt>""",
+                sampleTtml
+            )),
+            null
+        ) { error("Playable tag must skip STPP") }
+        assertEquals(sampleTtml, result.ttmlLyrics)
+        assertEquals(1000L, parseTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
+    }
+
+    @Test
+    fun unplayableFirstTrackFallsBackWithinActualTrackLoop() {
+        val unplayable = listOf(
+            "<tt><body><p>Untimed</p></body></tt>",
+            """<tt><body><p begin="invalid">Invalid time</p></body></tt>""",
+            """<tt><body><p begin="1s"><span ttm:role="x-translation">Translation only</span></p></body></tt>"""
+        )
+        for (payload in unplayable) {
+            for (moovFirst in listOf(false, true)) {
+                val bytes = buildMp4WithStpp(
+                    listOf(TrackSpec(payload.toByteArray()), TrackSpec(fallbackTtml.toByteArray())),
+                    useCo64 = !moovFirst,
+                    moovFirst = moovFirst
+                )
+                withTempFile(bytes, ".m4a") { file ->
+                    val result = Mp4StppLyricsReader.read(file)
+                    assertEquals(fallbackTtml, result)
+                    val line = parseTtml(result!!)!!.lyrics.single()
+                    assertEquals("Valid Fallback", line.text)
+                    assertEquals(2000L, line.timeMs)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun allUnplayableCandidatesReturnNoLyricsOrLibraryFilterHits() {
+        val untimed = "<tt><body><p>Untimed</p></body></tt>"
+        val invalidTime = """<tt><body><p begin="invalid">Invalid time</p></body></tt>"""
+        val bytes = buildMp4WithStpp(
+            listOf(TrackSpec(untimed.toByteArray()), TrackSpec(invalidTime.toByteArray())),
+            useCo64 = true,
+            moovFirst = false
+        )
+        val tags = mapOf("TTMLLYRIC" to listOf(untimed), "LYRICS" to listOf(invalidTime))
+        withTempFile(bytes, ".m4a") { file ->
+            var reads = 0
+            val result = resolveEmbeddedLyrics(tags, invalidTime, ttmlLyrics = untimed) {
+                reads++
+                Mp4StppLyricsReader.read(file)
+            }
+            assertEquals(1, reads)
+            assertNull(result.ttmlLyrics)
+            assertNull(result.lyrics)
+        }
+        val info = AudioTagInfo(lyrics = invalidTime, ttmlLyrics = untimed, customTags = tags)
+        assertNull(info.embeddedLyricsContent(false))
+        assertNull(info.embeddedLyricsContent(true))
+        assertFalse(info.toSongTagInfo().hasLyricMetadata())
+        assertFalse(info.toSongTagInfo().hasTtmlLyricMetadata())
+        for (xml in listOf(untimed, invalidTime)) {
+            assertFalse(TtmlContentValidator.isValidTtmlLyrics(xml))
+            assertFalse(xml.looksLikeTtmlLyrics())
+            assertNull(parseTtml(xml))
+        }
+    }
+
+    @Test
+    fun partiallyPlayableDocumentIsPreservedWithoutStppFallback() {
+        val tag = """<tt><body><p>Untimed</p><p begin="3s">Playable</p></body></tt>"""
+        val result = resolveEmbeddedLyrics(mapOf("TTMLLYRIC" to listOf(tag)), null) {
+            error("Partially playable tag must skip STPP")
+        }
+        assertEquals(tag, result.ttmlLyrics)
+        val line = parseTtml(result.ttmlLyrics!!)!!.lyrics.single()
+        assertEquals("Playable", line.text)
+        assertEquals(3000L, line.timeMs)
+    }
+
+    @Test
+    fun timedBackgroundKeepsDocumentPlayableWithoutParagraphBegin() {
+        val tag = """<tt><body><p><span ttm:role="x-bg"><span begin="4s" end="5s">Background</span></span></p></body></tt>"""
+        val result = resolveEmbeddedLyrics(mapOf("TTMLLYRIC" to listOf(tag)), null) {
+            error("Timed background must skip STPP")
+        }
+        assertEquals(tag, result.ttmlLyrics)
+        val line = parseTtml(result.ttmlLyrics!!)!!.lyrics.single()
+        assertEquals("Background", line.backgroundText)
+        assertEquals(4000L, line.timeMs)
+    }
 
     @Test
     fun ttmlSourcePriorityFallsBackFromCorruptedDedicatedAndStandardTagsToStpp() {

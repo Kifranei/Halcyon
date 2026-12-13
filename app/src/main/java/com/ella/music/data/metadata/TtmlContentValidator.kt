@@ -1,5 +1,6 @@
 package com.ella.music.data.metadata
 
+import com.ella.music.data.parser.parseTtml
 import java.io.StringReader
 import javax.xml.parsers.SAXParserFactory
 import org.xml.sax.Attributes
@@ -14,9 +15,9 @@ internal fun String.isTtmlCandidate(): Boolean =
     startsWith('<') && ttmlRoot.containsMatchIn(this)
 
 /**
- * Lightweight streaming XML validator for TTML lyric payloads.
+ * Validates TTML structure and requires at least one playable lyric line.
  *
- * Uses SAX to validate structure in a single forward pass without building a DOM tree:
+ * Uses SAX to validate the complete document before invoking the playback parser:
  * - Rejects DTD declarations and external entities.
  * - Requires the root element's local name to be `tt` (namespace-optional).
  * - Requires at least one `p` element inside `body` with non-blank text content.
@@ -25,7 +26,11 @@ internal fun String.isTtmlCandidate(): Boolean =
 object TtmlContentValidator {
 
     fun isValidTtmlLyrics(content: String?): Boolean {
-        if (content.isNullOrBlank()) return false
+        if (content.isNullOrBlank() || !hasValidTtmlStructure(content)) return false
+        return !parseTtml(content)?.lyrics.isNullOrEmpty()
+    }
+
+    private fun hasValidTtmlStructure(content: String): Boolean {
         val trimmed = content.trim('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
         if (!trimmed.isTtmlCandidate()) return false
         // Reject DTD / entity declarations upfront as defense-in-depth alongside parser features.

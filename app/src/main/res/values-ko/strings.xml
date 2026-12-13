@@ -967,7 +967,7 @@
     <string name="settings_lyric_source_priority">가사 소스 우선순위</string>
     <string name="settings_lyric_source_priority_summary">항목을 연 다음 항목을 길게 누르고 드래그하여 로딩 순서를 조정하세요.</string>
     <string name="settings_lyric_source_embedded_ttml">내장 TTML 가사</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">오디오 태그에 TTML 가사가 없으면 MP4/M4A의 STPP 트랙을 읽습니다</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">오디오 태그의 재생 가능한 TTML 가사를 우선 읽고, 없으면 MP4/M4A의 STPP 트랙을 순서대로 확인합니다</string>
     <string name="settings_lyric_source_embedded_plain">가사 삽입</string>
     <string name="settings_lyric_source_embedded_plain_summary">오디오 태그에서 LYRICS/SYNCEDLYRICS 읽기</string>
     <string name="settings_lyric_source_external_ttml">TTML 외부</string>
