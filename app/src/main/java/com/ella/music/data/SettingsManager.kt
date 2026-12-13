@@ -1430,18 +1430,20 @@ class SettingsManager(private val context: Context) :
         const val MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE = "playback_mode"
         const val MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC = "desktop_lyric"
         const val MEDIA_NOTIFICATION_BUTTON_FAVORITE = "favorite"
+        const val MEDIA_NOTIFICATION_BUTTON_CLOSE = "close"
         val DEFAULT_MEDIA_NOTIFICATION_BUTTON_IDS = listOf(
-            MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE,
-            MEDIA_NOTIFICATION_BUTTON_FAVORITE
+            MEDIA_NOTIFICATION_BUTTON_FAVORITE,
+            MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE
         )
-        private val MEDIA_NOTIFICATION_BUTTON_IDS = setOf(
+        val MEDIA_NOTIFICATION_BUTTON_IDS = listOf(
             MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE,
             MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC,
-            MEDIA_NOTIFICATION_BUTTON_FAVORITE
+            MEDIA_NOTIFICATION_BUTTON_FAVORITE,
+            MEDIA_NOTIFICATION_BUTTON_CLOSE
         )
 
         fun normalizeMediaNotificationButtonIds(value: String): List<String> {
-            val selected = value
+            val selected = value.removePrefix("v2:")
                 .split(',', '，', ';', '；', '\n')
                 .asSequence()
                 .map { it.trim().lowercase(Locale.ROOT) }
@@ -1449,9 +1451,23 @@ class SettingsManager(private val context: Context) :
                 .distinct()
                 .take(2)
                 .toList()
-            return (selected + DEFAULT_MEDIA_NOTIFICATION_BUTTON_IDS.filterNot(selected::contains))
-                .distinct()
-                .take(2)
+            val pair = (selected + DEFAULT_MEDIA_NOTIFICATION_BUTTON_IDS).distinct().take(2)
+            // Old preferences stored unordered pairs. Preserve the actual notification order.
+            return if (value.startsWith("v2:")) pair else pair.sortedBy {
+                when (it) {
+                    MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC -> 0
+                    MEDIA_NOTIFICATION_BUTTON_FAVORITE -> 1
+                    else -> 2
+                }
+            }
+        }
+
+        fun updateMediaNotificationButton(value: String, slot: Int, id: String): String {
+            require(slot in 0..1 && id in MEDIA_NOTIFICATION_BUTTON_IDS)
+            val pair = normalizeMediaNotificationButtonIds(value).toMutableList()
+            if (pair[1 - slot] == id) pair[1 - slot] = pair[slot]
+            pair[slot] = id
+            return pair.joinToString(",", prefix = "v2:")
         }
         val SEARCH_ALL_CATEGORY_TYPES = setOf("folder", "folder_playlist", "composer", "arranger", "lyricist", "producer", "genre", "year")
         val SEARCH_ALL_SONG_MATCH_TYPES = linkedSetOf(

@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,7 +69,7 @@ import com.ella.music.data.artistNamesForSong
 import com.ella.music.data.splitArtistNames
 import com.ella.music.data.splitGenreNames
 import com.ella.music.ui.LibrarySortUiState
-import com.ella.music.ui.artist.selectArtistCoverSong
+import com.ella.music.data.tagIdentityKey
 import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.ArtistPickerContent
 import com.ella.music.ui.components.ConfirmDangerDialog
@@ -102,6 +103,10 @@ import com.ella.music.ui.player.matchesDynamicCoverIndex
 import com.ella.music.ui.components.rememberLibrarySelectionState
 import com.ella.music.ui.components.rememberSongDeleteRequester
 import com.ella.music.ui.components.selectMetadataCategoryCoverSong
+import com.ella.music.ui.components.selectMatchedCategoryCoverSong
+import com.ella.music.viewmodel.DetailLibraryIndex
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ensureActive
 import com.ella.music.ui.components.toFastIndexSection
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
@@ -178,10 +183,20 @@ fun AlbumDetailScreen(
     var showIntroduction by rememberSaveable(albumId) { mutableStateOf(false) }
     val requestDeleteSongs = rememberSongDeleteRequester(mainViewModel)
     val album = albums.find { it.id == albumId }
-    val albumSongs = remember(albumId, librarySongs) {
-        mainViewModel.getSongsForAlbum(albumId)
+    val resolvedTracks by key(albumId) {
+        produceState<List<Song>?>(null, librarySongs, nameSplitRevision) {
+            value = withContext(Dispatchers.Default) {
+                val cached = mainViewModel.detailIndex.value
+                if (cached != null && cached.songs === librarySongs && cached.revision == nameSplitRevision) {
+                    cached.albumSongs[albumId].orEmpty().sortedForAlbumDetail(AlbumDetailSongSortMode.Track)
+                } else {
+                    mainViewModel.getSongsForAlbum(albumId)
+                }
+            }
+        }
     }
-    val albumSongsResolved = true
+    val albumSongs = resolvedTracks.orEmpty()
+    val albumSongsResolved = resolvedTracks != null
     val filteredAlbumSongs = remember(albumSongs, searchQuery) {
         val query = searchQuery.trim()
         if (query.isBlank()) {
@@ -423,140 +438,6 @@ fun AlbumDetailScreen(
                 Regex("""\d{4}""").find(raw)?.value ?: raw.trim()
             }
     }
-    val albumGenres = remember(albumSongs, nameSplitRevision) {
-        albumSongs
-            .flatMap { splitGenreNames(it.genre) }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-    }
-    val participatingArtists = remember(albumSongs, parseFeaturedArtists, nameSplitRevision) {
-        albumSongs
-            .flatMap { artistNamesForSong(it, parseFeaturedArtists) }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-    }
-    val participatingComposers = remember(albumSongs, nameSplitRevision) {
-        albumSongs
-            .flatMap { splitArtistNames(it.composer) }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-    }
-    val participatingArrangers = remember(albumSongs, nameSplitRevision) {
-        albumSongs
-            .flatMap { splitArtistNames(it.arranger) }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-    }
-    val participatingLyricists = remember(albumSongs, nameSplitRevision) {
-        albumSongs
-            .flatMap { splitArtistNames(it.lyricist) }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-    }
-    val participatingProducers = remember(albumSongs, nameSplitRevision) {
-        albumSongs
-            .flatMap { splitArtistNames(it.producer) }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-    }
-    val yearDisplayItem = remember(albumRecordedYear, albumSongs) {
-        albumRecordedYear?.let { year ->
-            buildAlbumMetadataDisplayItem(
-                name = year,
-                songs = mainViewModel.getSongsForMetadataCategory("year", year),
-                mainViewModel = mainViewModel,
-                fallbackSong = albumSongs.firstOrNull(),
-                categoryType = "year"
-            )
-        }
-    }
-    val genreDisplayItems = remember(albumGenres, albumSongs) {
-        albumGenres.map { genre ->
-            buildAlbumMetadataDisplayItem(
-                name = genre,
-                songs = mainViewModel.getSongsForMetadataCategory("genre", genre),
-                mainViewModel = mainViewModel,
-                fallbackSong = albumSongs.firstOrNull(),
-                categoryType = "genre"
-            )
-        }
-    }
-    val artistDisplayItems = remember(participatingArtists, albumSongs, librarySongs, showAlbumArtists, parseFeaturedArtists) {
-        participatingArtists.map { artist ->
-            // The artist section on an album page describes the tracks actually
-            // performed by this artist. Album-artist participation must not
-            // inflate the song count shown for the current album.
-            val artistSongs = albumSongs.filter {
-                artistNamesForSong(it, parseFeaturedArtists).any { name ->
-                    name.equals(artist, ignoreCase = com.ella.music.data.NameSplitConfigStore.tagIgnoreCase)
-                }
-            }
-            val artistAlbums = mainViewModel.getParticipatedAlbumsForArtist(artist) +
-                if (showAlbumArtists) mainViewModel.getReleaseAlbumsForArtist(artist) else emptyList()
-            buildAlbumMetadataDisplayItem(
-                name = artist,
-                songs = artistSongs,
-                mainViewModel = mainViewModel,
-                fallbackSong = albumSongs.firstOrNull(),
-                albumCountOverride = artistAlbums.distinctBy { it.id }.size,
-                artistCoverName = artist,
-                // Counts stay scoped to this album's participating tracks, but the artist image
-                // must use the library-wide #266 priority chain so album pages do not pick a
-                // collaboration cover merely because it appears first on this album.
-                artistCoverSong = selectArtistCoverSong(librarySongs, artist)
-            )
-        }
-    }
-    val composerDisplayItems = remember(participatingComposers, albumSongs, librarySongs) {
-        participatingComposers.map { composer ->
-            buildAlbumMetadataDisplayItem(
-                name = composer,
-                songs = mainViewModel.getSongsForMetadataCategory("composer", composer),
-                mainViewModel = mainViewModel,
-                fallbackSong = albumSongs.firstOrNull(),
-                categoryType = "composer",
-                coverCandidates = librarySongs,
-                artistCoverName = composer,
-                artistCoverSong = selectMetadataCategoryCoverSong(librarySongs, "composer", composer) ?: selectArtistCoverSong(librarySongs, composer)
-            )
-        }
-    }
-    val arrangerDisplayItems = remember(participatingArrangers, albumSongs, librarySongs) {
-        participatingArrangers.map { arranger ->
-            buildAlbumMetadataDisplayItem(
-                name = arranger,
-                songs = mainViewModel.getSongsForMetadataCategory("arranger", arranger),
-                mainViewModel = mainViewModel,
-                fallbackSong = albumSongs.firstOrNull(),
-                categoryType = "arranger",
-                coverCandidates = librarySongs,
-                artistCoverName = arranger,
-                artistCoverSong = selectMetadataCategoryCoverSong(librarySongs, "arranger", arranger) ?: selectArtistCoverSong(librarySongs, arranger)
-            )
-        }
-    }
-    val lyricistDisplayItems = remember(participatingLyricists, albumSongs, librarySongs) {
-        participatingLyricists.map { lyricist ->
-            buildAlbumMetadataDisplayItem(
-                name = lyricist,
-                songs = mainViewModel.getSongsForMetadataCategory("lyricist", lyricist),
-                mainViewModel = mainViewModel,
-                fallbackSong = albumSongs.firstOrNull(),
-                categoryType = "lyricist",
-                coverCandidates = librarySongs,
-                artistCoverName = lyricist,
-                artistCoverSong = selectMetadataCategoryCoverSong(librarySongs, "lyricist", lyricist) ?: selectArtistCoverSong(librarySongs, lyricist)
-            )
-        }
-    }
-    val producerDisplayItems = remember(participatingProducers, albumSongs, librarySongs) {
-        participatingProducers.map { producer ->
-            buildAlbumMetadataDisplayItem(
-                name = producer,
-                songs = mainViewModel.getSongsForMetadataCategory("producer", producer),
-                mainViewModel = mainViewModel,
-                fallbackSong = albumSongs.firstOrNull(),
-                categoryType = "producer",
-                coverCandidates = librarySongs,
-                artistCoverName = producer,
-                artistCoverSong = selectMetadataCategoryCoverSong(librarySongs, "producer", producer) ?: selectArtistCoverSong(librarySongs, producer)
-            )
-        }
-    }
     val listState = com.ella.music.ui.components.rememberDetailListState(albumId)
     // #777: expanded search gets its own scroll container — a "search page" inside
     // the screen — so result scrolling can never overwrite the page position.
@@ -715,7 +596,7 @@ fun AlbumDetailScreen(
         if (com.ella.music.ui.components.showLibraryLoadingPlaceholder(
                 libraryCacheLoaded = libraryCacheLoaded,
                 contentResolved = albumSongsResolved,
-                isEmpty = album == null && albumSongs.isEmpty()
+                isEmpty = !albumSongsResolved || (album == null && albumSongs.isEmpty())
             )
         ) {
             // Do not render AlbumHeader's "unknown album" fallback while a cold-start cache is
@@ -904,26 +785,37 @@ fun AlbumDetailScreen(
                 albumCopyright.isNotBlank() ||
                 albumPublisher.isNotBlank() ||
                 (showFooterReleaseDate && !albumReleaseDate.isNullOrBlank()) ||
-                albumGenres.isNotEmpty() ||
-                participatingArtists.isNotEmpty() ||
-                participatingComposers.isNotEmpty() ||
-                participatingArrangers.isNotEmpty() ||
-                participatingLyricists.isNotEmpty() ||
-                participatingProducers.isNotEmpty() ||
+                albumSongs.isNotEmpty() ||
                 (showFooterReleaseDate && albumRecordedYear != null)
             ) {
                 item(key = "album-extra-info") {
+                    // Subscribe only when the lazy list needs the credits, not on first entry.
+                    val snapshot by mainViewModel.detailIndex.collectAsState()
+                    val index = snapshot?.takeIf {
+                        it.songs === librarySongs && it.albums === albums && it.revision == nameSplitRevision
+                    }
+                    val credits by key(index, albumId) {
+                        produceState(AlbumCredits(), albumSongs, albumRecordedYear, showAlbumArtists, parseFeaturedArtists) {
+                            if (index == null) return@produceState
+                            value = withContext(Dispatchers.Default) {
+                                buildAlbumCredits(
+                                    index, mainViewModel, albumSongs, albumRecordedYear, showAlbumArtists,
+                                    parseFeaturedArtists
+                                )
+                            }
+                        }
+                    }
                     AlbumCopyrightFooter(
                         copyright = albumCopyright,
                         publisher = albumPublisher,
                         releaseDate = albumReleaseDate,
-                        genres = genreDisplayItems,
-                        artists = artistDisplayItems,
-                        composers = composerDisplayItems,
-                        arrangers = arrangerDisplayItems,
-                        lyricists = lyricistDisplayItems,
-                        producers = producerDisplayItems,
-                        year = yearDisplayItem,
+                        genres = credits.genres,
+                        artists = credits.artists,
+                        composers = credits.composers,
+                        arrangers = credits.arrangers,
+                        lyricists = credits.lyricists,
+                        producers = credits.producers,
+                        year = credits.year,
                         mainViewModel = mainViewModel,
                         artistCoverFolderUri = artistCoverFolderUri,
                         onGenreClick = { genre -> onNavigateToMetadataCategory("genre", genre) },
@@ -1347,18 +1239,82 @@ private fun Map<String, List<String>>.firstRecordedDateValue(): String? {
 private fun String.normalizedTagName(): String =
     uppercase(Locale.ROOT).filter { it.isLetterOrDigit() }
 
+private data class AlbumCredits(
+    val year: AlbumMetadataDisplayItem? = null,
+    val genres: List<AlbumMetadataDisplayItem> = emptyList(),
+    val artists: List<AlbumMetadataDisplayItem> = emptyList(),
+    val composers: List<AlbumMetadataDisplayItem> = emptyList(),
+    val arrangers: List<AlbumMetadataDisplayItem> = emptyList(),
+    val lyricists: List<AlbumMetadataDisplayItem> = emptyList(),
+    val producers: List<AlbumMetadataDisplayItem> = emptyList()
+)
+
+private fun CoroutineScope.buildAlbumCredits(
+    index: DetailLibraryIndex,
+    mainViewModel: MainViewModel,
+    albumSongs: List<Song>,
+    albumRecordedYear: String?,
+    showAlbumArtists: Boolean,
+    parseFeaturedArtists: Boolean
+): AlbumCredits {
+    fun names(field: (Song) -> List<String>) =
+        albumSongs.flatMap(field).distinctBy { it.lowercase(Locale.ROOT) }
+
+    fun category(type: String, name: String): AlbumMetadataDisplayItem {
+        ensureActive()
+        val role = type != "year" && type != "genre"
+        val matches = index.category(type, name)
+        val cover = if (role) {
+            selectMatchedCategoryCoverSong(
+                type, name.tagIdentityKey(), matches, index.albumArtistTracks(name)
+            )
+        } else {
+            selectMetadataCategoryCoverSong(matches, type, name)
+        }
+        return buildAlbumMetadataDisplayItem(
+            name, matches, mainViewModel, albumSongs.firstOrNull(),
+            coverSong = cover,
+            artistCoverName = name.takeIf { role },
+            artistCoverSong = if (role) cover ?: index.artistCover(name) else null
+        )
+    }
+    val artists = albumSongs.flatMap { song ->
+        artistNamesForSong(song, parseFeaturedArtists).map { it to song }
+    }
+    val tracks = artists.groupBy({ it.first.tagIdentityKey() }, { it.second })
+    return AlbumCredits(
+        year = albumRecordedYear?.let { category("year", it) },
+        genres = names { splitGenreNames(it.genre) }.map { category("genre", it) },
+        artists = artists.map { it.first }.distinctBy { it.lowercase(Locale.ROOT) }.map { artist ->
+            ensureActive()
+            val appearances = index.participated(artist)
+            val count = if (showAlbumArtists) {
+                (appearances + index.released(artist)).distinctBy { it.id }.size
+            } else appearances.size
+            buildAlbumMetadataDisplayItem(
+                artist, tracks[artist.tagIdentityKey()].orEmpty(), mainViewModel,
+                albumSongs.firstOrNull(), albumCountOverride = count,
+                artistCoverName = artist, artistCoverSong = index.artistCover(artist)
+            )
+        },
+        composers = names { splitArtistNames(it.composer) }.map { category("composer", it) },
+        arrangers = names { splitArtistNames(it.arranger) }.map { category("arranger", it) },
+        lyricists = names { splitArtistNames(it.lyricist) }.map { category("lyricist", it) },
+        producers = names { splitArtistNames(it.producer) }.map { category("producer", it) }
+    )
+}
+
 private fun buildAlbumMetadataDisplayItem(
     name: String,
     songs: List<Song>,
     mainViewModel: MainViewModel,
     fallbackSong: Song?,
-    categoryType: String? = null,
-    coverCandidates: List<Song> = songs,
+    coverSong: Song? = null,
     albumCountOverride: Int? = null,
     artistCoverName: String? = null,
     artistCoverSong: Song? = null
 ): AlbumMetadataDisplayItem {
-    val representativeSong = categoryType?.let { selectMetadataCategoryCoverSong(coverCandidates, it, name) }
+    val representativeSong = coverSong
         ?: songs.firstOrNull()
         ?: fallbackSong
     return AlbumMetadataDisplayItem(

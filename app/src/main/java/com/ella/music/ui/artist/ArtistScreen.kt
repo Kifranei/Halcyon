@@ -55,10 +55,9 @@ import com.ella.music.R
 import com.ella.music.MusicVideoLauncher
 import com.ella.music.data.ArtistCoverKind
 import com.ella.music.data.CategoryResumeKeys
-import com.ella.music.data.LibraryAlbumAggregator
+import com.ella.music.data.NameSplitConfigStore
 import com.ella.music.data.playbackSourcesForSongs
 import com.ella.music.data.model.Song
-import com.ella.music.data.model.albumIdentityId
 import com.ella.music.data.model.playlistIdentityKey
 import com.ella.music.ui.LibrarySortUiState
 import com.ella.music.ui.components.ConfirmDangerDialog
@@ -165,12 +164,10 @@ fun ArtistScreen(
     var musicVideoInfoTarget by remember { mutableStateOf<ArtistMusicVideo?>(null) }
     val requestDeleteSongs = rememberSongDeleteRequester(mainViewModel)
 
-    val artistSongsState by produceState<List<Song>?>(null, songs, artistName) {
-        value = withContext(Dispatchers.Default) {
-            mainViewModel.getSongsForArtist(artistName)
-        }
-    }
-    val artistSongs = artistSongsState.orEmpty()
+    val revision by NameSplitConfigStore.revision.collectAsState()
+    val snapshot by mainViewModel.detailIndex.collectAsState()
+    val index = snapshot?.takeIf { it.songs === songs && it.albums === albums && it.revision == revision }
+    val artistSongs = index?.tracks(artistName).orEmpty()
     val artistMusicVideoState by produceState(
         initialValue = emptyList<ArtistMusicVideo>() to true,
         artistSongs,
@@ -243,23 +240,11 @@ fun ArtistScreen(
     val sortedArtistMusicVideos = remember(filteredArtistMusicVideos, musicVideoSortMode) {
         filteredArtistMusicVideos.sortedForArtistMusicVideo(musicVideoSortMode)
     }
-    val participatedAlbums = remember(albums, songs, artistName) {
-        mainViewModel.getParticipatedAlbumsForArtist(artistName)
-    }
-    val releaseAlbums = remember(albums, songs, artistName) {
-        mainViewModel.getReleaseAlbumsForArtist(artistName)
-    }
-    val showReleaseAlbums = remember(albums, songs, artistName, showAlbumArtists, artistSongs) {
-        mainViewModel.hasAlbumArtistTags() &&
-            releaseAlbums.isNotEmpty() &&
-            (showAlbumArtists || artistSongs.isEmpty())
-    }
-    val albumDurations = remember(songs) {
-        LibraryAlbumAggregator.durationsByAlbumIdentity(songs)
-    }
-    val representativeSongsByAlbumId = remember(songs) {
-        LibraryAlbumAggregator.representativeSongsByAlbumIdentity(songs)
-    }
+    val participatedAlbums = index?.participated(artistName).orEmpty()
+    val releaseAlbums = index?.released(artistName).orEmpty()
+    val showReleaseAlbums = releaseAlbums.isNotEmpty() && (showAlbumArtists || artistSongs.isEmpty())
+    val albumDurations = index?.albumDurations.orEmpty()
+    val librarySongsByAlbumId = index?.albumSongs.orEmpty()
     val filteredParticipatedAlbums = remember(participatedAlbums, artistQuery) {
         if (artistQuery.isBlank()) {
             participatedAlbums
@@ -290,18 +275,10 @@ fun ArtistScreen(
     val sortedReleaseAlbums = remember(filteredReleaseAlbums, albumSortMode, albumDurations) {
         filteredReleaseAlbums.sortedForArtistAlbumDetail(albumSortMode, albumDurations)
     }
-    val hasComposerCategory = remember(songs, artistName) {
-        mainViewModel.hasMetadataCategory("composer", artistName)
-    }
-    val hasArrangerCategory = remember(songs, artistName) {
-        mainViewModel.hasMetadataCategory("arranger", artistName)
-    }
-    val hasLyricistCategory = remember(songs, artistName) {
-        mainViewModel.hasMetadataCategory("lyricist", artistName)
-    }
-    val hasProducerCategory = remember(songs, artistName) {
-        mainViewModel.hasMetadataCategory("producer", artistName)
-    }
+    val hasComposerCategory = !index?.category("composer", artistName).isNullOrEmpty()
+    val hasArrangerCategory = !index?.category("arranger", artistName).isNullOrEmpty()
+    val hasLyricistCategory = !index?.category("lyricist", artistName).isNullOrEmpty()
+    val hasProducerCategory = !index?.category("producer", artistName).isNullOrEmpty()
     val neteaseArtistUrl by produceState<String?>(initialValue = null, artistName, songs) {
         value = mainViewModel.getNeteaseArtistUrlForArtist(artistName)
     }
@@ -380,9 +357,7 @@ fun ArtistScreen(
         }
     }
 
-    val representativeCoverSong = remember(songs, artistName) {
-        selectArtistCoverSong(songs, artistName)
-    }
+    val representativeCoverSong = index?.artistCover(artistName)
     // The representative song is still chosen by the #266 policy above. Use the unscaled
     // artwork source so the header and long-press preview are not capped at the 512px
     // artist-image decode (#609).
@@ -440,9 +415,6 @@ fun ArtistScreen(
         }
     }
     val artistCoverCarousel by mainViewModel.settingsManager.artistCoverCarousel.collectAsState(initial = true)
-    val librarySongsByAlbumId = remember(songs) {
-        songs.groupBy { it.albumIdentityId() }
-    }
     val randomParticipatedAlbumSongs = remember(sortedParticipatedAlbums, librarySongsByAlbumId) {
         sortedParticipatedAlbums
             .flatMap { album -> librarySongsByAlbumId[album.id].orEmpty() }
@@ -682,7 +654,7 @@ fun ArtistScreen(
         // momentarily empty; show a spinner instead of flashing the empty/"not found" content.
         val showLibraryLoading = com.ella.music.ui.components.showLibraryLoadingPlaceholder(
             libraryCacheLoaded = libraryCacheLoaded,
-            contentResolved = artistSongsState != null,
+            contentResolved = index != null,
             isEmpty = artistSongs.isEmpty()
         )
         if (showLibraryLoading) {
@@ -879,7 +851,7 @@ fun ArtistScreen(
                             album = album,
                             duration = albumDurations[album.id] ?: 0L,
                             albumArtUri = albumArtUri,
-                            representativeSong = representativeSongsByAlbumId[album.id],
+                            representativeSong = librarySongsByAlbumId[album.id]?.firstOrNull(),
                             loadCoverArt = mainViewModel::getLargeCoverArtBitmap,
                             contextArtistName = artistName,
                             selectionMode = selection.selectionMode,
@@ -936,7 +908,7 @@ fun ArtistScreen(
                             album = album,
                             duration = albumDurations[album.id] ?: 0L,
                             albumArtUri = albumArtUri,
-                            representativeSong = representativeSongsByAlbumId[album.id],
+                            representativeSong = librarySongsByAlbumId[album.id]?.firstOrNull(),
                             loadCoverArt = mainViewModel::getLargeCoverArtBitmap,
                             contextArtistName = artistName,
                             selectionMode = selection.selectionMode,

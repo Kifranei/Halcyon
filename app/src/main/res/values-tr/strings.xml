@@ -1597,9 +1597,9 @@
     <string name="settings_live_update_lyric_secondary_pronunciation">Telaffuz</string>
     <string name="settings_media_notification_buttons">Medya bildirimi düğmeleri</string>
     <string name="settings_media_notification_buttons_summary">Medya bildirimlerindeki iki ekstra düğmeyi seçin</string>
-    <string name="settings_media_notification_buttons_playback_desktop">Çalma modu, masaüstü şarkı sözleri</string>
-    <string name="settings_media_notification_buttons_playback_favorite">Çalma modu, favori</string>
-    <string name="settings_media_notification_buttons_desktop_favorite">Masaüstü şarkı sözleri, favori</string>
+    <string name="settings_notification_left">Sol düğme</string>
+    <string name="settings_notification_right">Sağ düğme</string>
+    <string name="notification_action_close_app">Uygulamayı kapat</string>
     <string name="settings_mini_player_cover_rotation">Mini oynatıcı kapağını döndür</string>
     <string name="settings_mini_player_cover_rotation_summary">Çalma sırasında mini oynatıcı kapağını döndürün; kapağı statik tutmak için devre dışı bırakın</string>
     <string name="settings_enable_lyricon">Lyricon\'u etkinleştir</string>

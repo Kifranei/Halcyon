@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: "Build type"
+        description: "Debug (arm64) or signed release (main only, all ABIs)"
         required: true
         default: "debug"
         type: choice
@@ -22,17 +22,26 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-build-${{ github.ref }}
+  group: android-build-${{ github.ref }}-${{ inputs.build_type || 'debug' }}
   cancel-in-progress: true
 
 jobs:
-  build-arm64:
-    name: Build arm64-v8a APK
+  build:
+    name: Build ${{ inputs.build_type || 'debug' }} APK
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout Halcyon
+      - name: Require main for release signing
+        if: inputs.build_type == 'release' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Select main to build signed releases."
+          exit 1
+
+      - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Check application license provenance
         run: python3 tools/check_licenses.py
@@ -42,7 +51,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -52,50 +60,50 @@ jobs:
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses || true
-          sdkmanager \
+          sdkmanager --channel=3 \
             "platform-tools" \
+            "platforms;android-37.0" \
+            "platforms;android-37.2" \
+            "build-tools;37.0.0" \
             "cmake;3.22.1" \
             "ndk;28.2.13676358"
-          if ! sdkmanager --channel=3 "platforms;android-37"; then
-            echo "platforms;android-37 is unavailable from sdkmanager; using android-36 as a CI compatibility platform."
-            sdkmanager "platforms;android-36"
-            mkdir -p "$ANDROID_HOME/platforms/android-37"
-            cp -a "$ANDROID_HOME/platforms/android-36/." "$ANDROID_HOME/platforms/android-37/"
-            sed -i 's/AndroidVersion.ApiLevel=36/AndroidVersion.ApiLevel=37/' "$ANDROID_HOME/platforms/android-37/source.properties"
-          fi
-          sdkmanager --channel=3 "build-tools;37.0.0" || sdkmanager "build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: ${{ inputs.build_type == 'release' }}
 
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
       - name: Build debug APK
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_type == 'debug' }}
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: ./gradlew --no-daemon :app:assembleDebug -PellaAbi=arm64-v8a --stacktrace
 
-      - name: Build release APK
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' }}
+      - name: Build signed release APKs
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && github.ref == 'refs/heads/main'
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
-          ALLOW_DEBUG_SIGNED_RELEASE: "true"
-        run: ./gradlew --no-daemon :app:assembleRelease -PellaAbi=arm64-v8a --stacktrace
-
-      - name: List APK outputs
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
         run: |
-          find app/build/outputs/apk -type f -name "*.apk" -print -exec ls -lh {} \;
-          find app/build/outputs/renamed-apk -type f -name "*.APK" -print -exec ls -lh {} \; || true
+          : "${RELEASE_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64}"
+          : "${RELEASE_STORE_PASSWORD:?Missing RELEASE_STORE_PASSWORD}"
+          : "${RELEASE_KEY_ALIAS:?Missing RELEASE_KEY_ALIAS}"
+          : "${RELEASE_KEY_PASSWORD:?Missing RELEASE_KEY_PASSWORD}"
+          export RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$RELEASE_STORE_FILE"' EXIT
+          umask 077
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RELEASE_STORE_FILE"
+          unset RELEASE_KEYSTORE_BASE64
+          test -s "$RELEASE_STORE_FILE"
+          CI=false ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Halcyon-arm64-v8a-${{ github.sha }}
-          path: |
-            app/build/outputs/apk/debug/*arm64-v8a*.apk
-            app/build/outputs/apk/release/*arm64-v8a*.apk
-            app/build/outputs/renamed-apk/debug/*arm64-v8a*.APK
-            app/build/outputs/renamed-apk/release/*arm64-v8a*.APK
+          name: ${{ github.event.repository.name }}-${{ inputs.build_type || 'debug' }}-${{ github.sha }}
+          path: app/build/outputs/renamed-apk/${{ inputs.build_type || 'debug' }}/*.APK
           if-no-files-found: error

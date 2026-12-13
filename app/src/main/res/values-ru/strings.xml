@@ -2291,9 +2291,9 @@
     <string name="settings_live_update_lyric_secondary_pronunciation">Произношение</string>
     <string name="settings_media_notification_buttons">Кнопки уведомления мультимедиа</string>
     <string name="settings_media_notification_buttons_summary">Выберите две дополнительные кнопки в медиауведомлении</string>
-    <string name="settings_media_notification_buttons_playback_desktop">Режим воспроизведения, текст на рабочем столе</string>
-    <string name="settings_media_notification_buttons_playback_favorite">Режим воспроизведения, избранное</string>
-    <string name="settings_media_notification_buttons_desktop_favorite">Текст на рабочем столе, избранное</string>
+    <string name="settings_notification_left">Левая кнопка</string>
+    <string name="settings_notification_right">Правая кнопка</string>
+    <string name="notification_action_close_app">Закрыть приложение</string>
     <string name="notification_channel_live_lyrics">Live-текст</string>
     <string name="notification_channel_live_lyrics_description">Уведомление Android Live Updates с текстом текущей песни</string>
     <string name="settings_xiaomi_super_island_custom">Super Island customization</string>

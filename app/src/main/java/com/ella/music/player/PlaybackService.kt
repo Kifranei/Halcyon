@@ -1,5 +1,6 @@
 package com.ella.music.player
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.os.SystemClock
 import android.content.Intent
@@ -103,6 +104,7 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_TOGGLE_FAVORITE = "com.ella.music.action.TOGGLE_FAVORITE"
         const val ACTION_TOGGLE_DESKTOP_LYRIC = "com.ella.music.action.TOGGLE_DESKTOP_LYRIC"
         const val ACTION_TOGGLE_SHUFFLE = "com.ella.music.action.TOGGLE_SHUFFLE"
+        const val ACTION_CLOSE_APP = "com.ella.music.action.CLOSE_APP"
         const val ACTION_UPDATE_NOTIFICATION_LYRIC =
             "com.ella.music.action.UPDATE_NOTIFICATION_LYRIC"
         const val ACTION_SYNC_PLAYBACK_MODE = "com.ella.music.action.SYNC_PLAYBACK_MODE"
@@ -1234,6 +1236,19 @@ class PlaybackService : MediaLibraryService() {
 
     fun handleNotificationCustomAction(action: String): Boolean {
         return when (action) {
+            ACTION_CLOSE_APP -> {
+                if (SettingsManager.MEDIA_NOTIFICATION_BUTTON_CLOSE !in mediaNotificationButtonIds) return false
+                // Finish the Media3 command before tearing down its session and UI controllers.
+                mainExecutor.execute {
+                    pauseAllPlayersAndStopSelf()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    getSystemService(ActivityManager::class.java).appTasks.forEach { task ->
+                        runCatching { task.finishAndRemoveTask() }
+                    }
+                }
+                true
+            }
+
             ACTION_TOGGLE_SHUFFLE -> {
                 AppLogStore.info(this, TAG, "NotificationAction playback mode clicked")
                 mediaSession?.player?.let { player ->
@@ -1398,20 +1413,44 @@ class PlaybackService : MediaLibraryService() {
         return true
     }
 
+    internal data class NotificationAction(val command: String, val icon: Int, val title: String)
+
+    internal fun notificationAction(slot: Int, song: Song?): NotificationAction {
+        return when (mediaNotificationButtonIds[slot]) {
+            SettingsManager.MEDIA_NOTIFICATION_BUTTON_CLOSE -> NotificationAction(
+                ACTION_CLOSE_APP, R.drawable.ic_notification_close, getString(R.string.notification_action_close_app)
+            )
+            SettingsManager.MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC -> NotificationAction(
+                ACTION_TOGGLE_DESKTOP_LYRIC, desktopLyricNotificationIcon(),
+                getString(R.string.notification_action_desktop_lyric)
+            )
+            SettingsManager.MEDIA_NOTIFICATION_BUTTON_FAVORITE -> {
+                val favorite = song != null && PlaylistStore.getInstance(this).isFavorite(song)
+                NotificationAction(
+                    ACTION_TOGGLE_FAVORITE,
+                    if (favorite) R.drawable.ic_notification_favorite_filled else R.drawable.ic_notification_favorite,
+                    getString(if (favorite) R.string.common_unfavorite else R.string.common_favorite)
+                )
+            }
+            else -> notificationPlaybackModeAction()
+        }
+    }
+
     @OptIn(UnstableApi::class)
     private fun updateMediaButtonPreferences() {
         val session = mediaSession ?: return
         val player = session.player
-
         val currentSong = player.currentMediaItem?.toSongFromMediaItemExtras()
-        val isFavorite = currentSong?.let {
-            PlaylistStore.getInstance(this).isFavorite(it)
-        } == true
-
-        appShuffleEnabled = loadAppShuffleEnabled()
-        val playbackModeAction = player.notificationPlaybackModeAction()
-        val selectedButtons = mediaNotificationButtonIds.toSet()
         val buttons = mutableListOf<CommandButton>()
+
+        fun addButton(slot: Int) {
+            val action = notificationAction(slot, currentSong)
+            buttons += CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setDisplayName(action.title)
+                .setCustomIconResId(action.icon)
+                .setSessionCommand(SessionCommand(action.command, Bundle.EMPTY))
+                .build()
+        }
 
         if (player.shouldPublishOplusTranslationAction()) {
             buttons += CommandButton.Builder(CommandButton.ICON_UNDEFINED)
@@ -1421,27 +1460,7 @@ class PlaybackService : MediaLibraryService() {
                 .build()
         }
 
-        if (SettingsManager.MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC in selectedButtons) {
-            buttons += CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                .setDisplayName(getString(R.string.notification_action_desktop_lyric))
-                .setCustomIconResId(desktopLyricNotificationIcon())
-                .setSessionCommand(SessionCommand(ACTION_TOGGLE_DESKTOP_LYRIC, Bundle.EMPTY))
-                .build()
-        }
-
-        if (SettingsManager.MEDIA_NOTIFICATION_BUTTON_FAVORITE in selectedButtons) {
-            buttons += CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                .setDisplayName(if (isFavorite) getString(R.string.common_unfavorite) else getString(R.string.common_favorite))
-                .setCustomIconResId(
-                    if (isFavorite) {
-                        R.drawable.ic_notification_favorite_filled
-                    } else {
-                        R.drawable.ic_notification_favorite
-                    }
-                )
-                .setSessionCommand(SessionCommand(ACTION_TOGGLE_FAVORITE, Bundle.EMPTY))
-                .build()
-        }
+        addButton(0)
 
         buttons += CommandButton.Builder(CommandButton.ICON_PREVIOUS)
             .setDisplayName(getString(R.string.common_previous))
@@ -1469,13 +1488,7 @@ class PlaybackService : MediaLibraryService() {
             .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
             .build()
 
-        if (SettingsManager.MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE in selectedButtons) {
-            buttons += CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                .setDisplayName(playbackModeAction.title)
-                .setCustomIconResId(playbackModeAction.icon)
-                .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
-                .build()
-        }
+        addButton(1)
 
         session.setMediaButtonPreferences(ImmutableList.copyOf(buttons))
     }
@@ -1509,33 +1522,28 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
-    private data class MediaButtonPlaybackModeAction(
-        val icon: Int,
-        val title: String
-    )
-
-    private fun Player.notificationPlaybackModeAction(): MediaButtonPlaybackModeAction {
+    private fun notificationPlaybackModeAction(): NotificationAction {
         // The player page persists shuffle/repeat out-of-band; Media3's player fields can lag
         // one event behind a tap on the player page.
         appShuffleEnabled = loadAppShuffleEnabled()
         val persistedRepeat = loadAppRepeatMode()
         return when {
-            appShuffleEnabled -> MediaButtonPlaybackModeAction(
+            appShuffleEnabled -> NotificationAction(ACTION_TOGGLE_SHUFFLE,
                 icon = R.drawable.ic_notification_shuffle,
                 title = getString(R.string.notification_action_shuffle)
             )
 
-            persistedRepeat == Player.REPEAT_MODE_ONE -> MediaButtonPlaybackModeAction(
+            persistedRepeat == Player.REPEAT_MODE_ONE -> NotificationAction(ACTION_TOGGLE_SHUFFLE,
                 icon = R.drawable.ic_repeat_one,
                 title = getString(R.string.notification_action_repeat_one)
             )
 
-            persistedRepeat == Player.REPEAT_MODE_ALL -> MediaButtonPlaybackModeAction(
+            persistedRepeat == Player.REPEAT_MODE_ALL -> NotificationAction(ACTION_TOGGLE_SHUFFLE,
                 icon = R.drawable.ic_repeat,
                 title = getString(R.string.notification_action_repeat_all)
             )
 
-            else -> MediaButtonPlaybackModeAction(
+            else -> NotificationAction(ACTION_TOGGLE_SHUFFLE,
                 icon = R.drawable.ic_playback_order,
                 title = getString(R.string.notification_action_order)
             )

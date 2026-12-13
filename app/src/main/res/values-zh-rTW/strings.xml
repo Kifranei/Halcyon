@@ -2341,9 +2341,9 @@
     <string name="settings_live_update_lyric_secondary_pronunciation">注音</string>
     <string name="settings_media_notification_buttons">媒體通知按鈕</string>
     <string name="settings_media_notification_buttons_summary">選擇媒體通知上顯示的兩個自訂按鈕</string>
-    <string name="settings_media_notification_buttons_playback_desktop">播放模式、桌面歌詞</string>
-    <string name="settings_media_notification_buttons_playback_favorite">播放模式、最愛</string>
-    <string name="settings_media_notification_buttons_desktop_favorite">桌面歌詞、最愛</string>
+    <string name="settings_notification_left">左側按鈕</string>
+    <string name="settings_notification_right">右側按鈕</string>
+    <string name="notification_action_close_app">關閉應用程式</string>
     <string name="notification_channel_live_lyrics">Live 歌詞</string>
     <string name="notification_channel_live_lyrics_description">顯示目前歌曲歌詞的 Android Live Updates 通知</string>
     <string name="settings_xiaomi_super_island_custom">Super Island customization</string>

@@ -19,6 +19,15 @@ internal fun selectMetadataCategoryCoverSong(
     } else {
         emptyList()
     }
+    return selectMatchedCategoryCoverSong(type, target, matched, albumArtistMatched)
+}
+
+internal fun selectMatchedCategoryCoverSong(
+    type: String,
+    target: String,
+    matched: List<Song>,
+    albumArtistMatched: List<Song>
+): Song? {
     if (matched.isEmpty() && albumArtistMatched.isEmpty()) return null
 
     fun hasUsableCover(song: Song): Boolean = song.coverUrl.isNotBlank() || song.albumId > 0L

@@ -2304,9 +2304,9 @@
     <string name="settings_live_update_lyric_secondary_pronunciation">発音</string>
     <string name="settings_media_notification_buttons">メディア通知ボタン</string>
     <string name="settings_media_notification_buttons_summary">メディア通知に表示する2つの追加ボタンを選びます</string>
-    <string name="settings_media_notification_buttons_playback_desktop">再生モード、デスクトップ歌詞</string>
-    <string name="settings_media_notification_buttons_playback_favorite">再生モード、お気に入り</string>
-    <string name="settings_media_notification_buttons_desktop_favorite">デスクトップ歌詞、お気に入り</string>
+    <string name="settings_notification_left">左側のボタン</string>
+    <string name="settings_notification_right">右側のボタン</string>
+    <string name="notification_action_close_app">アプリを閉じる</string>
     <string name="notification_channel_live_lyrics">Live 歌詞</string>
     <string name="notification_channel_live_lyrics_description">現在の曲の歌詞を表示する Android Live Updates 通知</string>
     <string name="settings_xiaomi_super_island_custom">Super Island customization</string>

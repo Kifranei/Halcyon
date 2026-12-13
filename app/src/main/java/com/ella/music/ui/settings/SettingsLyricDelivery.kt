@@ -2,6 +2,7 @@ package com.ella.music.ui.settings
 
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -578,47 +579,33 @@ internal fun SettingsLyricOutputControls(
     val mediaNotificationButtonIds by settingsManager.mediaNotificationButtonIds.collectAsState(
         initial = SettingsManager.DEFAULT_MEDIA_NOTIFICATION_BUTTON_IDS
     )
-    val mediaNotificationButtonPairs = remember {
-        listOf(
-            listOf(
-                SettingsManager.MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE,
-                SettingsManager.MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC
-            ),
-            listOf(
-                SettingsManager.MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE,
-                SettingsManager.MEDIA_NOTIFICATION_BUTTON_FAVORITE
-            ),
-            listOf(
-                SettingsManager.MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC,
-                SettingsManager.MEDIA_NOTIFICATION_BUTTON_FAVORITE
-            )
-        )
+    val choices = SettingsManager.MEDIA_NOTIFICATION_BUTTON_IDS
+    val buttonEntries = choices.map { id ->
+        val label = when (id) {
+            SettingsManager.MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE -> R.string.player_quick_playback_mode
+            SettingsManager.MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC -> R.string.notification_action_desktop_lyric
+            SettingsManager.MEDIA_NOTIFICATION_BUTTON_FAVORITE -> R.string.common_favorite
+            else -> R.string.notification_action_close_app
+        }
+        DropdownItem(title = stringResource(label))
     }
-    val mediaNotificationButtonLabels = listOf(
-        stringResource(R.string.settings_media_notification_buttons_playback_desktop),
-        stringResource(R.string.settings_media_notification_buttons_playback_favorite),
-        stringResource(R.string.settings_media_notification_buttons_desktop_favorite)
-    )
-    val mediaNotificationButtonEntries = remember(mediaNotificationButtonLabels) {
-        mediaNotificationButtonLabels.map { DropdownItem(title = it) }
-    }
-    val selectedMediaNotificationButtonPair = mediaNotificationButtonPairs
-        .indexOfFirst { it.toSet() == mediaNotificationButtonIds.toSet() }
-        .takeIf { it >= 0 }
-        ?: 1
     // search-anchor:start
     SettingsSearchAnchor(R.string.settings_media_notification_buttons) {
-    EllaSpinnerPreference(
-        title = stringResource(R.string.settings_media_notification_buttons),
-        summary = stringResource(R.string.settings_media_notification_buttons_summary),
-        items = mediaNotificationButtonEntries,
-        selectedIndex = selectedMediaNotificationButtonPair,
-        onSelectedIndexChange = { index ->
-            mediaNotificationButtonPairs.getOrNull(index)?.let { selected ->
-                scope.launch { settingsManager.setMediaNotificationButtonIds(selected) }
+        Column {
+            mediaNotificationButtonIds.forEachIndexed { slot, id ->
+                EllaSpinnerPreference(
+                    title = stringResource(
+                        if (slot == 0) R.string.settings_notification_left else R.string.settings_notification_right
+                    ),
+                    summary = stringResource(R.string.settings_media_notification_buttons),
+                    items = buttonEntries,
+                    selectedIndex = choices.indexOf(id),
+                    onSelectedIndexChange = { index ->
+                        scope.launch { settingsManager.setMediaNotificationButton(slot, choices[index]) }
+                    }
+                )
             }
         }
-    )
     } // search-anchor:end
 
 }

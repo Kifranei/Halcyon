@@ -2304,9 +2304,9 @@
     <string name="settings_live_update_lyric_secondary_pronunciation">Aussprache</string>
     <string name="settings_media_notification_buttons">Medienbenachrichtigungs-Schaltflächen</string>
     <string name="settings_media_notification_buttons_summary">Die zwei zusätzlichen Tasten der Medienbenachrichtigung wählen</string>
-    <string name="settings_media_notification_buttons_playback_desktop">Wiedergabemodus, Desktop-Lyrics</string>
-    <string name="settings_media_notification_buttons_playback_favorite">Wiedergabemodus, Favorit</string>
-    <string name="settings_media_notification_buttons_desktop_favorite">Desktop-Lyrics, Favorit</string>
+    <string name="settings_notification_left">Linke Taste</string>
+    <string name="settings_notification_right">Rechte Taste</string>
+    <string name="notification_action_close_app">App schließen</string>
     <string name="notification_channel_live_lyrics">Live-Liedtexte</string>
     <string name="notification_channel_live_lyrics_description">Android-Live-Updates-Benachrichtigung für den Liedtext des aktuellen Titels</string>
     <string name="settings_xiaomi_super_island_custom">Super Island customization</string>

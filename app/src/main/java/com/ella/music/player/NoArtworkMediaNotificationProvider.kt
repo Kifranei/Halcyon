@@ -23,8 +23,6 @@ import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
 import com.ella.music.R
-import com.ella.music.data.PlaylistStore
-import com.ella.music.data.SettingsManager
 import com.google.common.collect.ImmutableList
 
 @OptIn(UnstableApi::class)
@@ -38,10 +36,6 @@ internal class NoArtworkMediaNotificationProvider(
         const val FLAG_ONLY_UPDATE_TICKER_FALLBACK = 0x2000000
         const val LARGE_ICON_MAX_SIZE = 512
     }
-    private data class PlaybackModeAction(
-        val icon: Int,
-        val title: String
-    )
 
     private val largeIconCache = object : LruCache<String, Bitmap>(6 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount / 1024
@@ -137,28 +131,11 @@ internal class NoArtworkMediaNotificationProvider(
         }
 
         val currentSong = player.currentMediaItem?.toSongFromMediaItemExtras()
-        val isFavorite = currentSong?.let {
-            PlaylistStore.getInstance(service).isFavorite(it)
-        } == true
-        val playbackModeAction = player.playbackModeAction()
-        val selectedButtons = service.mediaNotificationButtonIds.toSet()
-
-        if (SettingsManager.MEDIA_NOTIFICATION_BUTTON_DESKTOP_LYRIC in selectedButtons) {
-            addCustomAction(
-                PlaybackService.ACTION_TOGGLE_DESKTOP_LYRIC,
-                service.desktopLyricNotificationIcon(),
-                service.getString(R.string.notification_action_desktop_lyric),
-                compact = false
-            )
+        fun addButton(slot: Int) {
+            val action = service.notificationAction(slot, currentSong)
+            addCustomAction(action.command, action.icon, action.title)
         }
-        if (SettingsManager.MEDIA_NOTIFICATION_BUTTON_FAVORITE in selectedButtons) {
-            addCustomAction(
-                PlaybackService.ACTION_TOGGLE_FAVORITE,
-                if (isFavorite) R.drawable.ic_notification_favorite_filled else R.drawable.ic_notification_favorite,
-                if (isFavorite) service.getString(R.string.common_unfavorite) else service.getString(R.string.common_favorite),
-                compact = false
-            )
-        }
+        addButton(0)
 
         addMediaAction(
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
@@ -185,14 +162,7 @@ internal class NoArtworkMediaNotificationProvider(
             compact = true
         )
 
-        if (SettingsManager.MEDIA_NOTIFICATION_BUTTON_PLAYBACK_MODE in selectedButtons) {
-            addCustomAction(
-                PlaybackService.ACTION_TOGGLE_SHUFFLE,
-                playbackModeAction.icon,
-                playbackModeAction.title,
-                compact = false
-            )
-        }
+        addButton(1)
 
         val style = MediaStyleNotificationHelper.MediaStyle(mediaSession)
             .setShowActionsInCompactView(*compactIndices.toIntArray())
@@ -234,32 +204,6 @@ internal class NoArtworkMediaNotificationProvider(
                 callback
             )
         )
-    }
-
-    private fun Player.playbackModeAction(): PlaybackModeAction {
-        val persistedRepeat = service.getSharedPreferences("ella_playback_state", android.content.Context.MODE_PRIVATE)
-            .getInt("app_repeat_mode", Player.REPEAT_MODE_OFF)
-        return when {
-            service.appShuffleEnabled -> PlaybackModeAction(
-                icon = R.drawable.ic_notification_shuffle,
-                title = service.getString(R.string.notification_action_shuffle)
-            )
-
-            persistedRepeat == Player.REPEAT_MODE_ONE -> PlaybackModeAction(
-                icon = R.drawable.ic_repeat_one,
-                title = service.getString(R.string.notification_action_repeat_one)
-            )
-
-            persistedRepeat == Player.REPEAT_MODE_ALL -> PlaybackModeAction(
-                icon = R.drawable.ic_repeat,
-                title = service.getString(R.string.notification_action_repeat_all)
-            )
-
-            else -> PlaybackModeAction(
-                icon = R.drawable.ic_playback_order,
-                title = service.getString(R.string.notification_action_order)
-            )
-        }
     }
 
     private fun resolveLargeIcon(metadata: MediaMetadata): Bitmap? {

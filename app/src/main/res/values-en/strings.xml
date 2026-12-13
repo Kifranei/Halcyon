@@ -2457,9 +2457,9 @@
     <string name="settings_live_update_lyric_secondary_pronunciation">Pronunciation</string>
     <string name="settings_media_notification_buttons">Media notification buttons</string>
     <string name="settings_media_notification_buttons_summary">Choose the two extra buttons on media notifications</string>
-    <string name="settings_media_notification_buttons_playback_desktop">Playback mode, desktop lyrics</string>
-    <string name="settings_media_notification_buttons_playback_favorite">Playback mode, favorite</string>
-    <string name="settings_media_notification_buttons_desktop_favorite">Desktop lyrics, favorite</string>
+    <string name="settings_notification_left">Left button</string>
+    <string name="settings_notification_right">Right button</string>
+    <string name="notification_action_close_app">Close app</string>
     <string name="notification_channel_live_lyrics">Live lyrics</string>
     <string name="notification_channel_live_lyrics_description">Android Live Updates notification for the current song lyric</string>
     <string name="settings_xiaomi_super_island_custom">Super Island customization</string>

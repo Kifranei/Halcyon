@@ -1597,9 +1597,9 @@
     <string name="settings_live_update_lyric_secondary_pronunciation">النطق</string>
     <string name="settings_media_notification_buttons">أزرار إشعار الوسائط</string>
     <string name="settings_media_notification_buttons_summary">اختر الزرين الإضافيين في إشعارات الوسائط</string>
-    <string name="settings_media_notification_buttons_playback_desktop">وضع التشغيل، كلمات سطح المكتب</string>
-    <string name="settings_media_notification_buttons_playback_favorite">وضع التشغيل، المفضلة</string>
-    <string name="settings_media_notification_buttons_desktop_favorite">كلمات سطح المكتب، المفضلة</string>
+    <string name="settings_notification_left">الزر الأيسر</string>
+    <string name="settings_notification_right">الزر الأيمن</string>
+    <string name="notification_action_close_app">إغلاق التطبيق</string>
     <string name="settings_mini_player_cover_rotation">تدوير غلاف المشغل المصغر</string>
     <string name="settings_mini_player_cover_rotation_summary">تدوير غلاف المشغل المصغر أثناء التشغيل؛ قم بالتعطيل للإبقاء على غلاف ثابت</string>
     <string name="settings_enable_lyricon">تفعيل Lyricon</string>

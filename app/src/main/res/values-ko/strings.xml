@@ -2304,9 +2304,9 @@
     <string name="settings_live_update_lyric_secondary_pronunciation">발음</string>
     <string name="settings_media_notification_buttons">미디어 알림 버튼</string>
     <string name="settings_media_notification_buttons_summary">미디어 알림에 표시할 두 개의 추가 버튼을 선택합니다</string>
-    <string name="settings_media_notification_buttons_playback_desktop">재생 모드, 데스크톱 가사</string>
-    <string name="settings_media_notification_buttons_playback_favorite">재생 모드, 즐겨찾기</string>
-    <string name="settings_media_notification_buttons_desktop_favorite">데스크톱 가사, 즐겨찾기</string>
+    <string name="settings_notification_left">왼쪽 버튼</string>
+    <string name="settings_notification_right">오른쪽 버튼</string>
+    <string name="notification_action_close_app">앱 종료</string>
     <string name="notification_channel_live_lyrics">Live 가사</string>
     <string name="notification_channel_live_lyrics_description">현재 곡의 가사를 표시하는 Android Live Updates 알림</string>
     <string name="settings_xiaomi_super_island_custom">Super Island customization</string>

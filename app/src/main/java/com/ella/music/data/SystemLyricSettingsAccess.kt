@@ -85,7 +85,7 @@ interface SystemLyricSettingsAccess {
     suspend fun setTickerEnabled(enabled: Boolean)
     suspend fun setTickerHideNotification(enabled: Boolean)
     suspend fun setTickerHeadsUpLyrics(enabled: Boolean)
-    suspend fun setMediaNotificationButtonIds(ids: List<String>)
+    suspend fun setMediaNotificationButton(slot: Int, id: String)
     suspend fun setLiveUpdateLyricEnabled(enabled: Boolean)
     suspend fun setLiveUpdateLyricMode(mode: Int)
     suspend fun setLiveUpdateLyricDisplayMode(mode: Int)
@@ -194,11 +194,11 @@ internal class SystemLyricSettingsAccessImpl(private val context: Context) : Sys
         context.dataStore.edit { it[KEY_TICKER_HEADS_UP_LYRICS] = enabled }
     }
 
-    override suspend fun setMediaNotificationButtonIds(ids: List<String>) {
+    override suspend fun setMediaNotificationButton(slot: Int, id: String) {
         context.dataStore.edit {
-            it[KEY_MEDIA_NOTIFICATION_BUTTONS] = normalizeMediaNotificationButtonIds(
-                ids.joinToString(",")
-            ).joinToString(",")
+            it[KEY_MEDIA_NOTIFICATION_BUTTONS] = SettingsManager.updateMediaNotificationButton(
+                it[KEY_MEDIA_NOTIFICATION_BUTTONS].orEmpty(), slot, id
+            )
         }
     }
 

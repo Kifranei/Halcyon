@@ -89,6 +89,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val albums: StateFlow<List<Album>> = repository.albums
+    internal val detailIndex = detailLibraryIndex(viewModelScope, songs, albums)
 
     val isScanning: StateFlow<Boolean> = repository.isScanning
     val scanProgress: StateFlow<Int> = repository.scanProgress
