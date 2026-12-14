@@ -1,5 +1,7 @@
 package com.ella.music.data.lyrics.export
 
+import com.ella.music.data.lyrics.document.CompanionOrigin
+import com.ella.music.data.lyrics.document.CompanionTrack
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
@@ -7,9 +9,10 @@ import com.ella.music.data.lyrics.document.LyricDocumentSemantics
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.ReadFinding
+import com.ella.music.data.lyrics.lrc.LrcDocumentReader
+import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.parser.LrcParser
-import com.ella.music.data.parser.isIgnorableLyricText
+import java.util.Locale
 
 internal sealed interface ExportIntent {
     data object SaveOriginal : ExportIntent
@@ -130,9 +133,16 @@ internal object ExportPlanner {
     private const val MAX_SAMPLE_POSITIONS = 2
     private const val MAX_PRIMARY_CATEGORIES = 2
 
+    private data class VerifiedWrite(
+        val result: FormatWriteResult,
+        val reparsed: LyricDocument?
+    )
+
     fun planExport(
         request: ExportRequest,
-        writer: (LyricDocument, ExportFormat, String?) -> FormatWriteResult = DocumentFormatWriters::write
+        writer: (LyricDocument, ExportFormat, String?) -> FormatWriteResult = { doc, fmt, lang ->
+            DocumentFormatWriters.write(doc, fmt, lang)
+        }
     ): ExportPlan {
         val document = request.lyrics.document
 
@@ -167,14 +177,14 @@ internal object ExportPlanner {
         val originalFormat = toWritableExportFormat(document.sourceFormat)
 
         if (originalFormat == null) {
-            val ttmlResult = safeWriteAndVerify(document, ExportFormat.TTML, request.preferredTranslationLanguage, writer)
+            val ttmlVerified = safeWriteAndVerify(document, ExportFormat.TTML, request.preferredTranslationLanguage, writer)
                 ?: return ExportPlan.GenerationFailed
             val allReasons = mergeReasons(sourceReasons, CopyReason.FORMAT_NOT_WRITABLE_IN_PLACE)
-            val impact = buildImpactSummary(ttmlResult.losses, blockingFindings, hasSourceRisk = sourceReasons.isNotEmpty())
+            val impact = buildImpactSummary(ttmlVerified.result.losses, blockingFindings, hasSourceRisk = sourceReasons.isNotEmpty())
             return ExportPlan.OfferCopy(
                 output = PreparedOutput(
                     format = ExportFormat.TTML,
-                    text = ttmlResult.text,
+                    text = ttmlVerified.result.text,
                     revision = request.revision,
                     targetScope = TargetScope.NEW_COPY_ONLY
                 ),
@@ -184,26 +194,28 @@ internal object ExportPlanner {
             )
         }
 
-        val originalResult = safeWriteAndVerify(document, originalFormat, request.preferredTranslationLanguage, writer)
+        val originalVerified = safeWriteAndVerify(document, originalFormat, request.preferredTranslationLanguage, writer)
             ?: return ExportPlan.GenerationFailed
+        val originalResult = originalVerified.result
+        val lostAllPlayable = document.isPlayable() && originalVerified.reparsed?.isPlayable() != true
 
-        // If original format would lose anything or emit 0 lines, switch SaveOriginal to evaluate TTML copy
-        // and recompute the impact summary against TTML so avoided losses are not reported.
-        if (originalResult.losses.isNotEmpty() || originalResult.emittedLineCount == 0) {
-            val ttmlResult = safeWriteAndVerify(document, ExportFormat.TTML, request.preferredTranslationLanguage, writer)
+        // If original format would lose anything, emit 0 lines, or drop all playable vocals,
+        // switch SaveOriginal to evaluate a verified TTML copy and recompute the impact summary.
+        if (originalResult.losses.isNotEmpty() || originalResult.emittedLineCount == 0 || lostAllPlayable) {
+            val ttmlVerified = safeWriteAndVerify(document, ExportFormat.TTML, request.preferredTranslationLanguage, writer)
                 ?: return ExportPlan.GenerationFailed
-            if (ttmlResult.emittedLineCount == 0) return ExportPlan.GenerationFailed
-            val lossReason = if (originalResult.emittedLineCount == 0) {
+            if (ttmlVerified.result.emittedLineCount == 0) return ExportPlan.GenerationFailed
+            val lossReason = if (originalResult.emittedLineCount == 0 || lostAllPlayable) {
                 CopyReason.REQUESTED_FORMAT_EMPTY
             } else {
                 CopyReason.FORMAT_LOSS_ON_ORIGINAL
             }
             val allReasons = mergeReasons(sourceReasons, lossReason)
-            val impact = buildImpactSummary(ttmlResult.losses, blockingFindings, hasSourceRisk = sourceReasons.isNotEmpty())
+            val impact = buildImpactSummary(ttmlVerified.result.losses, blockingFindings, hasSourceRisk = sourceReasons.isNotEmpty())
             return ExportPlan.OfferCopy(
                 output = PreparedOutput(
                     format = ExportFormat.TTML,
-                    text = ttmlResult.text,
+                    text = ttmlVerified.result.text,
                     revision = request.revision,
                     targetScope = TargetScope.NEW_COPY_ONLY
                 ),
@@ -255,30 +267,33 @@ internal object ExportPlanner {
             copyReasons += CopyReason.READ_FINDINGS_BLOCK_OVERWRITE
         }
 
-        val writeResult = safeWriteAndVerify(document, requestedFormat, request.preferredTranslationLanguage, writer)
+        val verified = safeWriteAndVerify(document, requestedFormat, request.preferredTranslationLanguage, writer)
             ?: return ExportPlan.GenerationFailed
+        val writeResult = verified.result
+        val lostAllPlayable = document.isPlayable() && verified.reparsed?.isPlayable() != true
 
-        // If requested format produces an empty lyric file (e.g., background-only exported to LRC),
-        // never return an empty file; offer a clearly labeled TTML copy instead.
-        if (writeResult.emittedLineCount == 0) {
+        // If requested format produces an empty lyric file OR drops all playable vocals
+        // (e.g., `♪` primary + `Hello` background exported to plain LRC), never return an
+        // unplayable copy; offer a verified TTML copy instead.
+        if (writeResult.emittedLineCount == 0 || lostAllPlayable) {
             if (requestedFormat == ExportFormat.TTML) {
                 return ExportPlan.GenerationFailed
             }
-            val ttmlResult = safeWriteAndVerify(document, ExportFormat.TTML, request.preferredTranslationLanguage, writer)
+            val ttmlVerified = safeWriteAndVerify(document, ExportFormat.TTML, request.preferredTranslationLanguage, writer)
                 ?: return ExportPlan.GenerationFailed
-            if (ttmlResult.emittedLineCount == 0) {
+            if (ttmlVerified.result.emittedLineCount == 0) {
                 return ExportPlan.GenerationFailed
             }
             val allReasons = mergeReasons(copyReasons, CopyReason.REQUESTED_FORMAT_EMPTY)
             val impact = buildImpactSummary(
-                losses = ttmlResult.losses,
+                losses = ttmlVerified.result.losses,
                 blockingFindings = blockingFindings,
                 hasSourceRisk = copyReasons.isNotEmpty()
             )
             return ExportPlan.OfferCopy(
                 output = PreparedOutput(
                     format = ExportFormat.TTML,
-                    text = ttmlResult.text,
+                    text = ttmlVerified.result.text,
                     revision = request.revision,
                     targetScope = TargetScope.NEW_COPY_ONLY
                 ),
@@ -325,7 +340,6 @@ internal object ExportPlanner {
     }
 
     private fun validateDocument(document: LyricDocument): EditProblem? {
-        // Check invalid time ranges first so the user is pointed directly to the broken line.
         document.lines.forEachIndexed { index, line ->
             if (hasInvalidTimeRange(line)) {
                 return EditProblem(
@@ -416,9 +430,8 @@ internal object ExportPlanner {
         return reasons
     }
 
-    private fun mergeReasons(existing: List<CopyReason>, additional: CopyReason): List<CopyReason> {
-        return if (additional in existing) existing else existing + additional
-    }
+    private fun mergeReasons(existing: List<CopyReason>, additional: CopyReason): List<CopyReason> =
+        if (additional in existing) existing else existing + additional
 
     private fun toWritableExportFormat(format: LyricFormat): ExportFormat? = when (format) {
         LyricFormat.TTML -> ExportFormat.TTML
@@ -427,85 +440,252 @@ internal object ExportPlanner {
         else -> null
     }
 
+    /**
+     * Writes [document] to [format] and verifies structural integrity by re-reading the generated
+     * string with the target format's structured reader ([TtmlReader] or [LrcDocumentReader]).
+     *
+     * Never relies on playback heuristics (`LrcParser.parse`), never skips `♪` placeholders,
+     * never collapses meaningful spaces, and never recovers dropped primary lines from translations.
+     */
     private fun safeWriteAndVerify(
         document: LyricDocument,
         format: ExportFormat,
         preferredTranslationLanguage: String?,
         writer: (LyricDocument, ExportFormat, String?) -> FormatWriteResult
-    ): FormatWriteResult? {
+    ): VerifiedWrite? {
         val result = runCatching {
             writer(document, format, preferredTranslationLanguage)
         }.getOrNull() ?: return null
 
-        // Structural integrity check: re-parse the generated output and verify every expected
-        // primary vocal's text is present per paragraph and in emission order (never fooled by
-        // Ruby readings, translations, or duplicated lines).
-        val expectedTimedPrimaryLines = document.lines
-            .filter { it.effectiveStartMs() != null }
-            .let { lines ->
-                if (format == ExportFormat.TTML) lines else lines.sortedBy { it.effectiveStartMs()!! }
-            }
-            .mapNotNull { line ->
-                val rawText = line.primary?.fullText().orEmpty()
-                if (format != ExportFormat.TTML && rawText.trim().isIgnorableLyricText()) {
-                    return@mapNotNull null
-                }
-                rawText.normalizeForIntegrity().takeIf { it.isNotEmpty() }
-            }
-
-        if (expectedTimedPrimaryLines.isNotEmpty()) {
-            if (result.emittedLineCount <= 0 || result.text.isBlank()) {
-                return null
-            }
-            if (!verifyEmittedPrimaryLines(result, expectedTimedPrimaryLines, format)) {
-                return null
-            }
+        return when (format) {
+            ExportFormat.TTML -> verifyTtmlWrite(document, result)
+            ExportFormat.LRC, ExportFormat.ELRC -> verifyLrcOrElrcWrite(
+                document = document,
+                result = result,
+                format = format,
+                preferredTranslationLanguage = preferredTranslationLanguage
+            )
         }
-
-        return result
     }
 
-    private fun verifyEmittedPrimaryLines(
-        result: FormatWriteResult,
-        expectedPrimaryLines: List<String>,
-        format: ExportFormat
-    ): Boolean {
-        return when (format) {
-            ExportFormat.TTML -> {
-                val reparsed = TtmlReader.read(result.text)?.document ?: return false
-                val actualPrimaryLines = reparsed.lines
-                    .filter { it.effectiveStartMs() != null }
-                    .mapNotNull { line ->
-                        line.primary?.fullText()?.normalizeForIntegrity()?.takeIf { it.isNotEmpty() }
-                    }
-                actualPrimaryLines == expectedPrimaryLines
+    private fun verifyTtmlWrite(
+        document: LyricDocument,
+        result: FormatWriteResult
+    ): VerifiedWrite? {
+        val expectedLines = document.lines.filter { it.hasSingableContent() && it.effectiveStartMs() != null }
+        if (expectedLines.isEmpty()) {
+            return VerifiedWrite(result, null)
+        }
+        if (result.emittedLineCount <= 0 || result.text.isBlank()) return null
+
+        val reparsed = TtmlReader.read(result.text)?.document ?: return null
+        val actualLines = reparsed.lines.filter { it.hasSingableContent() && it.effectiveStartMs() != null }
+
+        val expectedPrimaryTexts = expectedLines.mapNotNull { line ->
+            line.primary?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+        }
+        val actualPrimaryTexts = actualLines.mapNotNull { line ->
+            line.primary?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+        }
+        if (actualPrimaryTexts != expectedPrimaryTexts) return null
+
+        // Verify background counts & texts per line
+        val expectedBgLists = expectedLines.map { line ->
+            line.backgrounds.map { it.fullText().normalizeKeepingSpaces() }.filter { it.isNotEmpty() }
+        }
+        val actualBgLists = actualLines.map { line ->
+            line.backgrounds.map { it.fullText().normalizeKeepingSpaces() }.filter { it.isNotEmpty() }
+        }
+        if (actualBgLists != expectedBgLists) return null
+
+        // Verify transliteration & translation track counts per primary vocal (catches merged tracks!)
+        val expectedPrimaryTrackCounts = expectedLines.mapNotNull { line ->
+            line.primary?.let { p ->
+                val trCount = p.translations.count { it.fullText().normalizeKeepingSpaces().isNotEmpty() }
+                val tlCount = p.transliterations.count { it.fullText().normalizeKeepingSpaces().isNotEmpty() }
+                trCount to tlCount
             }
-            ExportFormat.LRC, ExportFormat.ELRC -> {
-                val reparsed = LrcParser.parse(result.text)
-                val collidedCentis = result.losses
-                    .filter { it.detail == ExportLossDetail.ROUNDING_COLLISION }
-                    .mapNotNull { it.timeMs?.div(10L) }
-                    .toSet()
-                val actualPrimaryLines = buildList {
-                    reparsed.lyrics.forEach { line ->
-                        val text = line.text.normalizeForIntegrity()
-                        if (text.isNotEmpty()) add(text)
-                        val centi = (line.timeMs + reparsed.offset).coerceAtLeast(0L) / 10L
-                        if (centi in collidedCentis) {
-                            val merged = line.translation?.normalizeForIntegrity().orEmpty()
-                            if (merged.isNotEmpty()) add(merged)
+        }
+        val actualPrimaryTrackCounts = actualLines.mapNotNull { line ->
+            line.primary?.let { p ->
+                val trCount = p.translations.count { it.fullText().normalizeKeepingSpaces().isNotEmpty() }
+                val tlCount = p.transliterations.count { it.fullText().normalizeKeepingSpaces().isNotEmpty() }
+                trCount to tlCount
+            }
+        }
+        if (actualPrimaryTrackCounts != expectedPrimaryTrackCounts) return null
+
+        // Verify core metadata
+        if (document.fileOffsetMs != reparsed.fileOffsetMs) return null
+        if (document.metadata.title?.trim().orEmpty() != reparsed.metadata.title?.trim().orEmpty()) return null
+        if (document.metadata.artist?.trim().orEmpty() != reparsed.metadata.artist?.trim().orEmpty()) return null
+        if (document.metadata.album?.trim().orEmpty() != reparsed.metadata.album?.trim().orEmpty()) return null
+
+        return VerifiedWrite(result, reparsed)
+    }
+
+    private data class ExpectedLrcRecord(
+        val text: String,
+        val agent: String?,
+        val untimedTranslations: List<String>,
+        val backgroundTexts: List<String>
+    )
+
+    private fun verifyLrcOrElrcWrite(
+        document: LyricDocument,
+        result: FormatWriteResult,
+        format: ExportFormat,
+        preferredTranslationLanguage: String?
+    ): VerifiedWrite? {
+        val eligible = document.lines
+            .filter { it.hasSingableContent() && it.effectiveStartMs() != null }
+            .let { lines ->
+                if (document.sourceFormat == LyricFormat.LRC || document.sourceFormat == LyricFormat.ELRC) {
+                    lines
+                } else {
+                    lines.sortedBy { it.effectiveStartMs()!! }
+                }
+            }
+
+        val expectedRecords = mutableListOf<ExpectedLrcRecord>()
+        val expectedStandaloneBgs = mutableListOf<String>()
+
+        eligible.forEach { line ->
+            val primary = line.primary
+            val primaryText = primary?.fullText()?.normalizeKeepingSpaces().orEmpty()
+            val firstBgText = if (format == ExportFormat.ELRC) {
+                line.backgrounds.firstOrNull()?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            val bgTrText = if (format == ExportFormat.ELRC && firstBgText != null) {
+                selectDefaultTranslation(line.backgrounds.first().translations, preferredTranslationLanguage)
+                    ?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+
+            if (primary != null && primaryText.isNotEmpty()) {
+                val singleAgent = primary.agentIds.singleOrNull()?.lowercase(Locale.ROOT)
+                    ?.takeIf { it == "v1" || it == "v2" }
+                val selectedTr = selectDefaultTranslation(primary.translations, preferredTranslationLanguage)
+                val trText = selectedTr?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+                val untimedTrs = if (trText != null && selectedTr.origin == CompanionOrigin.MERGED_LINE) {
+                    listOf(trText)
+                } else {
+                    emptyList()
+                }
+                val attachedBgs = buildList {
+                    if (firstBgText != null && trText == null) {
+                        add(firstBgText)
+                        if (bgTrText != null) add(bgTrText)
+                    }
+                }
+                expectedRecords += ExpectedLrcRecord(
+                    text = primaryText,
+                    agent = singleAgent,
+                    untimedTranslations = untimedTrs,
+                    backgroundTexts = attachedBgs
+                )
+                if (trText != null && selectedTr.origin != CompanionOrigin.MERGED_LINE) {
+                    // When a same-timestamp translation line sits between primary and [bg:...],
+                    // LrcDocumentReader attaches [bg:...] to that same-timestamp line.
+                    val bgsOnTr = buildList {
+                        if (firstBgText != null) {
+                            add(firstBgText)
+                            if (bgTrText != null) add(bgTrText)
                         }
                     }
+                    expectedRecords += ExpectedLrcRecord(
+                        text = trText,
+                        agent = null,
+                        untimedTranslations = emptyList(),
+                        backgroundTexts = bgsOnTr
+                    )
+                } else if (trText != null && firstBgText != null) {
+                    // Untimed translation line followed by same-timestamp [bg:...] attaches to primary.
+                    val last = expectedRecords.removeAt(expectedRecords.lastIndex)
+                    expectedRecords += last.copy(
+                        backgroundTexts = buildList {
+                            add(firstBgText)
+                            if (bgTrText != null) add(bgTrText)
+                        }
+                    )
                 }
-                actualPrimaryLines == expectedPrimaryLines
+            } else if (firstBgText != null) {
+                expectedStandaloneBgs += firstBgText
+                if (bgTrText != null) expectedStandaloneBgs += bgTrText
             }
         }
+
+        // If target format has NO expected retained records (e.g. background-only doc exported to LRC),
+        // an empty output is expected and will be handled by the REQUESTED_FORMAT_EMPTY path.
+        if (expectedRecords.isEmpty() && expectedStandaloneBgs.isEmpty()) {
+            return VerifiedWrite(result, null)
+        }
+
+        if (result.emittedLineCount <= 0 || result.text.isBlank()) return null
+
+        val formatHint = if (format == ExportFormat.ELRC) LyricFormat.ELRC else LyricFormat.LRC
+        val outcome = LrcDocumentReader.read(result.text, formatHint = formatHint)
+        val reparsed = (outcome as? LrcReadOutcome.Parsed)?.loaded?.document ?: return null
+
+        val actualRecords = mutableListOf<ExpectedLrcRecord>()
+        val actualStandaloneBgs = mutableListOf<String>()
+
+        reparsed.lines.forEach { line ->
+            val primary = line.primary
+            if (primary != null) {
+                actualRecords += ExpectedLrcRecord(
+                    text = primary.fullText().normalizeKeepingSpaces(),
+                    agent = primary.agentIds.singleOrNull()?.lowercase(Locale.ROOT)
+                        ?.takeIf { it == "v1" || it == "v2" },
+                    untimedTranslations = primary.translations
+                        .map { it.fullText().normalizeKeepingSpaces() }
+                        .filter { it.isNotEmpty() },
+                    backgroundTexts = line.backgrounds
+                        .map { it.fullText().normalizeKeepingSpaces() }
+                        .filter { it.isNotEmpty() }
+                )
+            } else {
+                line.backgrounds.forEach { bg ->
+                    val t = bg.fullText().normalizeKeepingSpaces()
+                    if (t.isNotEmpty()) actualStandaloneBgs += t
+                }
+            }
+        }
+
+        if (actualRecords != expectedRecords) return null
+        if (actualStandaloneBgs != expectedStandaloneBgs) return null
+
+        // Verify metadata preservation
+        if (document.fileOffsetMs != reparsed.fileOffsetMs) return null
+        if (document.metadata.title?.trim().orEmpty() != reparsed.metadata.title?.trim().orEmpty()) return null
+        if (document.metadata.artist?.trim().orEmpty() != reparsed.metadata.artist?.trim().orEmpty()) return null
+        if (document.metadata.album?.trim().orEmpty() != reparsed.metadata.album?.trim().orEmpty()) return null
+
+        return VerifiedWrite(result, reparsed)
     }
 
-    private fun String.normalizeForIntegrity(): String =
+    private fun selectDefaultTranslation(
+        tracks: List<CompanionTrack>,
+        preferredLanguage: String?
+    ): CompanionTrack? {
+        if (tracks.isEmpty()) return null
+        if (!preferredLanguage.isNullOrBlank()) {
+            tracks.firstOrNull { it.language.equals(preferredLanguage, ignoreCase = true) }?.let { return it }
+        }
+        return tracks.first()
+    }
+
+    /**
+     * Normalizes line endings and trims only outer edges — preserves all meaningful internal
+     * whitespace and placeholder symbols (`♪`, `……`).
+     */
+    private fun String.normalizeKeepingSpaces(): String =
         replace("\r", "")
             .replace("\n", " ")
-            .replace(Regex("\\s+"), "")
+            .trim()
 
     private fun buildImpactSummary(
         losses: List<ExportLossEvent>,

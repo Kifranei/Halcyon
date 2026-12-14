@@ -277,10 +277,10 @@ class Phase1ReviewRegressionTest {
             assertTrue(TtmlContentValidator.isValidTtmlLyrics(ttml))
 
             val lrc = DocumentFormatWriters.write(doc, ExportFormat.LRC).text
-            assertTrue(lrc.contains("[00:01.23]Hello"))
+            assertTrue(lrc.contains("[00:01.234]Hello"))
 
             val elrc = DocumentFormatWriters.write(doc, ExportFormat.ELRC).text
-            assertTrue(elrc.contains("[00:01.23]<00:01.23>Hello<00:03.45>"))
+            assertTrue(elrc.contains("[00:01.234]<00:01.234>Hello<00:03.456>"))
         } finally {
             Locale.setDefault(prev)
         }
@@ -561,7 +561,7 @@ class Phase1ReviewRegressionTest {
                 destination = TargetState.NewCopyTarget
             )
         )
-        assertTrue("Simultaneous 1s lines to LRC should OfferCopy with collision, got $simPlan", simPlan is ExportPlan.OfferCopy)
+        assertTrue("Simultaneous 1s lines without role loss should not fabricate rounding collision, got $simPlan", simPlan is ExportPlan.Ready)
     }
 
     // Phase 2 P2 #5: Unplayable note-only online TTML returns null so fallback online source is consulted.

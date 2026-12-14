@@ -17,8 +17,18 @@ import com.ella.music.data.lyrics.document.Vocal
  * Preserves primary vocals, multi-background `x-bg` vocals, independent background-only `<p>`,
  * Ruby containers (with optional per-syllable timing), header vs. inline translations and
  * transliterations (with two-level `for` references), agent declarations, and file-level offset.
+ *
+ * When a vocal carries multiple distinct inline-origin tracks sharing the same language (e.g.,
+ * a built-in inline `x-roman` reading plus an untagged online transliteration), additional tracks
+ * are emitted as header `<transliterations>` / `<translations>` entries referencing the line key
+ * so they remain separate tracks on round-trip instead of merging into one inline `x-roman`.
  */
 internal object TtmlWriter {
+
+    private data class PartitionedTracks(
+        val inlineTracks: List<CompanionTrack>,
+        val headerTracks: List<CompanionTrack>
+    )
 
     fun write(document: LyricDocument): String {
         val usedKeys = document.lines.mapNotNull { it.sourceKey }.toMutableSet()
@@ -40,28 +50,39 @@ internal object TtmlWriter {
             }
         }
 
+        // Partition each vocal's tracks into inline vs. header so colliding same-language inline
+        // tracks (such as built-in x-roman + online transliteration) stay distinct via header tracks.
+        val primaryTranslations = HashMap<Int, PartitionedTracks>()
+        val primaryTransliterations = HashMap<Int, PartitionedTracks>()
+        val bgTranslations = HashMap<Pair<Int, Int>, PartitionedTracks>()
+        val bgTransliterations = HashMap<Pair<Int, Int>, PartitionedTracks>()
+
         // Resolve line keys and bg xml:ids only when needed for header references.
         val resolvedLineKeys = HashMap<Int, String>()
         val resolvedBgXmlIds = HashMap<Pair<Int, Int>, String>()
 
         document.lines.forEachIndexed { lineIdx, line ->
-            val primaryHasHeader = line.primary?.let { v ->
-                v.translations.any { it.origin == CompanionOrigin.HEADER } ||
-                    v.transliterations.any { it.origin == CompanionOrigin.HEADER }
-            } == true
-            val bgHasHeader = line.backgrounds.any { bg ->
-                bg.translations.any { it.origin == CompanionOrigin.HEADER } ||
-                    bg.transliterations.any { it.origin == CompanionOrigin.HEADER }
-            }
-            val key = line.sourceKey ?: if (primaryHasHeader || bgHasHeader) nextKey() else null
-            if (key != null) resolvedLineKeys[lineIdx] = key
+            val pTr = line.primary?.let { partitionTracks(it.translations) }
+            val pTl = line.primary?.let { partitionTracks(it.transliterations) }
+            if (pTr != null) primaryTranslations[lineIdx] = pTr
+            if (pTl != null) primaryTransliterations[lineIdx] = pTl
 
+            var anyBgHasHeader = false
             line.backgrounds.forEachIndexed { bgIdx, bg ->
-                val thisBgHasHeader = bg.translations.any { it.origin == CompanionOrigin.HEADER } ||
-                    bg.transliterations.any { it.origin == CompanionOrigin.HEADER }
+                val bTr = partitionTracks(bg.translations)
+                val bTl = partitionTracks(bg.transliterations)
+                bgTranslations[lineIdx to bgIdx] = bTr
+                bgTransliterations[lineIdx to bgIdx] = bTl
+                val thisBgHasHeader = bTr.headerTracks.isNotEmpty() || bTl.headerTracks.isNotEmpty()
+                if (thisBgHasHeader) anyBgHasHeader = true
                 val bgId = bg.sourceXmlId ?: if (thisBgHasHeader && line.backgrounds.size > 1) nextBgId() else null
                 if (bgId != null) resolvedBgXmlIds[lineIdx to bgIdx] = bgId
             }
+
+            val primaryHasHeader = (pTr?.headerTracks?.isNotEmpty() == true) ||
+                (pTl?.headerTracks?.isNotEmpty() == true)
+            val key = line.sourceKey ?: if (primaryHasHeader || anyBgHasHeader) nextKey() else null
+            if (key != null) resolvedLineKeys[lineIdx] = key
         }
 
         val agentList = document.agents.distinctBy { it.id }
@@ -93,7 +114,17 @@ internal object TtmlWriter {
             }
             appendLine(""" itunes:timing="$timingAttr">""")
 
-            appendHead(document, agentList, amllMetaEntries, resolvedLineKeys, resolvedBgXmlIds)
+            appendHead(
+                document = document,
+                agents = agentList,
+                amllMetaEntries = amllMetaEntries,
+                resolvedLineKeys = resolvedLineKeys,
+                resolvedBgXmlIds = resolvedBgXmlIds,
+                primaryTranslations = primaryTranslations,
+                primaryTransliterations = primaryTransliterations,
+                bgTranslations = bgTranslations,
+                bgTransliterations = bgTransliterations
+            )
 
             val durAttr = totalEndMs?.let { """ dur="${formatTtmlMs(it)}"""" }.orEmpty()
             appendLine("  <body$durAttr>")
@@ -113,7 +144,16 @@ internal object TtmlWriter {
                     appendLine(">")
 
                     divEntries.forEach { (lineIdx, line) ->
-                        appendParagraph(line, resolvedLineKeys[lineIdx], lineIdx, resolvedBgXmlIds)
+                        appendParagraph(
+                            line = line,
+                            resolvedKey = resolvedLineKeys[lineIdx],
+                            lineIdx = lineIdx,
+                            resolvedBgXmlIds = resolvedBgXmlIds,
+                            primaryInlineTranslations = primaryTranslations[lineIdx]?.inlineTracks.orEmpty(),
+                            primaryInlineTransliterations = primaryTransliterations[lineIdx]?.inlineTracks.orEmpty(),
+                            bgTranslations = bgTranslations,
+                            bgTransliterations = bgTransliterations
+                        )
                     }
 
                     appendLine("    </div>")
@@ -123,6 +163,31 @@ internal object TtmlWriter {
             appendLine("  </body>")
             appendLine("</tt>")
         }
+    }
+
+    /**
+     * Keeps existing [CompanionOrigin.HEADER] tracks in the header, keeps at most one inline
+     * track per normalized language key, and promotes any additional distinct inline-candidate
+     * track with a colliding language key to header tracks so TTML round-trip never concatenates
+     * two distinct tracks into one.
+     */
+    private fun partitionTracks(tracks: List<CompanionTrack>): PartitionedTracks {
+        val inline = mutableListOf<CompanionTrack>()
+        val header = mutableListOf<CompanionTrack>()
+        val seenInlineLangs = HashSet<String>()
+        tracks.forEach { track ->
+            if (track.origin == CompanionOrigin.HEADER) {
+                header += track
+            } else {
+                val langKey = track.language?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                if (seenInlineLangs.add(langKey)) {
+                    inline += track
+                } else {
+                    header += track
+                }
+            }
+        }
+        return PartitionedTracks(inlineTracks = inline, headerTracks = header)
     }
 
     private fun buildAmllMetaEntries(document: LyricDocument): List<Pair<String, String>> = buildList {
@@ -146,12 +211,17 @@ internal object TtmlWriter {
         agents: List<LyricAgent>,
         amllMetaEntries: List<Pair<String, String>>,
         resolvedLineKeys: Map<Int, String>,
-        resolvedBgXmlIds: Map<Pair<Int, Int>, String>
+        resolvedBgXmlIds: Map<Pair<Int, Int>, String>,
+        primaryTranslations: Map<Int, PartitionedTracks>,
+        primaryTransliterations: Map<Int, PartitionedTracks>,
+        bgTranslations: Map<Pair<Int, Int>, PartitionedTracks>,
+        bgTransliterations: Map<Pair<Int, Int>, PartitionedTracks>
     ) {
         data class HeaderItem(
             val lineKey: String,
             val bgXmlId: String?,
             val isBackground: Boolean,
+            val slotIndex: Int,
             val track: CompanionTrack
         )
 
@@ -160,19 +230,19 @@ internal object TtmlWriter {
 
         document.lines.forEachIndexed { lineIdx, line ->
             val key = resolvedLineKeys[lineIdx] ?: return@forEachIndexed
-            line.primary?.translations?.filter { it.origin == CompanionOrigin.HEADER }?.forEach {
-                headerTranslations += HeaderItem(key, null, false, it)
+            primaryTranslations[lineIdx]?.headerTracks?.forEachIndexed { slot, track ->
+                headerTranslations += HeaderItem(key, null, false, slot, track)
             }
-            line.primary?.transliterations?.filter { it.origin == CompanionOrigin.HEADER }?.forEach {
-                headerTransliterations += HeaderItem(key, null, false, it)
+            primaryTransliterations[lineIdx]?.headerTracks?.forEachIndexed { slot, track ->
+                headerTransliterations += HeaderItem(key, null, false, slot, track)
             }
-            line.backgrounds.forEachIndexed { bgIdx, bg ->
+            line.backgrounds.forEachIndexed { bgIdx, _ ->
                 val bgId = resolvedBgXmlIds[lineIdx to bgIdx]
-                bg.translations.filter { it.origin == CompanionOrigin.HEADER }.forEach {
-                    headerTranslations += HeaderItem(key, bgId, true, it)
+                bgTranslations[lineIdx to bgIdx]?.headerTracks?.forEachIndexed { slot, track ->
+                    headerTranslations += HeaderItem(key, bgId, true, slot, track)
                 }
-                bg.transliterations.filter { it.origin == CompanionOrigin.HEADER }.forEach {
-                    headerTransliterations += HeaderItem(key, bgId, true, it)
+                bgTransliterations[lineIdx to bgIdx]?.headerTracks?.forEachIndexed { slot, track ->
+                    headerTransliterations += HeaderItem(key, bgId, true, slot, track)
                 }
             }
         }
@@ -208,8 +278,9 @@ internal object TtmlWriter {
             appendLine("""      <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">""")
             if (headerTransliterations.isNotEmpty()) {
                 appendLine("        <transliterations>")
-                val byLang = headerTransliterations.groupBy { it.track.language }
-                byLang.forEach { (lang, items) ->
+                val byLangSlot = headerTransliterations.groupBy { it.track.language to it.slotIndex }
+                byLangSlot.forEach { (keyPair, items) ->
+                    val lang = keyPair.first
                     val langAttr = lang?.let { """ xml:lang="${it.xmlEscapeAttr()}"""" }.orEmpty()
                     appendLine("          <transliteration$langAttr>")
                     items.sortedBy { it.track.order }.forEach { item ->
@@ -230,9 +301,9 @@ internal object TtmlWriter {
             }
             if (headerTranslations.isNotEmpty()) {
                 appendLine("        <translations>")
-                val byLangType = headerTranslations.groupBy { it.track.language to it.track.type }
-                byLangType.forEach { (keyPair, items) ->
-                    val (lang, type) = keyPair
+                val byLangTypeSlot = headerTranslations.groupBy { Triple(it.track.language, it.track.type, it.slotIndex) }
+                byLangTypeSlot.forEach { (keyTriple, items) ->
+                    val (lang, type, _) = keyTriple
                     val typeAttr = type?.let { """ type="${it.xmlEscapeAttr()}"""" }.orEmpty()
                     val langAttr = lang?.let { """ xml:lang="${it.xmlEscapeAttr()}"""" }.orEmpty()
                     appendLine("          <translation$typeAttr$langAttr>")
@@ -282,7 +353,11 @@ internal object TtmlWriter {
         line: DocumentLine,
         resolvedKey: String?,
         lineIdx: Int,
-        resolvedBgXmlIds: Map<Pair<Int, Int>, String>
+        resolvedBgXmlIds: Map<Pair<Int, Int>, String>,
+        primaryInlineTranslations: List<CompanionTrack>,
+        primaryInlineTransliterations: List<CompanionTrack>,
+        bgTranslations: Map<Pair<Int, Int>, PartitionedTracks>,
+        bgTransliterations: Map<Pair<Int, Int>, PartitionedTracks>
     ) {
         append("      <p")
         resolvedKey?.let { append(""" itunes:key="${it.xmlEscapeAttr()}"""") }
@@ -296,7 +371,7 @@ internal object TtmlWriter {
         // Primary vocal (omitted completely when null — no fake empty spans!)
         line.primary?.let { primary ->
             appendUnits(primary.units)
-            appendInlineCompanions(primary)
+            appendInlineCompanions(primaryInlineTranslations, primaryInlineTransliterations)
         }
 
         // All background vocals in order
@@ -311,7 +386,10 @@ internal object TtmlWriter {
             }
             append(">")
             appendUnits(bg.units)
-            appendInlineCompanions(bg)
+            appendInlineCompanions(
+                bgTranslations[lineIdx to bgIdx]?.inlineTracks.orEmpty(),
+                bgTransliterations[lineIdx to bgIdx]?.inlineTracks.orEmpty()
+            )
             append("</span>")
         }
 
@@ -359,25 +437,24 @@ internal object TtmlWriter {
         }
     }
 
-    private fun StringBuilder.appendInlineCompanions(vocal: Vocal) {
-        vocal.translations
-            .filter { it.origin == CompanionOrigin.INLINE || it.origin == CompanionOrigin.MERGED_LINE || it.origin == CompanionOrigin.ONLINE }
-            .forEach { track ->
-                append("""<span ttm:role="x-translation"""")
-                track.language?.let { append(""" xml:lang="${it.xmlEscapeAttr()}"""") }
-                append(">")
-                appendTrackContent(track)
-                append("</span>")
-            }
-        vocal.transliterations
-            .filter { it.origin == CompanionOrigin.INLINE || it.origin == CompanionOrigin.MERGED_LINE || it.origin == CompanionOrigin.ONLINE }
-            .forEach { track ->
-                append("""<span ttm:role="x-roman"""")
-                track.language?.let { append(""" xml:lang="${it.xmlEscapeAttr()}"""") }
-                append(">")
-                appendTrackContent(track)
-                append("</span>")
-            }
+    private fun StringBuilder.appendInlineCompanions(
+        translations: List<CompanionTrack>,
+        transliterations: List<CompanionTrack>
+    ) {
+        translations.forEach { track ->
+            append("""<span ttm:role="x-translation"""")
+            track.language?.let { append(""" xml:lang="${it.xmlEscapeAttr()}"""") }
+            append(">")
+            appendTrackContent(track)
+            append("</span>")
+        }
+        transliterations.forEach { track ->
+            append("""<span ttm:role="x-roman"""")
+            track.language?.let { append(""" xml:lang="${it.xmlEscapeAttr()}"""") }
+            append(">")
+            appendTrackContent(track)
+            append("</span>")
+        }
     }
 
     internal fun formatTtmlMs(ms: Long): String {

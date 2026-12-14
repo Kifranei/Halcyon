@@ -130,17 +130,25 @@ class LyricRoundTripTest {
     @Test
     fun lrcAndElrcWritersReportActualDocumentLosses() {
         val loaded = TtmlReader.read(TtmlBaselineCompatibilityTest.ISSUE_850_SAMPLE)!!
-        val lrcResult = DocumentFormatWriters.write(loaded.document, ExportFormat.LRC)
-        assertTrue(lrcResult.text.contains("[00:03.54]運命なら"))
-        assertTrue(lrcResult.text.contains("[00:03.54]终归是消散的命运的话"))
-        assertTrue(lrcResult.losses.any { it.detail == ExportLossDetail.WORD_TIMING })
-        assertTrue(lrcResult.losses.any { it.detail == ExportLossDetail.RUBY })
-        assertTrue(lrcResult.losses.any { it.detail == ExportLossDetail.TRANSLITERATION })
-        assertTrue(lrcResult.losses.any { it.detail == ExportLossDetail.CENTISECOND_ROUNDING })
+        val lrcMsResult = DocumentFormatWriters.write(loaded.document, ExportFormat.LRC)
+        assertTrue(lrcMsResult.text.contains("運命なら"))
+        assertTrue(lrcMsResult.text.contains("终归是消散的命运的话"))
+        assertTrue(lrcMsResult.losses.any { it.detail == ExportLossDetail.WORD_TIMING })
+        assertTrue(lrcMsResult.losses.any { it.detail == ExportLossDetail.RUBY })
+        assertTrue(lrcMsResult.losses.any { it.detail == ExportLossDetail.TRANSLITERATION })
+
+        val lrcCentiResult = DocumentFormatWriters.write(
+            loaded.document,
+            ExportFormat.LRC,
+            timestampPrecision = com.ella.music.data.lyrics.export.LrcTimestampPrecision.CENTISECONDS
+        )
+        assertTrue(lrcCentiResult.text.contains("[00:03.54]v1: 運命なら"))
+        assertTrue(lrcCentiResult.text.contains("[00:03.54]终归是消散的命运的话"))
+        assertTrue(lrcCentiResult.losses.any { it.detail == ExportLossDetail.CENTISECOND_ROUNDING })
 
         val elrcResult = DocumentFormatWriters.write(loaded.document, ExportFormat.ELRC)
         assertTrue(elrcResult.text.contains("v1: "))
-        assertTrue(elrcResult.text.contains("<00:05.06>運命"))
+        assertTrue(elrcResult.text.contains("<00:05.063>運命"))
         assertFalse(elrcResult.losses.any { it.category == ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED })
         assertTrue(elrcResult.losses.any { it.detail == ExportLossDetail.RUBY })
     }

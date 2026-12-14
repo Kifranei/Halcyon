@@ -1,18 +1,25 @@
 package com.ella.music.data.lyrics.export
 
-import java.util.Locale
-
+import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.CompanionTrack
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LyricDocument
-import com.ella.music.data.lyrics.document.TextUnit
+import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.lyrics.ttml.TtmlWriter
+import java.util.Locale
 
 internal enum class ExportFormat {
     TTML,
     LRC,
     ELRC
+}
+
+internal enum class LrcTimestampPrecision {
+    /** Automatically uses millisecond precision `[mm:ss.SSS]` whenever any timestamp has non-zero ms % 10. */
+    AUTO,
+    /** Forces 2-digit centisecond precision `[mm:ss.cc]` and reports precision/collision losses. */
+    CENTISECONDS
 }
 
 /**
@@ -41,6 +48,7 @@ internal enum class ExportLossDetail {
     TRANSLITERATION,
     EXTRA_TRANSLATIONS,
     AGENT_ROLE,
+    COMPANION_ROLE_AMBIGUOUS,
     LANGUAGE_TAG,
     CENTISECOND_ROUNDING,
     UNREPRESENTED_SOURCE_INFO
@@ -65,18 +73,20 @@ internal data class FormatWriteResult(
  * Pure-Kotlin document writers for TTML, LRC, and ELRC.
  *
  * Each writer computes its exact emitted content AND its actual loss events in a single pass,
- * guaranteeing that the loss report matches the emitted text 1-to-1.
+ * guaranteeing that the loss report matches the emitted text 1-to-1. Never invents playback
+ * duration estimates or drops placeholder/duplicate lines.
  */
 internal object DocumentFormatWriters {
 
     fun write(
         document: LyricDocument,
         format: ExportFormat,
-        preferredTranslationLanguage: String? = null
+        preferredTranslationLanguage: String? = null,
+        timestampPrecision: LrcTimestampPrecision = LrcTimestampPrecision.AUTO
     ): FormatWriteResult = when (format) {
         ExportFormat.TTML -> writeTtml(document)
-        ExportFormat.LRC -> writeLrc(document, preferredTranslationLanguage)
-        ExportFormat.ELRC -> writeElrc(document, preferredTranslationLanguage)
+        ExportFormat.LRC -> writeLrc(document, preferredTranslationLanguage, timestampPrecision)
+        ExportFormat.ELRC -> writeElrc(document, preferredTranslationLanguage, timestampPrecision)
     }
 
     private fun writeTtml(document: LyricDocument): FormatWriteResult {
@@ -91,24 +101,24 @@ internal object DocumentFormatWriters {
 
     private fun writeLrc(
         document: LyricDocument,
-        preferredTranslationLanguage: String?
+        preferredTranslationLanguage: String?,
+        timestampPrecision: LrcTimestampPrecision
     ): FormatWriteResult {
         val losses = mutableListOf<ExportLossEvent>()
         val outputLines = mutableListOf<String>()
         appendLrcMetadataHeaders(document, outputLines)
 
-        val sorted = document.lines.withIndex()
-            .filter { it.value.hasSingableContent() && it.value.effectiveStartMs() != null }
-            .sortedBy { it.value.effectiveStartMs()!! }
+        val useMillis = shouldUseMillis(document, timestampPrecision)
+        val ordered = orderLinesForFormat(document)
 
         var emittedCount = 0
         var prevEmittedCenti: Long? = null
         var prevOriginalMs: Long? = null
 
-        sorted.forEachIndexed { sortedPos, (origIdx, line) ->
+        ordered.forEachIndexed { pos, (origIdx, line) ->
             val startMs = line.effectiveStartMs()!!
             val primary = line.primary
-            val primaryText = primary?.fullText()?.replace("\n", " ")?.trim().orEmpty()
+            val primaryText = primary?.fullText()?.replace("\r", "")?.replace("\n", " ")?.trim().orEmpty()
 
             if (line.backgrounds.isNotEmpty()) {
                 // Dropping background vocals: report once per paragraph, suppress sub-losses inside bg.
@@ -125,27 +135,32 @@ internal object DocumentFormatWriters {
                 return@forEachIndexed
             }
 
-            val centi = startMs / 10L
-            val causesCollision = prevEmittedCenti != null && centi == prevEmittedCenti
-            if (causesCollision) {
-                losses += ExportLossEvent(
-                    category = ExportLossCategory.TIMING_STRUCTURE_CHANGED,
-                    detail = ExportLossDetail.ROUNDING_COLLISION,
-                    lineId = line.id,
-                    lineIndex = origIdx,
-                    timeMs = startMs
-                )
-            } else if (startMs % 10L != 0L) {
-                losses += ExportLossEvent(
-                    category = ExportLossCategory.TIMING_PRECISION_ROUNDED,
-                    detail = ExportLossDetail.CENTISECOND_ROUNDING,
-                    lineId = line.id,
-                    lineIndex = origIdx,
-                    timeMs = startMs
-                )
+            if (!useMillis) {
+                val centi = startMs / 10L
+                val isDistinctRoundingCollision = prevEmittedCenti != null &&
+                    centi == prevEmittedCenti &&
+                    prevOriginalMs != null &&
+                    startMs != prevOriginalMs
+                if (isDistinctRoundingCollision) {
+                    losses += ExportLossEvent(
+                        category = ExportLossCategory.TIMING_STRUCTURE_CHANGED,
+                        detail = ExportLossDetail.ROUNDING_COLLISION,
+                        lineId = line.id,
+                        lineIndex = origIdx,
+                        timeMs = startMs
+                    )
+                } else if (startMs % 10L != 0L) {
+                    losses += ExportLossEvent(
+                        category = ExportLossCategory.TIMING_PRECISION_ROUNDED,
+                        detail = ExportLossDetail.CENTISECOND_ROUNDING,
+                        lineId = line.id,
+                        lineIndex = origIdx,
+                        timeMs = startMs
+                    )
+                }
+                prevEmittedCenti = centi
+                prevOriginalMs = startMs
             }
-            prevEmittedCenti = centi
-            prevOriginalMs = startMs
 
             if (primary.hasExplicitWordTiming()) {
                 losses += ExportLossEvent(
@@ -174,15 +189,8 @@ internal object DocumentFormatWriters {
                     timeMs = startMs
                 )
             }
-            if (primary.agentIds.isNotEmpty()) {
-                losses += ExportLossEvent(
-                    category = ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED,
-                    detail = ExportLossDetail.AGENT_ROLE,
-                    lineId = line.id,
-                    lineIndex = origIdx,
-                    timeMs = startMs
-                )
-            }
+
+            val agentPrefix = resolveLrcAgentPrefix(primary, line.id, origIdx, startMs, losses)
 
             val selectedTranslation = selectDefaultTranslation(primary.translations, preferredTranslationLanguage)
             if (primary.translations.size > 1) {
@@ -204,16 +212,30 @@ internal object DocumentFormatWriters {
                 )
             }
 
-            val tag = formatLrcTimestamp(startMs)
-            outputLines += "$tag$primaryText"
-            selectedTranslation?.fullText()?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }?.let { tr ->
-                outputLines += "$tag$tr"
+            val tag = formatLrcTimestamp(startMs, useMillis)
+            outputLines += "$tag$agentPrefix$primaryText"
+
+            selectedTranslation?.fullText()?.replace("\r", "")?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }?.let { tr ->
+                if (selectedTranslation.origin == CompanionOrigin.MERGED_LINE) {
+                    // Untimed LRC companion line stays explicitly untimed below its owner line.
+                    outputLines += tr
+                } else {
+                    outputLines += "$tag$tr"
+                    losses += ExportLossEvent(
+                        category = ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED,
+                        detail = ExportLossDetail.COMPANION_ROLE_AMBIGUOUS,
+                        lineId = line.id,
+                        lineIndex = origIdx,
+                        timeMs = startMs
+                    )
+                }
             }
+
             val explicitEndMs = line.effectiveEndMs()
             if (explicitEndMs != null && explicitEndMs > startMs) {
-                val nextStartMs = sorted.getOrNull(sortedPos + 1)?.value?.effectiveStartMs()
+                val nextStartMs = ordered.getOrNull(pos + 1)?.value?.effectiveStartMs()
                 if (nextStartMs == null || explicitEndMs < nextStartMs) {
-                    if (explicitEndMs % 10L != 0L) {
+                    if (!useMillis && explicitEndMs % 10L != 0L) {
                         losses += ExportLossEvent(
                             category = ExportLossCategory.TIMING_PRECISION_ROUNDED,
                             detail = ExportLossDetail.CENTISECOND_ROUNDING,
@@ -222,7 +244,7 @@ internal object DocumentFormatWriters {
                             timeMs = explicitEndMs
                         )
                     }
-                    outputLines += formatLrcTimestamp(explicitEndMs)
+                    outputLines += formatLrcTimestamp(explicitEndMs, useMillis)
                 } else if (explicitEndMs > nextStartMs) {
                     losses += ExportLossEvent(
                         category = ExportLossCategory.TIMING_STRUCTURE_CHANGED,
@@ -246,55 +268,62 @@ internal object DocumentFormatWriters {
 
     private fun writeElrc(
         document: LyricDocument,
-        preferredTranslationLanguage: String?
+        preferredTranslationLanguage: String?,
+        timestampPrecision: LrcTimestampPrecision
     ): FormatWriteResult {
         val losses = mutableListOf<ExportLossEvent>()
         val outputLines = mutableListOf<String>()
         appendLrcMetadataHeaders(document, outputLines)
 
-        val sorted = document.lines.withIndex()
-            .filter { it.value.hasSingableContent() && it.value.effectiveStartMs() != null }
-            .sortedBy { it.value.effectiveStartMs()!! }
+        val useMillis = shouldUseMillis(document, timestampPrecision)
+        val ordered = orderLinesForFormat(document)
 
         var emittedCount = 0
+        var prevEmittedCenti: Long? = null
+        var prevOriginalMs: Long? = null
 
-        sorted.forEachIndexed { sortedPos, (origIdx, line) ->
+        ordered.forEachIndexed { pos, (origIdx, line) ->
             val startMs = line.effectiveStartMs()!!
-            val nextStart = sorted.getOrNull(sortedPos + 1)?.value?.effectiveStartMs()
-            val endMs = line.effectiveEndMs() ?: nextStart ?: (startMs + 4_000L)
-            val tag = formatLrcTimestamp(startMs)
+            val tag = formatLrcTimestamp(startMs, useMillis)
 
-            if (startMs % 10L != 0L) {
-                losses += ExportLossEvent(
-                    category = ExportLossCategory.TIMING_PRECISION_ROUNDED,
-                    detail = ExportLossDetail.CENTISECOND_ROUNDING,
-                    lineId = line.id,
-                    lineIndex = origIdx,
-                    timeMs = startMs
-                )
+            if (!useMillis) {
+                val centi = startMs / 10L
+                val isDistinctRoundingCollision = prevEmittedCenti != null &&
+                    centi == prevEmittedCenti &&
+                    prevOriginalMs != null &&
+                    startMs != prevOriginalMs
+                if (isDistinctRoundingCollision) {
+                    losses += ExportLossEvent(
+                        category = ExportLossCategory.TIMING_STRUCTURE_CHANGED,
+                        detail = ExportLossDetail.ROUNDING_COLLISION,
+                        lineId = line.id,
+                        lineIndex = origIdx,
+                        timeMs = startMs
+                    )
+                } else if (startMs % 10L != 0L) {
+                    losses += ExportLossEvent(
+                        category = ExportLossCategory.TIMING_PRECISION_ROUNDED,
+                        detail = ExportLossDetail.CENTISECOND_ROUNDING,
+                        lineId = line.id,
+                        lineIndex = origIdx,
+                        timeMs = startMs
+                    )
+                }
+                prevEmittedCenti = centi
+                prevOriginalMs = startMs
             }
 
             val primary = line.primary
-            val primaryText = primary?.fullText()?.replace("\n", " ")?.trim().orEmpty()
+            val primaryText = primary?.fullText()?.replace("\r", "")?.replace("\n", " ")?.trim().orEmpty()
+            var emittedPrimary = false
             if (primary != null && primaryText.isNotEmpty()) {
-                val singleAgent = primary.agentIds.singleOrNull()?.lowercase()
-                val agentPrefix = when {
-                    singleAgent == "v1" || singleAgent == "v2" -> "$singleAgent: "
-                    primary.agentIds.isNotEmpty() -> {
-                        losses += ExportLossEvent(
-                            category = ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED,
-                            detail = ExportLossDetail.AGENT_ROLE,
-                            lineId = line.id,
-                            lineIndex = origIdx,
-                            timeMs = startMs
-                        )
-                        ""
-                    }
-                    else -> ""
+                val agentPrefix = resolveLrcAgentPrefix(primary, line.id, origIdx, startMs, losses)
+                val body = if (primary.hasExplicitWordTiming()) {
+                    formatElrcTokens(primary, startMs, line.id, origIdx, useMillis, losses)
+                } else {
+                    primaryText
                 }
-
-                val tokens = formatElrcTokens(primary, startMs, endMs, line.id, origIdx, losses)
-                outputLines += "$tag$agentPrefix$tokens"
+                outputLines += "$tag$agentPrefix$body"
 
                 if (primary.hasRuby()) {
                     losses += ExportLossEvent(
@@ -324,9 +353,30 @@ internal object DocumentFormatWriters {
                         timeMs = startMs
                     )
                 }
-                selectedTr?.fullText()?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }?.let { tr ->
-                    outputLines += "$tag$tr"
+                if (selectedTr?.language != null) {
+                    losses += ExportLossEvent(
+                        category = ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED,
+                        detail = ExportLossDetail.LANGUAGE_TAG,
+                        lineId = line.id,
+                        lineIndex = origIdx,
+                        timeMs = startMs
+                    )
                 }
+                selectedTr?.fullText()?.replace("\r", "")?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }?.let { tr ->
+                    if (selectedTr.origin == CompanionOrigin.MERGED_LINE) {
+                        outputLines += tr
+                    } else {
+                        outputLines += "$tag$tr"
+                        losses += ExportLossEvent(
+                            category = ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED,
+                            detail = ExportLossDetail.COMPANION_ROLE_AMBIGUOUS,
+                            lineId = line.id,
+                            lineIndex = origIdx,
+                            timeMs = startMs
+                        )
+                    }
+                }
+                emittedPrimary = true
                 emittedCount++
             }
 
@@ -341,12 +391,16 @@ internal object DocumentFormatWriters {
             }
 
             line.backgrounds.firstOrNull()?.let { bg ->
-                val bgText = bg.fullText().replace("\n", " ").trim()
+                val bgText = bg.fullText().replace("\r", "").replace("\n", " ").trim()
                 if (bgText.isNotEmpty()) {
                     val bgStart = bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull() ?: startMs
-                    val bgEnd = bg.endMs ?: bg.units.mapNotNull { it.endMs }.maxOrNull() ?: endMs
-                    val bgTokens = formatElrcTokens(bg, bgStart, bgEnd, line.id, origIdx, losses)
-                    outputLines += "$tag[bg:$bgTokens]"
+                    val bgAgentPrefix = resolveLrcAgentPrefix(bg, line.id, origIdx, bgStart, losses)
+                    val bgBody = if (bg.hasExplicitWordTiming()) {
+                        formatElrcTokens(bg, bgStart, line.id, origIdx, useMillis, losses)
+                    } else {
+                        bgText
+                    }
+                    outputLines += "$tag[bg:$bgAgentPrefix$bgBody]"
                     if (bg.hasRuby()) {
                         losses += ExportLossEvent(
                             category = ExportLossCategory.TRANSLATION_OR_READING_OMITTED,
@@ -366,10 +420,29 @@ internal object DocumentFormatWriters {
                         )
                     }
                     val bgTr = selectDefaultTranslation(bg.translations, preferredTranslationLanguage)
-                    bgTr?.fullText()?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }?.let { tr ->
-                        outputLines += "$tag[bg:<${formatElrcTimestamp(bgStart)}>$tr<${formatElrcTimestamp(bgEnd)}>]"
+                    bgTr?.fullText()?.replace("\r", "")?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }?.let { tr ->
+                        outputLines += "$tag[bg:$tr]"
                     }
                     emittedCount++
+                }
+            }
+
+            // Preserve explicit line end marker for non-word-timed lines without inventing playback estimates.
+            if (emittedPrimary && primary != null && !primary.hasExplicitWordTiming()) {
+                val explicitEndMs = line.effectiveEndMs()
+                if (explicitEndMs != null && explicitEndMs > startMs) {
+                    val nextStartMs = ordered.getOrNull(pos + 1)?.value?.effectiveStartMs()
+                    if (nextStartMs == null || explicitEndMs < nextStartMs) {
+                        outputLines += formatLrcTimestamp(explicitEndMs, useMillis)
+                    } else if (explicitEndMs > nextStartMs) {
+                        losses += ExportLossEvent(
+                            category = ExportLossCategory.TIMING_STRUCTURE_CHANGED,
+                            detail = ExportLossDetail.WORD_GAPS_OR_OVERLAPS,
+                            lineId = line.id,
+                            lineIndex = origIdx,
+                            timeMs = explicitEndMs
+                        )
+                    }
                 }
             }
         }
@@ -382,40 +455,85 @@ internal object DocumentFormatWriters {
         )
     }
 
+    private fun resolveLrcAgentPrefix(
+        vocal: Vocal,
+        lineId: String,
+        lineIndex: Int,
+        timeMs: Long,
+        losses: MutableList<ExportLossEvent>
+    ): String {
+        val singleAgent = vocal.agentIds.singleOrNull()?.lowercase(Locale.ROOT)
+        return when {
+            singleAgent == "v1" || singleAgent == "v2" -> "$singleAgent: "
+            vocal.agentIds.isNotEmpty() -> {
+                losses += ExportLossEvent(
+                    category = ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED,
+                    detail = ExportLossDetail.AGENT_ROLE,
+                    lineId = lineId,
+                    lineIndex = lineIndex,
+                    timeMs = timeMs
+                )
+                ""
+            }
+            else -> ""
+        }
+    }
+
     private fun formatElrcTokens(
         vocal: Vocal,
         fallbackStart: Long,
-        fallbackEnd: Long,
         lineId: String,
         lineIndex: Int,
+        useMillis: Boolean,
         losses: MutableList<ExportLossEvent>
     ): String {
-        val timedUnits = vocal.units.filter { !it.isLineBreak && it.text.isNotEmpty() }
-        val hasExplicit = timedUnits.any { it.hasExplicitTiming && it.startMs != null }
-        if (!hasExplicit || timedUnits.isEmpty()) {
-            val plain = vocal.fullText().replace("\n", " ").trim()
-            return "<${formatElrcTimestamp(fallbackStart)}>$plain<${formatElrcTimestamp(fallbackEnd)}>"
+        val units = vocal.units.filter { !it.isLineBreak && it.text.isNotEmpty() }
+        if (units.isEmpty()) {
+            return vocal.fullText().replace("\r", "").replace("\n", " ").trim()
         }
 
-        var hasGapOrOverlap = false
+        var hasOverlapOrZeroCollapse = false
         var hasRounding = false
         val sb = StringBuilder()
-        var lastEnd = fallbackStart
-        timedUnits.forEachIndexed { idx, unit ->
-            val uStart = unit.startMs ?: lastEnd
-            val uEnd = unit.endMs ?: timedUnits.getOrNull(idx + 1)?.startMs ?: fallbackEnd
-            if (idx > 0 && kotlin.math.abs(uStart - lastEnd) > 20L) {
-                hasGapOrOverlap = true
-            }
-            if (uStart % 10L != 0L || uEnd % 10L != 0L) {
-                hasRounding = true
-            }
-            sb.append("<${formatElrcTimestamp(uStart)}>${unit.text}")
-            lastEnd = maxOf(lastEnd, uEnd)
-        }
-        sb.append("<${formatElrcTimestamp(lastEnd)}>")
+        var pendingCloseMs: Long? = null
+        var lastKnownEndMs: Long? = null
 
-        if (hasGapOrOverlap) {
+        units.forEach { unit ->
+            if (unit.hasExplicitTiming && unit.startMs != null) {
+                val uStart = unit.startMs
+                val uEnd = unit.endMs
+                if (lastKnownEndMs != null && uStart < lastKnownEndMs!!) {
+                    hasOverlapOrZeroCollapse = true
+                }
+                if (!useMillis) {
+                    if (uStart % 10L != 0L || (uEnd != null && uEnd % 10L != 0L)) {
+                        hasRounding = true
+                    }
+                    if (uEnd != null && uEnd > uStart && (uEnd / 10L) == (uStart / 10L)) {
+                        hasOverlapOrZeroCollapse = true
+                    }
+                }
+                if (pendingCloseMs != null && uStart > pendingCloseMs!!) {
+                    sb.append("<${formatElrcTimestamp(pendingCloseMs!!, useMillis)}>")
+                }
+                sb.append("<${formatElrcTimestamp(uStart, useMillis)}>${unit.text}")
+                pendingCloseMs = uEnd
+                lastKnownEndMs = uEnd ?: uStart
+            } else {
+                // Untimed separator (such as explicit space between timed gaps)
+                if (pendingCloseMs != null) {
+                    sb.append("<${formatElrcTimestamp(pendingCloseMs!!, useMillis)}>")
+                    pendingCloseMs = null
+                }
+                sb.append(unit.text)
+            }
+        }
+
+        if (pendingCloseMs != null) {
+            sb.append("<${formatElrcTimestamp(pendingCloseMs!!, useMillis)}>")
+        }
+
+        if (hasOverlapOrZeroCollapse) {
             losses += ExportLossEvent(
                 category = ExportLossCategory.TIMING_STRUCTURE_CHANGED,
                 detail = ExportLossDetail.WORD_GAPS_OR_OVERLAPS,
@@ -436,6 +554,35 @@ internal object DocumentFormatWriters {
         return sb.toString()
     }
 
+    private fun orderLinesForFormat(document: LyricDocument): List<IndexedValue<DocumentLine>> {
+        val eligible = document.lines.withIndex()
+            .filter { it.value.hasSingableContent() && it.value.effectiveStartMs() != null }
+        return if (document.sourceFormat == LyricFormat.LRC || document.sourceFormat == LyricFormat.ELRC) {
+            // Preserve exact source file order (including out-of-order multi-timestamp expansions).
+            eligible
+        } else {
+            eligible.sortedBy { it.value.effectiveStartMs()!! }
+        }
+    }
+
+    private fun shouldUseMillis(document: LyricDocument, precision: LrcTimestampPrecision): Boolean {
+        if (precision == LrcTimestampPrecision.CENTISECONDS) return false
+        return document.lines.any { line ->
+            hasSubCentisecond(line.startMs) ||
+                hasSubCentisecond(line.endMs) ||
+                vocalHasSubCentisecond(line.primary) ||
+                line.backgrounds.any { vocalHasSubCentisecond(it) }
+        }
+    }
+
+    private fun vocalHasSubCentisecond(vocal: Vocal?): Boolean {
+        if (vocal == null) return false
+        if (hasSubCentisecond(vocal.startMs) || hasSubCentisecond(vocal.endMs)) return true
+        return vocal.units.any { hasSubCentisecond(it.startMs) || hasSubCentisecond(it.endMs) }
+    }
+
+    private fun hasSubCentisecond(ms: Long?): Boolean = ms != null && ms % 10L != 0L
+
     private fun selectDefaultTranslation(
         tracks: List<CompanionTrack>,
         preferredLanguage: String?
@@ -451,19 +598,36 @@ internal object DocumentFormatWriters {
         document.metadata.title?.takeIf { it.isNotBlank() }?.let { out += "[ti:$it]" }
         document.metadata.artist?.takeIf { it.isNotBlank() }?.let { out += "[ar:$it]" }
         document.metadata.album?.takeIf { it.isNotBlank() }?.let { out += "[al:$it]" }
+        document.metadata.customEntries.forEach { (key, value) ->
+            val lower = key.lowercase(Locale.ROOT)
+            if (lower !in setOf("ti", "ar", "al", "offset", "artists", "musicname") &&
+                key.isNotBlank() &&
+                value.isNotBlank()
+            ) {
+                out += "[$key:$value]"
+            }
+        }
         if (document.fileOffsetMs != 0L) {
             out += "[offset:${document.fileOffsetMs}]"
         }
     }
 
-    private fun formatLrcTimestamp(ms: Long): String {
-        val centis = ms.coerceAtLeast(0L) / 10L
-        val minutes = centis / 6_000L
-        val seconds = (centis % 6_000L) / 100L
-        val fraction = centis % 100L
-        return String.format(Locale.ROOT, "[%02d:%02d.%02d]", minutes, seconds, fraction)
+    private fun formatLrcTimestamp(ms: Long, useMillis: Boolean): String {
+        val safe = ms.coerceAtLeast(0L)
+        return if (useMillis) {
+            val minutes = safe / 60_000L
+            val seconds = (safe % 60_000L) / 1_000L
+            val millis = safe % 1_000L
+            String.format(Locale.ROOT, "[%02d:%02d.%03d]", minutes, seconds, millis)
+        } else {
+            val centis = safe / 10L
+            val minutes = centis / 6_000L
+            val seconds = (centis % 6_000L) / 100L
+            val fraction = centis % 100L
+            String.format(Locale.ROOT, "[%02d:%02d.%02d]", minutes, seconds, fraction)
+        }
     }
 
-    private fun formatElrcTimestamp(ms: Long): String =
-        formatLrcTimestamp(ms).removePrefix("[").removeSuffix("]")
+    private fun formatElrcTimestamp(ms: Long, useMillis: Boolean): String =
+        formatLrcTimestamp(ms, useMillis).removePrefix("[").removeSuffix("]")
 }

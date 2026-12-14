@@ -228,7 +228,8 @@ class ExportPlannerTest {
                 original = doc,
                 intent = ExportIntent.ExportCopy(ExportFormat.LRC),
                 destination = TargetState.NewCopyTarget
-            )
+            ),
+            writer = { d, f, l -> DocumentFormatWriters.write(d, f, l, LrcTimestampPrecision.CENTISECONDS) }
         )
         assertTrue(plan is ExportPlan.OfferCopy)
         val offer = plan as ExportPlan.OfferCopy
@@ -355,9 +356,12 @@ class ExportPlannerTest {
 
     @Test
     fun distinguishesMinorPrecisionFromRoundingCollisionAndEmptyLrcAndInvalidRange() {
-        // 1. Minor centisecond rounding only -> isMinorPrecisionOnly = true, requiresConfirmation = false
+        val centiWriter: (LyricDocument, ExportFormat, String?) -> FormatWriteResult =
+            { d, f, l -> DocumentFormatWriters.write(d, f, l, LrcTimestampPrecision.CENTISECONDS) }
+
+        // 1a. With default millisecond precision, 1009ms is lossless -> Ready
         val precisionDoc = simpleLrcDoc("Line A", startMs = 1009L)
-        val precisionPlan = ExportPlanner.planExport(
+        val msPlan = ExportPlanner.planExport(
             ExportRequest(
                 lyrics = LoadedLyrics(precisionDoc, LyricSource.ExternalFile("/music/a.ttml", "a.ttml")),
                 revision = 1L,
@@ -365,11 +369,25 @@ class ExportPlannerTest {
                 intent = ExportIntent.ExportCopy(ExportFormat.LRC),
                 destination = TargetState.NewCopyTarget
             )
+        )
+        assertTrue(msPlan is ExportPlan.Ready)
+        assertTrue((msPlan as ExportPlan.Ready).output.text.contains("[00:01.009]Line A"))
+
+        // 1b. With centisecond-only target, minor rounding -> isMinorPrecisionOnly = true, requiresConfirmation = false
+        val precisionPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(precisionDoc, LyricSource.ExternalFile("/music/a.ttml", "a.ttml")),
+                revision = 1L,
+                original = precisionDoc,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            ),
+            writer = centiWriter
         ) as ExportPlan.OfferCopy
         assertTrue(precisionPlan.impact.isMinorPrecisionOnly)
         assertFalse(precisionPlan.impact.requiresConfirmation)
 
-        // 2. Rounding collision (1001ms and 1008ms both round to 00:01.00) -> TIMING_STRUCTURE_CHANGED
+        // 2. Rounding collision (1001ms and 1008ms both round to 00:01.00 under centisecond target) -> TIMING_STRUCTURE_CHANGED
         val collisionDoc = LyricDocument(
             sourceFormat = LyricFormat.TTML,
             lines = listOf(
@@ -384,7 +402,8 @@ class ExportPlannerTest {
                 original = collisionDoc,
                 intent = ExportIntent.ExportCopy(ExportFormat.LRC),
                 destination = TargetState.NewCopyTarget
-            )
+            ),
+            writer = centiWriter
         ) as ExportPlan.OfferCopy
         assertFalse(collisionPlan.impact.isMinorPrecisionOnly)
         assertTrue(collisionPlan.impact.requiresConfirmation)
