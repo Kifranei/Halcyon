@@ -24,17 +24,32 @@ internal object EllaLyricsParser {
     private const val krcLanguagePrefix = "[language:"
 
     fun parse(content: String, ignoreHeaderTags: Boolean = false): LrcParser.LrcResult {
-        com.ella.music.data.netease.parseNeteaseYrc(content).takeIf { it.isNotEmpty() }?.let { return LrcParser.LrcResult(lyrics = it) }
-        parseTtml(content)?.let { return it }
+        val detected = com.ella.music.data.lyrics.LyricFormatDispatcher.detect(content)
+        if (detected == com.ella.music.data.lyrics.document.LyricFormat.TTML) {
+            return parseTtml(content) ?: LrcParser.LrcResult(lyrics = emptyList())
+        }
+        if (detected == com.ella.music.data.lyrics.document.LyricFormat.YRC) {
+            com.ella.music.data.netease.parseNeteaseYrc(content).takeIf { it.isNotEmpty() }?.let {
+                return LrcParser.LrcResult(lyrics = it)
+            }
+        }
         val normalized = preprocessLyricContent(content)
-        parseQrc(normalized)?.let { return it }
-        if (normalized.lineSequence().any { krcLinePattern.matches(it.trim()) }) {
-            return parseKrc(normalized)
+        val effective = if (normalized == content) detected else com.ella.music.data.lyrics.LyricFormatDispatcher.detect(normalized)
+        return when (effective) {
+            com.ella.music.data.lyrics.document.LyricFormat.TTML ->
+                parseTtml(normalized) ?: LrcParser.LrcResult(lyrics = emptyList())
+            com.ella.music.data.lyrics.document.LyricFormat.YRC ->
+                com.ella.music.data.netease.parseNeteaseYrc(normalized).takeIf { it.isNotEmpty() }
+                    ?.let { LrcParser.LrcResult(lyrics = it) }
+                    ?: parseLrc(normalized, ignoreHeaderTags)
+            com.ella.music.data.lyrics.document.LyricFormat.QRC ->
+                parseQrc(normalized) ?: parseLrc(normalized, ignoreHeaderTags)
+            com.ella.music.data.lyrics.document.LyricFormat.KRC ->
+                parseKrc(normalized)
+            com.ella.music.data.lyrics.document.LyricFormat.LYRICIFY ->
+                parseLyricify(normalized) ?: parseLrc(normalized, ignoreHeaderTags)
+            else -> parseLrc(normalized, ignoreHeaderTags)
         }
-        if (lyricifySyllablePattern.containsMatchIn(normalized)) {
-            parseLyricify(normalized)?.let { return it }
-        }
-        return parseLrc(normalized, ignoreHeaderTags)
     }
 
     private fun preprocessLyricContent(content: String): String {
