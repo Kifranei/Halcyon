@@ -1,5 +1,6 @@
 package com.ella.music.data.lyrics.document
 
+import com.ella.music.data.parser.EllaLyricsParser
 import com.ella.music.data.parser.cleanLyricText
 import com.ella.music.data.parser.isIgnorableLyricText
 
@@ -106,9 +107,11 @@ internal data class Vocal(
     fun hasRuby(): Boolean =
         units.any { it.rubies.isNotEmpty() }
 
-    fun hasPlayablePrimaryText(): Boolean {
+    fun hasPlayablePrimaryText(ignoreHeaderTags: Boolean = false): Boolean {
         val cleaned = fullText().cleanLyricText()
-        return cleaned.isNotBlank() && !cleaned.isIgnorableLyricText()
+        if (cleaned.isBlank() || cleaned.isIgnorableLyricText()) return false
+        if (ignoreHeaderTags && EllaLyricsParser.isHeaderTagLine(cleaned)) return false
+        return true
     }
 
     fun hasPlayableBackgroundText(): Boolean {
@@ -156,8 +159,8 @@ internal data class DocumentLine(
         return hasPrimary || hasBg
     }
 
-    fun hasPlayableContent(): Boolean {
-        val hasPrimary = primary?.hasPlayablePrimaryText() == true
+    fun hasPlayableContent(ignoreHeaderTags: Boolean = false): Boolean {
+        val hasPrimary = primary?.hasPlayablePrimaryText(ignoreHeaderTags) == true
         val hasBg = backgrounds.any { it.hasPlayableBackgroundText() }
         return hasPrimary || hasBg
     }
@@ -181,6 +184,6 @@ internal data class LyricDocument(
     val xmlSpacePreserve: Boolean = false,
     val isSynthesizedFromAdapter: Boolean = false
 ) {
-    fun isPlayable(): Boolean =
-        lines.any { it.hasPlayableContent() && it.effectiveStartMs() != null }
+    fun isPlayable(ignoreHeaderTags: Boolean = false): Boolean =
+        lines.any { it.hasPlayableContent(ignoreHeaderTags) && it.effectiveStartMs() != null }
 }

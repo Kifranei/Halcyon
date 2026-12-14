@@ -330,10 +330,13 @@ class Phase1ReviewRegressionTest {
         val overlapRes = DocumentFormatWriters.write(overlappingDoc, ExportFormat.LRC)
         assertTrue(overlapRes.losses.any { it.category == ExportLossCategory.TIMING_STRUCTURE_CHANGED })
 
-        // P2 #11: Positive offset clamping [offset:200] + [00:00.10] blocks silent in-place overwrite
+        // P2 #11 (upgraded in Phase 3): Direct LrcDocumentReader preserves file timeline 100ms without clamping
         val clampedLrc = "[offset:200]\n[00:00.10]Hello"
         val loadedClamped = LyricDocumentLoader.load(clampedLrc, LyricSource.ExternalFile("/music/c.lrc", "c.lrc"))!!
-        assertTrue(loadedClamped.findings.any { it.blocksInPlaceOverwrite })
+        assertEquals(100L, loadedClamped.document.lines.single().startMs)
+        assertEquals(200L, loadedClamped.document.fileOffsetMs)
+        assertEquals(0L, LegacyLyricsProjection.toLegacyResult(loadedClamped.document)!!.lyrics.single().timeMs)
+        assertTrue(loadedClamped.findings.none { it.blocksInPlaceOverwrite })
         val clampedPlan = ExportPlanner.planExport(
             ExportRequest(
                 lyrics = loadedClamped,
@@ -343,8 +346,9 @@ class Phase1ReviewRegressionTest {
                 destination = TargetState.OriginalUnchanged
             )
         )
-        assertTrue(clampedPlan is ExportPlan.OfferCopy)
-        assertEquals(TargetScope.NEW_COPY_ONLY, (clampedPlan as ExportPlan.OfferCopy).output.targetScope)
+        assertTrue(clampedPlan is ExportPlan.Ready)
+        assertTrue((clampedPlan as ExportPlan.Ready).output.text.contains("[offset:200]"))
+        assertTrue(clampedPlan.output.text.contains("[00:00.10]Hello"))
 
         // P2 #12: LRC artist/album metadata preserved when written to TTML
         val metaDoc = LyricDocument(

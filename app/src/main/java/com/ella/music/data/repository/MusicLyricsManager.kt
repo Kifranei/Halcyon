@@ -116,7 +116,7 @@ internal class MusicLyricsManager(
         }
 
         val loaded = getLoadedLyrics(song, safeMode)
-        val projected = loaded?.let { LegacyLyricsProjection.toLegacyResult(it.document)?.lyrics }.orEmpty()
+        val projected = loaded?.let { LegacyLyricsProjection.toLegacyResult(it.document, ignoreHeaderTags)?.lyrics }.orEmpty()
         if (projected.isNotEmpty() || !song.isFileLibraryRemoteSong() || song.hasWebDavMetadataCache()) {
             lyricsCache[cacheKey] = projected
         }
@@ -180,7 +180,7 @@ internal class MusicLyricsManager(
                 loaded = loadLoadedLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags)
             }
         }
-        val resolvedLyrics = loaded?.let { LegacyLyricsProjection.toLegacyResult(it.document)?.lyrics }.orEmpty()
+        val resolvedLyrics = loaded?.let { LegacyLyricsProjection.toLegacyResult(it.document, ignoreHeaderTags)?.lyrics }.orEmpty()
         if (!song.isFileLibraryRemoteSong() || resolvedLyrics.isNotEmpty() || song.hasWebDavMetadataCache()) {
             if (loaded != null) {
                 loadedLyricsCache[cacheKey] = loaded
@@ -398,7 +398,7 @@ internal class MusicLyricsManager(
                 onlinePronunciation = song.onlineLyricPronunciation,
                 source = onlineSource,
                 ignoreHeaderTags = ignoreHeaderTags
-            )?.takeIf { it.document.isPlayable() }?.let { return it }
+            )?.takeIf { it.document.isPlayable(ignoreHeaderTags) }?.let { return it }
         }
         if (
             song.onlineSource == RemoteMusicProvider.Navidrome.id ||
@@ -416,7 +416,7 @@ internal class MusicLyricsManager(
                         LyricDocumentLoader.load(raw, onlineSource, ignoreHeaderTags)
                             ?: LyricDocumentLoader.loadPlainTextFallback(raw, onlineSource, ignoreHeaderTags)
                     }
-                    ?.takeIf { it.document.isPlayable() }
+                    ?.takeIf { it.document.isPlayable(ignoreHeaderTags) }
                     ?.let { return it }
             }
         }
@@ -437,7 +437,7 @@ internal class MusicLyricsManager(
                     LyricDocumentLoader.load(raw, onlineSource, ignoreHeaderTags)
                         ?: LyricDocumentLoader.loadPlainTextFallback(raw, onlineSource, ignoreHeaderTags)
                 }
-                ?.takeIf { it.document.isPlayable() }
+                ?.takeIf { it.document.isPlayable(ignoreHeaderTags) }
                 ?.let { return it }
         }
         if (song.onlineSource != "kw" || song.onlineId.isBlank()) return null

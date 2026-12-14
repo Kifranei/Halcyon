@@ -10,38 +10,53 @@ import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.shiftedBy
+import com.ella.music.data.parser.EllaLyricsParser
 import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.parser.cleanLyricSecondaryText
 import com.ella.music.data.parser.cleanLyricText
 import com.ella.music.data.parser.estimateDuration
+import com.ella.music.data.parser.excludesPronunciationInference
 import com.ella.music.data.parser.hasCjk
+import com.ella.music.data.parser.hasMultipleSingableUnits
 import com.ella.music.data.parser.isIgnorableLyricText
 import com.ella.music.data.parser.isKanjiOrHangul
 import com.ella.music.data.parser.isMusicSymbolOnly
 import com.ella.music.data.parser.joinLatinLyricUnits
 import com.ella.music.data.parser.joinLyricText
+import com.ella.music.data.parser.looksLikeCjkReading
+import com.ella.music.data.parser.stripWholeLineOnlyWordTiming
 import com.ella.music.data.parser.toDisplayWords
+import com.ella.music.data.parser.usesOnlyRomanizationLetters
 import kotlin.math.abs
 
 /**
  * Unidirectional, read-only projection from [LyricDocument] to the legacy [LrcParser.LrcResult]
  * playback model.
  *
- * Never mutates [LyricDocument]. Display-only transformations (single pronunciation slot, single
- * background slot, agent side assignment, Latin spacing heuristics, `-fileOffsetMs` shifting) live
- * strictly here and never feed back into any writer.
+ * Never mutates [LyricDocument]. All display-only transformations (single pronunciation slot,
+ * single background slot, LRC/ELRC companion merging, symbol filtering, header-tag filtering,
+ * agent side assignment, Latin spacing heuristics, duration estimation, `-fileOffsetMs` shifting)
+ * live strictly here and never feed back into any writer.
  */
 internal object LegacyLyricsProjection {
 
     private val unknownTtmlAgentIdPattern = Regex("""v\d+|agent\d+""", RegexOption.IGNORE_CASE)
 
-    fun toLegacyResult(document: LyricDocument): LrcParser.LrcResult? {
-        return if (document.sourceFormat == LyricFormat.TTML) {
-            projectTtml(document)
-        } else {
-            projectGeneric(document)
+    fun toLegacyResult(
+        document: LyricDocument,
+        ignoreHeaderTags: Boolean = false
+    ): LrcParser.LrcResult? {
+        return when (document.sourceFormat) {
+            LyricFormat.TTML -> projectTtml(document)
+            LyricFormat.LRC, LyricFormat.ELRC -> projectLrc(document, ignoreHeaderTags)
+            else -> projectGeneric(document)
         }
     }
+
+    private data class SelectedPronunciation(
+        val text: String?,
+        val words: List<LyricWord>
+    )
 
     private fun projectTtml(document: LyricDocument): LrcParser.LrcResult? {
         val agentInfo = document.agents.associateBy { it.id }
@@ -96,54 +111,15 @@ internal object LegacyLyricsProjection {
                 forceLineTiming = forceLineTiming
             )
 
-            val inlineTranslit = primary?.transliterations
-                ?.firstOrNull { it.origin == CompanionOrigin.INLINE }
-            val headerTranslit = primary?.transliterations
-                ?.firstOrNull { it.origin == CompanionOrigin.HEADER }
-            val onlineTranslit = primary?.transliterations
-                ?.firstOrNull { it.origin == CompanionOrigin.ONLINE }
-
-            val inlinePronunciationText = inlineTranslit?.fullText()?.cleanLyricSecondaryText()
-            val inlinePronunciationWords = inlineTranslit?.toTimedPronunciationWords(lineEnd).orEmpty()
-
-            val headerPronunciationText = headerTranslit?.fullText()
-                ?.removeBackgroundParentheses()
-                ?.cleanLyricSecondaryText()
-                ?.takeUsefulSecondaryText()
-            val headerPronunciationWords = headerTranslit?.toHeaderPronunciationWords().orEmpty()
-
-            val onlinePronunciationText = onlineTranslit?.fullText()
-                ?.cleanLyricSecondaryText()
-                ?.takeUsefulSecondaryText()
-            val onlinePronunciationWords = onlineTranslit?.toTimedPronunciationWords(lineEnd).orEmpty()
-
-            val pronunciationWords = when {
-                headerPronunciationWords.isNotEmpty() ->
-                    headerPronunciationWords.alignPronunciationWords(
-                        mainWords = displayWords,
-                        sourceWords = words,
-                        mainText = displayText,
-                        lineStart = start,
-                        lineEnd = lineEnd
-                    )
-                inlinePronunciationWords.isNotEmpty() ->
-                    inlinePronunciationWords.alignPronunciationWords(
-                        mainWords = displayWords,
-                        sourceWords = words,
-                        mainText = displayText,
-                        lineStart = start,
-                        lineEnd = lineEnd
-                    )
-                rubyPronunciationWords.isNotEmpty() -> rubyPronunciationWords
-                onlinePronunciationWords.isNotEmpty() -> onlinePronunciationWords
-                else -> emptyList()
-            }
-
-            val pronunciation = inlinePronunciationText?.takeUsefulSecondaryText()
-                ?: headerPronunciationText
-                ?: rubyPronunciationWords.joinLyricText().takeIf { it.isNotBlank() }
-                ?: onlinePronunciationText
-                ?: pronunciationWords.joinLyricText().takeIf { it.isNotBlank() }
+            val selectedPron = selectTtmlPronunciation(
+                primary = primary,
+                rubyPronunciationWords = rubyPronunciationWords,
+                displayWords = displayWords,
+                sourceWords = words,
+                displayText = displayText,
+                lineStart = start,
+                lineEnd = lineEnd
+            )
 
             if (displayText.isBlank() && bg == null) return@mapNotNull null
 
@@ -160,11 +136,11 @@ internal object LegacyLyricsProjection {
                 text = displayText,
                 words = displayWords,
                 translation = primaryTranslation,
-                pronunciation = pronunciation?.takeUsefulSecondaryText(),
-                pronunciationWords = if (pronunciationWords.any { it.endMs > it.startMs }) {
-                    pronunciationWords
+                pronunciation = selectedPron.text?.takeUsefulSecondaryText(),
+                pronunciationWords = if (selectedPron.words.any { it.endMs > it.startMs }) {
+                    selectedPron.words
                 } else {
-                    pronunciationWords.toDisplayWords(pronunciation.orEmpty())
+                    selectedPron.words.toDisplayWords(selectedPron.text.orEmpty())
                 },
                 agent = agentIds.firstOrNull(),
                 agentName = displayAgentName,
@@ -188,6 +164,258 @@ internal object LegacyLyricsProjection {
             album = document.metadata.album,
             offset = document.fileOffsetMs
         )
+    }
+
+    /**
+     * Selects ONE pronunciation track so `pronunciation` text and `pronunciationWords` always
+     * come from the same track and never mix readings across distinct tracks (e.g., kana text
+     * with romaji timed words).
+     */
+    private fun selectTtmlPronunciation(
+        primary: Vocal?,
+        rubyPronunciationWords: List<LyricWord>,
+        displayWords: List<LyricWord>,
+        sourceWords: List<LyricWord>,
+        displayText: String,
+        lineStart: Long,
+        lineEnd: Long?
+    ): SelectedPronunciation {
+        val inlineTranslit = primary?.transliterations?.firstOrNull { it.origin == CompanionOrigin.INLINE }
+        val headerTranslit = primary?.transliterations?.firstOrNull { it.origin == CompanionOrigin.HEADER }
+        val onlineTranslit = primary?.transliterations?.firstOrNull { it.origin == CompanionOrigin.ONLINE }
+
+        val inlineText = inlineTranslit?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
+        val inlineWords = inlineTranslit?.toTimedPronunciationWords(lineEnd).orEmpty()
+
+        val headerText = headerTranslit?.fullText()
+            ?.removeBackgroundParentheses()
+            ?.cleanLyricSecondaryText()
+            ?.takeUsefulSecondaryText()
+        val headerWords = headerTranslit?.toHeaderPronunciationWords().orEmpty()
+
+        val onlineText = onlineTranslit?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
+        val onlineWords = onlineTranslit?.toTimedPronunciationWords(lineEnd).orEmpty()
+
+        // If header and inline carry the exact same reading text and only header has timing, prefer header.
+        if (inlineText != null && headerText != null && inlineText == headerText && inlineWords.isEmpty() && headerWords.isNotEmpty()) {
+            val aligned = headerWords.alignPronunciationWords(displayWords, sourceWords, displayText, lineStart, lineEnd)
+            return SelectedPronunciation(headerText, aligned)
+        }
+
+        if (inlineText != null || inlineWords.isNotEmpty()) {
+            val aligned = if (inlineWords.isNotEmpty()) {
+                inlineWords.alignPronunciationWords(displayWords, sourceWords, displayText, lineStart, lineEnd)
+            } else {
+                emptyList()
+            }
+            val text = inlineText ?: aligned.joinLyricText().takeIf { it.isNotBlank() }
+            return SelectedPronunciation(text, aligned)
+        }
+
+        if (headerText != null || headerWords.isNotEmpty()) {
+            val aligned = if (headerWords.isNotEmpty()) {
+                headerWords.alignPronunciationWords(displayWords, sourceWords, displayText, lineStart, lineEnd)
+            } else {
+                emptyList()
+            }
+            val text = headerText ?: aligned.joinLyricText().takeIf { it.isNotBlank() }
+            return SelectedPronunciation(text, aligned)
+        }
+
+        if (rubyPronunciationWords.isNotEmpty()) {
+            return SelectedPronunciation(
+                text = rubyPronunciationWords.joinLyricText().takeIf { it.isNotBlank() },
+                words = rubyPronunciationWords
+            )
+        }
+
+        if (onlineText != null || onlineWords.isNotEmpty()) {
+            val text = onlineText ?: onlineWords.joinLyricText().takeIf { it.isNotBlank() }
+            return SelectedPronunciation(text, onlineWords)
+        }
+
+        return SelectedPronunciation(null, emptyList())
+    }
+
+    /**
+     * Projects structured LRC / ELRC [LyricDocument] to legacy [LrcParser.LrcResult],
+     * applying playback-only heuristics: header-tag filtering, symbol-only filtering,
+     * word-timing display spacing, duration estimation, same-timestamp companion merging,
+     * background line attachment, whole-line word-timing stripping, and `-fileOffsetMs` shift.
+     */
+    private fun projectLrc(
+        document: LyricDocument,
+        ignoreHeaderTags: Boolean
+    ): LrcParser.LrcResult? {
+        val rawLines = mutableListOf<LyricLine>()
+
+        document.lines.forEach { line ->
+            val primary = line.primary
+            val firstBg = line.backgrounds.firstOrNull()
+            val lineStart = line.effectiveStartMs() ?: return@forEach
+            val lineEnd = line.endMs ?: primary?.endMs
+
+            val projectedBg = firstBg?.let { bg ->
+                val bgStart = bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull() ?: lineStart
+                val bgEnd = bg.endMs ?: bg.units.mapNotNull { it.endMs }.maxOrNull() ?: lineEnd
+                val bgWords = extractLrcDisplayWords(bg, bgEnd)
+                val bgText = if (bgWords.isNotEmpty()) bgWords.joinLyricText() else bg.fullText().cleanLyricText()
+                if (bgText.isIgnorableLyricText()) {
+                    null
+                } else {
+                    val hasBgWordTiming = bgWords.size > 1 ||
+                        (bgWords.size == 1 && bg.hasExplicitWordTiming() && !bgText.hasMultipleSingableUnits())
+                    ProjectedBg(
+                        text = bgText,
+                        words = if (hasBgWordTiming) bgWords.toDisplayWords(bgText) else emptyList(),
+                        translation = bg.translations.firstOrNull()?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText(),
+                        startMs = bgWords.firstOrNull()?.startMs ?: bgStart,
+                        endMs = bgWords.lastOrNull()?.endMs ?: bgEnd
+                    )
+                }
+            }
+
+            if (primary != null) {
+                val rawPrimaryText = primary.fullText()
+                if (ignoreHeaderTags && EllaLyricsParser.isHeaderTagLine(rawPrimaryText)) {
+                    if (projectedBg != null) {
+                        rawLines += LyricLine(
+                            timeMs = projectedBg.startMs ?: lineStart,
+                            text = "",
+                            backgroundText = projectedBg.text,
+                            backgroundWords = projectedBg.words,
+                            backgroundStartMs = projectedBg.startMs ?: lineStart,
+                            backgroundEndMs = projectedBg.endMs,
+                            backgroundTranslation = projectedBg.translation,
+                            agent = firstBg?.agentIds?.firstOrNull(),
+                            endMs = projectedBg.endMs
+                        )
+                    }
+                    return@forEach
+                }
+
+                val words = extractLrcDisplayWords(primary, lineEnd)
+                val text = if (words.isNotEmpty()) words.joinLyricText() else rawPrimaryText.cleanLyricText()
+
+                if (text.isIgnorableLyricText()) {
+                    if (projectedBg != null) {
+                        rawLines += LyricLine(
+                            timeMs = projectedBg.startMs ?: lineStart,
+                            text = "",
+                            backgroundText = projectedBg.text,
+                            backgroundWords = projectedBg.words,
+                            backgroundStartMs = projectedBg.startMs ?: lineStart,
+                            backgroundEndMs = projectedBg.endMs,
+                            backgroundTranslation = projectedBg.translation,
+                            agent = primary.agentIds.firstOrNull() ?: firstBg?.agentIds?.firstOrNull(),
+                            endMs = projectedBg.endMs
+                        )
+                    }
+                    return@forEach
+                }
+
+                val hasWordTiming = words.size > 1 ||
+                    (words.size == 1 && primary.hasExplicitWordTiming() && !text.hasMultipleSingableUnits())
+                val primaryTranslation = primary.translations
+                    .mapNotNull { it.fullText().cleanLyricSecondaryText().takeUsefulSecondaryText() }
+                    .distinct()
+                    .joinToString("\n")
+                    .takeIf { it.isNotBlank() }
+
+                val selectedPron = selectSingleGenericPronunciation(primary, lineEnd)
+
+                rawLines += LyricLine(
+                    timeMs = lineStart,
+                    text = text,
+                    words = if (hasWordTiming) words.toDisplayWords(text) else emptyList(),
+                    hasExplicitWordTiming = hasWordTiming,
+                    translation = primaryTranslation,
+                    pronunciation = selectedPron.text,
+                    pronunciationWords = selectedPron.words,
+                    agent = primary.agentIds.firstOrNull(),
+                    backgroundText = projectedBg?.text,
+                    backgroundWords = projectedBg?.words.orEmpty(),
+                    backgroundStartMs = projectedBg?.startMs,
+                    backgroundEndMs = projectedBg?.endMs,
+                    backgroundTranslation = projectedBg?.translation,
+                    isTtml = false,
+                    endMs = lineEnd ?: words.lastOrNull()?.endMs
+                )
+            } else if (projectedBg != null) {
+                rawLines += LyricLine(
+                    timeMs = projectedBg.startMs ?: lineStart,
+                    text = "",
+                    backgroundText = projectedBg.text,
+                    backgroundWords = projectedBg.words,
+                    backgroundStartMs = projectedBg.startMs ?: lineStart,
+                    backgroundEndMs = projectedBg.endMs,
+                    backgroundTranslation = projectedBg.translation,
+                    agent = firstBg?.agentIds?.firstOrNull(),
+                    isTtml = false,
+                    endMs = projectedBg.endMs
+                )
+            }
+        }
+
+        if (rawLines.isEmpty()) return null
+
+        val projected = mergeCompanionLines(rawLines)
+            .stripWholeLineOnlyWordTiming()
+            .shiftedBy(-document.fileOffsetMs)
+
+        if (projected.isEmpty()) return null
+
+        return LrcParser.LrcResult(
+            lyrics = projected,
+            title = document.metadata.title,
+            artist = document.metadata.artist,
+            album = document.metadata.album,
+            offset = document.fileOffsetMs
+        )
+    }
+
+    private fun extractLrcDisplayWords(vocal: Vocal, fallbackEnd: Long?): List<LyricWord> {
+        if (!vocal.hasExplicitWordTiming()) return emptyList()
+        val result = mutableListOf<LyricWord>()
+        var pendingLeadingSpace = false
+        vocal.units.forEachIndexed { idx, unit ->
+            if (unit.isLineBreak) return@forEachIndexed
+            if (unit.text.isBlank()) {
+                if (unit.text.any(Char::isWhitespace)) {
+                    pendingLeadingSpace = true
+                }
+                return@forEachIndexed
+            }
+            val start = unit.startMs ?: return@forEachIndexed
+            var text = unit.text
+            if (pendingLeadingSpace && text.firstOrNull()?.isWhitespace() != true) {
+                text = " $text"
+            }
+            pendingLeadingSpace = false
+            val end = unit.endMs
+                ?: vocal.units.getOrNull(idx + 1)?.startMs
+                ?: fallbackEnd?.takeIf { it > start }
+                ?: (start + estimateDuration(text))
+            result += LyricWord(
+                text = text,
+                startMs = start,
+                endMs = end.coerceAtLeast(start + 1L)
+            )
+        }
+        return result
+    }
+
+    private fun selectSingleGenericPronunciation(
+        primary: Vocal,
+        fallbackEnd: Long?
+    ): SelectedPronunciation {
+        val track = primary.transliterations.firstOrNull { track ->
+            track.fullText().cleanLyricSecondaryText().takeUsefulSecondaryText() != null || track.hasTimedParts()
+        } ?: return SelectedPronunciation(null, emptyList())
+        val words = track.toTimedPronunciationWords(fallbackEnd)
+        val text = track.fullText().cleanLyricSecondaryText().takeUsefulSecondaryText()
+            ?: words.joinLyricText().takeIf { it.isNotBlank() }
+        return SelectedPronunciation(text, words)
     }
 
     private fun projectGeneric(document: LyricDocument): LrcParser.LrcResult? {
@@ -216,23 +444,16 @@ internal object LegacyLyricsProjection {
                 }
                 .orEmpty()
 
-            val translit = primary?.transliterations?.firstOrNull()
-            val pronWords = translit?.parts
-                ?.filter { it.startMs != null && it.text.isNotBlank() }
-                ?.map { p ->
-                    val pStart = p.startMs!!
-                    val pEnd = p.endMs ?: (pStart + estimateDuration(p.text))
-                    LyricWord(p.text, pStart, pEnd)
-                }
-                .orEmpty()
+            val selectedPron = primary?.let { selectSingleGenericPronunciation(it, line.endMs ?: it.endMs) }
+                ?: SelectedPronunciation(null, emptyList())
 
             LyricLine(
                 timeMs = start,
                 text = text,
                 words = words,
                 translation = primary?.translations?.firstOrNull()?.fullText()?.takeIf { it.isNotBlank() },
-                pronunciation = translit?.fullText()?.takeIf { it.isNotBlank() },
-                pronunciationWords = pronWords,
+                pronunciation = selectedPron.text,
+                pronunciationWords = selectedPron.words,
                 agent = primary?.agentIds?.firstOrNull(),
                 backgroundText = bg?.fullText()?.takeIf { it.isNotBlank() },
                 backgroundWords = bgWords,
@@ -254,6 +475,247 @@ internal object LegacyLyricsProjection {
             offset = document.fileOffsetMs
         )
     }
+
+    // ---- LRC/ELRC playback companion merging & background attachment heuristics ----
+
+    private fun mergeCompanionLines(lines: List<LyricLine>): List<LyricLine> {
+        val timestampGroups = lines
+            .sortedBy { it.timeMs }
+            .groupBy { it.timeMs }
+            .values
+        val orderedPairsAreTranslations = timestampGroups.all { it.size <= 2 }
+        val merged = timestampGroups
+            .flatMap { group ->
+                if (group.size == 1) return@flatMap listOf(group.first())
+                // Two independently timed vocal rows must not become a translation pair.
+                if (group.count { it.hasExplicitWordTiming && it.text.isUsefulMainText() } > 1 &&
+                    group.none { it.text.isLikelyWholeLinePronunciation(group.first().text) && it !== group.first() }) {
+                    return@flatMap group
+                }
+                if (group.shouldKeepIndependentDuetLines()) {
+                    return@flatMap group.sortedBy { it.agentSortOrder() }
+                }
+                val pairHasPronunciation = group.any { it.text.isKanaPronunciationLine() } ||
+                    group.any { candidate ->
+                        group.any { other ->
+                            other !== candidate && candidate.text.isLikelyWholeLinePronunciation(other.text)
+                        }
+                    }
+                if (orderedPairsAreTranslations && group.size == 2 && !pairHasPronunciation && group.none { it.hasExplicitWordTiming }) {
+                    val primary = group[0]
+                    val companionText = group[1].text.cleanLyricText().takeIf {
+                        it.isUsefulMainText() && it != primary.text.cleanLyricText()
+                    }
+                    return@flatMap listOf(
+                        primary.copy(
+                            translation = primary.translation.mergeLyricCompanionText(companionText),
+                            endMs = listOfNotNull(primary.endMs, group[1].endMs).maxOrNull()
+                        )
+                    )
+                }
+                val cjkCandidates = group.filter {
+                    it.text.cleanLyricText().hasCjk() && it.text.isUsefulMainText()
+                }
+                val latinPronunciationCandidate = group.firstOrNull {
+                    it.text.isLatinPronunciationLine()
+                }
+                val hasTwoLineLatinPronunciation = group.size == 2 &&
+                    cjkCandidates.firstOrNull()?.let { primaryCandidate ->
+                        latinPronunciationCandidate != null &&
+                            latinPronunciationCandidate !== primaryCandidate &&
+                            latinPronunciationCandidate.text.isLikelyWholeLinePronunciation(
+                                primaryCandidate.text
+                            )
+                    } == true
+                val hasPronunciationCompanion = group.any { it.text.isKanaPronunciationLine() } ||
+                    (group.size >= 3 && latinPronunciationCandidate != null) ||
+                    hasTwoLineLatinPronunciation
+                val primary = if (hasPronunciationCompanion) {
+                    group.firstOrNull { it.text.cleanLyricText().hasCjk() && it.text.isUsefulMainText() }
+                } else {
+                    if (cjkCandidates.size >= 2) {
+                        cjkCandidates.firstOrNull {
+                            val t = it.text.cleanLyricText()
+                            t.hasJapaneseKana() && !EllaLyricsParser.isLyricExtraInfoLine(t)
+                        } ?: cjkCandidates.firstOrNull { it.text.cleanLyricText().hasJapaneseKana() }
+                    } else null
+                }
+                    ?: group.firstOrNull { it.words.size > 1 && it.text.isUsefulMainText() }
+                    ?: group.firstOrNull { it.text.isUsefulMainText() }
+                    ?: group.first()
+                val primaryText = primary.text.cleanLyricText()
+                val pronunciation = group
+                    .takeIf { primaryText.hasCjk() }
+                    ?.firstOrNull { it !== primary && it.text.isKanaPronunciationLine() }
+                    ?: group
+                        .takeIf {
+                            primaryText.hasCjk() &&
+                                (group.size >= 3 || hasTwoLineLatinPronunciation)
+                        }
+                        ?.firstOrNull {
+                            it !== primary && it.text.isLatinPronunciationLine()
+                        }
+                val translationCandidates = group
+                    .asSequence()
+                    .filter { it !== primary && it !== pronunciation }
+                    .map { it.text.cleanLyricText() }
+                    .filter { it.isUsefulMainText() && it != primaryText }
+                    .toList()
+                val preferredTranslation = translationCandidates
+                    .firstOrNull { primaryText.hasCjk() && it.hasCjk() }
+                    ?: translationCandidates.firstOrNull()
+                val translation = (listOfNotNull(preferredTranslation) + translationCandidates)
+                    .distinct()
+                    .joinToString("\n")
+                    .takeIf { it.isNotBlank() }
+                val bgCandidate = group.firstOrNull { it !== primary && !it.backgroundText.isNullOrBlank() }
+                listOf(
+                    primary.copy(
+                        translation = primary.translation.mergeLyricCompanionText(translation),
+                        pronunciation = primary.pronunciation ?: pronunciation?.text?.cleanLyricText(),
+                        pronunciationWords = if (primary.pronunciation != null) {
+                            primary.pronunciationWords
+                        } else {
+                            pronunciation?.words.orEmpty()
+                        },
+                        backgroundText = primary.backgroundText ?: bgCandidate?.backgroundText,
+                        backgroundWords = primary.backgroundWords.ifEmpty { bgCandidate?.backgroundWords.orEmpty() },
+                        backgroundStartMs = primary.backgroundStartMs ?: bgCandidate?.backgroundStartMs ?: bgCandidate?.backgroundWords?.firstOrNull()?.startMs ?: bgCandidate?.words?.firstOrNull()?.startMs ?: bgCandidate?.timeMs,
+                        backgroundEndMs = primary.backgroundEndMs ?: bgCandidate?.backgroundEndMs ?: bgCandidate?.backgroundWords?.lastOrNull()?.endMs ?: bgCandidate?.words?.lastOrNull()?.endMs ?: bgCandidate?.endMs,
+                        backgroundTranslation = primary.backgroundTranslation ?: bgCandidate?.backgroundTranslation,
+                        endMs = listOfNotNull(primary.endMs, bgCandidate?.endMs, group.mapNotNull { it.endMs }.maxOrNull()).maxOrNull()
+                    )
+                )
+            }
+        return attachBackgroundLines(merged)
+    }
+
+    private fun attachBackgroundLines(lines: List<LyricLine>): List<LyricLine> {
+        val result = mutableListOf<LyricLine>()
+        lines.sortedBy { it.timeMs }.forEach { line ->
+            if (line.text.isBlank() && !line.backgroundText.isNullOrBlank()) {
+                val targetIndex = result.indexOfLast { target ->
+                    target.text.isNotBlank() && target.backgroundText.isNullOrBlank() && (
+                        abs(target.timeMs - line.timeMs) <= 1500L ||
+                            (line.timeMs >= target.timeMs && line.timeMs <= (target.endMs ?: (target.timeMs + 4000L)))
+                        )
+                }
+                if (targetIndex >= 0) {
+                    val target = result[targetIndex]
+                    result[targetIndex] = target.copy(
+                        backgroundText = target.backgroundText ?: line.backgroundText,
+                        backgroundWords = target.backgroundWords.ifEmpty { line.backgroundWords },
+                        backgroundTranslation = target.backgroundTranslation
+                            ?: line.backgroundTranslation
+                            ?: line.backgroundText.takeIf {
+                                !target.backgroundText.isNullOrBlank() && it != target.backgroundText
+                            },
+                        backgroundStartMs = target.backgroundStartMs ?: line.backgroundStartMs ?: line.timeMs,
+                        backgroundEndMs = target.backgroundEndMs ?: line.backgroundEndMs ?: line.endMs,
+                        endMs = listOfNotNull(target.endMs, line.endMs).maxOrNull()
+                    )
+                } else {
+                    result += line
+                }
+            } else {
+                result += line
+            }
+        }
+        return result
+    }
+
+    private fun List<LyricLine>.shouldKeepIndependentDuetLines(): Boolean =
+        mapNotNull { line ->
+            line.agent
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && line.text.isUsefulMainText() }
+        }.distinct().size >= 2
+
+    private fun LyricLine.agentSortOrder(): Int =
+        when (agent?.trim()?.lowercase()) {
+            "v1" -> 0
+            "v2" -> 1
+            else -> 2
+        }
+
+    private fun String?.mergeLyricCompanionText(text: String?): String? =
+        listOfNotNull(this?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() })
+            .distinct()
+            .joinToString("\n")
+            .takeIf { it.isNotBlank() }
+
+    private fun String.isUsefulMainText(): Boolean = isNotBlank() && !isMusicSymbolOnly()
+
+    private fun String.hasJapaneseKana(): Boolean =
+        any {
+            val block = Character.UnicodeBlock.of(it)
+            block == Character.UnicodeBlock.HIRAGANA || block == Character.UnicodeBlock.KATAKANA
+        }
+
+    private fun String.isKanaPronunciationLine(): Boolean {
+        val text = cleanLyricText()
+        if (text.excludesPronunciationInference()) return false
+        if (text.isBlank() || text.isMusicSymbolOnly() || text.any { it.isCjkIdeograph() }) return false
+        if (!text.any { it.isJapaneseKanaChar() }) return false
+        val kanaMarks = setOf('・', '·', 'ー', 'ﾞ', 'ﾟ')
+        return text.all {
+            it.isJapaneseKanaChar() ||
+                it.isWhitespace() ||
+                it in "-'`.:,;!?/()[]{}" ||
+                it in kanaMarks
+        }
+    }
+
+    private fun String.isLatinPronunciationLine(): Boolean {
+        val text = cleanLyricText()
+        if (text.excludesPronunciationInference()) return false
+        if (text.isBlank() || text.hasCjk() || text.isMusicSymbolOnly()) return false
+        if (!text.usesOnlyRomanizationLetters()) return false
+        val letters = text.count { it.isLetter() }
+        return letters >= 2 && text.all {
+            it.isLetter() ||
+                it.isWhitespace() ||
+                it in "-'`.:,;!?/()[]{}" ||
+                it in setOf('‘', '’', '“', '”', 'ʼ', '・', '·')
+        }
+    }
+
+    private fun String.isLikelyWholeLinePronunciation(primaryText: String): Boolean {
+        val text = cleanLyricText()
+        if (!isLatinPronunciationLine()) return false
+        val words = text.split(Regex("\\s+")).filter(String::isNotBlank)
+        if (words.size < 2) return false
+        val normalized = text.lowercase()
+        val obviousEnglishWords = setOf(
+            "a", "an", "and", "are", "can", "for", "from", "i", "in", "is", "it",
+            "me", "my", "not", "of", "on", "that", "the", "this", "to", "we", "what",
+            "when", "will", "with", "you", "your"
+        )
+        if (words.any { it.lowercase() in obviousEnglishWords }) return false
+        if (primaryText.hasJapaneseKana()) return true
+        if (!text.looksLikeCjkReading()) return false
+        val hasToneMark = text.any { it in "āēīōūǖáéíóúǎěǐǒǔàèìòùǜ" }
+        return hasToneMark || (
+            text == normalized &&
+                words.all { word -> word.count(Char::isLetter) in 1..8 }
+            )
+    }
+
+    private fun Char.isCjkIdeograph(): Boolean {
+        val block = Character.UnicodeBlock.of(this)
+        return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
+            block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
+            block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B ||
+            block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
+    }
+
+    private fun Char.isJapaneseKanaChar(): Boolean {
+        val block = Character.UnicodeBlock.of(this)
+        return block == Character.UnicodeBlock.HIRAGANA ||
+            block == Character.UnicodeBlock.KATAKANA
+    }
+
+    // ---- TTML helper projections ----
 
     private fun extractTimedWords(vocal: Vocal, fallbackEnd: Long?): List<LyricWord> {
         val result = mutableListOf<LyricWord>()
