@@ -62,6 +62,10 @@ internal object LegacyLyricsProjection {
                 ?.firstOrNull { it.origin == CompanionOrigin.INLINE }
                 ?.fullText()
                 ?.cleanLyricSecondaryText()
+            val onlineTranslation = primary?.translations
+                ?.firstOrNull { it.origin == CompanionOrigin.ONLINE }
+                ?.fullText()
+                ?.cleanLyricSecondaryText()
 
             val bg = line.backgrounds.firstOrNull()?.let { bgVocal ->
                 projectTtmlBackground(bgVocal, lineEnd, headerTranslationRaw)
@@ -96,6 +100,8 @@ internal object LegacyLyricsProjection {
                 ?.firstOrNull { it.origin == CompanionOrigin.INLINE }
             val headerTranslit = primary?.transliterations
                 ?.firstOrNull { it.origin == CompanionOrigin.HEADER }
+            val onlineTranslit = primary?.transliterations
+                ?.firstOrNull { it.origin == CompanionOrigin.ONLINE }
 
             val inlinePronunciationText = inlineTranslit?.fullText()?.cleanLyricSecondaryText()
             val inlinePronunciationWords = inlineTranslit?.toTimedPronunciationWords(lineEnd).orEmpty()
@@ -105,6 +111,11 @@ internal object LegacyLyricsProjection {
                 ?.cleanLyricSecondaryText()
                 ?.takeUsefulSecondaryText()
             val headerPronunciationWords = headerTranslit?.toHeaderPronunciationWords().orEmpty()
+
+            val onlinePronunciationText = onlineTranslit?.fullText()
+                ?.cleanLyricSecondaryText()
+                ?.takeUsefulSecondaryText()
+            val onlinePronunciationWords = onlineTranslit?.toTimedPronunciationWords(lineEnd).orEmpty()
 
             val pronunciationWords = when {
                 headerPronunciationWords.isNotEmpty() ->
@@ -124,12 +135,14 @@ internal object LegacyLyricsProjection {
                         lineEnd = lineEnd
                     )
                 rubyPronunciationWords.isNotEmpty() -> rubyPronunciationWords
+                onlinePronunciationWords.isNotEmpty() -> onlinePronunciationWords
                 else -> emptyList()
             }
 
             val pronunciation = inlinePronunciationText?.takeUsefulSecondaryText()
                 ?: headerPronunciationText
                 ?: rubyPronunciationWords.joinLyricText().takeIf { it.isNotBlank() }
+                ?: onlinePronunciationText
                 ?: pronunciationWords.joinLyricText().takeIf { it.isNotBlank() }
 
             if (displayText.isBlank() && bg == null) return@mapNotNull null
@@ -140,6 +153,7 @@ internal object LegacyLyricsProjection {
 
             val primaryTranslation = inlineTranslation?.takeUsefulSecondaryText()
                 ?: headerTranslationRaw?.splitAppleTranslation()?.first
+                ?: onlineTranslation?.takeUsefulSecondaryText()
 
             LyricLine(
                 timeMs = start,

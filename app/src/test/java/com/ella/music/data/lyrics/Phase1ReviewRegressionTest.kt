@@ -32,7 +32,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.StringReader
 import java.util.Locale
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
 
 class Phase1ReviewRegressionTest {
 
@@ -409,5 +412,164 @@ class Phase1ReviewRegressionTest {
         } finally {
             tmpDir.deleteRecursively()
         }
+    }
+
+    // Phase 2 P1 #1: Online translation and word-timed pronunciation survive projection to legacy player.
+    @Test
+    fun onlineCompanionsProjectIntoLegacyPlayerWithTimedPronunciationWords() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Line">
+              <body><div>
+                <p begin="00:01.000" end="00:03.000">花火</p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.loadOnlineWithCompanions(
+            rawLyrics = ttml,
+            onlineTranslation = "[00:01.00]烟花",
+            onlinePronunciation = "[00:01.00]<00:01.00>ha<00:02.00>na<00:02.50>bi<00:03.00>",
+            source = LyricSource.Online("netease", "999")
+        )
+        assertNotNull(loaded)
+        val pronTrack = loaded!!.document.lines.single().primary!!.transliterations.single()
+        assertTrue("Expected timed parts on ONLINE transliteration", pronTrack.parts.isNotEmpty())
+
+        val projected = LegacyLyricsProjection.toLegacyResult(loaded.document)
+        assertNotNull(projected)
+        val line = projected!!.lyrics.single()
+        assertEquals("烟花", line.translation)
+        assertNotNull(line.pronunciation)
+        assertTrue("Expected timed pronunciationWords in legacy projection", line.pronunciationWords.size >= 3)
+        assertEquals(1000L, line.pronunciationWords[0].startMs)
+        assertEquals(2000L, line.pronunciationWords[1].startMs)
+        assertEquals(2500L, line.pronunciationWords[2].startMs)
+    }
+
+    // Phase 2 P1 #2: LRC with only [ar:] and [al:] exports namespace-valid TTML with xmlns:amll bound.
+    @Test
+    fun lrcWithOnlyArtistAndAlbumExportsNamespaceAwareValidTtml() {
+        val lrc = "[ar:ABC]\n[al:DEF]\n[00:01.00]Hello"
+        val loaded = LyricDocumentLoader.load(lrc, LyricSource.ExternalFile("/music/a.lrc", "a.lrc"))!!
+        val plan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = loaded,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.TTML),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertTrue(plan is ExportPlan.Ready)
+        val xml = (plan as ExportPlan.Ready).output.text
+        assertTrue(xml.contains("xmlns:amll="))
+
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val dom = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+        assertEquals("tt", dom.documentElement.localName)
+    }
+
+    // Phase 2 P1 #3: Single unit independently inherits missing begin/end; multi-unit outer timing records finding.
+    @Test
+    fun outerBeginAndInnerEndMergeOnSingleUnitAndFlagMultiUnitConstraint() {
+        val plainXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div>
+                <p begin="1s" end="5s"><span begin="2s" end="3s"><span end="2.5s">One</span></span>Two</p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val plainLoaded = TtmlReader.read(plainXml)!!
+        val firstUnit = plainLoaded.document.lines.single().primary!!.units.first()
+        assertEquals("One", firstUnit.text)
+        assertEquals(2000L, firstUnit.startMs)
+        assertEquals(2500L, firstUnit.endMs)
+        assertTrue(TtmlWriter.write(plainLoaded.document).contains("<span begin=\"00:02.000\" end=\"00:02.500\">One</span>Two"))
+
+        val rubyXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+              <body><div>
+                <p begin="1s" end="5s"><span begin="2s"><span tts:ruby="container" end="2.5s"><span tts:ruby="base">運命</span><span tts:ruby="text">さだめ</span></span></span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val rubyLoaded = TtmlReader.read(rubyXml)!!
+        val rubyUnit = rubyLoaded.document.lines.single().primary!!.units.single()
+        assertEquals(2000L, rubyUnit.startMs)
+        assertEquals(2500L, rubyUnit.endMs)
+        assertEquals(listOf("さだめ"), rubyUnit.rubies.map { it.text })
+
+        val multiMixedXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div>
+                <p begin="1s" end="5s"><span begin="2s" end="4s"><span end="2.5s">One</span>Two</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val multiLoaded = TtmlReader.read(multiMixedXml)!!
+        assertTrue(multiLoaded.findings.any { it.code == ReadFindingCode.UNREPRESENTED_STRUCTURE && it.blocksInPlaceOverwrite })
+    }
+
+    // Phase 2 P2 #4: Placeholder ♪ and same-timestamp chorus do not falsely trigger GenerationFailed.
+    @Test
+    fun lrcAndElrcExportHandleNotePlaceholderAndSimultaneousPrimaryLines() {
+        val placeholderDoc = LyricDocument(
+            sourceFormat = LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("♪")))),
+                DocumentLine("l2", startMs = 2000L, primary = Vocal("v2", startMs = 2000L, units = listOf(TextUnit("Hello"))))
+            )
+        )
+        val lrcPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(placeholderDoc, LyricSource.ExternalFile("/music/n.ttml", "n.ttml")),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertFalse("LRC with ♪ placeholder should not fail", lrcPlan is ExportPlan.GenerationFailed)
+
+        val elrcPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(placeholderDoc, LyricSource.ExternalFile("/music/n.ttml", "n.ttml")),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.ELRC),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertFalse("ELRC with ♪ placeholder should not fail", elrcPlan is ExportPlan.GenerationFailed)
+
+        val simultaneousDoc = LyricDocument(
+            sourceFormat = LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("One")))),
+                DocumentLine("l2", startMs = 1000L, primary = Vocal("v2", startMs = 1000L, units = listOf(TextUnit("Two"))))
+            )
+        )
+        val simPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(simultaneousDoc, LyricSource.ExternalFile("/music/s.ttml", "s.ttml")),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertTrue("Simultaneous 1s lines to LRC should OfferCopy with collision, got $simPlan", simPlan is ExportPlan.OfferCopy)
+    }
+
+    // Phase 2 P2 #5: Unplayable note-only online TTML returns null so fallback online source is consulted.
+    @Test
+    fun unplayableOnlineTtmlReturnsNullSoFallbackSourceCanBeTried() {
+        val noteOnly = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"1s\">♪</p></div></body></tt>"
+        val loaded = LyricDocumentLoader.loadOnlineWithCompanions(
+            rawLyrics = noteOnly,
+            onlineTranslation = null,
+            onlinePronunciation = null,
+            source = LyricSource.Online("netease", "1")
+        )
+        assertNull(loaded)
     }
 }

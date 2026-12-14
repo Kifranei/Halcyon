@@ -12,6 +12,7 @@ import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.ReadFinding
 import com.ella.music.data.lyrics.document.ReadFindingCode
 import com.ella.music.data.lyrics.document.TextUnit
+import com.ella.music.data.lyrics.document.TrackPart
 import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.lyrics.ttml.TtmlReader
 import com.ella.music.data.parser.EllaLyricsParser
@@ -113,6 +114,7 @@ internal object LyricDocumentLoader {
         val baseLoaded = load(rawLyrics, source, ignoreHeaderTags)
             ?: (if (detected != LyricFormat.TTML) loadPlainTextFallback(rawLyrics, source, ignoreHeaderTags) else null)
             ?: return null
+        if (!baseLoaded.document.isPlayable()) return null
 
         val extraTranslations = onlineTranslation
             ?.takeIf { it.isNotBlank() }
@@ -134,15 +136,14 @@ internal object LyricDocumentLoader {
             val lineStart = line.effectiveStartMs() ?: return@map line
             val displayTime = (lineStart - offset).coerceAtLeast(0L)
 
-            val matchedTranslation = extraTranslations
+            val matchedTranslationLine = extraTranslations
                 .minByOrNull { abs(it.timeMs - displayTime) }
                 ?.takeIf { abs(it.timeMs - displayTime) <= 500L && it.text.isNotBlank() }
-                ?.text
-            val matchedPronunciation = extraPronunciations
+            val matchedPronunciationLine = extraPronunciations
                 .minByOrNull { abs(it.timeMs - displayTime) }
-                ?.takeIf { abs(it.timeMs - displayTime) <= 500L && it.text.isNotBlank() }
-                ?.text
+                ?.takeIf { abs(it.timeMs - displayTime) <= 500L && (it.text.isNotBlank() || it.words.isNotEmpty() || it.pronunciationWords.isNotEmpty()) }
 
+            val matchedTranslation = matchedTranslationLine?.text
             val newTranslations = if (matchedTranslation != null &&
                 primary.translations.none { it.fullText().trim() == matchedTranslation.trim() }
             ) {
@@ -156,6 +157,19 @@ internal object LyricDocumentLoader {
                 primary.translations
             }
 
+            val pronWords = matchedPronunciationLine?.let { pl ->
+                pl.pronunciationWords.ifEmpty { pl.words }
+            }.orEmpty()
+            val pronParts = pronWords.map { w ->
+                TrackPart(
+                    text = w.text,
+                    startMs = (w.startMs + offset).coerceAtLeast(0L),
+                    endMs = (w.endMs + offset).coerceAtLeast(0L)
+                )
+            }
+            val matchedPronunciation = matchedPronunciationLine?.text?.takeIf { it.isNotBlank() }
+                ?: pronParts.joinToString("") { it.text }.takeIf { it.isNotBlank() }
+
             val newTransliterations = if (matchedPronunciation != null &&
                 primary.transliterations.none { it.fullText().trim() == matchedPronunciation.trim() }
             ) {
@@ -163,6 +177,7 @@ internal object LyricDocumentLoader {
                     kind = CompanionKind.TRANSLITERATION,
                     origin = CompanionOrigin.ONLINE,
                     order = primary.transliterations.size,
+                    parts = pronParts,
                     rawText = matchedPronunciation
                 )
             } else {

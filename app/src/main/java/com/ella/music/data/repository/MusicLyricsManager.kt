@@ -398,7 +398,7 @@ internal class MusicLyricsManager(
                 onlinePronunciation = song.onlineLyricPronunciation,
                 source = onlineSource,
                 ignoreHeaderTags = ignoreHeaderTags
-            )?.let { return it }
+            )?.takeIf { it.document.isPlayable() }?.let { return it }
         }
         if (
             song.onlineSource == RemoteMusicProvider.Navidrome.id ||
@@ -416,6 +416,7 @@ internal class MusicLyricsManager(
                         LyricDocumentLoader.load(raw, onlineSource, ignoreHeaderTags)
                             ?: LyricDocumentLoader.loadPlainTextFallback(raw, onlineSource, ignoreHeaderTags)
                     }
+                    ?.takeIf { it.document.isPlayable() }
                     ?.let { return it }
             }
         }
@@ -436,6 +437,7 @@ internal class MusicLyricsManager(
                     LyricDocumentLoader.load(raw, onlineSource, ignoreHeaderTags)
                         ?: LyricDocumentLoader.loadPlainTextFallback(raw, onlineSource, ignoreHeaderTags)
                 }
+                ?.takeIf { it.document.isPlayable() }
                 ?.let { return it }
         }
         if (song.onlineSource != "kw" || song.onlineId.isBlank()) return null
@@ -458,7 +460,7 @@ internal class MusicLyricsManager(
                         result = LrcParser.LrcResult(lyrics = lines),
                         format = LyricFormat.LRC,
                         source = onlineSource
-                    )
+                    ).takeIf { it.document.isPlayable() }
                 }
             }
         }.getOrElse {

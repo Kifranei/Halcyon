@@ -9,6 +9,7 @@ import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.ReadFinding
 import com.ella.music.data.lyrics.ttml.TtmlReader
 import com.ella.music.data.parser.LrcParser
+import com.ella.music.data.parser.isIgnorableLyricText
 
 internal sealed interface ExportIntent {
     data object SaveOriginal : ExportIntent
@@ -445,7 +446,11 @@ internal object ExportPlanner {
                 if (format == ExportFormat.TTML) lines else lines.sortedBy { it.effectiveStartMs()!! }
             }
             .mapNotNull { line ->
-                line.primary?.fullText()?.normalizeForIntegrity()?.takeIf { it.isNotEmpty() }
+                val rawText = line.primary?.fullText().orEmpty()
+                if (format != ExportFormat.TTML && rawText.trim().isIgnorableLyricText()) {
+                    return@mapNotNull null
+                }
+                rawText.normalizeForIntegrity().takeIf { it.isNotEmpty() }
             }
 
         if (expectedTimedPrimaryLines.isNotEmpty()) {

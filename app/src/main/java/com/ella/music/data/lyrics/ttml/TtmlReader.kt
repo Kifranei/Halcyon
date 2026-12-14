@@ -692,35 +692,33 @@ internal object TtmlReader {
                                 // Preserve inner Ruby and unit boundaries when outer span carries timing.
                                 if ((begin != null || end != null) && units.size > beforeCount) {
                                     val added = units.subList(beforeCount, units.size)
-                                    if (added.size == 1 && !added[0].hasExplicitTiming && !added[0].isLineBreak) {
+                                    if (added.size == 1 && !added[0].isLineBreak) {
                                         val single = added[0]
                                         added[0] = single.copy(
                                             startMs = single.startMs ?: begin,
                                             endMs = single.endMs ?: end,
                                             hasExplicitTiming = true
                                         )
-                                    } else if (added.none { it.hasExplicitTiming }) {
-                                        if (added.none { it.rubies.isNotEmpty() || it.isLineBreak }) {
-                                            val combined = added.joinToString("") { it.text }
-                                            added.clear()
-                                            units += TextUnit(
-                                                text = combined,
-                                                startMs = begin,
-                                                endMs = end,
-                                                hasExplicitTiming = true
-                                            )
-                                        } else {
-                                            // Multi-unit with Ruby or line breaks: keep every unit boundary & Ruby intact
-                                            // and record a diagnostic because the outer span timing wrapper cannot be represented losslessly.
-                                            findings += ReadFinding(
-                                                code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
-                                                lineId = lineId,
-                                                lineIndex = lineIndex,
-                                                timeMs = begin,
-                                                detail = "Outer timed span wrapping multiple ruby/break units",
-                                                blocksInPlaceOverwrite = true
-                                            )
-                                        }
+                                    } else if (added.none { it.hasExplicitTiming || it.rubies.isNotEmpty() || it.isLineBreak }) {
+                                        val combined = added.joinToString("") { it.text }
+                                        added.clear()
+                                        units += TextUnit(
+                                            text = combined,
+                                            startMs = begin,
+                                            endMs = end,
+                                            hasExplicitTiming = true
+                                        )
+                                    } else {
+                                        // Multi-unit outer timing constraint cannot be represented losslessly
+                                        // without flattening boundaries or dropping outer timing; record finding.
+                                        findings += ReadFinding(
+                                            code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
+                                            lineId = lineId,
+                                            lineIndex = lineIndex,
+                                            timeMs = begin,
+                                            detail = "Outer timed span wrapping multiple units",
+                                            blocksInPlaceOverwrite = true
+                                        )
                                     }
                                 }
                             } else {

@@ -126,12 +126,19 @@ internal object DocumentFormatWriters {
             }
 
             val centi = startMs / 10L
-            if (startMs % 10L != 0L) {
-                val causesCollision = prevEmittedCenti != null && prevOriginalMs != null &&
-                    prevOriginalMs != startMs && centi == prevEmittedCenti
+            val causesCollision = prevEmittedCenti != null && centi == prevEmittedCenti
+            if (causesCollision) {
                 losses += ExportLossEvent(
-                    category = if (causesCollision) ExportLossCategory.TIMING_STRUCTURE_CHANGED else ExportLossCategory.TIMING_PRECISION_ROUNDED,
-                    detail = if (causesCollision) ExportLossDetail.ROUNDING_COLLISION else ExportLossDetail.CENTISECOND_ROUNDING,
+                    category = ExportLossCategory.TIMING_STRUCTURE_CHANGED,
+                    detail = ExportLossDetail.ROUNDING_COLLISION,
+                    lineId = line.id,
+                    lineIndex = origIdx,
+                    timeMs = startMs
+                )
+            } else if (startMs % 10L != 0L) {
+                losses += ExportLossEvent(
+                    category = ExportLossCategory.TIMING_PRECISION_ROUNDED,
+                    detail = ExportLossDetail.CENTISECOND_ROUNDING,
                     lineId = line.id,
                     lineIndex = origIdx,
                     timeMs = startMs

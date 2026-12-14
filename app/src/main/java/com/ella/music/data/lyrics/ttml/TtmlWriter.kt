@@ -66,7 +66,8 @@ internal object TtmlWriter {
 
         val agentList = document.agents.distinctBy { it.id }
 
-        val hasAmllMeta = document.fileOffsetMs != 0L || document.metadata.customEntries.isNotEmpty()
+        val amllMetaEntries = buildAmllMetaEntries(document)
+        val hasAmllMeta = amllMetaEntries.isNotEmpty()
         val timingAttr = when (document.timingKind) {
             LyricTimingKind.WORD -> "Word"
             LyricTimingKind.LINE -> "Line"
@@ -92,7 +93,7 @@ internal object TtmlWriter {
             }
             appendLine(""" itunes:timing="$timingAttr">""")
 
-            appendHead(document, agentList, resolvedLineKeys, resolvedBgXmlIds)
+            appendHead(document, agentList, amllMetaEntries, resolvedLineKeys, resolvedBgXmlIds)
 
             val durAttr = totalEndMs?.let { """ dur="${formatTtmlMs(it)}"""" }.orEmpty()
             appendLine("  <body$durAttr>")
@@ -124,9 +125,26 @@ internal object TtmlWriter {
         }
     }
 
+    private fun buildAmllMetaEntries(document: LyricDocument): List<Pair<String, String>> = buildList {
+        if (document.fileOffsetMs != 0L) {
+            add("offset" to document.fileOffsetMs.toString())
+        }
+        val customKeys = document.metadata.customEntries.map { it.first.lowercase(Locale.ROOT) }.toSet()
+        document.metadata.artist?.takeIf { it.isNotBlank() && "artists" !in customKeys }?.let {
+            add("artists" to it)
+        }
+        document.metadata.album?.takeIf { it.isNotBlank() && "album" !in customKeys }?.let {
+            add("album" to it)
+        }
+        document.metadata.customEntries
+            .filterNot { it.first.equals("offset", ignoreCase = true) }
+            .forEach { add(it) }
+    }
+
     private fun StringBuilder.appendHead(
         document: LyricDocument,
         agents: List<LyricAgent>,
+        amllMetaEntries: List<Pair<String, String>>,
         resolvedLineKeys: Map<Int, String>,
         resolvedBgXmlIds: Map<Pair<Int, Int>, String>
     ) {
@@ -160,10 +178,7 @@ internal object TtmlWriter {
         }
 
         val hasMetadata = !document.metadata.title.isNullOrBlank() ||
-            !document.metadata.artist.isNullOrBlank() ||
-            !document.metadata.album.isNullOrBlank() ||
-            document.metadata.customEntries.isNotEmpty() ||
-            document.fileOffsetMs != 0L ||
+            amllMetaEntries.isNotEmpty() ||
             agents.isNotEmpty() ||
             headerTranslations.isNotEmpty() ||
             headerTransliterations.isNotEmpty()
@@ -185,21 +200,9 @@ internal object TtmlWriter {
                 appendLine("/>")
             }
         }
-        if (document.fileOffsetMs != 0L) {
-            appendLine("""      <amll:meta key="offset" value="${document.fileOffsetMs}"/>""")
+        amllMetaEntries.forEach { (k, v) ->
+            appendLine("""      <amll:meta key="${k.xmlEscapeAttr()}" value="${v.xmlEscapeAttr()}"/>""")
         }
-        val customKeys = document.metadata.customEntries.map { it.first.lowercase(Locale.ROOT) }.toSet()
-        document.metadata.artist?.takeIf { it.isNotBlank() && "artists" !in customKeys }?.let {
-            appendLine("""      <amll:meta key="artists" value="${it.xmlEscapeAttr()}"/>""")
-        }
-        document.metadata.album?.takeIf { it.isNotBlank() && "album" !in customKeys }?.let {
-            appendLine("""      <amll:meta key="album" value="${it.xmlEscapeAttr()}"/>""")
-        }
-        document.metadata.customEntries
-            .filterNot { it.first.equals("offset", ignoreCase = true) }
-            .forEach { (k, v) ->
-                appendLine("""      <amll:meta key="${k.xmlEscapeAttr()}" value="${v.xmlEscapeAttr()}"/>""")
-            }
 
         if (headerTranslations.isNotEmpty() || headerTransliterations.isNotEmpty()) {
             appendLine("""      <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">""")
