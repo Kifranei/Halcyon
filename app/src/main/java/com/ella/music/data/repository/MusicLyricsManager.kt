@@ -6,7 +6,6 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.lyrics.LegacyLyricsAdapter
 import com.ella.music.data.lyrics.LegacyLyricsProjection
 import com.ella.music.data.lyrics.LyricDocumentLoader
-import com.ella.music.data.lyrics.LyricFormatDispatcher
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
@@ -15,7 +14,6 @@ import com.ella.music.data.metadata.EmbeddedLyricOrigin
 import com.ella.music.data.metadata.EmbeddedLyricSelection
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
-import com.ella.music.data.parser.EllaLyricsParser
 import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.remote.NavidromeService
 import com.ella.music.data.remote.RemoteMusicProvider
@@ -347,7 +345,7 @@ internal class MusicLyricsManager(
             ?: return null
         val source = selection.toLyricSource(effectivePath)
         val loaded = LyricDocumentLoader.load(selection.content, source, ignoreHeaderTags)
-            ?: if (!preferTtml) LyricDocumentLoader.loadPlainTextFallback(selection.content, source, ignoreHeaderTags) else null
+            ?: (if (!preferTtml) LyricDocumentLoader.loadPlainTextFallback(selection.content, source, ignoreHeaderTags) else null)
             ?: return null
         if (!loaded.document.isPlayable()) return null
         val isTtml = loaded.document.sourceFormat == LyricFormat.TTML
@@ -394,18 +392,13 @@ internal class MusicLyricsManager(
             songId = song.onlineId.takeIf { it.isNotBlank() }
         )
         song.onlineLyrics.takeIf(String::isNotBlank)?.let { raw ->
-            parseRemoteLyrics(raw, ignoreHeaderTags)?.let { baseLines ->
-                val merged = com.ella.music.data.netease.mergeOnlineLyricCompanions(
-                    baseLines,
-                    song.onlineLyricTranslation,
-                    song.onlineLyricPronunciation
-                )
-                return LegacyLyricsAdapter.fromLegacyResult(
-                    result = LrcParser.LrcResult(lyrics = merged),
-                    format = LyricFormatDispatcher.detect(raw),
-                    source = onlineSource
-                )
-            }
+            LyricDocumentLoader.loadOnlineWithCompanions(
+                rawLyrics = raw,
+                onlineTranslation = song.onlineLyricTranslation,
+                onlinePronunciation = song.onlineLyricPronunciation,
+                source = onlineSource,
+                ignoreHeaderTags = ignoreHeaderTags
+            )?.let { return it }
         }
         if (
             song.onlineSource == RemoteMusicProvider.Navidrome.id ||
@@ -472,18 +465,6 @@ internal class MusicLyricsManager(
             Log.w("MusicRepo", "Failed to fetch online lyrics for ${song.title}", it)
             null
         }
-    }
-
-    private fun parseRemoteLyrics(raw: String, ignoreHeaderTags: Boolean): List<LyricLine>? {
-        val timed = LrcParser.parse(raw, ignoreHeaderTags).lyrics
-        if (timed.isNotEmpty()) return timed
-        return raw.lineSequence()
-            .map(String::trim)
-            .filter(String::isNotBlank)
-            .filterNot { ignoreHeaderTags && EllaLyricsParser.isIgnorableRawLyricLine(it) }
-            .mapIndexed { index, text -> LyricLine(timeMs = index * 3000L, text = text, words = emptyList()) }
-            .toList()
-            .takeIf(List<LyricLine>::isNotEmpty)
     }
 
     private fun Song.hasWebDavMetadataCache(): Boolean =

@@ -44,6 +44,16 @@ internal object LegacyLyricsAdapter {
 
         val docLines = result.lyrics.mapIndexed { index, line ->
             val lineId = "line-$index"
+            if (offset > 0L && (line.timeMs == 0L || line.words.any { it.startMs == 0L })) {
+                findings += ReadFinding(
+                    code = ReadFindingCode.ESTIMATED_TIMING,
+                    lineId = lineId,
+                    lineIndex = index,
+                    timeMs = 0L,
+                    detail = "Line timestamp may have been clamped at zero by positive file offset",
+                    blocksInPlaceOverwrite = true
+                )
+            }
             val agentIds = line.agent?.trim()?.takeIf { it.isNotBlank() }?.let { id ->
                 agentMap.putIfAbsent(id, LyricAgent(id = id, name = line.agentName))
                 listOf(id)

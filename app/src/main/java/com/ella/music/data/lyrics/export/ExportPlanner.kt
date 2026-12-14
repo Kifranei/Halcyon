@@ -7,6 +7,8 @@ import com.ella.music.data.lyrics.document.LyricDocumentSemantics
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.ReadFinding
+import com.ella.music.data.lyrics.ttml.TtmlReader
+import com.ella.music.data.parser.LrcParser
 
 internal sealed interface ExportIntent {
     data object SaveOriginal : ExportIntent
@@ -340,12 +342,16 @@ internal object ExportPlanner {
             )
         }
 
-        val hasAnyTimedSingableLine = document.lines.any { it.hasSingableContent() && it.effectiveStartMs() != null }
-        if (!hasAnyTimedSingableLine) {
-            return EditProblem(
-                reason = EditProblemReason.MISSING_REQUIRED_TIMING,
-                position = ReadablePosition.LineNumber(firstSingableIdx + 1)
-            )
+        document.lines.forEachIndexed { index, line ->
+            if (!line.hasSingableContent()) return@forEachIndexed
+            val isPurelyEstimated = line.primary?.isTimingEstimated == true ||
+                (line.primary == null && line.backgrounds.isNotEmpty() && line.backgrounds.all { it.isTimingEstimated })
+            if (line.effectiveStartMs() == null || isPurelyEstimated) {
+                return EditProblem(
+                    reason = EditProblemReason.MISSING_REQUIRED_TIMING,
+                    position = ReadablePosition.LineNumber(index + 1)
+                )
+            }
         }
 
         return null
@@ -430,22 +436,23 @@ internal object ExportPlanner {
             writer(document, format, preferredTranslationLanguage)
         }.getOrNull() ?: return null
 
-        // Integrity check: if document has timed primary lines with non-blank text, the writer must
-        // not unexpectedly drop primary text (unless it intentionally emitted 0 lines for a bg-only doc).
-        val timedPrimaryTexts = document.lines
+        // Structural integrity check: re-parse the generated output and verify every expected
+        // primary vocal's text is present per paragraph and in emission order (never fooled by
+        // Ruby readings, translations, or duplicated lines).
+        val expectedTimedPrimaryLines = document.lines
             .filter { it.effectiveStartMs() != null }
+            .let { lines ->
+                if (format == ExportFormat.TTML) lines else lines.sortedBy { it.effectiveStartMs()!! }
+            }
             .mapNotNull { line ->
-                line.primary?.fullText()?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }
+                line.primary?.fullText()?.normalizeForIntegrity()?.takeIf { it.isNotEmpty() }
             }
 
-        if (timedPrimaryTexts.isNotEmpty()) {
+        if (expectedTimedPrimaryLines.isNotEmpty()) {
             if (result.emittedLineCount <= 0 || result.text.isBlank()) {
                 return null
             }
-            val missingPrimaryText = timedPrimaryTexts.any { expectedText ->
-                !containsPrimaryText(result.text, expectedText, format)
-            }
-            if (missingPrimaryText) {
+            if (!verifyEmittedPrimaryLines(result, expectedTimedPrimaryLines, format)) {
                 return null
             }
         }
@@ -453,28 +460,47 @@ internal object ExportPlanner {
         return result
     }
 
-    private fun containsPrimaryText(output: String, expectedPrimaryText: String, format: ExportFormat): Boolean {
-        if (output.contains(expectedPrimaryText)) return true
-        // In XML/TTML or ELRC, words may be split by tags or XML-escaped entities.
-        // Strip tags and unescape basic XML entities for a conservative containment check.
-        val stripped = when (format) {
-            ExportFormat.TTML -> output
-                .replace(Regex("<[^>]+>"), "")
-                .replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-            ExportFormat.ELRC -> output
-                .replace(Regex("<\\d{2,}:\\d{2}\\.\\d{2,3}>"), "")
-                .replace(Regex("\\[\\d{2,}:\\d{2}\\.\\d{2,3}]"), "")
-            ExportFormat.LRC -> output
-                .replace(Regex("\\[\\d{2,}:\\d{2}\\.\\d{2,3}]"), "")
+    private fun verifyEmittedPrimaryLines(
+        result: FormatWriteResult,
+        expectedPrimaryLines: List<String>,
+        format: ExportFormat
+    ): Boolean {
+        return when (format) {
+            ExportFormat.TTML -> {
+                val reparsed = TtmlReader.read(result.text)?.document ?: return false
+                val actualPrimaryLines = reparsed.lines
+                    .filter { it.effectiveStartMs() != null }
+                    .mapNotNull { line ->
+                        line.primary?.fullText()?.normalizeForIntegrity()?.takeIf { it.isNotEmpty() }
+                    }
+                actualPrimaryLines == expectedPrimaryLines
+            }
+            ExportFormat.LRC, ExportFormat.ELRC -> {
+                val reparsed = LrcParser.parse(result.text)
+                val collidedCentis = result.losses
+                    .filter { it.detail == ExportLossDetail.ROUNDING_COLLISION }
+                    .mapNotNull { it.timeMs?.div(10L) }
+                    .toSet()
+                val actualPrimaryLines = buildList {
+                    reparsed.lyrics.forEach { line ->
+                        val text = line.text.normalizeForIntegrity()
+                        if (text.isNotEmpty()) add(text)
+                        val centi = (line.timeMs + reparsed.offset).coerceAtLeast(0L) / 10L
+                        if (centi in collidedCentis) {
+                            val merged = line.translation?.normalizeForIntegrity().orEmpty()
+                            if (merged.isNotEmpty()) add(merged)
+                        }
+                    }
+                }
+                actualPrimaryLines == expectedPrimaryLines
+            }
         }
-        val normalizedOut = stripped.replace(Regex("\\s+"), "")
-        val normalizedExpected = expectedPrimaryText.replace(Regex("\\s+"), "")
-        return normalizedExpected.isEmpty() || normalizedOut.contains(normalizedExpected)
     }
+
+    private fun String.normalizeForIntegrity(): String =
+        replace("\r", "")
+            .replace("\n", " ")
+            .replace(Regex("\\s+"), "")
 
     private fun buildImpactSummary(
         losses: List<ExportLossEvent>,

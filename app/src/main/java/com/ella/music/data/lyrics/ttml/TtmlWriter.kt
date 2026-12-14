@@ -1,5 +1,7 @@
 package com.ella.music.data.lyrics.ttml
 
+import java.util.Locale
+
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.CompanionTrack
 import com.ella.music.data.lyrics.document.DocumentLine
@@ -157,7 +159,9 @@ internal object TtmlWriter {
             }
         }
 
-        val hasMetadata = document.metadata.title != null ||
+        val hasMetadata = !document.metadata.title.isNullOrBlank() ||
+            !document.metadata.artist.isNullOrBlank() ||
+            !document.metadata.album.isNullOrBlank() ||
             document.metadata.customEntries.isNotEmpty() ||
             document.fileOffsetMs != 0L ||
             agents.isNotEmpty() ||
@@ -183,6 +187,13 @@ internal object TtmlWriter {
         }
         if (document.fileOffsetMs != 0L) {
             appendLine("""      <amll:meta key="offset" value="${document.fileOffsetMs}"/>""")
+        }
+        val customKeys = document.metadata.customEntries.map { it.first.lowercase(Locale.ROOT) }.toSet()
+        document.metadata.artist?.takeIf { it.isNotBlank() && "artists" !in customKeys }?.let {
+            appendLine("""      <amll:meta key="artists" value="${it.xmlEscapeAttr()}"/>""")
+        }
+        document.metadata.album?.takeIf { it.isNotBlank() && "album" !in customKeys }?.let {
+            appendLine("""      <amll:meta key="album" value="${it.xmlEscapeAttr()}"/>""")
         }
         document.metadata.customEntries
             .filterNot { it.first.equals("offset", ignoreCase = true) }
@@ -373,9 +384,9 @@ internal object TtmlWriter {
         val seconds = (safe % 60_000L) / 1_000L
         val millis = safe % 1_000L
         return if (hours > 0L) {
-            "%02d:%02d:%02d.%03d".format(hours, minutes, seconds, millis)
+            String.format(Locale.ROOT, "%02d:%02d:%02d.%03d", hours, minutes, seconds, millis)
         } else {
-            "%02d:%02d.%03d".format(minutes, seconds, millis)
+            String.format(Locale.ROOT, "%02d:%02d.%03d", minutes, seconds, millis)
         }
     }
 

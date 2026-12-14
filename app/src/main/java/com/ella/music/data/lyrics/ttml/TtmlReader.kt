@@ -53,15 +53,28 @@ internal object TtmlReader {
         val containerBaseCache = HashMap<Element, Long>()
         val bodyElements = root.allElements().filter { it.localTagName() == "body" }
         val body = bodyElements.firstOrNull()
-        val divList = body?.childrenElements()?.filter { it.localTagName() == "div" }.orEmpty()
-
         data class RawParagraph(val element: Element, val divIndex: Int, val songPart: String?)
         val rawParagraphs = mutableListOf<RawParagraph>()
-        if (divList.isNotEmpty()) {
-            divList.forEachIndexed { divIdx, div ->
-                val part = div.attr("itunes:songPart").ifBlank { div.attr("songPart") }.takeIf { it.isNotBlank() }
-                div.allElements().filter { it.localTagName() == "p" }.forEach { p ->
-                    rawParagraphs += RawParagraph(p, divIdx, part)
+        if (body != null) {
+            var nextDivIdx = 0
+            body.childrenElements().forEach { child ->
+                when (child.localTagName()) {
+                    "div" -> {
+                        val divIdx = nextDivIdx++
+                        val part = child.attr("itunes:songPart").ifBlank { child.attr("songPart") }.takeIf { it.isNotBlank() }
+                        child.allElements().filter { it.localTagName() == "p" }.forEach { p ->
+                            rawParagraphs += RawParagraph(p, divIdx, part)
+                        }
+                    }
+                    "p" -> {
+                        val divIdx = nextDivIdx++
+                        rawParagraphs += RawParagraph(child, divIdx, null)
+                    }
+                }
+            }
+            if (rawParagraphs.isEmpty()) {
+                body.allElements().filter { it.localTagName() == "p" }.forEach { p ->
+                    rawParagraphs += RawParagraph(p, 0, null)
                 }
             }
         } else {
@@ -658,6 +671,7 @@ internal object TtmlReader {
                                     grand.hasRole("x-translation") ||
                                     grand.hasAnyRole("x-roman", "x-romanization") ||
                                     grand.timeAttr("begin", clock) != null ||
+                                    grand.timeAttr("end", clock) != null ||
                                     grand.localTagName() == "br"
                             }
                             if (hasSpecialChildren) {
@@ -675,18 +689,38 @@ internal object TtmlReader {
                                     defaultAgentIds = defaultAgentIds,
                                     findings = findings
                                 )
-                                // If outer span had timing and inner spans produced untimed text only, apply timing.
-                                if (begin != null && units.size > beforeCount) {
+                                // Preserve inner Ruby and unit boundaries when outer span carries timing.
+                                if ((begin != null || end != null) && units.size > beforeCount) {
                                     val added = units.subList(beforeCount, units.size)
-                                    if (added.none { it.hasExplicitTiming }) {
-                                        val combined = added.joinToString("") { it.text }
-                                        added.clear()
-                                        units += TextUnit(
-                                            text = combined,
-                                            startMs = begin,
-                                            endMs = end,
+                                    if (added.size == 1 && !added[0].hasExplicitTiming && !added[0].isLineBreak) {
+                                        val single = added[0]
+                                        added[0] = single.copy(
+                                            startMs = single.startMs ?: begin,
+                                            endMs = single.endMs ?: end,
                                             hasExplicitTiming = true
                                         )
+                                    } else if (added.none { it.hasExplicitTiming }) {
+                                        if (added.none { it.rubies.isNotEmpty() || it.isLineBreak }) {
+                                            val combined = added.joinToString("") { it.text }
+                                            added.clear()
+                                            units += TextUnit(
+                                                text = combined,
+                                                startMs = begin,
+                                                endMs = end,
+                                                hasExplicitTiming = true
+                                            )
+                                        } else {
+                                            // Multi-unit with Ruby or line breaks: keep every unit boundary & Ruby intact
+                                            // and record a diagnostic because the outer span timing wrapper cannot be represented losslessly.
+                                            findings += ReadFinding(
+                                                code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
+                                                lineId = lineId,
+                                                lineIndex = lineIndex,
+                                                timeMs = begin,
+                                                detail = "Outer timed span wrapping multiple ruby/break units",
+                                                blocksInPlaceOverwrite = true
+                                            )
+                                        }
                                     }
                                 }
                             } else {
@@ -696,7 +730,7 @@ internal object TtmlReader {
                                         text = text,
                                         startMs = begin,
                                         endMs = end,
-                                        hasExplicitTiming = begin != null
+                                        hasExplicitTiming = begin != null || end != null
                                     )
                                 }
                             }
@@ -761,7 +795,7 @@ internal object TtmlReader {
 
         val baseEl = baseElements.firstOrNull()
         val baseInnerTimedSpan = baseEl?.allElements()?.drop(1)?.firstOrNull {
-            it.localTagName() == "span" && it.timeAttr("begin", clock) != null
+            it.localTagName() == "span" && (it.timeAttr("begin", clock) != null || it.timeAttr("end", clock) != null)
         }
 
         val baseText = if (baseElements.isNotEmpty()) {
@@ -791,7 +825,7 @@ internal object TtmlReader {
             startMs = resolvedBegin,
             endMs = resolvedEnd,
             rubies = rubies,
-            hasExplicitTiming = resolvedBegin != null
+            hasExplicitTiming = resolvedBegin != null || resolvedEnd != null
         )
     }
 

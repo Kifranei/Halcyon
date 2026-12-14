@@ -1,5 +1,8 @@
 package com.ella.music.data.lyrics
 
+import com.ella.music.data.lyrics.document.CompanionKind
+import com.ella.music.data.lyrics.document.CompanionOrigin
+import com.ella.music.data.lyrics.document.CompanionTrack
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
@@ -14,6 +17,7 @@ import com.ella.music.data.lyrics.ttml.TtmlReader
 import com.ella.music.data.parser.EllaLyricsParser
 import com.ella.music.data.parser.LrcParser
 import java.security.MessageDigest
+import kotlin.math.abs
 
 /**
  * Pure-Kotlin unified loader converting raw lyric text + provenance into [LoadedLyrics].
@@ -88,6 +92,96 @@ internal object LyricDocumentLoader {
                 )
             )
         )
+    }
+
+
+    /**
+     * Loads inline online lyrics (e.g. `song.onlineLyrics`) directly through [load] so TTML
+     * preserves dual backgrounds, Ruby, header transliterations, metadata, and offset, and
+     * malformed XML/TTML never falls back to fake 3-second plain text. Optional companion
+     * translation/pronunciation strings are attached onto matching document lines as ONLINE tracks.
+     */
+    fun loadOnlineWithCompanions(
+        rawLyrics: String,
+        onlineTranslation: String?,
+        onlinePronunciation: String?,
+        source: LyricSource,
+        ignoreHeaderTags: Boolean = false
+    ): LoadedLyrics? {
+        if (rawLyrics.isBlank()) return null
+        val detected = LyricFormatDispatcher.detect(rawLyrics)
+        val baseLoaded = load(rawLyrics, source, ignoreHeaderTags)
+            ?: (if (detected != LyricFormat.TTML) loadPlainTextFallback(rawLyrics, source, ignoreHeaderTags) else null)
+            ?: return null
+
+        val extraTranslations = onlineTranslation
+            ?.takeIf { it.isNotBlank() }
+            ?.let { LrcParser.parse(it, ignoreHeaderTags).lyrics }
+            .orEmpty()
+        val extraPronunciations = onlinePronunciation
+            ?.takeIf { it.isNotBlank() }
+            ?.let { LrcParser.parse(it, ignoreHeaderTags).lyrics }
+            .orEmpty()
+
+        if (extraTranslations.isEmpty() && extraPronunciations.isEmpty()) {
+            return baseLoaded
+        }
+
+        val doc = baseLoaded.document
+        val offset = doc.fileOffsetMs
+        val updatedLines = doc.lines.map { line ->
+            val primary = line.primary ?: return@map line
+            val lineStart = line.effectiveStartMs() ?: return@map line
+            val displayTime = (lineStart - offset).coerceAtLeast(0L)
+
+            val matchedTranslation = extraTranslations
+                .minByOrNull { abs(it.timeMs - displayTime) }
+                ?.takeIf { abs(it.timeMs - displayTime) <= 500L && it.text.isNotBlank() }
+                ?.text
+            val matchedPronunciation = extraPronunciations
+                .minByOrNull { abs(it.timeMs - displayTime) }
+                ?.takeIf { abs(it.timeMs - displayTime) <= 500L && it.text.isNotBlank() }
+                ?.text
+
+            val newTranslations = if (matchedTranslation != null &&
+                primary.translations.none { it.fullText().trim() == matchedTranslation.trim() }
+            ) {
+                primary.translations + CompanionTrack(
+                    kind = CompanionKind.TRANSLATION,
+                    origin = CompanionOrigin.ONLINE,
+                    order = primary.translations.size,
+                    rawText = matchedTranslation
+                )
+            } else {
+                primary.translations
+            }
+
+            val newTransliterations = if (matchedPronunciation != null &&
+                primary.transliterations.none { it.fullText().trim() == matchedPronunciation.trim() }
+            ) {
+                primary.transliterations + CompanionTrack(
+                    kind = CompanionKind.TRANSLITERATION,
+                    origin = CompanionOrigin.ONLINE,
+                    order = primary.transliterations.size,
+                    rawText = matchedPronunciation
+                )
+            } else {
+                primary.transliterations
+            }
+
+            if (newTranslations === primary.translations && newTransliterations === primary.transliterations) {
+                line
+            } else {
+                line.copy(
+                    primary = primary.copy(
+                        translations = newTranslations,
+                        transliterations = newTransliterations
+                    )
+                )
+            }
+        }
+
+        return baseLoaded.copy(document = doc.copy(lines = updatedLines))
     }
 
     fun sha256Hex(content: String): String {

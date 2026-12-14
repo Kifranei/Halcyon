@@ -1,5 +1,7 @@
 package com.ella.music.data.lyrics.export
 
+import java.util.Locale
+
 import com.ella.music.data.lyrics.document.CompanionTrack
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LyricDocument
@@ -103,7 +105,7 @@ internal object DocumentFormatWriters {
         var prevEmittedCenti: Long? = null
         var prevOriginalMs: Long? = null
 
-        sorted.forEach { (origIdx, line) ->
+        sorted.forEachIndexed { sortedPos, (origIdx, line) ->
             val startMs = line.effectiveStartMs()!!
             val primary = line.primary
             val primaryText = primary?.fullText()?.replace("\n", " ")?.trim().orEmpty()
@@ -120,7 +122,7 @@ internal object DocumentFormatWriters {
             }
 
             if (primary == null || primaryText.isEmpty()) {
-                return@forEach
+                return@forEachIndexed
             }
 
             val centi = startMs / 10L
@@ -199,6 +201,30 @@ internal object DocumentFormatWriters {
             outputLines += "$tag$primaryText"
             selectedTranslation?.fullText()?.replace("\n", " ")?.trim()?.takeIf { it.isNotEmpty() }?.let { tr ->
                 outputLines += "$tag$tr"
+            }
+            val explicitEndMs = line.effectiveEndMs()
+            if (explicitEndMs != null && explicitEndMs > startMs) {
+                val nextStartMs = sorted.getOrNull(sortedPos + 1)?.value?.effectiveStartMs()
+                if (nextStartMs == null || explicitEndMs < nextStartMs) {
+                    if (explicitEndMs % 10L != 0L) {
+                        losses += ExportLossEvent(
+                            category = ExportLossCategory.TIMING_PRECISION_ROUNDED,
+                            detail = ExportLossDetail.CENTISECOND_ROUNDING,
+                            lineId = line.id,
+                            lineIndex = origIdx,
+                            timeMs = explicitEndMs
+                        )
+                    }
+                    outputLines += formatLrcTimestamp(explicitEndMs)
+                } else if (explicitEndMs > nextStartMs) {
+                    losses += ExportLossEvent(
+                        category = ExportLossCategory.TIMING_STRUCTURE_CHANGED,
+                        detail = ExportLossDetail.WORD_GAPS_OR_OVERLAPS,
+                        lineId = line.id,
+                        lineIndex = origIdx,
+                        timeMs = explicitEndMs
+                    )
+                }
             }
             emittedCount++
         }
@@ -428,7 +454,7 @@ internal object DocumentFormatWriters {
         val minutes = centis / 6_000L
         val seconds = (centis % 6_000L) / 100L
         val fraction = centis % 100L
-        return "[%02d:%02d.%02d]".format(minutes, seconds, fraction)
+        return String.format(Locale.ROOT, "[%02d:%02d.%02d]", minutes, seconds, fraction)
     }
 
     private fun formatElrcTimestamp(ms: Long): String =

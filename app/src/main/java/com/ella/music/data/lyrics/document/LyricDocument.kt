@@ -1,5 +1,8 @@
 package com.ella.music.data.lyrics.document
 
+import com.ella.music.data.parser.cleanLyricText
+import com.ella.music.data.parser.isIgnorableLyricText
+
 internal enum class LyricFormat {
     TTML,
     LRC,
@@ -102,6 +105,20 @@ internal data class Vocal(
 
     fun hasRuby(): Boolean =
         units.any { it.rubies.isNotEmpty() }
+
+    fun hasPlayablePrimaryText(): Boolean {
+        val cleaned = fullText().cleanLyricText()
+        return cleaned.isNotBlank() && !cleaned.isIgnorableLyricText()
+    }
+
+    fun hasPlayableBackgroundText(): Boolean {
+        val cleaned = fullText()
+            .cleanLyricText()
+            .replace(Regex("""^[（(]+\s*"""), "")
+            .replace(Regex("""\s*[）)]+$"""), "")
+            .cleanLyricText()
+        return cleaned.isNotBlank() && !cleaned.isIgnorableLyricText()
+    }
 }
 
 internal data class DocumentLine(
@@ -138,6 +155,12 @@ internal data class DocumentLine(
         val hasBg = backgrounds.any { it.fullText().isNotBlank() }
         return hasPrimary || hasBg
     }
+
+    fun hasPlayableContent(): Boolean {
+        val hasPrimary = primary?.hasPlayablePrimaryText() == true
+        val hasBg = backgrounds.any { it.hasPlayableBackgroundText() }
+        return hasPrimary || hasBg
+    }
 }
 
 /**
@@ -159,5 +182,5 @@ internal data class LyricDocument(
     val isSynthesizedFromAdapter: Boolean = false
 ) {
     fun isPlayable(): Boolean =
-        lines.any { it.hasSingableContent() && it.effectiveStartMs() != null }
+        lines.any { it.hasPlayableContent() && it.effectiveStartMs() != null }
 }
