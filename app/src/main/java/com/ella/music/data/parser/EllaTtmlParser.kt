@@ -1,199 +1,40 @@
 package com.ella.music.data.parser
 
-import com.ella.music.data.metadata.isTtmlCandidate
+import com.ella.music.data.lyrics.ttml.TtmlClock
+import com.ella.music.data.lyrics.ttml.allElements
+import com.ella.music.data.lyrics.ttml.attr
+import com.ella.music.data.lyrics.ttml.childrenElements
+import com.ella.music.data.lyrics.ttml.hasAnyRole
+import com.ella.music.data.lyrics.ttml.hasRole
+import com.ella.music.data.lyrics.ttml.localTagName
+import com.ella.music.data.lyrics.ttml.openTtmlDocument
+import com.ella.music.data.lyrics.ttml.parseTtmlFileOffsetMs
+import com.ella.music.data.lyrics.ttml.parseTtmlTimeExpressionMs
+import com.ella.music.data.lyrics.ttml.rubyMode
+import com.ella.music.data.lyrics.ttml.timeAttr
+import com.ella.music.data.lyrics.ttml.toNodeList
+import com.ella.music.data.lyrics.ttml.ttmlClock
+import com.ella.music.data.lyrics.ttml.ttmlContainerBaseMs
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.shiftedBy
-import java.io.StringReader
-import java.math.BigDecimal
-import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 import org.w3c.dom.Node
-import org.xml.sax.InputSource
 import kotlin.math.abs
-import kotlin.math.roundToLong
 
 private val unknownTtmlAgentIdPattern = Regex("""v\d+|agent\d+""", RegexOption.IGNORE_CASE)
 
-/** TTML offset-time: `12.5s`, `500ms`, `1.5m`, `1h`, `15f`, `100t`. */
-private val ttmlOffsetTimePattern = Regex("""^(\d+(?:\.\d*)?|\.\d+)\s*(h|ms|m|s|f|t)$""", RegexOption.IGNORE_CASE)
-
-/** TTML SMPTE clock-time with frames: `hh:mm:ss:ff(.sub)`. */
-private val ttmlSmpteTimePattern = Regex("""^(\d+):(\d+):(\d+):(\d+)(?:\.(\d+))?$""")
-
-/** Clock-time `hh:mm:ss(.fff)` plus the lenient `mm:ss(.fff)` / `ss(.fff)` forms Apple Music uses. */
-private val ttmlClockTimePattern = Regex("""^(?:(?:(\d+):)?(\d+):)?(\d*)(?:\.(\d*))?$""")
-
-private val ttmlUnitlessNumberPattern = Regex("""^[+-]?\d+(?:\.\d+)?$""")
-
-/** Tolerance used when deciding whether a container's children are timed relative to it. */
-private const val TTML_CONTAINER_TIME_TOLERANCE_MS = 50L
-
-/**
- * Parses a TTML time expression into milliseconds, or null when [raw] is blank or not a valid
- * time expression.
- *
- * Supports clock time (`hh:mm:ss(.fff)`, plus lenient `mm:ss(.fff)` and `ss(.fff)`), SMPTE
- * `hh:mm:ss:ff(.sub)` using [frameRate], and offset time with the metrics `h`, `m`, `s`, `ms`,
- * `f` (frames at [frameRate]) and `t` (ticks at [tickRate]). Fractions of a millisecond are
- * truncated for clock/`h`/`m`/`s`/`ms` values (matching the historic parser) and rounded for
- * frame/tick based values.
- */
 internal fun parseTtmlTimeExpression(
     raw: String,
     frameRate: Double = 30.0,
     tickRate: Double = 1.0,
     subFrameRate: Double = 1.0
-): Long? {
-    val value = raw.trim().replace(',', '.')
-    if (value.isEmpty()) return null
-
-    ttmlOffsetTimePattern.matchEntire(value)?.let { match ->
-        val count = match.groupValues[1].toBigDecimalOrNull() ?: return null
-        return when (match.groupValues[2].lowercase()) {
-            "h" -> count.multiply(BigDecimal(3_600_000L)).toLong()
-            "m" -> count.multiply(BigDecimal(60_000L)).toLong()
-            "s" -> count.multiply(BigDecimal(1_000L)).toLong()
-            "ms" -> count.toLong()
-            "f" -> if (frameRate > 0.0) (count.toDouble() * 1000.0 / frameRate).roundToLong() else null
-            "t" -> if (tickRate > 0.0) (count.toDouble() * 1000.0 / tickRate).roundToLong() else null
-            else -> null
-        }
-    }
-
-    ttmlSmpteTimePattern.matchEntire(value)?.let { match ->
-        if (frameRate <= 0.0) return null
-        val hours = match.groupValues[1].toLongOrNull() ?: return null
-        val minutes = match.groupValues[2].toLongOrNull() ?: return null
-        val seconds = match.groupValues[3].toLongOrNull() ?: return null
-        val frames = match.groupValues[4].toLongOrNull() ?: return null
-        val subFrames = match.groupValues[5].takeIf { it.isNotEmpty() }?.toLongOrNull() ?: 0L
-        val frameValue = frames.toDouble() + if (subFrameRate > 0.0) subFrames / subFrameRate else 0.0
-        return hours * 3_600_000L + minutes * 60_000L + seconds * 1_000L +
-            (frameValue * 1000.0 / frameRate).roundToLong()
-    }
-
-    ttmlClockTimePattern.matchEntire(value)?.let { match ->
-        val secondsText = match.groupValues[3]
-        val fractionText = match.groupValues[4]
-        if (secondsText.isEmpty() && fractionText.isEmpty()) return null
-        val hours = match.groupValues[1].takeIf { it.isNotEmpty() }?.toLongOrNull() ?: 0L
-        val minutes = match.groupValues[2].takeIf { it.isNotEmpty() }?.toLongOrNull() ?: 0L
-        val seconds = secondsText.takeIf { it.isNotEmpty() }?.toLongOrNull() ?: 0L
-        val fractionMs = fractionText.takeIf { it.isNotEmpty() }
-            ?.padEnd(3, '0')
-            ?.take(3)
-            ?.toLongOrNull()
-            ?: 0L
-        return hours * 3_600_000L + minutes * 60_000L + seconds * 1_000L + fractionMs
-    }
-
-    return null
-}
-
-/** Document-wide timing parameters (`ttp:*`) plus the time base of the element being parsed. */
-private data class TtmlClock(
-    val frameRate: Double = 30.0,
-    val subFrameRate: Double = 1.0,
-    val tickRate: Double = 1.0,
-    /** Absolute begin of the enclosing time container(s), added to every parsed time. */
-    val baseMs: Long = 0L
-) {
-    /** Parses [value] without applying [baseMs]. */
-    fun raw(value: String): Long? = parseTtmlTimeExpression(value, frameRate, tickRate, subFrameRate)
-
-    /** Parses [value] and converts it to an absolute media time using [baseMs]. */
-    fun at(value: String): Long? = raw(value)?.plus(baseMs)
-}
-
-private fun Element.ttmlClock(): TtmlClock {
-    val baseFrameRate = attr("ttp:frameRate").trim().toDoubleOrNull()?.takeIf { it > 0.0 } ?: 30.0
-    val multiplier = attr("ttp:frameRateMultiplier").trim()
-        .split(Regex("""\s+"""))
-        .mapNotNull { it.toDoubleOrNull() }
-        .takeIf { it.size == 2 && it[0] > 0.0 && it[1] > 0.0 }
-        ?.let { it[0] / it[1] }
-        ?: 1.0
-    return TtmlClock(
-        frameRate = baseFrameRate * multiplier,
-        subFrameRate = attr("ttp:subFrameRate").trim().toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0,
-        tickRate = attr("ttp:tickRate").trim().toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
-    )
-}
-
-private fun Element.timeAttr(name: String, clock: TtmlClock): Long? = clock.at(attr(name))
-
-/**
- * Parses a file-level lyric offset. Unitless numbers are milliseconds (like LRC `[offset:]`);
- * anything else must be a (optionally signed) TTML time expression.
- */
-private fun String.parseTtmlFileOffsetMs(clock: TtmlClock): Long? {
-    val value = trim()
-    if (value.isEmpty()) return null
-    if (ttmlUnitlessNumberPattern.matches(value)) {
-        return value.toBigDecimalOrNull()?.toDouble()?.roundToLong()
-    }
-    val negative = value.startsWith('-')
-    val magnitude = clock.raw(value.removePrefix("-").removePrefix("+")) ?: return null
-    return if (negative) -magnitude else magnitude
-}
-
-/**
- * Sum of the `begin` of every `body` / `div` ancestor whose children are timed relative to it
- * (TTML `par` time container semantics). Containers whose children already carry absolute
- * times (Apple Music / AMLL exports put the first line's absolute begin on each `div`) are
- * ignored, so the common case keeps its historic timing.
- */
-private fun Element.ttmlContainerBaseMs(clock: TtmlClock, cache: MutableMap<Element, Long>): Long {
-    var total = 0L
-    var node: Node? = parentNode
-    while (node is Element) {
-        val container: Element = node
-        val tag = container.localTagName()
-        if (tag == "body" || tag == "div") {
-            total += cache.getOrPut(container) { container.relativeContainerBeginMs(clock) }
-        }
-        node = container.parentNode
-    }
-    return total
-}
-
-private fun Element.relativeContainerBeginMs(clock: TtmlClock): Long {
-    val begin = clock.raw(attr("begin")) ?: return 0L
-    if (begin <= 0L) return 0L
-    val timedDescendants = allElements()
-        .drop(1)
-        .filter { it.localTagName() == "p" || it.localTagName() == "span" }
-    val childBegins = timedDescendants.mapNotNull { clock.raw(it.attr("begin")) }
-    val minChildBegin = childBegins.minOrNull() ?: return begin
-    // A child starting before its container is impossible with absolute times: must be relative.
-    if (minChildBegin < begin - TTML_CONTAINER_TIME_TOLERANCE_MS) return begin
-    // A child ending after (container end - container begin) is impossible with relative times.
-    val containerEnd = clock.raw(attr("end"))
-    val maxChildEnd = timedDescendants.mapNotNull { clock.raw(it.attr("end")) }.maxOrNull()
-        ?: childBegins.maxOrNull()
-        ?: minChildBegin
-    if (containerEnd != null && maxChildEnd > containerEnd - begin + TTML_CONTAINER_TIME_TOLERANCE_MS) return 0L
-    // Apple Music / AMLL pattern: the container begins exactly with its first line (absolute).
-    if (minChildBegin <= begin + TTML_CONTAINER_TIME_TOLERANCE_MS) return 0L
-    return begin
-}
+): Long? = parseTtmlTimeExpressionMs(raw, frameRate, tickRate, subFrameRate)
 
 internal fun parseTtml(content: String): LrcParser.LrcResult? {
-    val xml = content.trim('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
-    if (!xml.isTtmlCandidate()) return null
+    val document = openTtmlDocument(content, preformat = true) ?: return null
     return runCatching {
-        val document = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = false
-            isIgnoringComments = true
-            isCoalescing = true
-            trySetFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            trySetFeature("http://xml.org/sax/features/external-general-entities", false)
-            trySetFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        }.newDocumentBuilder().parse(InputSource(StringReader(xml.preformatTtml())))
-
         val root = document.documentElement
-        if (root.localTagName() != "tt") return@runCatching null
         val clock = root.ttmlClock()
         val metadata = parseTtmlMetadata(root)
         // Positive offsets make lyrics appear earlier, matching LRC `[offset:]`.
@@ -372,10 +213,6 @@ private data class TtmlAgentInfo(
     val type: String,
     val name: String?
 )
-
-private fun DocumentBuilderFactory.trySetFeature(name: String, value: Boolean) {
-    runCatching { setFeature(name, value) }
-}
 
 private fun parseAgentInfo(root: Element): Map<String, TtmlAgentInfo> {
     return root.allElements()
@@ -896,12 +733,6 @@ private fun List<LyricWord>.alignPronunciationWords(
 private fun ttmlRangesOverlap(first: LyricWord, second: LyricWord): Boolean =
     minOf(first.endMs, second.endMs) > maxOf(first.startMs, second.startMs)
 
-private fun String.preformatTtml(): String =
-    // Move trailing whitespace (spaces) from inside spans to between spans,
-    // but leave XML indentation alone so it cannot become visible lyric whitespace.
-    replace(Regex("""[ \t]+</span>\s*<span"""), "</span> <span")
-        .replace(",</span><span", ",</span> <span")
-
 private fun String.takeUsefulText(): String? =
     cleanLyricText().takeIf { !it.isIgnorableLyricText() }
 
@@ -962,18 +793,6 @@ private fun List<LyricWord>.moveTrailingSpacesToFollowingWord(): List<LyricWord>
     }
 }
 
-private fun Element.attr(name: String): String {
-    getAttribute(name).takeIf { it.isNotBlank() }?.let { return it }
-    attributes ?: return ""
-    for (index in 0 until attributes.length) {
-        val item = attributes.item(index)
-        if (item.nodeName == name || item.nodeName.substringAfter(':') == name.substringAfter(':')) {
-            return item.nodeValue.orEmpty()
-        }
-    }
-    return ""
-}
-
 private fun Element.displayName(): String? {
     val attrName = attr("name")
         .ifBlank { attr("ttm:name") }
@@ -987,29 +806,3 @@ private fun Element.displayName(): String? {
         .takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
 }
 
-private fun Element.hasRole(role: String): Boolean =
-    attr("role") == role || attr("ttm:role") == role
-
-private fun Element.hasAnyRole(vararg roles: String): Boolean =
-    roles.any { hasRole(it) }
-
-private fun Element.rubyMode(): String =
-    attr("tts:ruby").ifBlank { attr("ruby") }
-
-private fun Element.localTagName(): String = tagName.substringAfter(':')
-
-private fun Element.childrenElements(): List<Element> =
-    childNodes.toNodeList().mapNotNull { it as? Element }
-
-private fun Element.allElements(): List<Element> {
-    val result = mutableListOf<Element>()
-    fun visit(element: Element) {
-        result += element
-        element.childrenElements().forEach(::visit)
-    }
-    visit(this)
-    return result
-}
-
-private fun org.w3c.dom.NodeList.toNodeList(): List<Node> =
-    List(length) { item(it) }
