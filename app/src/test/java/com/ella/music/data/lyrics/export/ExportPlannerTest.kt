@@ -239,10 +239,10 @@ class ExportPlannerTest {
         val categoryOrdinals = summary.items.map { it.category.ordinal }
         assertEquals(categoryOrdinals.sorted(), categoryOrdinals)
         assertEquals(
-            listOf(ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED, ExportLossCategory.TIMING_STRUCTURE_CHANGED),
+            listOf(ExportLossCategory.TIMING_STRUCTURE_CHANGED, ExportLossCategory.TRANSLATION_OR_READING_OMITTED),
             summary.primaryCategories
         )
-        assertEquals(3, summary.remainingCategoryCount) // 5 total categories - 2 primary = 3 remaining
+        assertEquals(2, summary.remainingCategoryCount) // 4 categories present - 2 primary = 2 remaining
 
         // Verify deduplication: 30 rubies on line 0 + 1 ruby on each of 119 lines = 120 lines (NOT 149)
         val rubyItem = summary.items.first { it.detail == ExportLossDetail.RUBY }
@@ -253,10 +253,11 @@ class ExportPlannerTest {
         val translitItem = summary.items.first { it.detail == ExportLossDetail.TRANSLITERATION }
         assertEquals(120, translitItem.affectedLineCount)
 
-        // Background loss counted once per affected paragraph (3 lines), not duplicated for bg rubies/translations
-        val bgItem = summary.items.first { it.detail == ExportLossDetail.BACKGROUND_VOCALS }
+        // Timed background promoted to ordinary LRC line: role change counted once per affected paragraph (3 lines)
+        val bgItem = summary.items.first { it.detail == ExportLossDetail.BACKGROUND_PROMOTED_TO_MAIN }
         assertEquals(3, bgItem.affectedLineCount)
         assertEquals(2, bgItem.samplePositions.size)
+        assertFalse(summary.items.any { it.detail == ExportLossDetail.BACKGROUND_VOCALS })
 
         // Every item capped at <= 2 sample positions
         assertTrue(summary.items.all { it.samplePositions.size <= 2 })
@@ -409,7 +410,7 @@ class ExportPlannerTest {
         assertTrue(collisionPlan.impact.requiresConfirmation)
         assertTrue(collisionPlan.impact.items.any { it.detail == ExportLossDetail.ROUNDING_COLLISION })
 
-        // 3. Background-only exported to LRC -> never empty LRC; offers TTML copy with REQUESTED_FORMAT_EMPTY
+        // 3a. Timed background-only exported to LRC -> promoted to playable ordinary LRC line (role change only)
         val bgOnlyDoc = LyricDocument(
             sourceFormat = LyricFormat.TTML,
             lines = listOf(
@@ -431,9 +432,37 @@ class ExportPlannerTest {
                 destination = TargetState.NewCopyTarget
             )
         ) as ExportPlan.OfferCopy
-        assertEquals(CopyReason.REQUESTED_FORMAT_EMPTY, bgPlan.reason)
-        assertEquals(ExportFormat.TTML, bgPlan.output.format)
-        assertTrue(bgPlan.output.text.contains("(ooh)"))
+        assertEquals(CopyReason.FORMAT_HAS_LOSS, bgPlan.reason)
+        assertEquals(ExportFormat.LRC, bgPlan.output.format)
+        assertTrue(bgPlan.output.text.contains("[00:02.00](ooh)"))
+        assertTrue(bgPlan.output.text.contains("[00:03.00]"))
+        assertTrue(bgPlan.impact.items.any { it.detail == ExportLossDetail.BACKGROUND_PROMOTED_TO_MAIN })
+        assertFalse(bgPlan.impact.items.any { it.detail == ExportLossDetail.BACKGROUND_VOCALS })
+
+        // 3b. Unanchored untimed background with ♪ primary exported to LRC -> offers TTML copy with REQUESTED_FORMAT_EMPTY
+        val unanchoredBgDoc = LyricDocument(
+            sourceFormat = LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine(
+                    id = "l-unanchored",
+                    startMs = 2000L,
+                    primary = Vocal("v-note", startMs = 2000L, units = listOf(TextUnit("♪"))),
+                    backgrounds = listOf(Vocal("bg-untimed", startMs = null, units = listOf(TextUnit("(ooh)"))))
+                )
+            )
+        )
+        val unanchoredPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(unanchoredBgDoc, LyricSource.ExternalFile("/music/a.ttml", "a.ttml")),
+                revision = 1L,
+                original = unanchoredBgDoc,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        ) as ExportPlan.OfferCopy
+        assertEquals(CopyReason.REQUESTED_FORMAT_EMPTY, unanchoredPlan.reason)
+        assertEquals(ExportFormat.TTML, unanchoredPlan.output.format)
+        assertTrue(unanchoredPlan.output.text.contains("(ooh)"))
 
         // 4. Invalid time range (endMs < startMs) -> NeedsEdit pointing to line 2
         val invalidDoc = LyricDocument(
@@ -509,7 +538,7 @@ class ExportPlannerTest {
         assertEquals(TargetScope.NEW_COPY_ONLY, plan.output.targetScope)
         assertTrue(plan.impact.hasSourceRisk)
         assertTrue(plan.impact.items.any { it.detail == ExportLossDetail.UNREPRESENTED_SOURCE_INFO })
-        assertTrue(plan.impact.items.any { it.detail == ExportLossDetail.BACKGROUND_VOCALS })
+        assertTrue(plan.impact.items.any { it.detail == ExportLossDetail.BACKGROUND_PROMOTED_TO_MAIN })
         assertFalse(plan.impact.toString().contains("SENTINEL_"))
     }
 }

@@ -135,8 +135,14 @@ internal object TtmlWriter {
             } else {
                 groupedDivs.values.forEach { divEntries ->
                     val songPart = divEntries.firstNotNullOfOrNull { it.value.songPart }
-                    val divBegin = divEntries.mapNotNull { it.value.effectiveStartMs() }.minOrNull()
-                    val divEnd = divEntries.mapNotNull { it.value.effectiveEndMs() }.maxOrNull()
+                    val emittedStarts = divEntries.flatMap { (_, line) ->
+                        emittedStartTimes(line)
+                    }
+                    val emittedEnds = divEntries.flatMap { (_, line) ->
+                        emittedEndTimes(line)
+                    }
+                    val divBegin = emittedStarts.minOrNull()
+                    val divEnd = emittedEnds.maxOrNull()
                     append("    <div")
                     divBegin?.let { append(""" begin="${formatTtmlMs(it)}"""") }
                     divEnd?.let { append(""" end="${formatTtmlMs(it)}"""") }
@@ -454,6 +460,36 @@ internal object TtmlWriter {
             append(">")
             appendTrackContent(track)
             append("</span>")
+        }
+    }
+
+    private fun emittedStartTimes(line: DocumentLine): List<Long> = buildList {
+        line.startMs?.let(::add)
+        line.primary?.units?.forEach { unit ->
+            if (unit.hasExplicitTiming) unit.startMs?.let(::add)
+            unit.rubies.forEach { ruby -> ruby.startMs?.let(::add) }
+        }
+        line.backgrounds.forEach { bg ->
+            bg.startMs?.let(::add)
+            bg.units.forEach { unit ->
+                if (unit.hasExplicitTiming) unit.startMs?.let(::add)
+                unit.rubies.forEach { ruby -> ruby.startMs?.let(::add) }
+            }
+        }
+    }
+
+    private fun emittedEndTimes(line: DocumentLine): List<Long> = buildList {
+        line.endMs?.let(::add)
+        line.primary?.units?.forEach { unit ->
+            if (unit.hasExplicitTiming) unit.endMs?.let(::add)
+            unit.rubies.forEach { ruby -> ruby.endMs?.let(::add) }
+        }
+        line.backgrounds.forEach { bg ->
+            bg.endMs?.let(::add)
+            bg.units.forEach { unit ->
+                if (unit.hasExplicitTiming) unit.endMs?.let(::add)
+                unit.rubies.forEach { ruby -> ruby.endMs?.let(::add) }
+            }
         }
     }
 

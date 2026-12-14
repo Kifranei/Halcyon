@@ -142,9 +142,9 @@ class Phase3AcceptanceTest {
         assertFalse(emptyMarkers.document.isPlayable())
     }
 
-    // Row 3: ♪ primary + Hello background
+    // Row 3: ♪ primary + timed Hello background promotes to playable LRC; untimed bg still falls back to TTML
     @Test
-    fun row03_notePrimaryWithPlayableBackgroundOffersTtmlForLrcAndPreservesBgInElrc() {
+    fun row03_notePrimaryWithPlayableBackgroundPromotesTimedBgToLrcAndPreservesBgInElrc() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body><div>
@@ -160,7 +160,7 @@ class Phase3AcceptanceTest {
         assertEquals(1, playback.lyrics.size)
         assertEquals("Hello", playback.lyrics.single().backgroundText)
 
-        // Exporting to plain LRC must NOT offer an unplayable LRC copy; must offer verified TTML copy
+        // Exporting to plain LRC promotes timed background Hello to an independent ordinary LRC line
         val lrcPlan = ExportPlanner.planExport(
             ExportRequest(
                 lyrics = loaded,
@@ -172,11 +172,16 @@ class Phase3AcceptanceTest {
         )
         assertTrue("Expected OfferCopy, got $lrcPlan", lrcPlan is ExportPlan.OfferCopy)
         val lrcOffer = lrcPlan as ExportPlan.OfferCopy
-        assertEquals(ExportFormat.TTML, lrcOffer.output.format)
-        assertEquals(CopyReason.REQUESTED_FORMAT_EMPTY, lrcOffer.reason)
-        assertTrue(TtmlReader.read(lrcOffer.output.text)!!.document.isPlayable())
+        assertEquals(ExportFormat.LRC, lrcOffer.output.format)
+        assertEquals(CopyReason.FORMAT_HAS_LOSS, lrcOffer.reason)
+        assertTrue(lrcOffer.impact.items.any { it.detail == ExportLossDetail.BACKGROUND_PROMOTED_TO_MAIN })
+        assertFalse(lrcOffer.impact.items.any { it.category == ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED })
+        assertTrue(lrcOffer.impact.notices.contains("背景人声将作为普通歌词保留，同一时间的歌词可能合并显示"))
+        val rereadLrc = (LrcDocumentReader.read(lrcOffer.output.text) as LrcReadOutcome.Parsed).loaded.document
+        assertTrue(rereadLrc.isPlayable())
+        assertEquals("Hello", LegacyLyricsProjection.toLegacyResult(rereadLrc)!!.lyrics.single().text)
 
-        // Exporting to ELRC preserves background and ownership, and re-read is playable (non-zero!)
+        // Exporting to ELRC preserves background own start/end and ownership via bare [bg:<start>...<end>]
         val elrcPlan = ExportPlanner.planExport(
             ExportRequest(
                 lyrics = loaded,
@@ -186,15 +191,40 @@ class Phase3AcceptanceTest {
                 destination = TargetState.NewCopyTarget
             )
         )
-        assertTrue("Expected Ready for ELRC, got $elrcPlan", elrcPlan is ExportPlan.Ready)
-        val elrcText = (elrcPlan as ExportPlan.Ready).output.text
+        assertTrue("Expected OfferCopy for ELRC with line-to-inline bg timing, got $elrcPlan", elrcPlan is ExportPlan.OfferCopy)
+        val elrcText = (elrcPlan as ExportPlan.OfferCopy).output.text
         assertTrue(elrcText.contains("[00:01.00]♪"))
-        assertTrue(elrcText.contains("[00:01.00][bg:Hello]"))
+        assertTrue(elrcText.contains("[bg:<00:01.00>Hello<00:02.00>]"))
         val rereadElrc = (LrcDocumentReader.read(elrcText) as LrcReadOutcome.Parsed).loaded.document
         assertTrue(rereadElrc.isPlayable())
-        assertEquals("Hello", rereadElrc.lines.single().backgrounds.single().fullText())
+        val elrcBg = rereadElrc.lines.single().backgrounds.single()
+        assertEquals("Hello", elrcBg.fullText())
+        assertEquals(1000L, elrcBg.startMs)
+        assertEquals(2000L, elrcBg.endMs)
         val elrcPlayback = LegacyLyricsProjection.toLegacyResult(rereadElrc)!!
         assertEquals("Hello", elrcPlayback.lyrics.single().backgroundText)
+
+        // Unanchored untimed background with ♪ primary still cannot produce playable LRC -> offers TTML copy
+        val unanchoredTtml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="1s">♪<span ttm:role="x-bg">Hello</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val unanchoredLoaded = TtmlReader.read(unanchoredTtml, LyricSource.ExternalFile("/music/bg_unanchored.ttml", "bg_unanchored.ttml"))!!
+        val unanchoredLrcPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = unanchoredLoaded,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        ) as ExportPlan.OfferCopy
+        assertEquals(ExportFormat.TTML, unanchoredLrcPlan.output.format)
+        assertEquals(CopyReason.REQUESTED_FORMAT_EMPTY, unanchoredLrcPlan.reason)
+        assertTrue(TtmlReader.read(unanchoredLrcPlan.output.text)!!.document.isPlayable())
     }
 
     // Row 4: Multi-timestamp, 3 simultaneous lines, 2 identical lines, simultaneous CJK+foreign
