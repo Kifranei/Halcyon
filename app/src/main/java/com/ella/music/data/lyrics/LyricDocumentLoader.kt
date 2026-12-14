@@ -36,23 +36,31 @@ import kotlin.math.abs
  */
 internal object LyricDocumentLoader {
 
+    private fun htmlWrapperStrippedFinding(): ReadFinding = ReadFinding(
+        code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
+        detail = "HTML wrapper was stripped during read and cannot be restored in-place",
+        blocksInPlaceOverwrite = true
+    )
+
     fun load(
         rawContent: String,
         source: LyricSource,
         ignoreHeaderTags: Boolean = false
     ): LoadedLyrics? {
         if (rawContent.isBlank()) return null
-        val format = LyricFormatDispatcher.detect(rawContent)
-        return when (format) {
-            LyricFormat.TTML -> TtmlReader.read(rawContent, source)
+        val unwrapped = LyricHtmlWrapper.unwrapIfPresent(rawContent)
+        val effectiveContent = unwrapped.text
+        val format = LyricFormatDispatcher.detect(effectiveContent)
+        val loaded = when (format) {
+            LyricFormat.TTML -> TtmlReader.read(effectiveContent, source)
             LyricFormat.LRC, LyricFormat.ELRC -> {
-                when (val outcome = LrcDocumentReader.read(rawContent, source, formatHint = format)) {
+                when (val outcome = LrcDocumentReader.read(effectiveContent, source, formatHint = format)) {
                     is LrcReadOutcome.Parsed -> outcome.loaded
                     LrcReadOutcome.UnrecognizedPlainText -> null
                 }
             }
             LyricFormat.YRC, LyricFormat.QRC, LyricFormat.KRC, LyricFormat.LYRICIFY -> {
-                val parsed = LrcParser.parse(rawContent, ignoreHeaderTags)
+                val parsed = LrcParser.parse(effectiveContent, ignoreHeaderTags)
                 if (parsed.lyrics.isEmpty()) return null
                 LegacyLyricsAdapter.fromLegacyResult(
                     result = parsed,
@@ -61,11 +69,17 @@ internal object LyricDocumentLoader {
                 )
             }
             LyricFormat.PLAIN_TEXT, LyricFormat.UNKNOWN -> {
-                when (val outcome = LrcDocumentReader.read(rawContent, source, formatHint = null)) {
+                when (val outcome = LrcDocumentReader.read(effectiveContent, source, formatHint = null)) {
                     is LrcReadOutcome.Parsed -> outcome.loaded
                     LrcReadOutcome.UnrecognizedPlainText -> null
                 }
             }
+        } ?: return null
+
+        return if (unwrapped.strippedHtmlWrapper) {
+            loaded.copy(findings = loaded.findings + htmlWrapperStrippedFinding())
+        } else {
+            loaded
         }
     }
 
@@ -82,12 +96,14 @@ internal object LyricDocumentLoader {
         ignoreHeaderTags: Boolean = false
     ): LoadedLyrics? {
         if (rawContent.isBlank()) return null
-        if (LyricFormatDispatcher.detect(rawContent) == LyricFormat.TTML) return null
-        if (LrcDocumentReader.read(rawContent, source) is LrcReadOutcome.Parsed) return null
+        val unwrapped = LyricHtmlWrapper.unwrapIfPresent(rawContent)
+        val effectiveContent = unwrapped.text
+        if (LyricFormatDispatcher.detect(effectiveContent) == LyricFormat.TTML) return null
+        if (LrcDocumentReader.read(effectiveContent, source) is LrcReadOutcome.Parsed) return null
 
         val lines = mutableListOf<DocumentLine>()
         var timeOffset = 0L
-        rawContent.lines().forEachIndexed { idx, raw ->
+        effectiveContent.lines().forEachIndexed { idx, raw ->
             val trimmed = raw.trim()
             if (trimmed.isNotEmpty() &&
                 !trimmed.isIgnorableLyricText() &&
@@ -107,6 +123,18 @@ internal object LyricDocumentLoader {
             }
         }
         if (lines.isEmpty()) return null
+        val findings = buildList {
+            add(
+                ReadFinding(
+                    code = ReadFindingCode.ESTIMATED_TIMING,
+                    detail = "Plain text fallback with estimated 3s line intervals",
+                    blocksInPlaceOverwrite = true
+                )
+            )
+            if (unwrapped.strippedHtmlWrapper) {
+                add(htmlWrapperStrippedFinding())
+            }
+        }
         return LoadedLyrics(
             document = LyricDocument(
                 sourceFormat = LyricFormat.PLAIN_TEXT,
@@ -115,13 +143,7 @@ internal object LyricDocumentLoader {
                 isSynthesizedFromAdapter = true
             ),
             source = source,
-            findings = listOf(
-                ReadFinding(
-                    code = ReadFindingCode.ESTIMATED_TIMING,
-                    detail = "Plain text fallback with estimated 3s line intervals",
-                    blocksInPlaceOverwrite = true
-                )
-            )
+            findings = findings
         )
     }
 
@@ -146,7 +168,9 @@ internal object LyricDocumentLoader {
         val baseLoaded = load(rawLyrics, source, ignoreHeaderTags)
             ?: (if (detected != LyricFormat.TTML) loadPlainTextFallback(rawLyrics, source, ignoreHeaderTags) else null)
             ?: return null
-        if (!baseLoaded.document.isPlayable(ignoreHeaderTags)) return null
+        if (!baseLoaded.document.isPlayable(ignoreHeaderTags) ||
+            LegacyLyricsProjection.toLegacyResult(baseLoaded.document, ignoreHeaderTags)?.lyrics.isNullOrEmpty()
+        ) return null
 
         val extraTranslations = parseCompanionToPlaybackLines(onlineTranslation, source, ignoreHeaderTags)
         val extraPronunciations = parseCompanionToPlaybackLines(onlinePronunciation, source, ignoreHeaderTags)

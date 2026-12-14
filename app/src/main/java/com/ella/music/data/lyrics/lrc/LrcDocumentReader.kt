@@ -173,23 +173,40 @@ internal object LrcDocumentReader {
                     endMs = bgEnd,
                     units = parsedBody.units
                 )
-                val attached = tryAttachBackgroundToTargets(
-                    lines = lines,
-                    targetIndexes = companionTargetIndexes,
-                    bgStartMs = bgStart,
-                    bgVocal = bgVocal,
-                    attachWhenUnanchored = true
-                )
-                if (!attached) {
-                    val newIdx = lines.size
-                    lines += DocumentLine(
-                        id = "lrc-line-${lineCounter++}",
-                        startMs = bgStart,
-                        endMs = bgEnd,
-                        primary = null,
-                        backgrounds = listOf(bgVocal)
-                    )
-                    companionTargetIndexes = listOf(newIdx)
+                val validTargets = companionTargetIndexes.filter { idx ->
+                    lines.getOrNull(idx)?.primary != null
+                }
+                when {
+                    validTargets.size == 1 -> {
+                        val targetIdx = validTargets.single()
+                        val target = lines[targetIdx]
+                        lines[targetIdx] = target.copy(backgrounds = target.backgrounds + bgVocal)
+                    }
+                    validTargets.size > 1 -> {
+                        findings += ReadFinding(
+                            code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
+                            lineIndex = rawLineIdx,
+                            detail = "Ambiguous background attachment after multi-start expansion",
+                            blocksInPlaceOverwrite = true
+                        )
+                        lines += DocumentLine(
+                            id = "lrc-line-${lineCounter++}",
+                            startMs = bgStart,
+                            endMs = bgEnd,
+                            primary = null,
+                            backgrounds = listOf(bgVocal)
+                        )
+                    }
+                    else -> {
+                        lines += DocumentLine(
+                            id = "lrc-line-${lineCounter++}",
+                            startMs = bgStart,
+                            endMs = bgEnd,
+                            primary = null,
+                            backgrounds = listOf(bgVocal)
+                        )
+                        companionTargetIndexes = emptyList()
+                    }
                 }
                 return@forEachIndexed
             }
@@ -221,14 +238,16 @@ internal object LrcDocumentReader {
                     val inner = embeddedBg.groupValues[1].trim()
                     val (agent, content) = extractAgent(inner)
                     registerAgent(agent)
-                    val addedIndexes = mutableListOf<Int>()
-                    var attachedAny = false
-                    leadingTimes.forEach { timeMatch ->
-                        val ts = parseLrcTime(timeMatch.groupValues, rawLineIdx, findings)
+                    val validTargets = companionTargetIndexes.filter { idx ->
+                        lines.getOrNull(idx)?.primary != null
+                    }
+                    val parsedTimes = resolveLeadingTimestamps(leadingTimes, content, rawLineIdx, findings)
+                    var attachedAll = true
+                    parsedTimes.forEach { ts ->
                         val parsedBody = parseBody(
                             content = content,
-                            lineStartMs = ts,
-                            hasExplicitLineStart = true,
+                            lineStartMs = 0L,
+                            hasExplicitLineStart = false,
                             rawLineIdx = rawLineIdx,
                             findings = findings
                         )
@@ -242,28 +261,46 @@ internal object LrcDocumentReader {
                             endMs = bgEnd,
                             units = parsedBody.units
                         )
-                        val attached = tryAttachBackgroundToTargets(
-                            lines = lines,
-                            targetIndexes = companionTargetIndexes,
-                            bgStartMs = ts,
-                            bgVocal = bgVocal,
-                            attachWhenUnanchored = false
-                        )
-                        if (attached) {
-                            attachedAny = true
-                        } else {
-                            addedIndexes += lines.size
-                            lines += DocumentLine(
-                                id = "lrc-line-${lineCounter++}",
-                                startMs = bgStart,
-                                endMs = bgEnd,
-                                primary = null,
-                                backgrounds = listOf(bgVocal)
-                            )
+                        val matchingTargets = validTargets.filter { idx ->
+                            lines[idx].effectiveStartMs() == ts
+                        }
+                        when {
+                            matchingTargets.size == 1 -> {
+                                val targetIdx = matchingTargets.single()
+                                val target = lines[targetIdx]
+                                lines[targetIdx] = target.copy(backgrounds = target.backgrounds + bgVocal)
+                            }
+                            matchingTargets.size > 1 -> {
+                                attachedAll = false
+                                findings += ReadFinding(
+                                    code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
+                                    lineIndex = rawLineIdx,
+                                    timeMs = ts,
+                                    detail = "Ambiguous background attachment after multi-start expansion",
+                                    blocksInPlaceOverwrite = true
+                                )
+                                lines += DocumentLine(
+                                    id = "lrc-line-${lineCounter++}",
+                                    startMs = bgStart,
+                                    endMs = bgEnd,
+                                    primary = null,
+                                    backgrounds = listOf(bgVocal)
+                                )
+                            }
+                            else -> {
+                                attachedAll = false
+                                lines += DocumentLine(
+                                    id = "lrc-line-${lineCounter++}",
+                                    startMs = bgStart,
+                                    endMs = bgEnd,
+                                    primary = null,
+                                    backgrounds = listOf(bgVocal)
+                                )
+                            }
                         }
                     }
-                    if (!attachedAny && addedIndexes.isNotEmpty()) {
-                        companionTargetIndexes = addedIndexes
+                    if (!attachedAll) {
+                        companionTargetIndexes = emptyList()
                     }
                     return@forEachIndexed
                 }
@@ -271,9 +308,9 @@ internal object LrcDocumentReader {
                 // Primary vocal line (possibly expanded across multiple leading timestamps)
                 val (agent, bodyWithoutAgent) = extractAgent(bodyTrimmed)
                 registerAgent(agent)
+                val parsedTimes = resolveLeadingTimestamps(leadingTimes, bodyWithoutAgent, rawLineIdx, findings)
                 val addedIndexes = mutableListOf<Int>()
-                leadingTimes.forEach { timeMatch ->
-                    val ts = parseLrcTime(timeMatch.groupValues, rawLineIdx, findings)
+                parsedTimes.forEach { ts ->
                     val parsedBody = parseBody(
                         content = bodyWithoutAgent,
                         lineStartMs = ts,
@@ -306,6 +343,7 @@ internal object LrcDocumentReader {
                 val (_, companionContent) = extractPlainAgent(trimmed)
                 val companionText = companionContent.trim()
                 if (companionText.isNotEmpty()) {
+                    var attachedToPrimary = false
                     companionTargetIndexes.forEach { idx ->
                         val target = lines.getOrNull(idx) ?: return@forEach
                         val primary = target.primary
@@ -319,12 +357,21 @@ internal object LrcDocumentReader {
                             lines[idx] = target.copy(
                                 primary = primary.copy(translations = primary.translations + track)
                             )
+                            attachedToPrimary = true
                         }
                     }
-                    return@forEachIndexed
+                    if (attachedToPrimary) {
+                        return@forEachIndexed
+                    }
                 }
             }
 
+            findings += ReadFinding(
+                code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
+                lineIndex = rawLineIdx,
+                detail = "Orphan untimed text at line ${rawLineIdx + 1} has no timed parent line",
+                blocksInPlaceOverwrite = true
+            )
             companionTargetIndexes = emptyList()
         }
 
@@ -381,6 +428,47 @@ internal object LrcDocumentReader {
         val isAngleBracket: Boolean
     )
 
+    private fun extractInlineMarkers(
+        content: String,
+        rawLineIdx: Int,
+        findings: MutableList<ReadFinding>?
+    ): List<InlineMarker> = timedWordMarkerPattern.findAll(content)
+        .mapNotNull { match ->
+            val angleValue = match.groupValues.getOrNull(1).orEmpty()
+            val bracketValue = match.groupValues.getOrNull(2).orEmpty()
+            val isAngle = angleValue.isNotEmpty()
+            val rawTime = (if (isAngle) angleValue else bracketValue).trim()
+            if (!timestampOnlyPattern.matches(rawTime.replace(',', '.'))) return@mapNotNull null
+            val timeMs = parseFlexibleTimeMs(rawTime, rawLineIdx, findings)
+            InlineMarker(
+                startIndex = match.range.first,
+                endIndex = match.range.last + 1,
+                timeMs = timeMs,
+                isAngleBracket = isAngle
+            )
+        }
+        .toList()
+
+    private fun resolveLeadingTimestamps(
+        leadingTimes: List<MatchResult>,
+        body: String,
+        rawLineIdx: Int,
+        findings: MutableList<ReadFinding>
+    ): List<Long> {
+        if (leadingTimes.size > 1 && extractInlineMarkers(body, -1, null).isNotEmpty()) {
+            val firstTs = parseLrcTime(leadingTimes.first().groupValues, rawLineIdx, findings)
+            findings += ReadFinding(
+                code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
+                lineIndex = rawLineIdx,
+                timeMs = firstTs,
+                detail = "Ambiguous mixed multi-start and inline timing",
+                blocksInPlaceOverwrite = true
+            )
+            return listOf(firstTs)
+        }
+        return leadingTimes.map { parseLrcTime(it.groupValues, rawLineIdx, findings) }
+    }
+
     private fun parseBody(
         content: String,
         lineStartMs: Long,
@@ -388,22 +476,7 @@ internal object LrcDocumentReader {
         rawLineIdx: Int,
         findings: MutableList<ReadFinding>
     ): ParsedBody {
-        val markers = timedWordMarkerPattern.findAll(content)
-            .mapNotNull { match ->
-                val angleValue = match.groupValues.getOrNull(1).orEmpty()
-                val bracketValue = match.groupValues.getOrNull(2).orEmpty()
-                val isAngle = angleValue.isNotEmpty()
-                val rawTime = (if (isAngle) angleValue else bracketValue).trim()
-                if (!timestampOnlyPattern.matches(rawTime.replace(',', '.'))) return@mapNotNull null
-                val timeMs = parseFlexibleTimeMs(rawTime, rawLineIdx, findings)
-                InlineMarker(
-                    startIndex = match.range.first,
-                    endIndex = match.range.last + 1,
-                    timeMs = timeMs,
-                    isAngleBracket = isAngle
-                )
-            }
-            .toList()
+        val markers = extractInlineMarkers(content, rawLineIdx, findings)
 
         if (markers.isEmpty()) {
             return ParsedBody(
@@ -522,16 +595,6 @@ internal object LrcDocumentReader {
             }
         }
 
-        if (sawBackwardMarker) {
-            findings += ReadFinding(
-                code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
-                lineIndex = rawLineIdx,
-                timeMs = lineStartMs,
-                detail = "Overlapping or backward inline word timestamp in LRC/ELRC",
-                blocksInPlaceOverwrite = true
-            )
-        }
-
         val shiftedUnits = if (relativeTiming) {
             units.map { u ->
                 u.copy(
@@ -542,7 +605,17 @@ internal object LrcDocumentReader {
         } else {
             units
         }
-        val shiftedEnd = if (relativeTiming) lastExplicitEnd?.plus(lineStartMs) else lastExplicitEnd
+        if (sawBackwardMarker) {
+            findings += ReadFinding(
+                code = ReadFindingCode.UNREPRESENTED_STRUCTURE,
+                lineIndex = rawLineIdx,
+                timeMs = if (hasExplicitLineStart) lineStartMs else shiftedUnits.mapNotNull { it.startMs }.minOrNull(),
+                detail = "Overlapping or backward inline word timestamp in LRC/ELRC",
+                blocksInPlaceOverwrite = true
+            )
+        }
+        val resolvedExplicitEnd = if (tail.isNotBlank()) null else lastExplicitEnd
+        val shiftedEnd = if (relativeTiming) resolvedExplicitEnd?.plus(lineStartMs) else resolvedExplicitEnd
         val inferredStart = if (hasExplicitLineStart) {
             lineStartMs
         } else {
@@ -558,31 +631,6 @@ internal object LrcDocumentReader {
         )
     }
 
-    private fun tryAttachBackgroundToTargets(
-        lines: MutableList<DocumentLine>,
-        targetIndexes: List<Int>,
-        bgStartMs: Long?,
-        bgVocal: Vocal,
-        attachWhenUnanchored: Boolean
-    ): Boolean {
-        if (targetIndexes.isEmpty()) return false
-        var attached = false
-        targetIndexes.forEach { idx ->
-            val target = lines.getOrNull(idx) ?: return@forEach
-            val targetStart = target.effectiveStartMs()
-            val matchesTime = if (bgStartMs == null) {
-                attachWhenUnanchored
-            } else {
-                targetStart == bgStartMs
-            }
-            if (target.primary != null && matchesTime) {
-                lines[idx] = target.copy(backgrounds = target.backgrounds + bgVocal)
-                attached = true
-            }
-        }
-        return attached
-    }
-
     private fun applyLineEnd(
         lines: MutableList<DocumentLine>,
         targetIndexes: List<Int>,
@@ -593,10 +641,11 @@ internal object LrcDocumentReader {
             val startMs = line.effectiveStartMs() ?: return@forEach
             if (endMs > startMs) {
                 val updatedPrimary = line.primary?.let { p ->
-                    if (p.endMs == null) p.copy(endMs = endMs) else p
+                    if (p.endMs == null || endMs > p.endMs) p.copy(endMs = endMs) else p
                 }
+                val updatedLineEnd = if (line.endMs == null || endMs > line.endMs) endMs else line.endMs
                 lines[idx] = line.copy(
-                    endMs = line.endMs ?: endMs,
+                    endMs = updatedLineEnd,
                     primary = updatedPrimary
                 )
             }
@@ -664,7 +713,7 @@ internal object LrcDocumentReader {
     private fun parseFlexibleTimeMs(
         raw: String,
         rawLineIdx: Int,
-        findings: MutableList<ReadFinding>
+        findings: MutableList<ReadFinding>?
     ): Long {
         val value = raw.trim().replace(',', '.')
         val parts = value.split(':')

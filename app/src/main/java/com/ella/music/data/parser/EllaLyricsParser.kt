@@ -2,6 +2,7 @@ package com.ella.music.data.parser
 
 import com.ella.music.data.lyrics.LegacyLyricsProjection
 import com.ella.music.data.lyrics.LyricFormatDispatcher
+import com.ella.music.data.lyrics.LyricHtmlWrapper
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
@@ -77,30 +78,8 @@ internal object EllaLyricsParser {
     }
 
     private fun preprocessLyricContent(content: String): String {
-        var text = content
-        val hasHtmlWrapper = text.contains("<html", ignoreCase = true) ||
-            text.contains("<body", ignoreCase = true) ||
-            text.contains("<br", ignoreCase = true)
-        if (hasHtmlWrapper) {
-            text = text.replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
-            text = text.replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), "")
-            text = text.replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), "")
-            text = text.replace(Regex("""</?(?:html|body|div|p|span|head|style|script)[^>]*>""", RegexOption.IGNORE_CASE), "")
-        }
-        if (text.contains('&')) {
-            text = text
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
-                .replace("&apos;", "'")
-                .replace("&amp;", "&")
-                .replace(Regex("""&#(\d+);""")) { match ->
-                    val code = match.groupValues[1].toIntOrNull()
-                    if (code != null && code in 32..65535) code.toChar().toString() else match.value
-                }
-        }
-        return text
+        val unwrapped = LyricHtmlWrapper.unwrapIfPresent(content).text
+        return LyricHtmlWrapper.decodeEntities(unwrapped)
     }
 
     private data class KrcMetadata(

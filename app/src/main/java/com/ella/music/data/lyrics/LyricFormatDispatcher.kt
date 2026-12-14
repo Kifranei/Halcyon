@@ -3,6 +3,58 @@ package com.ella.music.data.lyrics
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.metadata.isTtmlCandidate
 
+internal object LyricHtmlWrapper {
+    private val htmlWrapperMarkerPattern = Regex(
+        """<(?:html|body)(?=[\s/>])|<br(?:\s*/?>|\s+[^>]*>)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val brTagPattern = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+    private val styleBlockPattern = Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE)
+    private val scriptBlockPattern = Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE)
+    private val wrapperTagPattern = Regex(
+        """</?(?:html|body|div|p|span|head|style|script)[^>]*>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val numericEntityPattern = Regex("""&#(\d+);""")
+
+    data class UnwrapResult(
+        val text: String,
+        val strippedHtmlWrapper: Boolean
+    )
+
+    fun unwrapIfPresent(content: String): UnwrapResult {
+        val trimmed = content.trim('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')
+        if (trimmed.isEmpty() || trimmed.isTtmlCandidate()) {
+            return UnwrapResult(content, strippedHtmlWrapper = false)
+        }
+        if (!htmlWrapperMarkerPattern.containsMatchIn(content)) {
+            return UnwrapResult(content, strippedHtmlWrapper = false)
+        }
+        var text = content
+        text = text.replace(brTagPattern, "\n")
+        text = text.replace(styleBlockPattern, "")
+        text = text.replace(scriptBlockPattern, "")
+        text = text.replace(wrapperTagPattern, "")
+        text = decodeEntities(text)
+        return UnwrapResult(text, strippedHtmlWrapper = true)
+    }
+
+    fun decodeEntities(content: String): String {
+        if (!content.contains('&')) return content
+        return content
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
+            .replace(numericEntityPattern) { match ->
+                val code = match.groupValues[1].toIntOrNull()
+                if (code != null && code in 32..65535) code.toChar().toString() else match.value
+            }
+    }
+}
+
 /**
  * Single-pass format detector for decoded lyric text.
  *
@@ -25,6 +77,8 @@ internal object LyricFormatDispatcher {
         if (trimmed.isTtmlCandidate()) return LyricFormat.TTML
         if (formatHint == LyricFormat.TTML) return LyricFormat.TTML
 
+        val scanTarget = LyricHtmlWrapper.unwrapIfPresent(trimmed).text
+
         var sawLrcTimestamp = false
         var sawElrcWordMarker = false
         var sawMsHeader = false
@@ -34,7 +88,7 @@ internal object LyricFormatDispatcher {
         var sawLyricifyLine = false
         var sawKrcLanguageHeader = false
 
-        for (rawLine in trimmed.lineSequence()) {
+        for (rawLine in scanTarget.lineSequence()) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
             if (line.startsWith("[language:", ignoreCase = true)) {

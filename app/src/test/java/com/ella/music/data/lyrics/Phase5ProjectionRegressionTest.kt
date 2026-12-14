@@ -329,10 +329,13 @@ class Phase5ProjectionRegressionTest {
                 )
             )
         )
-        val singleProjected = LegacyLyricsProjection.toLegacyResult(bgBeforeMainDoc)!!.lyrics.single()
-        assertEquals("Main", singleProjected.text)
-        assertEquals("Echo", singleProjected.backgroundText)
-        assertNull(singleProjected.translation)
+        val singleProjected = LegacyLyricsProjection.toLegacyResult(bgBeforeMainDoc)!!.lyrics
+        assertEquals(2, singleProjected.size)
+        assertEquals("Main", singleProjected[0].text)
+        assertNull(singleProjected[0].backgroundText)
+        assertNull(singleProjected[0].translation)
+        assertEquals("", singleProjected[1].text)
+        assertEquals("Echo", singleProjected[1].backgroundText)
 
         val twoLineWithStandaloneBg = LyricDocument(
             sourceFormat = LyricFormat.LRC,
@@ -355,10 +358,13 @@ class Phase5ProjectionRegressionTest {
                 )
             )
         )
-        val pairProjected = LegacyLyricsProjection.toLegacyResult(twoLineWithStandaloneBg)!!.lyrics.single()
-        assertEquals("覚醒", pairProjected.text)
-        assertNull(pairProjected.pronunciation)
-        assertEquals("READY OK", pairProjected.translation)
-        assertEquals("Echo", pairProjected.backgroundText)
+        val pairProjected = LegacyLyricsProjection.toLegacyResult(twoLineWithStandaloneBg)!!.lyrics
+        assertEquals(2, pairProjected.size)
+        assertEquals("覚醒", pairProjected[0].text)
+        assertNull(pairProjected[0].pronunciation)
+        assertEquals("READY OK", pairProjected[0].translation)
+        assertNull(pairProjected[0].backgroundText)
+        assertEquals("", pairProjected[1].text)
+        assertEquals("Echo", pairProjected[1].backgroundText)
     }
 }

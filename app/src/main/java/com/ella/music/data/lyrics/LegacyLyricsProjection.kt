@@ -47,9 +47,9 @@ internal object LegacyLyricsProjection {
         ignoreHeaderTags: Boolean = false
     ): LrcParser.LrcResult? {
         return when (document.sourceFormat) {
-            LyricFormat.TTML -> projectTtml(document)
+            LyricFormat.TTML -> projectTtml(document, ignoreHeaderTags)
             LyricFormat.LRC, LyricFormat.ELRC -> projectLrc(document, ignoreHeaderTags)
-            else -> projectGeneric(document)
+            else -> projectGeneric(document, ignoreHeaderTags)
         }
     }
 
@@ -58,7 +58,10 @@ internal object LegacyLyricsProjection {
         val words: List<LyricWord>
     )
 
-    private fun projectTtml(document: LyricDocument): LrcParser.LrcResult? {
+    private fun projectTtml(
+        document: LyricDocument,
+        ignoreHeaderTags: Boolean
+    ): LrcParser.LrcResult? {
         val agentInfo = document.agents.associateBy { it.id }
         val forceLineTiming = document.timingKind == LyricTimingKind.LINE
 
@@ -82,9 +85,11 @@ internal object LegacyLyricsProjection {
                 ?.fullText()
                 ?.cleanLyricSecondaryText()
 
-            val bg = line.backgrounds.firstOrNull()?.let { bgVocal ->
-                projectTtmlBackground(bgVocal, lineEnd, headerTranslationRaw)
+            val selectedBgPair = line.backgrounds.firstNotNullOfOrNull { bgVocal ->
+                projectTtmlBackground(bgVocal, lineEnd, headerTranslationRaw)?.let { bgVocal to it }
             }
+            val selectedBg = selectedBgPair?.first
+            val bg = selectedBgPair?.second
 
             val start = line.startMs
                 ?: primary?.startMs
@@ -103,7 +108,9 @@ internal object LegacyLyricsProjection {
             } else {
                 collectedText
             }
-            val displayText = text.takeUnless { it.isIgnorableLyricText() }.orEmpty()
+            val displayText = text.takeUnless {
+                it.isIgnorableLyricText() || (ignoreHeaderTags && EllaLyricsParser.isHeaderTagLine(it))
+            }.orEmpty()
             val displayWords = words.toTtmlDisplayWords(
                 lineText = displayText,
                 lineStart = start,
@@ -124,7 +131,7 @@ internal object LegacyLyricsProjection {
             if (displayText.isBlank() && bg == null) return@mapNotNull null
 
             val agentIds = primary?.agentIds.orEmpty()
-                .ifEmpty { line.backgrounds.firstOrNull()?.agentIds.orEmpty() }
+                .ifEmpty { selectedBg?.agentIds.orEmpty() }
             val displayAgentName = agentIds.resolveTtmlAgentNames(agentInfo)
 
             val primaryTranslation = inlineTranslation?.takeUsefulSecondaryText()
@@ -256,33 +263,17 @@ internal object LegacyLyricsProjection {
 
         document.lines.forEach { line ->
             val primary = line.primary
-            val firstBg = line.backgrounds.firstOrNull()
             val lineStart = line.effectiveStartMs() ?: return@forEach
             val lineEnd = line.endMs ?: primary?.endMs
 
-            val projectedBg = firstBg?.let { bg ->
-                val bgStart = bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull() ?: lineStart
-                val bgEnd = bg.endMs ?: bg.units.mapNotNull { it.endMs }.maxOrNull() ?: lineEnd
-                val bgWords = extractLrcDisplayWords(bg, bgEnd)
-                val bgText = if (bgWords.isNotEmpty()) bgWords.joinLyricText() else bg.fullText().cleanLyricText()
-                if (bgText.isIgnorableLyricText()) {
-                    null
-                } else {
-                    val hasBgWordTiming = bgWords.size > 1 ||
-                        (bgWords.size == 1 && bg.hasExplicitWordTiming() && !bgText.hasMultipleSingableUnits())
-                    ProjectedBg(
-                        text = bgText,
-                        words = if (hasBgWordTiming) bgWords.toDisplayWords(bgText) else emptyList(),
-                        translation = bg.translations.firstOrNull()?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText(),
-                        startMs = bgWords.firstOrNull()?.startMs ?: bgStart,
-                        endMs = bgWords.lastOrNull()?.endMs ?: bgEnd
-                    )
-                }
-            }
+            val selectedBgPair = selectPlayableLrcBackground(line.backgrounds, lineStart, lineEnd)
+            val selectedBg = selectedBgPair?.first
+            val projectedBg = selectedBgPair?.second
 
             if (primary != null) {
                 val rawPrimaryText = primary.fullText()
-                if (ignoreHeaderTags && EllaLyricsParser.isHeaderTagLine(rawPrimaryText)) {
+                val cleanedPrimaryText = rawPrimaryText.cleanLyricText()
+                if (ignoreHeaderTags && EllaLyricsParser.isHeaderTagLine(cleanedPrimaryText)) {
                     if (projectedBg != null) {
                         rawEntries += ProjectedLrcEntry(
                             line = LyricLine(
@@ -293,7 +284,7 @@ internal object LegacyLyricsProjection {
                                 backgroundStartMs = projectedBg.startMs ?: lineStart,
                                 backgroundEndMs = projectedBg.endMs,
                                 backgroundTranslation = projectedBg.translation,
-                                agent = firstBg?.agentIds?.firstOrNull(),
+                                agent = selectedBg?.agentIds?.firstOrNull(),
                                 endMs = projectedBg.endMs
                             ),
                             sourceHasExplicitWordTiming = false
@@ -303,7 +294,7 @@ internal object LegacyLyricsProjection {
                 }
 
                 val words = extractLrcDisplayWords(primary, lineEnd)
-                val text = if (words.isNotEmpty()) words.joinLyricText() else rawPrimaryText.cleanLyricText()
+                val text = if (words.isNotEmpty()) words.joinLyricText() else cleanedPrimaryText
 
                 if (text.isIgnorableLyricText()) {
                     if (projectedBg != null) {
@@ -316,7 +307,7 @@ internal object LegacyLyricsProjection {
                                 backgroundStartMs = projectedBg.startMs ?: lineStart,
                                 backgroundEndMs = projectedBg.endMs,
                                 backgroundTranslation = projectedBg.translation,
-                                agent = primary.agentIds.firstOrNull() ?: firstBg?.agentIds?.firstOrNull(),
+                                agent = primary.agentIds.firstOrNull() ?: selectedBg?.agentIds?.firstOrNull(),
                                 endMs = projectedBg.endMs
                             ),
                             sourceHasExplicitWordTiming = false
@@ -365,7 +356,7 @@ internal object LegacyLyricsProjection {
                         backgroundStartMs = projectedBg.startMs ?: lineStart,
                         backgroundEndMs = projectedBg.endMs,
                         backgroundTranslation = projectedBg.translation,
-                        agent = firstBg?.agentIds?.firstOrNull(),
+                        agent = selectedBg?.agentIds?.firstOrNull(),
                         isTtml = false,
                         endMs = projectedBg.endMs
                     ),
@@ -389,6 +380,32 @@ internal object LegacyLyricsProjection {
             album = document.metadata.album,
             offset = document.fileOffsetMs
         )
+    }
+
+    private fun selectPlayableLrcBackground(
+        backgrounds: List<Vocal>,
+        lineStart: Long,
+        lineEnd: Long?
+    ): Pair<Vocal, ProjectedBg>? {
+        backgrounds.forEach { bg ->
+            if (!bg.hasPlayableBackgroundText()) return@forEach
+            val bgStart = bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull() ?: lineStart
+            val bgEnd = bg.endMs ?: bg.units.mapNotNull { it.endMs }.maxOrNull() ?: lineEnd
+            val bgWords = extractLrcDisplayWords(bg, bgEnd)
+            val bgText = if (bgWords.isNotEmpty()) bgWords.joinLyricText() else bg.fullText().cleanLyricText()
+            if (!bgText.isIgnorableLyricText()) {
+                val hasBgWordTiming = bgWords.size > 1 ||
+                    (bgWords.size == 1 && bg.hasExplicitWordTiming() && !bgText.hasMultipleSingableUnits())
+                return bg to ProjectedBg(
+                    text = bgText,
+                    words = if (hasBgWordTiming) bgWords.toDisplayWords(bgText) else emptyList(),
+                    translation = bg.translations.firstOrNull()?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText(),
+                    startMs = bgWords.firstOrNull()?.startMs ?: bgStart,
+                    endMs = bgWords.lastOrNull()?.endMs ?: bgEnd
+                )
+            }
+        }
+        return null
     }
 
     private fun extractLrcDisplayWords(vocal: Vocal, fallbackEnd: Long?): List<LyricWord> {
@@ -435,22 +452,30 @@ internal object LegacyLyricsProjection {
         return SelectedPronunciation(text, words)
     }
 
-    private fun projectGeneric(document: LyricDocument): LrcParser.LrcResult? {
+    private fun projectGeneric(
+        document: LyricDocument,
+        ignoreHeaderTags: Boolean
+    ): LrcParser.LrcResult? {
         val lines = document.lines.mapNotNull { line ->
             val start = line.effectiveStartMs() ?: return@mapNotNull null
             val primary = line.primary
-            val text = primary?.fullText().orEmpty()
-            val bg = line.backgrounds.firstOrNull()
+            val rawText = primary?.fullText().orEmpty()
+            val playablePrimary = primary?.hasPlayablePrimaryText(ignoreHeaderTags) == true
+            val text = if (playablePrimary) rawText else ""
+            val bg = line.backgrounds.firstOrNull { it.hasPlayableBackgroundText() }
             if (text.isBlank() && bg == null) return@mapNotNull null
 
-            val words = primary?.units
-                ?.filter { it.hasExplicitTiming && it.startMs != null && it.text.isNotEmpty() }
-                ?.map { u ->
-                    val uStart = u.startMs!!
-                    val uEnd = u.endMs ?: line.endMs ?: (uStart + estimateDuration(u.text))
-                    LyricWord(u.text, uStart, uEnd)
-                }
-                .orEmpty()
+            val words = if (playablePrimary) {
+                primary.units
+                    .filter { it.hasExplicitTiming && it.startMs != null && it.text.isNotEmpty() }
+                    .map { u ->
+                        val uStart = u.startMs!!
+                        val uEnd = u.endMs ?: line.endMs ?: (uStart + estimateDuration(u.text))
+                        LyricWord(u.text, uStart, uEnd)
+                    }
+            } else {
+                emptyList()
+            }
 
             val bgWords = bg?.units
                 ?.filter { it.hasExplicitTiming && it.startMs != null && it.text.isNotEmpty() }
@@ -461,24 +486,32 @@ internal object LegacyLyricsProjection {
                 }
                 .orEmpty()
 
-            val selectedPron = primary?.let { selectSingleGenericPronunciation(it, line.endMs ?: it.endMs) }
-                ?: SelectedPronunciation(null, emptyList())
+            val selectedPron = if (playablePrimary) {
+                selectSingleGenericPronunciation(primary, line.endMs ?: primary.endMs)
+            } else {
+                SelectedPronunciation(null, emptyList())
+            }
 
             LyricLine(
                 timeMs = start,
                 text = text,
                 words = words,
-                translation = primary?.translations?.firstOrNull()?.fullText()?.takeIf { it.isNotBlank() },
+                translation = if (playablePrimary) {
+                    primary.translations.firstOrNull()?.fullText()?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                },
                 pronunciation = selectedPron.text,
                 pronunciationWords = selectedPron.words,
-                agent = primary?.agentIds?.firstOrNull(),
+                agent = (if (playablePrimary) primary.agentIds.firstOrNull() else null)
+                    ?: bg?.agentIds?.firstOrNull(),
                 backgroundText = bg?.fullText()?.takeIf { it.isNotBlank() },
                 backgroundWords = bgWords,
                 backgroundTranslation = bg?.translations?.firstOrNull()?.fullText()?.takeIf { it.isNotBlank() },
                 backgroundStartMs = bg?.startMs,
                 backgroundEndMs = bg?.endMs,
                 isTtml = false,
-                endMs = line.endMs ?: primary?.endMs
+                endMs = line.endMs ?: (if (playablePrimary) primary.endMs else bg?.endMs)
             )
         }
 
@@ -585,41 +618,7 @@ internal object LegacyLyricsProjection {
                 )
             }
 
-        return attachBackgroundLines(mergedMain + standaloneBackgrounds)
-    }
-
-    private fun attachBackgroundLines(lines: List<LyricLine>): List<LyricLine> {
-        val result = mutableListOf<LyricLine>()
-        lines.sortedBy { it.timeMs }.forEach { line ->
-            if (line.text.isBlank() && !line.backgroundText.isNullOrBlank()) {
-                val targetIndex = result.indexOfLast { target ->
-                    target.text.isNotBlank() && target.backgroundText.isNullOrBlank() && (
-                        abs(target.timeMs - line.timeMs) <= 1500L ||
-                            (line.timeMs >= target.timeMs && line.timeMs <= (target.endMs ?: (target.timeMs + 4000L)))
-                        )
-                }
-                if (targetIndex >= 0) {
-                    val target = result[targetIndex]
-                    result[targetIndex] = target.copy(
-                        backgroundText = target.backgroundText ?: line.backgroundText,
-                        backgroundWords = target.backgroundWords.ifEmpty { line.backgroundWords },
-                        backgroundTranslation = target.backgroundTranslation
-                            ?: line.backgroundTranslation
-                            ?: line.backgroundText.takeIf {
-                                !target.backgroundText.isNullOrBlank() && it != target.backgroundText
-                            },
-                        backgroundStartMs = target.backgroundStartMs ?: line.backgroundStartMs ?: line.timeMs,
-                        backgroundEndMs = target.backgroundEndMs ?: line.backgroundEndMs ?: line.endMs,
-                        endMs = listOfNotNull(target.endMs, line.endMs).maxOrNull()
-                    )
-                } else {
-                    result += line
-                }
-            } else {
-                result += line
-            }
-        }
-        return result
+        return (mergedMain + standaloneBackgrounds).sortedBy { it.timeMs }
     }
 
     private fun List<ProjectedLrcEntry>.shouldKeepIndependentDuetLines(): Boolean =
@@ -776,7 +775,8 @@ internal object LegacyLyricsProjection {
         bg: Vocal,
         fallbackEnd: Long?,
         fallbackPrimaryHeaderTranslation: String?
-    ): ProjectedBg {
+    ): ProjectedBg? {
+        if (!bg.hasPlayableBackgroundText()) return null
         val ownTranslation = bg.translations
             .firstOrNull { it.origin == CompanionOrigin.INLINE }
             ?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
@@ -798,6 +798,7 @@ internal object LegacyLyricsProjection {
         } else {
             text
         }
+        if (displayText.isIgnorableLyricText()) return null
         val bgStart = bg.startMs ?: cleanedWords.minOfOrNull { it.startMs }
         val bgEnd = bg.endMs ?: cleanedWords.maxOfOrNull { it.endMs } ?: fallbackEnd
         val effectiveWords = if (cleanedWords.isEmpty() && displayText.isNotBlank() && bgStart != null && bgEnd != null) {

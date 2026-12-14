@@ -134,7 +134,8 @@ internal class MusicLyricsManager(
     }
 
     suspend fun getLyricFormatAvailability(song: Song): MusicRepository.LyricFormatAvailability = withContext(Dispatchers.IO) {
-        val cacheKey = "${song.metadataCacheKey()}:availability"
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val cacheKey = "${song.metadataCacheKey()}:availability:$ignoreHeaderTags"
         lyricFormatAvailabilityCache[cacheKey]?.let { cached ->
             // Do not retain a temporary "no lyrics" result for a WebDAV song while its
             // cancellable metadata header is still being hydrated.
@@ -144,14 +145,13 @@ internal class MusicLyricsManager(
             lyricFormatAvailabilityCache.remove(cacheKey)
         }
         val effectivePath = song.effectiveLocalPathForMetadataBlocking(settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir)
-        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
-        val ttml = loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = true)
+        val ttml = loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
             ?: loadEmbeddedLoadedLyricsByFormat(effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
-        val plain = loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = false)
+        val plain = loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
             ?: loadEmbeddedLoadedLyricsByFormat(effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
         MusicRepository.LyricFormatAvailability(
-            hasTtml = ttml?.document?.isPlayable() == true,
-            hasPlain = plain?.document?.isPlayable() == true
+            hasTtml = ttml?.isPlayableForSelection(ignoreHeaderTags) == true,
+            hasPlain = plain?.isPlayableForSelection(ignoreHeaderTags) == true
         ).also { availability ->
             if (!song.isFileLibraryRemoteSong() || availability.hasAnyFormat() || song.hasWebDavMetadataCache()) {
                 lyricFormatAvailabilityCache[cacheKey] = availability
@@ -182,12 +182,13 @@ internal class MusicLyricsManager(
         }
         val resolvedLyrics = loaded?.let { LegacyLyricsProjection.toLegacyResult(it.document, ignoreHeaderTags)?.lyrics }.orEmpty()
         if (!song.isFileLibraryRemoteSong() || resolvedLyrics.isNotEmpty() || song.hasWebDavMetadataCache()) {
-            if (loaded != null) {
+            if (loaded != null && resolvedLyrics.isNotEmpty()) {
                 loadedLyricsCache[cacheKey] = loaded
+                lyricsCache[cacheKey] = resolvedLyrics
             } else {
                 loadedLyricsEmptyKeys.add(cacheKey)
+                lyricsCache[cacheKey] = emptyList()
             }
-            lyricsCache[cacheKey] = resolvedLyrics
         }
         resolvedLyrics
     }
@@ -284,7 +285,7 @@ internal class MusicLyricsManager(
             ?: return null
 
         val loaded = LyricDocumentLoader.load(content, source, ignoreHeaderTags) ?: return null
-        if (!loaded.document.isPlayable()) return null
+        if (!loaded.isPlayableForSelection(ignoreHeaderTags)) return null
         val isTtml = loaded.document.sourceFormat == LyricFormat.TTML
         return loaded.takeIf { isTtml == preferTtml }
     }
@@ -347,7 +348,7 @@ internal class MusicLyricsManager(
         val loaded = LyricDocumentLoader.load(selection.content, source, ignoreHeaderTags)
             ?: (if (!preferTtml) LyricDocumentLoader.loadPlainTextFallback(selection.content, source, ignoreHeaderTags) else null)
             ?: return null
-        if (!loaded.document.isPlayable()) return null
+        if (!loaded.isPlayableForSelection(ignoreHeaderTags)) return null
         val isTtml = loaded.document.sourceFormat == LyricFormat.TTML
         return loaded.takeIf { isTtml == preferTtml }
     }
@@ -398,7 +399,7 @@ internal class MusicLyricsManager(
                 onlinePronunciation = song.onlineLyricPronunciation,
                 source = onlineSource,
                 ignoreHeaderTags = ignoreHeaderTags
-            )?.takeIf { it.document.isPlayable(ignoreHeaderTags) }?.let { return it }
+            )?.takeIf { it.isPlayableForSelection(ignoreHeaderTags) }?.let { return it }
         }
         if (
             song.onlineSource == RemoteMusicProvider.Navidrome.id ||
@@ -416,7 +417,7 @@ internal class MusicLyricsManager(
                         LyricDocumentLoader.load(raw, onlineSource, ignoreHeaderTags)
                             ?: LyricDocumentLoader.loadPlainTextFallback(raw, onlineSource, ignoreHeaderTags)
                     }
-                    ?.takeIf { it.document.isPlayable(ignoreHeaderTags) }
+                    ?.takeIf { it.isPlayableForSelection(ignoreHeaderTags) }
                     ?.let { return it }
             }
         }
@@ -437,7 +438,7 @@ internal class MusicLyricsManager(
                     LyricDocumentLoader.load(raw, onlineSource, ignoreHeaderTags)
                         ?: LyricDocumentLoader.loadPlainTextFallback(raw, onlineSource, ignoreHeaderTags)
                 }
-                ?.takeIf { it.document.isPlayable(ignoreHeaderTags) }
+                ?.takeIf { it.isPlayableForSelection(ignoreHeaderTags) }
                 ?.let { return it }
         }
         if (song.onlineSource != "kw" || song.onlineId.isBlank()) return null
@@ -460,7 +461,7 @@ internal class MusicLyricsManager(
                         result = LrcParser.LrcResult(lyrics = lines),
                         format = LyricFormat.LRC,
                         source = onlineSource
-                    ).takeIf { it.document.isPlayable() }
+                    ).takeIf { it.isPlayableForSelection(ignoreHeaderTags) }
                 }
             }
         }.getOrElse {
@@ -468,6 +469,10 @@ internal class MusicLyricsManager(
             null
         }
     }
+
+    private fun LoadedLyrics.isPlayableForSelection(ignoreHeaderTags: Boolean): Boolean =
+        document.isPlayable(ignoreHeaderTags) &&
+            !LegacyLyricsProjection.toLegacyResult(document, ignoreHeaderTags)?.lyrics.isNullOrEmpty()
 
     private fun Song.hasWebDavMetadataCache(): Boolean =
         effectiveLocalPathForMetadataBlocking(settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir) != path
