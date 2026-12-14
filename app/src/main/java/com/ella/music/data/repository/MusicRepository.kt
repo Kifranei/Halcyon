@@ -830,6 +830,11 @@ class MusicRepository(private val context: Context) {
         return song
     }
 
+    internal suspend fun getLoadedLyrics(
+        song: Song,
+        sourceMode: Int = SettingsManager.LYRIC_SOURCE_AUTO
+    ): com.ella.music.data.lyrics.document.LoadedLyrics? = lyricsManager.getLoadedLyrics(neteaseLyricsSong(song), sourceMode)
+
     suspend fun getLyrics(
         song: Song,
         sourceMode: Int = SettingsManager.LYRIC_SOURCE_AUTO

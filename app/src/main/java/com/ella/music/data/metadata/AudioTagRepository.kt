@@ -513,15 +513,37 @@ private fun Int.toStandardTagRatingValue(): Int {
     return if (safe <= 0) 0 else safe * 20
 }
 
+internal enum class EmbeddedLyricOrigin {
+    DEDICATED_TAG,
+    STANDARD_TAG,
+    STPP,
+    MERGED_STANDARD
+}
+
+internal data class EmbeddedLyricSelection(
+    val content: String,
+    val tagKey: String?,
+    val valueIndex: Int = 0,
+    val origin: EmbeddedLyricOrigin
+)
+
 internal data class ResolvedEmbeddedLyrics(
     val lyrics: String?,
-    val ttmlLyrics: String?
+    val ttmlLyrics: String?,
+    val lyricsSelection: EmbeddedLyricSelection? = null,
+    val ttmlSelection: EmbeddedLyricSelection? = null
 )
 
 private val dedicatedLyricKeys = listOf("TTMLLYRICS", "TTMLLYRIC", "TTML")
 private val standardLyricKeys = listOf(
     "SYNCEDLYRICS", "LYRICS", "UNSYNCEDLYRICS", "USLT", "SYLT", "LYRIC", "LYR",
     "ITUNESLYRICS", "LYRICSENG", "SYNCEDLYRIC", "UNSYNCEDLYRIC"
+)
+
+private data class TaggedLyricValue(
+    val rawKey: String,
+    val valueIndex: Int,
+    val value: String
 )
 
 /** Resolve both formats independently. The STPP reader returns only validated documents. */
@@ -532,30 +554,112 @@ internal fun resolveEmbeddedLyrics(
     readStppFallback: () -> String? = { null }
 ): ResolvedEmbeddedLyrics {
     // TagLib may join multiple values with '/'. Prefer individual values to that joined string.
-    val tags = mutableMapOf<String, MutableList<String>>()
+    val tags = mutableMapOf<String, MutableList<TaggedLyricValue>>()
     for ((key, values) in rawProperties) {
         val name = key.normalizedTagName()
         if (name in dedicatedLyricKeys || name in standardLyricKeys) {
-            tags.getOrPut(name) { mutableListOf() }.addAll(values)
+            val bucket = tags.getOrPut(name) { mutableListOf() }
+            values.forEachIndexed { idx, raw ->
+                raw.cleanTagValue()?.let { cleaned ->
+                    bucket.add(TaggedLyricValue(rawKey = key, valueIndex = idx, value = cleaned))
+                }
+            }
         }
     }
     fun candidates(keys: List<String>) = keys.asSequence()
-        .flatMap { tags[it].orEmpty() }
-        .mapNotNull { it.cleanTagValue() }
+        .flatMap { tags[it].orEmpty().asSequence() }
 
-    var ttml = ttmlLyrics.cleanTagValue()?.takeIf(TtmlContentValidator::isValidTtmlLyrics)
-        ?: candidates(dedicatedLyricKeys).firstOrNull(TtmlContentValidator::isValidTtmlLyrics)
-    var plain: String? = null
-    val standard = candidates(standardLyricKeys) + listOfNotNull(standardLyrics.cleanTagValue())
-    for (value in standard) {
-        if (value.isTtmlCandidate()) {
-            if (ttml == null && TtmlContentValidator.isValidTtmlLyrics(value)) ttml = value
-        } else if (plain == null) {
-            plain = value
+    var ttmlSelection: EmbeddedLyricSelection? = ttmlLyrics.cleanTagValue()
+        ?.takeIf(TtmlContentValidator::isValidTtmlLyrics)
+        ?.let { content ->
+            val matchedDedicated = candidates(dedicatedLyricKeys).firstOrNull { it.value == content }
+            if (matchedDedicated != null) {
+                EmbeddedLyricSelection(
+                    content = content,
+                    tagKey = matchedDedicated.rawKey,
+                    valueIndex = matchedDedicated.valueIndex,
+                    origin = EmbeddedLyricOrigin.DEDICATED_TAG
+                )
+            } else {
+                EmbeddedLyricSelection(
+                    content = content,
+                    tagKey = "TTMLLYRICS",
+                    valueIndex = 0,
+                    origin = EmbeddedLyricOrigin.DEDICATED_TAG
+                )
+            }
         }
-        if (ttml != null && plain != null) break
+        ?: candidates(dedicatedLyricKeys)
+            .firstOrNull { TtmlContentValidator.isValidTtmlLyrics(it.value) }
+            ?.let {
+                EmbeddedLyricSelection(
+                    content = it.value,
+                    tagKey = it.rawKey,
+                    valueIndex = it.valueIndex,
+                    origin = EmbeddedLyricOrigin.DEDICATED_TAG
+                )
+            }
+
+    var plainSelection: EmbeddedLyricSelection? = null
+    for (entry in candidates(standardLyricKeys)) {
+        if (entry.value.isTtmlCandidate()) {
+            if (ttmlSelection == null && TtmlContentValidator.isValidTtmlLyrics(entry.value)) {
+                ttmlSelection = EmbeddedLyricSelection(
+                    content = entry.value,
+                    tagKey = entry.rawKey,
+                    valueIndex = entry.valueIndex,
+                    origin = EmbeddedLyricOrigin.STANDARD_TAG
+                )
+            }
+        } else if (plainSelection == null) {
+            plainSelection = EmbeddedLyricSelection(
+                content = entry.value,
+                tagKey = entry.rawKey,
+                valueIndex = entry.valueIndex,
+                origin = EmbeddedLyricOrigin.STANDARD_TAG
+            )
+        }
+        if (ttmlSelection != null && plainSelection != null) break
     }
-    return ResolvedEmbeddedLyrics(plain, ttml ?: readStppFallback())
+
+    val fallbackStandard = standardLyrics.cleanTagValue()
+    if (fallbackStandard != null) {
+        if (fallbackStandard.isTtmlCandidate()) {
+            if (ttmlSelection == null && TtmlContentValidator.isValidTtmlLyrics(fallbackStandard)) {
+                ttmlSelection = EmbeddedLyricSelection(
+                    content = fallbackStandard,
+                    tagKey = "LYRICS",
+                    valueIndex = 0,
+                    origin = EmbeddedLyricOrigin.MERGED_STANDARD
+                )
+            }
+        } else if (plainSelection == null) {
+            plainSelection = EmbeddedLyricSelection(
+                content = fallbackStandard,
+                tagKey = "LYRICS",
+                valueIndex = 0,
+                origin = EmbeddedLyricOrigin.MERGED_STANDARD
+            )
+        }
+    }
+
+    if (ttmlSelection == null) {
+        readStppFallback()?.let { stpp ->
+            ttmlSelection = EmbeddedLyricSelection(
+                content = stpp,
+                tagKey = null,
+                valueIndex = 0,
+                origin = EmbeddedLyricOrigin.STPP
+            )
+        }
+    }
+
+    return ResolvedEmbeddedLyrics(
+        lyrics = plainSelection?.content,
+        ttmlLyrics = ttmlSelection?.content,
+        lyricsSelection = plainSelection,
+        ttmlSelection = ttmlSelection
+    )
 }
 
 private fun Map<String, List<String>>.bestNeteaseKey(comment: String?): String? {

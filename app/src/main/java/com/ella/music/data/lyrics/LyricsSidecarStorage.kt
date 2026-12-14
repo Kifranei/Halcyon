@@ -110,7 +110,16 @@ internal object LyricsSidecarStorage {
      * `content://` tree documents (USB folders) and, without all-files access, folders the user
      * granted through the document picker (SAF-created files are hidden from raw paths).
      */
-    fun readViaDocuments(context: Context, songPath: String, preferTtml: Boolean): String? = runCatching {
+    internal data class SidecarDocumentRead(
+        val uri: String,
+        val displayName: String,
+        val content: String
+    )
+
+    fun readViaDocuments(context: Context, songPath: String, preferTtml: Boolean): String? =
+        readViaDocumentsWithUri(context, songPath, preferTtml)?.content
+
+    fun readViaDocumentsWithUri(context: Context, songPath: String, preferTtml: Boolean): SidecarDocumentRead? = runCatching {
         val extensions = if (preferTtml) listOf("ttml") else listOf("lrc", "elrc")
         val path = songPath.trim()
         if (path.isBlank() || path.isHttpAudioSource()) return null
@@ -118,13 +127,14 @@ internal object LyricsSidecarStorage {
             val location = treeDocumentLocation(Uri.parse(path)) ?: return null
             val base = location.audioName.substringBeforeLast('.', location.audioName)
             return extensions.firstNotNullOfOrNull { extension ->
-                readDocument(
-                    context,
-                    DocumentsContract.buildDocumentUriUsingTree(
-                        location.treeUri,
-                        LyricsSidecarPaths.childDocumentId(location.parentDocumentId, "$base.$extension")
-                    )
+                val name = "$base.$extension"
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(
+                    location.treeUri,
+                    LyricsSidecarPaths.childDocumentId(location.parentDocumentId, name)
                 )
+                readDocument(context, docUri)?.let { content ->
+                    SidecarDocumentRead(uri = docUri.toString(), displayName = name, content = content)
+                }
             }
         }
         if (AllFilesAccess.isGranted(context)) return null
@@ -141,13 +151,14 @@ internal object LyricsSidecarStorage {
         val base = audioFile.nameWithoutExtension
         trees.forEach { treeUri ->
             extensions.forEach { extension ->
-                readDocument(
-                    context,
-                    DocumentsContract.buildDocumentUriUsingTree(
-                        treeUri,
-                        LyricsSidecarPaths.childDocumentId(parentDocumentId, "$base.$extension")
-                    )
-                )?.let { return it }
+                val name = "$base.$extension"
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(
+                    treeUri,
+                    LyricsSidecarPaths.childDocumentId(parentDocumentId, name)
+                )
+                readDocument(context, docUri)?.let { content ->
+                    return SidecarDocumentRead(uri = docUri.toString(), displayName = name, content = content)
+                }
             }
         }
         null
