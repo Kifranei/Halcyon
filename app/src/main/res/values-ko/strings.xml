@@ -966,8 +966,8 @@
     <string name="settings_mini_player_lyrics_summary">재생하는 동안 미니 플레이어에 현재 가사를 표시합니다. 곡 제목과 아티스트를 표시하려면 비활성화하세요.</string>
     <string name="settings_lyric_source_priority">가사 소스 우선순위</string>
     <string name="settings_lyric_source_priority_summary">항목을 연 다음 항목을 길게 누르고 드래그하여 로딩 순서를 조정하세요.</string>
-    <string name="settings_lyric_source_embedded_ttml">TTML 가사 삽입</string>
-    <string name="settings_lyric_source_embedded_ttml_summary">먼저 오디오 태그에서 TTML LYRICS를 읽습니다</string>
+    <string name="settings_lyric_source_embedded_ttml">내장 TTML 가사</string>
+    <string name="settings_lyric_source_embedded_ttml_summary">오디오 태그의 재생 가능한 TTML 가사를 우선 읽고, 없으면 MP4/M4A의 STPP 트랙을 순서대로 확인합니다</string>
     <string name="settings_lyric_source_embedded_plain">가사 삽입</string>
     <string name="settings_lyric_source_embedded_plain_summary">오디오 태그에서 LYRICS/SYNCEDLYRICS 읽기</string>
     <string name="settings_lyric_source_external_ttml">TTML 외부</string>
