@@ -178,8 +178,8 @@ class Phase5ProjectionRegressionTest {
             """.trimIndent()
         ).lyrics
         assertEquals(2, duet.size)
-        assertEquals(listOf("v1", "v2"), duet.map { it.agent })
-        assertEquals(listOf("倉木麻衣", "ku ra ki ma i"), duet.map { it.text })
+        assertEquals(listOf("v2", "v1"), duet.map { it.agent })
+        assertEquals(listOf("ku ra ki ma i", "倉木麻衣"), duet.map { it.text })
         assertTrue(duet.all { it.pronunciation == null && it.translation == null })
 
         val dualWordTimed = LrcParser.parse(
@@ -366,5 +366,24 @@ class Phase5ProjectionRegressionTest {
         assertNull(pairProjected[0].backgroundText)
         assertEquals("", pairProjected[1].text)
         assertEquals("Echo", pairProjected[1].backgroundText)
+    }
+
+    @Test
+    fun sameTimestampMergeDoesNotSpliceFieldsFromDifferentBackgrounds() {
+        val lyrics = LrcParser.parse(
+            """
+            [00:01]Main
+            [bg:Echo]
+            [00:01]译文
+            [bg:<00:02>Other<00:03>Word<00:04>]
+            """.trimIndent()
+        ).lyrics
+        val line = lyrics.single()
+        assertEquals("Main", line.text)
+        assertEquals("译文", line.translation)
+        assertEquals("Echo", line.backgroundText)
+        assertTrue(line.backgroundWords.isEmpty())
+        assertEquals(1_000L, line.backgroundStartMs)
+        assertNull(line.backgroundEndMs)
     }
 }

@@ -94,7 +94,8 @@ internal object LegacyLyricsProjection {
             val start = line.startMs
                 ?: primary?.startMs
                 ?: words.minOfOrNull { it.startMs }
-                ?: bg?.startMs
+                // A timed background must not supply a missing lead-vocal start.
+                ?: bg?.startMs?.takeIf { collectedText.isIgnorableLyricText() }
                 ?: return@mapNotNull null
 
             val text = if (
@@ -546,7 +547,7 @@ internal object LegacyLyricsProjection {
             .flatMap { group ->
                 if (group.size == 1) return@flatMap listOf(group.first().line)
                 if (group.shouldKeepIndependentDuetLines()) {
-                    return@flatMap group.map { it.line }.sortedBy { it.agentSortOrder() }
+                    return@flatMap group.map { it.line }
                 }
                 if (group.count { it.sourceHasExplicitWordTiming && it.line.text.isUsefulMainText() } >= 2) {
                     return@flatMap group.map { it.line }
@@ -587,6 +588,7 @@ internal object LegacyLyricsProjection {
                     .takeIf { it.isNotBlank() }
 
                 val bgCandidate = remaining.firstOrNull { !it.line.backgroundText.isNullOrBlank() }?.line
+                val chosenBg = if (!primary.backgroundText.isNullOrBlank()) primary else bgCandidate
                 listOf(
                     primary.copy(
                         translation = primary.translation.mergeLyricCompanionText(translation),
@@ -596,19 +598,21 @@ internal object LegacyLyricsProjection {
                         } else {
                             pronunciationEntry?.line?.words.orEmpty()
                         },
-                        backgroundText = primary.backgroundText ?: bgCandidate?.backgroundText,
-                        backgroundWords = primary.backgroundWords.ifEmpty { bgCandidate?.backgroundWords.orEmpty() },
-                        backgroundStartMs = primary.backgroundStartMs
-                            ?: bgCandidate?.backgroundStartMs
-                            ?: bgCandidate?.backgroundWords?.firstOrNull()?.startMs
-                            ?: bgCandidate?.words?.firstOrNull()?.startMs
-                            ?: bgCandidate?.timeMs,
-                        backgroundEndMs = primary.backgroundEndMs
-                            ?: bgCandidate?.backgroundEndMs
-                            ?: bgCandidate?.backgroundWords?.lastOrNull()?.endMs
-                            ?: bgCandidate?.words?.lastOrNull()?.endMs
-                            ?: bgCandidate?.endMs,
-                        backgroundTranslation = primary.backgroundTranslation ?: bgCandidate?.backgroundTranslation,
+                        backgroundText = chosenBg?.backgroundText,
+                        backgroundWords = chosenBg?.backgroundWords.orEmpty(),
+                        backgroundStartMs = chosenBg?.let {
+                            it.backgroundStartMs
+                                ?: it.backgroundWords.firstOrNull()?.startMs
+                                ?: it.words.firstOrNull()?.startMs
+                                ?: it.timeMs
+                        },
+                        backgroundEndMs = chosenBg?.let {
+                            it.backgroundEndMs
+                                ?: it.backgroundWords.lastOrNull()?.endMs
+                                ?: it.words.lastOrNull()?.endMs
+                                ?: it.endMs
+                        },
+                        backgroundTranslation = chosenBg?.backgroundTranslation,
                         endMs = listOfNotNull(
                             primary.endMs,
                             bgCandidate?.endMs,
@@ -627,13 +631,6 @@ internal object LegacyLyricsProjection {
                 ?.trim()
                 ?.takeIf { it.isNotBlank() && entry.line.text.isUsefulMainText() }
         }.distinct().size >= 2
-
-    private fun LyricLine.agentSortOrder(): Int =
-        when (agent?.trim()?.lowercase()) {
-            "v1" -> 0
-            "v2" -> 1
-            else -> 2
-        }
 
     private fun String?.mergeLyricCompanionText(text: String?): String? =
         listOfNotNull(this?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() })
