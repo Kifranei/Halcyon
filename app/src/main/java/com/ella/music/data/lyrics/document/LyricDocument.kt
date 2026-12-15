@@ -32,7 +32,8 @@ internal data class LyricMetadata(
     val title: String? = null,
     val artist: String? = null,
     val album: String? = null,
-    val customEntries: List<Pair<String, String>> = emptyList()
+    val customEntries: List<Pair<String, String>> = emptyList(),
+    val songwriters: List<String> = emptyList()
 )
 
 internal data class RubyPart(

@@ -289,9 +289,14 @@ internal object TtmlReader {
         var album: String? = null
         var rawOffset: String? = null
         val custom = mutableListOf<Pair<String, String>>()
+        val songwriters = mutableListOf<String>()
 
         root.allElements().forEach { element ->
             when (element.localTagName()) {
+                "iTunesMetadata" -> element.childrenElements()
+                    .filter { it.localTagName() == "songwriters" }
+                    .flatMap { it.childrenElements().filter { child -> child.localTagName() == "songwriter" } }
+                    .forEach { songwriters += it.textContent.orEmpty() }
                 "title" -> {
                     val t = element.textContent.orEmpty().trim()
                     if (title == null && t.isNotEmpty()) title = t
@@ -328,7 +333,8 @@ internal object TtmlReader {
             title = title,
             artist = artist,
             album = album,
-            customEntries = custom
+            customEntries = custom,
+            songwriters = songwriters
         ) to offsetMs
     }
 

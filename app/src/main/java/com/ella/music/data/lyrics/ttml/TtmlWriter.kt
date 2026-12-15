@@ -254,6 +254,7 @@ internal object TtmlWriter {
         }
 
         val hasMetadata = !document.metadata.title.isNullOrBlank() ||
+            document.metadata.songwriters.isNotEmpty() ||
             amllMetaEntries.isNotEmpty() ||
             agents.isNotEmpty() ||
             headerTranslations.isNotEmpty() ||
@@ -280,8 +281,15 @@ internal object TtmlWriter {
             appendLine("""      <amll:meta key="${k.xmlEscapeAttr()}" value="${v.xmlEscapeAttr()}"/>""")
         }
 
-        if (headerTranslations.isNotEmpty() || headerTransliterations.isNotEmpty()) {
+        if (document.metadata.songwriters.isNotEmpty() || headerTranslations.isNotEmpty() || headerTransliterations.isNotEmpty()) {
             appendLine("""      <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">""")
+            if (document.metadata.songwriters.isNotEmpty()) {
+                appendLine("        <songwriters>")
+                document.metadata.songwriters.forEach { songwriter ->
+                    appendLine("          <songwriter>${songwriter.xmlEscapeText()}</songwriter>")
+                }
+                appendLine("        </songwriters>")
+            }
             if (headerTransliterations.isNotEmpty()) {
                 appendLine("        <transliterations>")
                 val byLangSlot = headerTransliterations.groupBy { it.track.language to it.slotIndex }

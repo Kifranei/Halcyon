@@ -15,6 +15,7 @@ internal object LyricDocumentSemantics {
         if (a.metadata.title != b.metadata.title) return false
         if (a.metadata.artist != b.metadata.artist) return false
         if (a.metadata.album != b.metadata.album) return false
+        if (a.metadata.songwriters != b.metadata.songwriters) return false
         if (a.agents != b.agents) return false
         if (a.lines.size != b.lines.size) return false
         return a.lines.indices.all { idx ->

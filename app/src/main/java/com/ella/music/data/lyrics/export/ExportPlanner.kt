@@ -582,6 +582,7 @@ internal object ExportPlanner {
         if (document.metadata.title?.trim().orEmpty() != reparsed.metadata.title?.trim().orEmpty()) return null
         if (document.metadata.artist?.trim().orEmpty() != reparsed.metadata.artist?.trim().orEmpty()) return null
         if (document.metadata.album?.trim().orEmpty() != reparsed.metadata.album?.trim().orEmpty()) return null
+        if (document.metadata.songwriters != reparsed.metadata.songwriters) return null
 
         return VerifiedWrite(result, reparsed)
     }
