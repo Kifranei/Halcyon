@@ -110,48 +110,43 @@ internal object LyricsSidecarStorage {
      * `content://` tree documents (USB folders) and, without all-files access, folders the user
      * granted through the document picker (SAF-created files are hidden from raw paths).
      */
-    fun readViaDocuments(context: Context, songPath: String, preferTtml: Boolean): String? = runCatching {
-        val extensions = if (preferTtml) listOf("ttml") else listOf("lrc", "elrc")
+    internal data class SidecarDocumentRead(
+        val uri: String,
+        val displayName: String,
+        val content: String
+    )
+
+    // Open the next document only if the previous candidate could not be played.
+    fun readCandidatesViaDocuments(
+        context: Context,
+        songPath: String,
+        preferTtml: Boolean
+    ): Sequence<SidecarDocumentRead> = sequence {
         val path = songPath.trim()
-        if (path.isBlank() || path.isHttpAudioSource()) return null
-        if (path.isContentAudioSource()) {
-            val location = treeDocumentLocation(Uri.parse(path)) ?: return null
-            val base = location.audioName.substringBeforeLast('.', location.audioName)
-            return extensions.firstNotNullOfOrNull { extension ->
-                readDocument(
-                    context,
-                    DocumentsContract.buildDocumentUriUsingTree(
-                        location.treeUri,
-                        LyricsSidecarPaths.childDocumentId(location.parentDocumentId, "$base.$extension")
-                    )
-                )
-            }
-        }
-        if (AllFilesAccess.isGranted(context)) return null
-        val localPath = if (path.isFileUriAudioSource()) {
-            Uri.parse(path).path ?: return null
+        if (path.isBlank() || path.isHttpAudioSource()) return@sequence
+        val locations = if (path.isContentAudioSource()) {
+            listOf(treeDocumentLocation(Uri.parse(path)) ?: return@sequence)
         } else {
-            path
-        }
-        val audioFile = File(localPath)
-        val parent = audioFile.parentFile ?: return null
-        val parentDocumentId = LyricsSidecarPaths.storagePathToDocumentId(parent.absolutePath) ?: return null
-        val trees = grantedTreesCovering(context, parentDocumentId, requireWrite = false)
-        if (trees.isEmpty()) return null
-        val base = audioFile.nameWithoutExtension
-        trees.forEach { treeUri ->
-            extensions.forEach { extension ->
-                readDocument(
-                    context,
-                    DocumentsContract.buildDocumentUriUsingTree(
-                        treeUri,
-                        LyricsSidecarPaths.childDocumentId(parentDocumentId, "$base.$extension")
-                    )
-                )?.let { return it }
+            if (AllFilesAccess.isGranted(context)) return@sequence
+            val localPath = if (path.isFileUriAudioSource()) Uri.parse(path).path ?: return@sequence else path
+            val file = File(localPath)
+            val parent = file.parentFile ?: return@sequence
+            val parentId = LyricsSidecarPaths.storagePathToDocumentId(parent.absolutePath) ?: return@sequence
+            grantedTreesCovering(context, parentId, requireWrite = false).map { tree ->
+                TreeDocumentLocation(tree, parentId, file.name)
             }
         }
-        null
-    }.getOrNull()
+        for (location in locations) {
+            for (name in LyricsSidecarPaths.candidateNames(location.audioName, preferTtml)) {
+                val uri = DocumentsContract.buildDocumentUriUsingTree(
+                    location.treeUri,
+                    LyricsSidecarPaths.childDocumentId(location.parentDocumentId, name)
+                )
+                val content = readDocument(context, uri) ?: continue
+                yield(SidecarDocumentRead(uri.toString(), name, content))
+            }
+        }
+    }
 
     private data class TreeDocumentLocation(
         val treeUri: Uri,

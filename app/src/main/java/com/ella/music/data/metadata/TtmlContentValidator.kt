@@ -1,6 +1,6 @@
 package com.ella.music.data.metadata
 
-import com.ella.music.data.parser.parseTtml
+import com.ella.music.data.lyrics.ttml.TtmlReader
 import java.io.StringReader
 import javax.xml.parsers.SAXParserFactory
 import org.xml.sax.Attributes
@@ -27,7 +27,7 @@ object TtmlContentValidator {
 
     fun isValidTtmlLyrics(content: String?): Boolean {
         if (content.isNullOrBlank() || !hasValidTtmlStructure(content)) return false
-        return !parseTtml(content)?.lyrics.isNullOrEmpty()
+        return TtmlReader.read(content)?.document?.isPlayable() == true
     }
 
     private fun hasValidTtmlStructure(content: String): Boolean {

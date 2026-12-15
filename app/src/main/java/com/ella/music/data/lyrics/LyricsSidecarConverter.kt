@@ -122,6 +122,12 @@ object LyricsSidecarConverter {
 
 /** Pure document-id / file-name helpers for sidecar files (no Android framework calls). */
 object LyricsSidecarPaths {
+    internal fun candidateNames(audioFileName: String, preferTtml: Boolean): List<String> {
+        val base = audioFileName.substringBeforeLast('.')
+        if (base.isBlank()) return emptyList()
+        return if (preferTtml) listOf("$base.ttml") else listOf("$base.lrc", "$base.elrc")
+    }
+
 
     /** `song.flac` -> `song.lrc`; a name without extension just gets one appended. */
     fun sidecarFileName(audioFileName: String, format: LyricsSidecarFormat): String? {
