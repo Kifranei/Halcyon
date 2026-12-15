@@ -6,6 +6,8 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.lyrics.LegacyLyricsAdapter
 import com.ella.music.data.lyrics.LegacyLyricsProjection
 import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.LyricsSidecarPaths
+import com.ella.music.data.lyrics.LyricsSidecarStorage
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
@@ -65,7 +67,7 @@ internal class MusicLyricsManager(
         )
         val orderedSources = orderedLyricSourceIds(sourcePriority, safeMode).let { ids ->
             if (safeMode == SettingsManager.LYRIC_SOURCE_AUTO &&
-                com.ella.music.data.lyrics.LyricsSidecarStorage.prefersSidecar(context, song)) {
+                LyricsSidecarStorage.prefersSidecar(context, song)) {
                 // The user saved an external file for this song: show it ahead of embedded tags.
                 ids.sortedBy {
                     if (it == SettingsManager.LYRIC_SOURCE_EXTERNAL_TTML || it == SettingsManager.LYRIC_SOURCE_EXTERNAL_PLAIN) 0 else 1
@@ -257,49 +259,28 @@ internal class MusicLyricsManager(
         preferTtml: Boolean,
         ignoreHeaderTags: Boolean = false
     ): LoadedLyrics? {
-        val (content, source) = findExternalLyricCandidateByFormat(effectivePath, preferTtml)?.let { candidate ->
-            candidate.content to LyricSource.ExternalFile(
-                path = candidate.path,
-                displayName = candidate.displayName,
-                formatHint = if (preferTtml) LyricFormat.TTML else null,
-                contentDigest = LyricDocumentLoader.sha256Hex(candidate.content)
-            )
-        }
-            // Same-basename sidecars reachable only through SAF (USB trees, or picker-granted
-            // folders whose SAF-created files are hidden from raw paths without all-files access).
-            ?: com.ella.music.data.lyrics.LyricsSidecarStorage.readViaDocumentsWithUri(context, effectivePath, preferTtml)?.let { saf ->
-                saf.content to LyricSource.ExternalDocumentUri(
-                    uri = saf.uri,
-                    displayName = saf.displayName,
-                    formatHint = if (preferTtml) LyricFormat.TTML else null,
-                    contentDigest = LyricDocumentLoader.sha256Hex(saf.content)
-                )
-            }
-            ?: findWebDavExternalLyricCandidate(song, preferTtml)?.let { remote ->
-                remote.content to LyricSource.RemoteSidecarCache(
-                    songPath = song.path,
-                    remoteUrl = remote.remoteUrl,
-                    displayName = remote.displayName
-                )
-            }
-            ?: return null
+        selectPlayableExternalFileLyrics(effectivePath, preferTtml, ignoreHeaderTags)?.let { return it }
 
-        val loaded = LyricDocumentLoader.load(content, source, ignoreHeaderTags) ?: return null
-        if (!loaded.isPlayableForSelection(ignoreHeaderTags)) return null
-        val isTtml = loaded.document.sourceFormat == LyricFormat.TTML
-        return loaded.takeIf { isTtml == preferTtml }
+        // Same-basename sidecars reachable only through SAF (USB trees, or picker-granted
+        // folders whose SAF-created files are hidden from raw paths without all-files access).
+        LyricsSidecarStorage.readCandidatesViaDocuments(context, effectivePath, preferTtml).forEach { saf ->
+            val source = LyricSource.ExternalDocumentUri(
+                uri = saf.uri,
+                displayName = saf.displayName,
+                formatHint = if (preferTtml) LyricFormat.TTML else null,
+                contentDigest = LyricDocumentLoader.sha256Hex(saf.content)
+            )
+            loadPlayableExternalLyricsByFormat(saf.content, source, preferTtml, ignoreHeaderTags)?.let { return it }
+        }
+
+        return loadWebDavExternalLyrics(song, preferTtml, ignoreHeaderTags)
     }
 
-    private data class RemoteSidecarCandidate(
-        val remoteUrl: String,
-        val displayName: String,
-        val content: String
-    )
-
-    private suspend fun findWebDavExternalLyricCandidate(
+    private suspend fun loadWebDavExternalLyrics(
         song: Song,
-        preferTtml: Boolean
-    ): RemoteSidecarCandidate? = withContext(Dispatchers.IO) {
+        preferTtml: Boolean,
+        ignoreHeaderTags: Boolean
+    ): LoadedLyrics? = withContext(Dispatchers.IO) {
         if (!song.isWebDavRemoteSong()) return@withContext null
         val config = loadWebDavConfig(settingsManager) ?: return@withContext null
         val parentUrl = runCatching {
@@ -307,33 +288,23 @@ internal class MusicLyricsManager(
             val parentPath = uri.path.orEmpty().substringBeforeLast('/', missingDelimiterValue = "")
             URI(uri.scheme, uri.userInfo, uri.host, uri.port, "$parentPath/", null, null).toString()
         }.getOrNull() ?: return@withContext null
-        val extensions = if (preferTtml) listOf("ttml") else listOf("lrc", "elrc")
-        val songName = song.fileName.substringBeforeLast('.').ifBlank {
-            URI(song.path).path.orEmpty().substringAfterLast('/').substringBeforeLast('.')
-        }
-        val sidecar = runCatching {
+        val audioName = song.fileName.ifBlank { URI(song.path).path.orEmpty().substringAfterLast('/') }
+        val entries = runCatching {
             WebDavClient.list(config, parentUrl, includeNonAudioFiles = true)
-                .asSequence()
-                .filter { !it.isDirectory && it.name.substringAfterLast('.', "").lowercase() in extensions }
-                .sortedWith(compareBy<WebDavItem> { extensions.indexOf(it.name.substringAfterLast('.', "").lowercase()) }.thenBy { it.name })
-                .firstOrNull {
-                    val sidecarStem = it.name.substringBeforeLast('.')
-                    sidecarStem.equals(songName, ignoreCase = true) ||
-                        sidecarStem.startsWith(songName, ignoreCase = true) ||
-                        songName.startsWith(sidecarStem, ignoreCase = true)
-                }
         }.getOrNull() ?: return@withContext null
-        val extension = sidecar.name.substringAfterLast('.', "txt").lowercase()
-        val cacheFile = File(remoteSidecarLyricsDir, "${song.path.sha256()}_${sidecar.url.sha256()}.$extension")
-        if (!cacheFile.exists() || cacheFile.length() <= 0L) {
-            runCatching { WebDavClient.downloadToFile(sidecar.url, config, cacheFile) }.getOrNull() ?: return@withContext null
+        for (sidecar in matchingWebDavLyrics(entries, audioName, preferTtml)) {
+            val extension = sidecar.name.substringAfterLast('.').lowercase()
+            val cacheFile = File(remoteSidecarLyricsDir, "${song.path.sha256()}_${sidecar.url.sha256()}.$extension")
+            if (!cacheFile.exists() || cacheFile.length() <= 0L) {
+                runCatching { WebDavClient.downloadToFile(sidecar.url, config, cacheFile) }.getOrNull() ?: continue
+            }
+            val text = readTextIfExists(cacheFile.absolutePath) ?: continue
+            val source = LyricSource.RemoteSidecarCache(song.path, sidecar.url, sidecar.name)
+            loadPlayableExternalLyricsByFormat(text, source, preferTtml, ignoreHeaderTags)?.let {
+                return@withContext it
+            }
         }
-        val text = readTextIfExists(cacheFile.absolutePath) ?: return@withContext null
-        RemoteSidecarCandidate(
-            remoteUrl = sidecar.url,
-            displayName = sidecar.name,
-            content = text
-        )
+        null
     }
 
     private fun loadEmbeddedLoadedLyricsByFormat(
@@ -470,12 +441,52 @@ internal class MusicLyricsManager(
         }
     }
 
-    private fun LoadedLyrics.isPlayableForSelection(ignoreHeaderTags: Boolean): Boolean =
-        document.isPlayable(ignoreHeaderTags) &&
-            !LegacyLyricsProjection.toLegacyResult(document, ignoreHeaderTags)?.lyrics.isNullOrEmpty()
-
     private fun Song.hasWebDavMetadataCache(): Boolean =
         effectiveLocalPathForMetadataBlocking(settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir) != path
 
     private fun MusicRepository.LyricFormatAvailability.hasAnyFormat(): Boolean = hasTtml || hasPlain
 }
+
+internal fun matchingWebDavLyrics(
+    entries: List<WebDavItem>,
+    audioName: String,
+    preferTtml: Boolean
+): Sequence<WebDavItem> =
+    LyricsSidecarPaths.candidateNames(audioName, preferTtml).asSequence().mapNotNull { name ->
+        entries.firstOrNull { !it.isDirectory && it.name.equals(name, ignoreCase = true) }
+    }
+
+internal fun selectPlayableExternalFileLyrics(
+    effectivePath: String,
+    preferTtml: Boolean,
+    ignoreHeaderTags: Boolean = false
+): LoadedLyrics? {
+    findExternalLyricCandidatesByFormat(effectivePath, preferTtml).forEach { candidate ->
+        val source = LyricSource.ExternalFile(
+            path = candidate.path,
+            displayName = candidate.displayName,
+            formatHint = if (preferTtml) LyricFormat.TTML else null,
+            contentDigest = LyricDocumentLoader.sha256Hex(candidate.content)
+        )
+        loadPlayableExternalLyricsByFormat(candidate.content, source, preferTtml, ignoreHeaderTags)?.let {
+            return it
+        }
+    }
+    return null
+}
+
+internal fun loadPlayableExternalLyricsByFormat(
+    content: String,
+    source: LyricSource,
+    preferTtml: Boolean,
+    ignoreHeaderTags: Boolean = false
+): LoadedLyrics? {
+    val loaded = LyricDocumentLoader.load(content, source, ignoreHeaderTags) ?: return null
+    if (!loaded.isPlayableForSelection(ignoreHeaderTags)) return null
+    val isTtml = loaded.document.sourceFormat == LyricFormat.TTML
+    return loaded.takeIf { isTtml == preferTtml }
+}
+
+internal fun LoadedLyrics.isPlayableForSelection(ignoreHeaderTags: Boolean): Boolean =
+    document.isPlayable(ignoreHeaderTags) &&
+        !LegacyLyricsProjection.toLegacyResult(document, ignoreHeaderTags)?.lyrics.isNullOrEmpty()

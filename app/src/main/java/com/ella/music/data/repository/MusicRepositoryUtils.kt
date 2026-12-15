@@ -7,6 +7,7 @@ import com.ella.music.data.dolbyAtmosVariant
 import com.ella.music.data.isContentAudioSource
 import com.ella.music.data.isHttpAudioSource
 import com.ella.music.data.looksLikeNeteaseKeyValue
+import com.ella.music.data.lyrics.LyricsSidecarPaths
 import com.ella.music.data.model.Song
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.metadata.TtmlContentValidator
@@ -240,41 +241,17 @@ internal data class ExternalLyricCandidate(
     val content: String
 )
 
-internal fun findExternalLyricCandidateByFormat(songPath: String, preferTtml: Boolean): ExternalLyricCandidate? {
-    val extensions = if (preferTtml) listOf("ttml") else listOf("lrc", "elrc")
-    val baseName = songPath.substringBeforeLast('.')
-    extensions.forEach { ext ->
-        val candidatePath = "$baseName.$ext"
-        readTextIfExists(candidatePath)?.let { text ->
-            val file = File(candidatePath)
-            return ExternalLyricCandidate(
-                path = file.absolutePath,
-                displayName = file.name,
-                content = text
-            )
-        }
+internal fun findExternalLyricCandidatesByFormat(
+    songPath: String,
+    preferTtml: Boolean
+): Sequence<ExternalLyricCandidate> {
+    val song = File(songPath)
+    return LyricsSidecarPaths.candidateNames(song.name, preferTtml).asSequence().mapNotNull { name ->
+        val file = File(song.parentFile, name)
+        val text = readTextIfExists(file.absolutePath) ?: return@mapNotNull null
+        ExternalLyricCandidate(file.absolutePath, name, text)
     }
-    val parentDir = File(songPath).parentFile ?: return null
-    val songName = File(songPath).nameWithoutExtension
-    return runCatching {
-        parentDir.listFiles()
-            ?.filter { file -> extensions.any { file.extension.equals(it, ignoreCase = true) } }
-            ?.sortedWith(compareBy<File> { extensions.indexOf(it.extension.lowercase()) }.thenBy { it.name })
-            ?.firstOrNull { it.nameWithoutExtension.contains(songName, ignoreCase = true) }
-            ?.let { file ->
-                readTextIfExists(file.absolutePath)?.let { text ->
-                    ExternalLyricCandidate(
-                        path = file.absolutePath,
-                        displayName = file.name,
-                        content = text
-                    )
-                }
-            }
-    }.getOrNull()
 }
-
-internal fun findExternalLyricContentByFormat(songPath: String, preferTtml: Boolean): String? =
-    findExternalLyricCandidateByFormat(songPath, preferTtml)?.content
 
 internal fun readTextIfExists(path: String): String? =
     runCatching {

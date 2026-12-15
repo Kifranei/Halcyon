@@ -20,6 +20,10 @@ import com.ella.music.data.metadata.TtmlContentValidator
 import com.ella.music.data.metadata.resolveEmbeddedLyrics
 import com.ella.music.data.model.shiftedBy
 import com.ella.music.data.repository.embeddedLyricsSelection
+import com.ella.music.data.repository.findExternalLyricCandidatesByFormat
+import com.ella.music.data.repository.matchingWebDavLyrics
+import com.ella.music.data.repository.selectPlayableExternalFileLyrics
+import com.ella.music.data.webdav.WebDavItem
 import com.ella.music.viewmodel.LyricBlacklistRule
 import com.ella.music.viewmodel.filterBlacklistedLyricLines
 import java.io.ByteArrayOutputStream
@@ -457,5 +461,55 @@ class Phase5CrossLayerAcceptanceTest {
             write(mdat)
             write(moov)
         }.toByteArray()
+    }
+
+    @Test
+    fun unplayableSameBasenameLrcDoesNotBlockPlayableElrcCandidate() {
+        val tempDir = java.nio.file.Files.createTempDirectory("phase5-external-fallback").toFile()
+        try {
+            val songFile = File(tempDir, "a.mp3")
+            val lrcFile = File(tempDir, "a.lrc").apply {
+                writeText("[00:01]♪", StandardCharsets.UTF_8)
+            }
+            val elrcFile = File(tempDir, "a.elrc").apply {
+                writeText("[00:01]Hello", StandardCharsets.UTF_8)
+            }
+
+            File(tempDir, "a live.lrc").writeText("[00:01]Other song")
+            File(tempDir, "a live.ttml").writeText("""<tt xmlns="http://www.w3.org/ns/ttml"><body><p begin="1s">Other</p></body></tt>""")
+            val candidates = findExternalLyricCandidatesByFormat(songFile.absolutePath, preferTtml = false).toList()
+            assertFalse(findExternalLyricCandidatesByFormat(songFile.absolutePath, preferTtml = true).any())
+            assertEquals(listOf("a.lrc", "a.elrc"), candidates.map { it.displayName })
+            assertEquals(listOf(lrcFile.absolutePath, elrcFile.absolutePath), candidates.map { it.path })
+
+            val selected = selectPlayableExternalFileLyrics(songFile.absolutePath, preferTtml = false)
+            assertNotNull(selected)
+            val externalSource = selected!!.source as LyricSource.ExternalFile
+            assertEquals(elrcFile.absolutePath, externalSource.path)
+            assertEquals("a.elrc", externalSource.displayName)
+            val projected = LegacyLyricsProjection.toLegacyResult(selected.document)!!
+            assertEquals("Hello", projected.lyrics.single().text)
+
+            lrcFile.writeText("[00:01]First")
+            val first = selectPlayableExternalFileLyrics(songFile.absolutePath, preferTtml = false)!!
+            assertEquals("a.lrc", (first.source as LyricSource.ExternalFile).displayName)
+            lrcFile.delete()
+            elrcFile.delete()
+            assertNull(selectPlayableExternalFileLyrics(songFile.absolutePath, preferTtml = false))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun webDavSidecarsMatchWholeNamesInFormatOrder() {
+        val entries = listOf("Love Story.lrc", "Love Story Live.ttml", "Love.elrc", "Love.LRC", "Love.ttml")
+            .map { WebDavItem(it, "https://example.org/$it", isDirectory = false) }
+        fun matches(audio: String, ttml: Boolean) =
+            matchingWebDavLyrics(entries, audio, ttml).map { it.name }.toList()
+        assertEquals(listOf("Love.LRC", "Love.elrc"), matches("Love.flac", false))
+        assertEquals(listOf("Love.ttml"), matches("Love.flac", true))
+        assertEquals(emptyList<String>(), matches("Love Story.flac", true))
+        assertEquals(emptyList<String>(), matches("Love Live.flac", false))
     }
 }
