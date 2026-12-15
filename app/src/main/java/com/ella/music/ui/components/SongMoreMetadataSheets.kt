@@ -657,7 +657,6 @@ internal fun SongMetadataEditorSheet(
                         ttmlLyrics = match.lyrics
                     } else {
                         lyrics = match.lyrics
-                        ttmlLyrics = ""
                     }
                     showLyricoMatch = false
                 }
