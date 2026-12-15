@@ -40,10 +40,10 @@ internal data class LyricEditState(
     val selectedLineId: String? = loaded.document.lines.firstOrNull()?.id,
     val selectedWordIndex: Int = 0,
     val isWordMode: Boolean = false,
-    val isContinuousMode: Boolean = false,
     val syncSameStartLines: Boolean = false,
     val isBlankDraftMode: Boolean = false,
     val draftRawText: String = "",
+    val pendingWordDraftLineId: String? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false
 ) {
@@ -80,7 +80,10 @@ internal class LyricEditSession(
     private data class HistorySnapshot(
         val document: LyricDocument,
         val selectedLineId: String?,
-        val selectedWordIndex: Int
+        val selectedWordIndex: Int,
+        val isBlankDraftMode: Boolean,
+        val draftRawText: String,
+        val pendingWordDraftLineId: String?
     )
 
     private val undoStack = ArrayDeque<HistorySnapshot>()
@@ -103,10 +106,10 @@ internal class LyricEditSession(
             selectedLineId = prepared.document.lines.firstOrNull()?.id,
             selectedWordIndex = 0,
             isWordMode = hasWordTiming,
-            isContinuousMode = false,
             syncSameStartLines = false,
             isBlankDraftMode = isBlank,
             draftRawText = "",
+            pendingWordDraftLineId = null,
             canUndo = false,
             canRedo = false
         )
@@ -114,6 +117,9 @@ internal class LyricEditSession(
 
     fun audioPositionToFileTimeMs(audioPositionMs: Long): Long =
         (audioPositionMs + state.document.fileOffsetMs).coerceAtLeast(0L)
+
+    fun fileTimeToAudioPositionMs(fileTimeMs: Long): Long =
+        (fileTimeMs - state.document.fileOffsetMs).coerceAtLeast(0L)
 
     fun lineEditability(lineId: String): LineEditability? {
         val line = state.document.lines.firstOrNull { it.id == lineId } ?: return null
@@ -155,6 +161,10 @@ internal class LyricEditSession(
     }
 
     fun selectLine(lineId: String?, wordIndex: Int = 0) {
+        val pendingId = state.pendingWordDraftLineId
+        if (pendingId != null && lineId != pendingId) {
+            discardEmptyWordDraftLine(pendingId)
+        }
         val validId = lineId?.takeIf { id -> state.document.lines.any { it.id == id } }
         state = state.copy(
             selectedLineId = validId,
@@ -163,6 +173,10 @@ internal class LyricEditSession(
     }
 
     fun selectWord(lineId: String, wordIndex: Int) {
+        val pendingId = state.pendingWordDraftLineId
+        if (pendingId != null && lineId != pendingId) {
+            discardEmptyWordDraftLine(pendingId)
+        }
         val line = state.document.lines.firstOrNull { it.id == lineId } ?: return
         val maxIdx = (line.primary?.units?.size ?: 1) - 1
         state = state.copy(
@@ -172,11 +186,10 @@ internal class LyricEditSession(
     }
 
     fun setWordMode(enabled: Boolean) {
+        if (!enabled) {
+            state.pendingWordDraftLineId?.let { discardEmptyWordDraftLine(it) }
+        }
         state = state.copy(isWordMode = enabled, selectedWordIndex = 0)
-    }
-
-    fun setContinuousMode(enabled: Boolean) {
-        state = state.copy(isContinuousMode = enabled)
     }
 
     fun setSyncSameStartLines(enabled: Boolean) {
@@ -238,7 +251,10 @@ internal class LyricEditSession(
             HistorySnapshot(
                 document = state.document,
                 selectedLineId = state.selectedLineId,
-                selectedWordIndex = state.selectedWordIndex
+                selectedWordIndex = state.selectedWordIndex,
+                isBlankDraftMode = state.isBlankDraftMode,
+                draftRawText = state.draftRawText,
+                pendingWordDraftLineId = state.pendingWordDraftLineId
             )
         )
         state = state.copy(
@@ -246,6 +262,9 @@ internal class LyricEditSession(
             revision = state.revision + 1L,
             selectedLineId = previous.selectedLineId,
             selectedWordIndex = previous.selectedWordIndex,
+            isBlankDraftMode = previous.isBlankDraftMode,
+            draftRawText = previous.draftRawText,
+            pendingWordDraftLineId = previous.pendingWordDraftLineId,
             canUndo = undoStack.isNotEmpty(),
             canRedo = redoStack.isNotEmpty()
         )
@@ -258,7 +277,10 @@ internal class LyricEditSession(
             HistorySnapshot(
                 document = state.document,
                 selectedLineId = state.selectedLineId,
-                selectedWordIndex = state.selectedWordIndex
+                selectedWordIndex = state.selectedWordIndex,
+                isBlankDraftMode = state.isBlankDraftMode,
+                draftRawText = state.draftRawText,
+                pendingWordDraftLineId = state.pendingWordDraftLineId
             )
         )
         state = state.copy(
@@ -266,6 +288,9 @@ internal class LyricEditSession(
             revision = state.revision + 1L,
             selectedLineId = next.selectedLineId,
             selectedWordIndex = next.selectedWordIndex,
+            isBlankDraftMode = next.isBlankDraftMode,
+            draftRawText = next.draftRawText,
+            pendingWordDraftLineId = next.pendingWordDraftLineId,
             canUndo = undoStack.isNotEmpty(),
             canRedo = redoStack.isNotEmpty()
         )
@@ -527,7 +552,81 @@ internal class LyricEditSession(
         return EditResult.Applied
     }
 
-    fun stampWordEnd(lineId: String, wordIndex: Int, timeMs: Long): EditResult {
+    fun stampWordContinuous(lineId: String, wordIndex: Int, timeMs: Long): EditResult {
+        if (timeMs < 0L) return EditResult.Rejected(EditRejectionReason.NEGATIVE_TIME)
+        val lineIdx = state.document.lines.indexOfFirst { it.id == lineId }
+        if (lineIdx < 0) return EditResult.Rejected(EditRejectionReason.LINE_NOT_FOUND)
+        val line = state.document.lines[lineIdx]
+        val primary = line.primary ?: return EditResult.Rejected(EditRejectionReason.WORD_NOT_FOUND)
+        if (wordIndex !in primary.units.indices) {
+            return EditResult.Rejected(EditRejectionReason.WORD_NOT_FOUND)
+        }
+        val unit = primary.units[wordIndex]
+        if (unit.startMs != null && timeMs < unit.startMs) {
+            return EditResult.Rejected(EditRejectionReason.INVALID_TIME_RANGE)
+        }
+
+        val units = primary.units.toMutableList()
+        units[wordIndex] = unit.copy(
+            startMs = unit.startMs ?: timeMs,
+            endMs = timeMs,
+            hasExplicitTiming = true
+        )
+
+        if (wordIndex + 1 < units.size) {
+            val following = units[wordIndex + 1]
+            units[wordIndex + 1] = following.copy(
+                startMs = timeMs,
+                endMs = following.endMs?.takeIf { it >= timeMs },
+                hasExplicitTiming = true
+            )
+        }
+
+        val earliestUnitStart = units.mapNotNull { it.startMs }.minOrNull()
+        val newLineStart = line.startMs ?: earliestUnitStart
+        val newPrimaryStart = primary.startMs ?: earliestUnitStart
+        val newLineEnd = line.endMs?.let { existing -> if (timeMs > existing) timeMs else existing }
+        val newPrimaryEnd = primary.endMs?.let { existing -> if (timeMs > existing) timeMs else existing }
+
+        val updatedLine = line.copy(
+            startMs = newLineStart,
+            endMs = newLineEnd,
+            primary = primary.copy(
+                startMs = newPrimaryStart,
+                endMs = newPrimaryEnd,
+                units = units,
+                isTimingEstimated = false
+            )
+        )
+        val newLines = state.document.lines.toMutableList()
+        newLines[lineIdx] = updatedLine
+
+        var nextLineId: String? = lineId
+        var nextWordIdx = wordIndex
+        if (wordIndex + 1 < units.size) {
+            nextWordIdx = wordIndex + 1
+        } else if (lineIdx + 1 < newLines.size) {
+            nextLineId = newLines[lineIdx + 1].id
+            nextWordIdx = 0
+        }
+
+        pushUndoAndApply(
+            newDocument = state.document.copy(
+                timingKind = LyricTimingKind.WORD,
+                lines = newLines
+            ),
+            newSelectedLineId = nextLineId,
+            newSelectedWordIndex = nextWordIdx
+        )
+        return EditResult.Applied
+    }
+
+    fun stampWordEnd(
+        lineId: String,
+        wordIndex: Int,
+        timeMs: Long,
+        advanceToNext: Boolean = true
+    ): EditResult {
         if (timeMs < 0L) return EditResult.Rejected(EditRejectionReason.NEGATIVE_TIME)
         val lineIdx = state.document.lines.indexOfFirst { it.id == lineId }
         if (lineIdx < 0) return EditResult.Rejected(EditRejectionReason.LINE_NOT_FOUND)
@@ -552,6 +651,83 @@ internal class LyricEditSession(
             endMs = newLineEnd,
             primary = primary.copy(endMs = newPrimaryEnd, units = units)
         )
+        val newLines = state.document.lines.toMutableList()
+        newLines[lineIdx] = updatedLine
+
+        var nextLineId: String? = lineId
+        var nextWordIdx = wordIndex
+        if (advanceToNext) {
+            if (wordIndex + 1 < units.size) {
+                nextWordIdx = wordIndex + 1
+            } else if (lineIdx + 1 < newLines.size) {
+                nextLineId = newLines[lineIdx + 1].id
+                nextWordIdx = 0
+            }
+        }
+
+        pushUndoAndApply(
+            newDocument = state.document.copy(lines = newLines),
+            newSelectedLineId = nextLineId,
+            newSelectedWordIndex = nextWordIdx
+        )
+        return EditResult.Applied
+    }
+
+    fun stampBackgroundStart(lineId: String, timeMs: Long): EditResult {
+        if (timeMs < 0L) return EditResult.Rejected(EditRejectionReason.NEGATIVE_TIME)
+        val lineIdx = state.document.lines.indexOfFirst { it.id == lineId }
+        if (lineIdx < 0) return EditResult.Rejected(EditRejectionReason.LINE_NOT_FOUND)
+        val line = state.document.lines[lineIdx]
+        val editability = LyricEditComplexity.analyze(line, isWordMode = state.isWordMode)
+        if (editability.background != FieldEditability.SIMPLE || line.backgrounds.size != 1) {
+            return EditResult.Rejected(EditRejectionReason.FIELD_READ_ONLY)
+        }
+        val bg = line.backgrounds.first()
+        val updatedBg = bg.copy(
+            startMs = timeMs,
+            endMs = bg.endMs?.takeIf { it >= timeMs },
+            isTimingEstimated = false
+        )
+        val updatedLine = if (line.primary == null) {
+            line.copy(
+                startMs = timeMs,
+                endMs = line.endMs?.takeIf { it >= timeMs },
+                backgrounds = listOf(updatedBg)
+            )
+        } else {
+            line.copy(backgrounds = listOf(updatedBg))
+        }
+        val newLines = state.document.lines.toMutableList()
+        newLines[lineIdx] = updatedLine
+        pushUndoAndApply(state.document.copy(lines = newLines))
+        return EditResult.Applied
+    }
+
+    fun stampBackgroundEnd(lineId: String, timeMs: Long): EditResult {
+        if (timeMs < 0L) return EditResult.Rejected(EditRejectionReason.NEGATIVE_TIME)
+        val lineIdx = state.document.lines.indexOfFirst { it.id == lineId }
+        if (lineIdx < 0) return EditResult.Rejected(EditRejectionReason.LINE_NOT_FOUND)
+        val line = state.document.lines[lineIdx]
+        val editability = LyricEditComplexity.analyze(line, isWordMode = state.isWordMode)
+        if (editability.background != FieldEditability.SIMPLE || line.backgrounds.size != 1) {
+            return EditResult.Rejected(EditRejectionReason.FIELD_READ_ONLY)
+        }
+        val bg = line.backgrounds.first()
+        if (bg.startMs != null && timeMs < bg.startMs) {
+            return EditResult.Rejected(EditRejectionReason.INVALID_TIME_RANGE)
+        }
+        val updatedBg = bg.copy(
+            endMs = timeMs,
+            isTimingEstimated = false
+        )
+        val updatedLine = if (line.primary == null) {
+            line.copy(
+                endMs = timeMs,
+                backgrounds = listOf(updatedBg)
+            )
+        } else {
+            line.copy(backgrounds = listOf(updatedBg))
+        }
         val newLines = state.document.lines.toMutableList()
         newLines[lineIdx] = updatedLine
         pushUndoAndApply(state.document.copy(lines = newLines))
@@ -845,10 +1021,39 @@ internal class LyricEditSession(
         return EditResult.Applied
     }
 
+    fun insertLineBefore(
+        beforeLineId: String?,
+        text: String = "",
+        startMs: Long? = null,
+        asWordDraft: Boolean = state.isWordMode && text.isEmpty()
+    ): EditResult {
+        val newLines = state.document.lines
+        val insertIdx = beforeLineId?.let { id ->
+            val idx = newLines.indexOfFirst { it.id == id }
+            if (idx >= 0) idx else 0
+        } ?: 0
+        return insertLineAt(insertIdx, text, startMs, asWordDraft)
+    }
+
     fun insertLineAfter(
         afterLineId: String?,
         text: String = "",
-        startMs: Long? = null
+        startMs: Long? = null,
+        asWordDraft: Boolean = state.isWordMode && text.isEmpty()
+    ): EditResult {
+        val newLines = state.document.lines
+        val insertIdx = afterLineId?.let { id ->
+            val idx = newLines.indexOfFirst { it.id == id }
+            if (idx >= 0) idx + 1 else newLines.size
+        } ?: newLines.size
+        return insertLineAt(insertIdx, text, startMs, asWordDraft)
+    }
+
+    private fun insertLineAt(
+        insertIdx: Int,
+        text: String,
+        startMs: Long?,
+        asWordDraft: Boolean
     ): EditResult {
         if (startMs != null && startMs < 0L) return EditResult.Rejected(EditRejectionReason.NEGATIVE_TIME)
         val newLine = DocumentLine(
@@ -867,16 +1072,90 @@ internal class LyricEditSession(
             )
         )
         val newLines = state.document.lines.toMutableList()
-        val insertIdx = afterLineId?.let { id ->
-            val idx = newLines.indexOfFirst { it.id == id }
-            if (idx >= 0) idx + 1 else newLines.size
-        } ?: newLines.size
-        newLines.add(insertIdx, newLine)
+        newLines.add(insertIdx.coerceIn(0, newLines.size), newLine)
         pushUndoAndApply(
             newDocument = state.document.copy(lines = newLines),
             newSelectedLineId = newLine.id,
             newSelectedWordIndex = 0,
-            exitBlankDraft = true
+            exitBlankDraft = true,
+            newPendingWordDraftLineId = if (asWordDraft) newLine.id else null
+        )
+        return EditResult.Applied
+    }
+
+    fun commitWordDraftLine(lineId: String, text: String): EditResult {
+        val lineIdx = state.document.lines.indexOfFirst { it.id == lineId }
+        if (lineIdx < 0) return EditResult.Rejected(EditRejectionReason.LINE_NOT_FOUND)
+        if (text.isBlank()) {
+            return discardEmptyWordDraftLine(lineId)
+        }
+        val line = state.document.lines[lineIdx]
+        val primary = line.primary ?: return EditResult.Rejected(EditRejectionReason.FIELD_READ_ONLY)
+        val tokens = LyricEditTokenizer.tokenize(text)
+        val newUnits = tokens.map { token ->
+            TextUnit(text = token, startMs = null, endMs = null, hasExplicitTiming = false)
+        }
+        val newLines = state.document.lines.toMutableList()
+        newLines[lineIdx] = line.copy(primary = primary.copy(units = newUnits))
+        if (state.pendingWordDraftLineId == lineId && primary.units.isEmpty()) {
+            state = state.copy(
+                loaded = state.loaded.copy(document = state.document.copy(lines = newLines)),
+                revision = state.revision + 1L,
+                selectedLineId = lineId,
+                selectedWordIndex = 0,
+                pendingWordDraftLineId = null
+            )
+        } else {
+            pushUndoAndApply(
+                newDocument = state.document.copy(lines = newLines),
+                newSelectedLineId = lineId,
+                newSelectedWordIndex = 0,
+                newPendingWordDraftLineId = null
+            )
+        }
+        return EditResult.Applied
+    }
+
+    fun discardEmptyWordDraftLine(lineId: String): EditResult {
+        if (state.pendingWordDraftLineId != lineId) return EditResult.NoOp
+        val idx = state.document.lines.indexOfFirst { it.id == lineId }
+        if (idx < 0) {
+            state = state.copy(pendingWordDraftLineId = null)
+            return EditResult.NoOp
+        }
+        val line = state.document.lines[idx]
+        if (!line.primary?.fullText().isNullOrBlank()) {
+            state = state.copy(pendingWordDraftLineId = null)
+            return EditResult.NoOp
+        }
+        val preInsert = undoStack.lastOrNull()
+        if (preInsert != null && preInsert.document.lines.none { it.id == lineId }) {
+            undoStack.removeLast()
+            state = state.copy(
+                loaded = state.loaded.copy(document = preInsert.document),
+                revision = state.revision + 1L,
+                selectedLineId = preInsert.selectedLineId,
+                selectedWordIndex = preInsert.selectedWordIndex,
+                isBlankDraftMode = preInsert.isBlankDraftMode,
+                draftRawText = preInsert.draftRawText,
+                pendingWordDraftLineId = preInsert.pendingWordDraftLineId,
+                canUndo = undoStack.isNotEmpty()
+            )
+            return EditResult.Applied
+        }
+        val newLines = state.document.lines.toMutableList().also { it.removeAt(idx) }
+        val nextSelected = when {
+            newLines.isEmpty() -> null
+            idx < newLines.size -> newLines[idx].id
+            else -> newLines.last().id
+        }
+        state = state.copy(
+            loaded = state.loaded.copy(document = state.document.copy(lines = newLines)),
+            revision = state.revision + 1L,
+            selectedLineId = nextSelected,
+            selectedWordIndex = 0,
+            isBlankDraftMode = newLines.isEmpty(),
+            pendingWordDraftLineId = null
         )
         return EditResult.Applied
     }
@@ -891,10 +1170,13 @@ internal class LyricEditSession(
             idx < newLines.size -> newLines[idx].id
             else -> newLines.last().id
         }
+        val enterBlankDraft = newLines.isEmpty()
         pushUndoAndApply(
             newDocument = state.document.copy(lines = newLines),
             newSelectedLineId = nextSelected,
-            newSelectedWordIndex = 0
+            newSelectedWordIndex = 0,
+            enterBlankDraft = enterBlankDraft,
+            newPendingWordDraftLineId = if (state.pendingWordDraftLineId == lineId) null else state.pendingWordDraftLineId
         )
         return EditResult.Applied
     }
@@ -1010,26 +1292,37 @@ internal class LyricEditSession(
         newDocument: LyricDocument,
         newSelectedLineId: String? = state.selectedLineId,
         newSelectedWordIndex: Int = state.selectedWordIndex,
-        exitBlankDraft: Boolean = false
+        exitBlankDraft: Boolean = false,
+        enterBlankDraft: Boolean = false,
+        newPendingWordDraftLineId: String? = state.pendingWordDraftLineId
     ) {
         undoStack.addLast(
             HistorySnapshot(
                 document = state.document,
                 selectedLineId = state.selectedLineId,
-                selectedWordIndex = state.selectedWordIndex
+                selectedWordIndex = state.selectedWordIndex,
+                isBlankDraftMode = state.isBlankDraftMode,
+                draftRawText = state.draftRawText,
+                pendingWordDraftLineId = state.pendingWordDraftLineId
             )
         )
         while (undoStack.size > MAX_UNDO_STEPS) {
             undoStack.removeFirst()
         }
         redoStack.clear()
+        val nextBlankDraft = when {
+            enterBlankDraft -> true
+            exitBlankDraft -> false
+            else -> state.isBlankDraftMode
+        }
         state = state.copy(
             loaded = state.loaded.copy(document = newDocument),
             revision = state.revision + 1L,
             selectedLineId = newSelectedLineId,
             selectedWordIndex = newSelectedWordIndex,
-            isBlankDraftMode = if (exitBlankDraft) false else state.isBlankDraftMode,
-            draftRawText = if (exitBlankDraft) "" else state.draftRawText,
+            isBlankDraftMode = nextBlankDraft,
+            draftRawText = if (exitBlankDraft || enterBlankDraft) "" else state.draftRawText,
+            pendingWordDraftLineId = newPendingWordDraftLineId,
             canUndo = undoStack.isNotEmpty(),
             canRedo = false
         )

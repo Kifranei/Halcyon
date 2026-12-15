@@ -406,7 +406,7 @@ internal fun LyricTimingEditorScreen(
             canStamp = isCurrentSong && !editState.isBlankDraftMode && selectedLine != null,
             canUndo = editState.canUndo,
             canRedo = editState.canRedo,
-            isContinuous = editState.isContinuousMode,
+            isContinuous = false,
             showSameStartToggle = editorViewModel.hasSameStartPeers(editState.selectedLineId),
             syncSameStart = editState.syncSameStartLines,
             selectedIndex = selectedLineIndex,
@@ -437,7 +437,10 @@ internal fun LyricTimingEditorScreen(
                 followPlayback = false
                 editorViewModel.stampStartAt(currentPosition)
             },
-            onToggleContinuous = { editorViewModel.setContinuousMode(!editState.isContinuousMode) },
+            onToggleContinuous = {
+                followPlayback = false
+                editorViewModel.stampNextAt(currentPosition)
+            },
             onStampEnd = {
                 followPlayback = false
                 editorViewModel.stampEndAt(currentPosition)

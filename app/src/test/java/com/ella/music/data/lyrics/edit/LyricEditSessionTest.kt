@@ -541,4 +541,134 @@ class LyricEditSessionTest {
             problem.position
         )
     }
+
+    @Test
+    fun insertBeforeAfter_wordDraftTokenizeDiscard_andDeleteOnlyLineUndo() {
+        val doc = LyricDocument(
+            sourceFormat = LyricFormat.ELRC,
+            timingKind = LyricTimingKind.WORD,
+            lines = listOf(
+                DocumentLine(
+                    id = "L1",
+                    startMs = 1000L,
+                    primary = Vocal(
+                        id = "V1",
+                        startMs = 1000L,
+                        units = listOf(
+                            TextUnit("Hello ", 1000L, 1500L, hasExplicitTiming = true),
+                            TextUnit("world", 1500L, 2000L, hasExplicitTiming = true)
+                        )
+                    )
+                )
+            )
+        )
+        val session = LyricEditSession(LoadedLyrics(doc, LyricSource.InMemory))
+
+        // Insert before line 1 in word mode -> creates draft line with missing time, existing line untouched
+        assertEquals(EditResult.Applied, session.insertLineBefore("L1"))
+        val draftBeforeId = session.state.selectedLineId!!
+        assertEquals(draftBeforeId, session.state.pendingWordDraftLineId)
+        assertEquals(2, session.state.document.lines.size)
+        assertNull(session.state.document.lines[0].effectiveStartMs())
+        assertEquals(1000L, session.state.document.lines[1].effectiveStartMs())
+
+        // Leaving empty draft removes it cleanly
+        assertEquals(EditResult.Applied, session.discardEmptyWordDraftLine(draftBeforeId))
+        assertNull(session.state.pendingWordDraftLineId)
+        assertEquals(1, session.state.document.lines.size)
+        assertEquals("L1", session.state.selectedLineId)
+
+        // Insert after last line -> commit text -> tokenizes with LyricEditTokenizer; 1 undo removes it
+        assertEquals(EditResult.Applied, session.insertLineAfter("L1"))
+        val draftAfterId = session.state.selectedLineId!!
+        assertEquals(EditResult.Applied, session.commitWordDraftLine(draftAfterId, "你好 world"))
+        assertNull(session.state.pendingWordDraftLineId)
+        assertEquals(2, session.state.document.lines.size)
+        assertEquals(listOf("你", "好", " ", "world"), session.state.document.lines[1].primary?.units?.map { it.text })
+        assertTrue(session.undo())
+        assertEquals(1, session.state.document.lines.size)
+
+        // Delete the only remaining line -> returns to blank draft mode, undoable
+        assertEquals(EditResult.Applied, session.deleteLine("L1"))
+        assertTrue(session.state.isBlankDraftMode)
+        assertTrue(session.state.document.lines.isEmpty())
+        assertTrue(session.undo())
+        assertFalse(session.state.isBlankDraftMode)
+        assertEquals(1, session.state.document.lines.size)
+    }
+
+    @Test
+    fun amllWordNextAndEnd_advanceSelectionAndChainTimings() {
+        val doc = LyricDocument(
+            sourceFormat = LyricFormat.ELRC,
+            timingKind = LyricTimingKind.WORD,
+            lines = listOf(
+                DocumentLine(
+                    id = "L1",
+                    startMs = 1000L,
+                    primary = Vocal(
+                        id = "V1",
+                        startMs = 1000L,
+                        units = listOf(
+                            TextUnit("One ", 1000L, null, hasExplicitTiming = true),
+                            TextUnit("Two ", null, null, hasExplicitTiming = false),
+                            TextUnit("Three", null, null, hasExplicitTiming = false)
+                        )
+                    )
+                ),
+                DocumentLine(
+                    id = "L2",
+                    startMs = null,
+                    primary = Vocal("V2", units = listOf(TextUnit("Next")))
+                )
+            )
+        )
+        val session = LyricEditSession(LoadedLyrics(doc, LyricSource.InMemory))
+        assertEquals(0, session.state.selectedWordIndex)
+
+        // Next sets current word end AND next word start, and advances to word 1
+        assertEquals(EditResult.Applied, session.stampWordContinuous("L1", 0, 1500L))
+        val unitsAfterNext = session.state.document.lines[0].primary!!.units
+        assertEquals(1500L, unitsAfterNext[0].endMs)
+        assertEquals(1500L, unitsAfterNext[1].startMs)
+        assertEquals(1, session.state.selectedWordIndex)
+
+        // End sets word 1 end and advances to word 2
+        assertEquals(EditResult.Applied, session.stampWordEnd("L1", 1, 2000L))
+        assertEquals(2000L, session.state.document.lines[0].primary!!.units[1].endMs)
+        assertEquals(2, session.state.selectedWordIndex)
+
+        // Start on word 2 does NOT advance
+        assertEquals(EditResult.Applied, session.stampWordStart("L1", 2, 2200L, advanceToNext = false))
+        assertEquals(2, session.state.selectedWordIndex)
+
+        // End on last word of L1 advances to L2 word 0
+        assertEquals(EditResult.Applied, session.stampWordEnd("L1", 2, 2600L))
+        assertEquals("L2", session.state.selectedLineId)
+        assertEquals(0, session.state.selectedWordIndex)
+    }
+
+    @Test
+    fun backgroundTiming_updatesStartAndEndIndependently() {
+        val doc = LyricDocument(
+            sourceFormat = LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine(
+                    id = "L1",
+                    startMs = 1000L,
+                    endMs = 4000L,
+                    primary = Vocal("V1", startMs = 1000L, endMs = 4000L, units = listOf(TextUnit("Main"))),
+                    backgrounds = listOf(Vocal("BG1", startMs = null, endMs = null, units = listOf(TextUnit("Yeah"))))
+                )
+            )
+        )
+        val session = LyricEditSession(LoadedLyrics(doc, LyricSource.InMemory))
+        assertEquals(EditResult.Applied, session.stampBackgroundStart("L1", 2500L))
+        assertEquals(EditResult.Applied, session.stampBackgroundEnd("L1", 3500L))
+        val bg = session.state.document.lines[0].backgrounds.single()
+        assertEquals(2500L, bg.startMs)
+        assertEquals(3500L, bg.endMs)
+        // Primary timing untouched
+        assertEquals(1000L, session.state.document.lines[0].primary?.startMs)
+    }
 }
