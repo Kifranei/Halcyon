@@ -1563,7 +1563,10 @@ private fun EditorLabeledTextField(
     label: String,
     enabled: Boolean,
     modifier: Modifier = Modifier,
-    singleLine: Boolean = false
+    containerModifier: Modifier = Modifier.fillMaxWidth(),
+    singleLine: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
@@ -1572,7 +1575,7 @@ private fun EditorLabeledTextField(
         fontSize = 12.sp,
         fontWeight = FontWeight.Normal
     )
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier = containerModifier) {
         val maxLabelWidthPx = with(density) { (maxWidth - 34.dp).coerceAtLeast(1.dp).toPx() }
         val fitsInside = remember(label, maxLabelWidthPx, density.density, density.fontScale, labelStyle.fontFamily) {
             textMeasurer.measure(
@@ -1590,6 +1593,8 @@ private fun EditorLabeledTextField(
                 label = label,
                 singleLine = singleLine,
                 enabled = enabled,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
                 modifier = modifier
             )
         } else {
@@ -1610,6 +1615,8 @@ private fun EditorLabeledTextField(
                     label = "",
                     singleLine = singleLine,
                     enabled = enabled,
+                    keyboardOptions = keyboardOptions,
+                    keyboardActions = keyboardActions,
                     modifier = modifier
                 )
             }
@@ -1641,16 +1648,17 @@ internal fun WordDraftLineField(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TextField(
+        EditorLabeledTextField(
             value = draftText,
             onValueChange = onDraftTextChange,
             label = stringResource(R.string.lyric_timing_editor_word_draft_placeholder),
-            singleLine = true,
             enabled = enabled,
+            containerModifier = Modifier.weight(1f),
+            singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onCommit() }),
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .bringIntoViewRequester(bringIntoView)
                 .focusRequester(focusRequester)
                 .onFocusChanged { fs ->
