@@ -1,35 +1,50 @@
 package com.ella.music
 
 import android.app.Activity
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,16 +52,41 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,11 +97,12 @@ import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.edit.FieldEditability
 import com.ella.music.data.lyrics.edit.LineEditability
 import com.ella.music.data.lyrics.edit.LyricEditTokenizer
+import com.ella.music.data.lyrics.edit.OverwriteRisk
 import com.ella.music.data.lyrics.edit.PrimaryTextEditability
 import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.ExportLossCategory
 import com.ella.music.data.lyrics.export.ImpactSummary
-import com.ella.music.data.metadata.AudioTagRepository
+import com.ella.music.data.lyrics.export.PreparedOutput
 import com.ella.music.data.model.Song
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaIcons
@@ -73,6 +114,7 @@ import com.ella.music.ui.components.EllaMiuixDialogActions
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import com.ella.music.ui.components.ExternalLyricsReadTarget
 import com.ella.music.ui.components.GlassChevronBackwardIcon
+import com.ella.music.ui.components.SelectionCheck
 import com.ella.music.ui.components.toast
 import com.ella.music.viewmodel.EditorDeleteTarget
 import com.ella.music.viewmodel.EditorDialogState
@@ -80,13 +122,21 @@ import com.ella.music.viewmodel.EditorUiEvent
 import com.ella.music.viewmodel.LyricTimingEditorViewModel
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
+import com.ella.music.viewmodel.UnsavedPendingAction
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.roundToInt
+
+private const val COACH_MARK_PREFS = "lyric_timing_editor_prefs"
+private const val KEY_COACH_MARK_SEEN = "coach_mark_v1_seen"
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -101,6 +151,8 @@ internal fun LyricTimingEditorScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val uiState by editorViewModel.uiState.collectAsStateWithLifecycle()
     val currentSong by playerViewModel.currentSong.collectAsStateWithLifecycle()
     val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
@@ -110,8 +162,20 @@ internal fun LyricTimingEditorScreen(
     val lyricListState = rememberLazyListState()
     var followPlayback by remember(song.path) { mutableStateOf(true) }
     var playbackSpeed by remember { mutableStateOf(1.0f) }
+    var pendingAutoFocusLineId by remember { mutableStateOf<String?>(null) }
 
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val audioTagRepository = mainViewModel.repository.tagRepository
+
+    val coachPrefs = remember(context) {
+        context.getSharedPreferences(COACH_MARK_PREFS, Context.MODE_PRIVATE)
+    }
+    var showCoachMark by remember { mutableStateOf(false) }
+    var coachMarkStep by remember { mutableIntStateOf(0) }
+    var sourceTagBounds by remember { mutableStateOf<Rect?>(null) }
+    var lineCardBounds by remember { mutableStateOf<Rect?>(null) }
+    var timingActionsBounds by remember { mutableStateOf<Rect?>(null) }
+    var locateButtonBounds by remember { mutableStateOf<Rect?>(null) }
 
     // Initialize ViewModel session once per logical song/intent (survives rotation).
     LaunchedEffect(song.id, song.path, preferEmbeddedLyrics, preferTtmlOverride) {
@@ -137,9 +201,14 @@ internal fun LyricTimingEditorScreen(
         }
     }
 
-    // Intercept system back button to guard unsaved edits.
+    // Intercept system back button to dismiss coach-mark or guard unsaved edits.
     BackHandler {
-        editorViewModel.requestBack()
+        if (showCoachMark) {
+            coachPrefs.edit().putBoolean(KEY_COACH_MARK_SEEN, true).apply()
+            showCoachMark = false
+        } else {
+            editorViewModel.requestBack()
+        }
     }
 
     var pendingCreateMime by remember { mutableStateOf("text/plain") }
@@ -207,6 +276,17 @@ internal fun LyricTimingEditorScreen(
     val selectedLine = editState.selectedLine
     val selectedLineIndex = selectedLine?.let { sel -> lines.indexOfFirst { it.id == sel.id } } ?: -1
 
+    // Auto-trigger first-time coach-mark once when lyric lines exist.
+    LaunchedEffect(uiState.isLoading, editState.isBlankDraftMode, lines.isNotEmpty()) {
+        if (!uiState.isLoading && !editState.isBlankDraftMode && lines.isNotEmpty()) {
+            if (!coachPrefs.getBoolean(KEY_COACH_MARK_SEEN, false)) {
+                delay(250L)
+                coachMarkStep = 0
+                showCoachMark = true
+            }
+        }
+    }
+
     // File-timeline position for active-line highlight (audioPosition + fileOffsetMs).
     val filePositionMs = editorViewModel.audioPositionToFileTimeMs(currentPosition)
     val activeLineIndex = remember(lines, filePositionMs, isCurrentSong) {
@@ -228,237 +308,414 @@ internal fun LyricTimingEditorScreen(
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val pageBackground = if (isDark) Color(0xFF101014) else Color(0xFFF4F4F7)
     val cardBackground = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.72f else 0.92f)
+    val hasEditableLines = !editState.isBlankDraftMode && lines.isNotEmpty()
+    val isInteractive = !uiState.isSaving
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(pageBackground)
-    ) {
-        // Row 1: Top bar (Back | Title | Export Save As | Save)
-        EllaSmallTopAppBar(
-            title = stringResource(R.string.settings_lyric_timing_editor),
-            color = pageBackground,
-            titleEndPadding = 120.dp,
-            navigationIcon = {
-                IconButton(onClick = { editorViewModel.requestBack() }) {
-                    Icon(
-                        GlassChevronBackwardIcon,
-                        stringResource(R.string.common_back),
-                        tint = MiuixTheme.colorScheme.onSurface
-                    )
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = { editorViewModel.openExportFormatPicker() },
-                    enabled = !uiState.isSaving
-                ) {
-                    Icon(
-                        imageVector = EllaIcons.Download,
-                        contentDescription = stringResource(R.string.common_export),
-                        tint = MiuixTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = { editorViewModel.requestSaveOriginal() },
-                    enabled = !uiState.isSaving
-                ) {
-                    Icon(
-                        imageVector = EllaIcons.Ok,
-                        contentDescription = stringResource(R.string.lyric_timing_editor_save_action),
-                        tint = MiuixTheme.colorScheme.primary
-                    )
-                }
-            }
-        )
-
-        // Row 2: Mode toggle (Line / Word) on the left + clickable Source Tag on the right
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(pageBackground)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EllaMiuixChip(
-                    selected = !editState.isWordMode,
-                    onClick = { editorViewModel.setWordMode(false) }
-                ) { color ->
-                    Text(
-                        stringResource(R.string.lyric_timing_editor_mode_line),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = color
-                    )
+            // Row 1: Top bar (Back | Title | Guide ? | Export Save As | Save)
+            EllaSmallTopAppBar(
+                title = stringResource(R.string.settings_lyric_timing_editor),
+                color = pageBackground,
+                titleEndPadding = 148.dp,
+                navigationIcon = {
+                    IconButton(onClick = { editorViewModel.requestBack() }, enabled = isInteractive) {
+                        Icon(
+                            GlassChevronBackwardIcon,
+                            stringResource(R.string.common_back),
+                            tint = MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            if (hasEditableLines) {
+                                coachMarkStep = 0
+                                showCoachMark = true
+                            }
+                        },
+                        enabled = isInteractive && hasEditableLines
+                    ) {
+                        Icon(
+                            imageVector = EllaIcons.Help,
+                            contentDescription = stringResource(R.string.lyric_timing_editor_help),
+                            tint = if (hasEditableLines) {
+                                MiuixTheme.colorScheme.onSurface
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+                            }
+                        )
+                    }
+                    IconButton(
+                        onClick = { editorViewModel.openExportFormatPicker() },
+                        enabled = isInteractive
+                    ) {
+                        Icon(
+                            imageVector = EllaIcons.Download,
+                            contentDescription = stringResource(R.string.common_export),
+                            tint = MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = { editorViewModel.requestSaveOriginal() },
+                        enabled = isInteractive
+                    ) {
+                        Icon(
+                            imageVector = EllaIcons.Ok,
+                            contentDescription = stringResource(R.string.lyric_timing_editor_save_action),
+                            tint = MiuixTheme.colorScheme.primary
+                        )
+                    }
                 }
-                EllaMiuixChip(
-                    selected = editState.isWordMode,
-                    onClick = { editorViewModel.setWordMode(true) }
-                ) { color ->
-                    Text(
-                        stringResource(R.string.lyric_timing_editor_mode_word),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = color
-                    )
+            )
+
+            // Row 2: Mode toggle (Line / Word) on the left + clickable Source Tag on the right
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EllaMiuixChip(
+                        selected = !editState.isWordMode,
+                        onClick = { if (isInteractive) editorViewModel.setWordMode(false) },
+                        horizontalPadding = 12.dp,
+                        verticalPadding = 6.dp
+                    ) { color ->
+                        Text(
+                            stringResource(R.string.lyric_timing_editor_mode_line),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = color
+                        )
+                    }
+                    EllaMiuixChip(
+                        selected = editState.isWordMode,
+                        onClick = { if (isInteractive) editorViewModel.setWordMode(true) },
+                        horizontalPadding = 12.dp,
+                        verticalPadding = 6.dp
+                    ) { color ->
+                        Text(
+                            stringResource(R.string.lyric_timing_editor_mode_word),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = color
+                        )
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                SourceTagBadge(
+                    source = editState.source,
+                    format = editState.document.sourceFormat,
+                    isCacheCopy = uiState.isCacheCopyReadOnly,
+                    isBlankDraft = editState.isBlankDraftMode,
+                    onClick = { if (isInteractive) editorViewModel.openSourceMenu() },
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        sourceTagBounds = coords.boundsInRoot()
+                    }
+                )
+            }
+
+            // Row 3: Line counter on left + Undo / Redo icon buttons on right
+            if (!editState.isBlankDraftMode) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                ) {
+                    val isNarrow = maxWidth < 360.dp
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (lines.isNotEmpty() && selectedLineIndex >= 0) {
+                            val counterText = if (isNarrow) {
+                                "${selectedLineIndex + 1}/${lines.size}"
+                            } else {
+                                stringResource(
+                                    R.string.lyric_timing_editor_selected_line,
+                                    selectedLineIndex + 1,
+                                    lines.size
+                                )
+                            }
+                            Text(
+                                text = counterText,
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Spacer(Modifier.width(1.dp))
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { editorViewModel.undo() },
+                                enabled = editState.canUndo && isInteractive,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = EllaIcons.Undo,
+                                    contentDescription = stringResource(R.string.lyric_timing_editor_undo),
+                                    tint = if (editState.canUndo && isInteractive) {
+                                        MiuixTheme.colorScheme.onSurface
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+                                    }
+                                )
+                            }
+                            IconButton(
+                                onClick = { editorViewModel.redo() },
+                                enabled = editState.canRedo && isInteractive,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = EllaIcons.Redo,
+                                    contentDescription = stringResource(R.string.lyric_timing_editor_redo),
+                                    tint = if (editState.canRedo && isInteractive) {
+                                        MiuixTheme.colorScheme.onSurface
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            val sourceTagLabel = formatSourceTagLabel(
-                source = editState.source,
-                format = editState.document.sourceFormat,
-                isCacheCopy = uiState.isCacheCopyReadOnly,
-                isBlankDraft = editState.isBlankDraftMode
-            )
-            EllaMiuixChip(
-                selected = true,
-                onClick = { editorViewModel.openSourceMenu() }
-            ) { color ->
+            if (!isCurrentSong) {
                 Text(
-                    text = sourceTagLabel,
+                    text = stringResource(R.string.lyric_timing_editor_song_mismatch_hint),
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = color,
+                    color = MiuixTheme.colorScheme.error,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
+            }
+
+            // Main content area
+            if (editState.isBlankDraftMode) {
+                // Fixes B7 & review: top-aligned scrollable multiline input, full height without transport bar
+                BlankDraftInputArea(
+                    rawText = editState.draftRawText,
+                    enabled = isInteractive,
+                    cardBackground = cardBackground,
+                    onRawTextChange = { editorViewModel.updateDraftRawText(it) },
+                    onConfirm = { editorViewModel.confirmBlankDraft() },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            } else {
+                LazyColumn(
+                    state = lyricListState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(if (isImeVisible) Modifier.imePadding() else Modifier)
+                        .padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(lines, key = { _, line -> line.id }) { index, line ->
+                        val isSelected = line.id == editState.selectedLineId
+                        val isActive = index == activeLineIndex
+                        val editability = remember(line, editState.isWordMode) {
+                            editorViewModel.lineEditability(line.id)
+                        }
+                        val cardModifier = if (isSelected || (selectedLineIndex < 0 && index == 0)) {
+                            Modifier.onGloballyPositioned { coords ->
+                                lineCardBounds = coords.boundsInRoot()
+                            }
+                        } else {
+                            Modifier
+                        }
+                        DocumentLineCard(
+                            line = line,
+                            index = index,
+                            isSelected = isSelected,
+                            isActive = isActive,
+                            isWordMode = editState.isWordMode,
+                            isWordDraftLine = editState.pendingWordDraftLineId == line.id,
+                            shouldAutoFocusLineText = pendingAutoFocusLineId == line.id,
+                            onConsumedAutoFocus = {
+                                if (pendingAutoFocusLineId == line.id) pendingAutoFocusLineId = null
+                            },
+                            enabled = isInteractive,
+                            selectedWordIndex = if (isSelected) editState.selectedWordIndex else -1,
+                            editability = editability,
+                            cardBackground = cardBackground,
+                            canStampBackground = isCurrentSong && isInteractive,
+                            modifier = cardModifier,
+                            onSelect = {
+                                if (!isInteractive) return@DocumentLineCard
+                                followPlayback = false
+                                editorViewModel.selectLine(line.id)
+                                if (isCurrentSong) {
+                                    line.effectiveStartMs()?.let { startFileMs ->
+                                        playerViewModel.seekTo(editorViewModel.fileTimeToAudioPositionMs(startFileMs))
+                                    }
+                                }
+                            },
+                            onOpenLineActions = {
+                                if (isInteractive) editorViewModel.openLineActionsMenu(line.id)
+                            },
+                            onSelectWord = { wordIdx ->
+                                if (isInteractive) {
+                                    followPlayback = false
+                                    editorViewModel.selectWord(line.id, wordIdx)
+                                }
+                            },
+                            onLongClickWordDelete = { wordIdx ->
+                                if (isInteractive) editorViewModel.requestDeleteWord(line.id, wordIdx)
+                            },
+                            onCommitWordDraft = { text -> editorViewModel.commitWordDraftLine(line.id, text) },
+                            onUpdatePrimaryText = { text -> editorViewModel.updatePrimaryLineText(line.id, text) },
+                            onUpdateWordText = { wordIdx, text -> editorViewModel.updateWordText(line.id, wordIdx, text) },
+                            onRequestRetokenize = { editorViewModel.openRetokenizeDialog(line.id) },
+                            onUpdateTranslation = { text -> editorViewModel.updateTranslation(line.id, text) },
+                            onUpdateTransliteration = { text -> editorViewModel.updateTransliteration(line.id, text) },
+                            onUpdateBackground = { text -> editorViewModel.updateSimpleBackground(line.id, text) },
+                            onStampBackgroundStart = {
+                                followPlayback = false
+                                editorViewModel.stampBackgroundStartAt(line.id, currentPosition)
+                            },
+                            onStampBackgroundEnd = {
+                                followPlayback = false
+                                editorViewModel.stampBackgroundEndAt(line.id, currentPosition)
+                            },
+                            onUpdateAgent = { agent -> editorViewModel.updateAgent(line.id, agent) },
+                            onFieldFocused = {
+                                scope.launch {
+                                    delay(160L)
+                                    lyricListState.animateScrollToItem(index)
+                                }
+                            }
+                        )
+                    }
+                    item { Spacer(Modifier.height(12.dp)) }
+                }
+            }
+
+            // Bottom transport & timing control panel (hidden in blank draft mode and collapsed while typing)
+            if (!editState.isBlankDraftMode && !isImeVisible) {
+                EditorBottomControlPanel(
+                    songDurationMs = song.duration.coerceAtLeast(1L),
+                    currentPositionMs = if (isCurrentSong) currentPosition else 0L,
+                    isPlaying = isCurrentSong && isPlayerPlaying,
+                    canStamp = isCurrentSong && selectedLine != null && isInteractive,
+                    canShift = selectedLine != null && isInteractive,
+                    showSameStartToggle = editorViewModel.hasSameStartPeers(editState.selectedLineId),
+                    syncSameStart = editState.syncSameStartLines,
+                    playbackSpeed = playbackSpeed,
+                    cardBackground = cardBackground,
+                    onTogglePlay = {
+                        if (!isCurrentSong) {
+                            playerViewModel.playSong(song)
+                        } else {
+                            playerViewModel.togglePlayPause()
+                        }
+                    },
+                    onSeekBack = {
+                        if (isCurrentSong) {
+                            playerViewModel.seekTo((currentPosition - 2_000L).coerceAtLeast(0L))
+                        }
+                    },
+                    onSeekForward = {
+                        if (isCurrentSong) {
+                            playerViewModel.seekTo((currentPosition + 2_000L).coerceAtMost(song.duration.coerceAtLeast(1L)))
+                        }
+                    },
+                    onSeek = { pos ->
+                        if (isCurrentSong) playerViewModel.seekTo(pos)
+                    },
+                    onToggleSpeed = {
+                        val next = when {
+                            playbackSpeed < 0.7f -> 0.75f
+                            playbackSpeed < 0.9f -> 1.0f
+                            playbackSpeed < 1.15f -> 1.25f
+                            else -> 0.5f
+                        }
+                        playbackSpeed = next
+                        playerViewModel.setPlaybackSpeed(next)
+                    },
+                    onLocatePlayback = {
+                        followPlayback = true
+                        activeLineIndex?.let { idx ->
+                            scope.launch { lyricListState.animateScrollToItem(idx) }
+                        }
+                    },
+                    onStampStart = {
+                        followPlayback = false
+                        editorViewModel.stampStartAt(currentPosition)
+                    },
+                    onStampNext = {
+                        followPlayback = false
+                        editorViewModel.stampNextAt(currentPosition)
+                    },
+                    onStampEnd = {
+                        followPlayback = false
+                        editorViewModel.stampEndAt(currentPosition)
+                    },
+                    onShiftDelta = { delta ->
+                        followPlayback = false
+                        editorViewModel.shiftSelected(delta)
+                    },
+                    onToggleSyncSameStart = {
+                        if (isInteractive) {
+                            editorViewModel.setSyncSameStartLines(!editState.syncSameStartLines)
+                        }
+                    },
+                    onTimingActionsPositioned = { timingActionsBounds = it },
+                    onLocateButtonPositioned = { locateButtonBounds = it }
                 )
             }
         }
 
-        if (!isCurrentSong) {
-            Text(
-                text = stringResource(R.string.lyric_timing_editor_song_mismatch_hint),
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-            )
-        }
-
-        // Main content area
-        if (editState.isBlankDraftMode) {
-            // Fixes B7: multi-line input remains stable until user taps Confirm.
-            BlankDraftInputArea(
-                rawText = editState.draftRawText,
-                onRawTextChange = { editorViewModel.updateDraftRawText(it) },
-                onConfirm = { editorViewModel.confirmBlankDraft() },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-        } else {
-            LazyColumn(
-                state = lyricListState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                itemsIndexed(lines, key = { _, line -> line.id }) { index, line ->
-                    val isSelected = line.id == editState.selectedLineId
-                    val isActive = index == activeLineIndex
-                    val editability = remember(line, editState.isWordMode) {
-                        editorViewModel.lineEditability(line.id)
+        if (showCoachMark && hasEditableLines) {
+            EditorCoachMarkOverlay(
+                step = coachMarkStep,
+                targetBounds = when (coachMarkStep) {
+                    0 -> sourceTagBounds
+                    1 -> lineCardBounds
+                    2 -> timingActionsBounds
+                    else -> locateButtonBounds
+                },
+                onPrev = { if (coachMarkStep > 0) coachMarkStep-- },
+                onNext = {
+                    if (coachMarkStep < 3) {
+                        coachMarkStep++
+                    } else {
+                        coachPrefs.edit().putBoolean(KEY_COACH_MARK_SEEN, true).apply()
+                        showCoachMark = false
                     }
-                    DocumentLineCard(
-                        line = line,
-                        index = index,
-                        isSelected = isSelected,
-                        isActive = isActive,
-                        isWordMode = editState.isWordMode,
-                        selectedWordIndex = if (isSelected) editState.selectedWordIndex else -1,
-                        editability = editability,
-                        cardBackground = cardBackground,
-                        onSelect = {
-                            followPlayback = false
-                            editorViewModel.selectLine(line.id)
-                        },
-                        onLongClickDelete = {
-                            editorViewModel.requestDeleteLine(line.id)
-                        },
-                        onSelectWord = { wordIdx ->
-                            followPlayback = false
-                            editorViewModel.selectWord(line.id, wordIdx)
-                        },
-                        onLongClickWordDelete = { wordIdx ->
-                            editorViewModel.requestDeleteWord(line.id, wordIdx)
-                        },
-                        onUpdatePrimaryText = { text -> editorViewModel.updatePrimaryLineText(line.id, text) },
-                        onUpdateWordText = { wordIdx, text -> editorViewModel.updateWordText(line.id, wordIdx, text) },
-                        onRequestRetokenize = { editorViewModel.openRetokenizeDialog(line.id) },
-                        onUpdateTranslation = { text -> editorViewModel.updateTranslation(line.id, text) },
-                        onUpdateTransliteration = { text -> editorViewModel.updateTransliteration(line.id, text) },
-                        onUpdateBackground = { text -> editorViewModel.updateSimpleBackground(line.id, text) },
-                        onUpdateAgent = { agent -> editorViewModel.updateAgent(line.id, agent) }
-                    )
+                },
+                onSkip = {
+                    coachPrefs.edit().putBoolean(KEY_COACH_MARK_SEEN, true).apply()
+                    showCoachMark = false
                 }
-                item { Spacer(Modifier.height(12.dp)) }
-            }
+            )
         }
-
-        // Bottom transport & timing control panel
-        EditorBottomControlPanel(
-            songDurationMs = song.duration.coerceAtLeast(1L),
-            currentPositionMs = if (isCurrentSong) currentPosition else 0L,
-            isPlaying = isCurrentSong && isPlayerPlaying,
-            canStamp = isCurrentSong && !editState.isBlankDraftMode && selectedLine != null,
-            canUndo = editState.canUndo,
-            canRedo = editState.canRedo,
-            isContinuous = false,
-            showSameStartToggle = editorViewModel.hasSameStartPeers(editState.selectedLineId),
-            syncSameStart = editState.syncSameStartLines,
-            selectedIndex = selectedLineIndex,
-            totalLines = lines.size,
-            playbackSpeed = playbackSpeed,
-            cardBackground = cardBackground,
-            onTogglePlay = {
-                if (!isCurrentSong) {
-                    playerViewModel.playSong(song)
-                } else {
-                    playerViewModel.togglePlayPause()
-                }
-            },
-            onSeek = { pos ->
-                if (isCurrentSong) playerViewModel.seekTo(pos)
-            },
-            onToggleSpeed = {
-                val next = when {
-                    playbackSpeed < 0.7f -> 0.75f
-                    playbackSpeed < 0.9f -> 1.0f
-                    playbackSpeed < 1.15f -> 1.25f
-                    else -> 0.5f
-                }
-                playbackSpeed = next
-                playerViewModel.setPlaybackSpeed(next)
-            },
-            onStampStart = {
-                followPlayback = false
-                editorViewModel.stampStartAt(currentPosition)
-            },
-            onToggleContinuous = {
-                followPlayback = false
-                editorViewModel.stampNextAt(currentPosition)
-            },
-            onStampEnd = {
-                followPlayback = false
-                editorViewModel.stampEndAt(currentPosition)
-            },
-            onShiftDelta = { delta ->
-                followPlayback = false
-                editorViewModel.shiftSelected(delta)
-            },
-            onUndo = { editorViewModel.undo() },
-            onRedo = { editorViewModel.redo() },
-            onAddLine = { editorViewModel.insertLineAfterSelected() },
-            onDeleteSelectedLine = {
-                selectedLine?.let { editorViewModel.requestDeleteLine(it.id) }
-            },
-            onToggleSyncSameStart = {
-                editorViewModel.setSyncSameStartLines(!editState.syncSameStartLines)
-            }
-        )
     }
 
     // Dialogs (all rendered inside Miuix Scaffold's overlay host, fixing B6)
@@ -477,42 +734,241 @@ internal fun LyricTimingEditorScreen(
         onDiscardUnsaved = { editorViewModel.discardUnsavedAndProceed(it) },
         onSaveUnsaved = { editorViewModel.saveAndProceed(it) },
         onConfirmDelete = { editorViewModel.confirmDelete(it) },
-        onConfirmRetokenize = { id, text -> editorViewModel.confirmRetokenize(id, text) }
+        onConfirmRetokenize = { id, text -> editorViewModel.confirmRetokenize(id, text) },
+        onInsertLineBefore = { lineId ->
+            editorViewModel.dismissDialog()
+            editorViewModel.insertLineBefore(lineId)
+            pendingAutoFocusLineId = editorViewModel.uiState.value.editState.selectedLineId
+        },
+        onInsertLineAfter = { lineId ->
+            editorViewModel.dismissDialog()
+            editorViewModel.insertLineAfter(lineId)
+            pendingAutoFocusLineId = editorViewModel.uiState.value.editState.selectedLineId
+        },
+        onDeleteLineFromMenu = { lineId ->
+            editorViewModel.requestDeleteLine(lineId)
+        }
+    )
+}
+
+@Composable
+private fun SourceTagBadge(
+    source: LyricSource,
+    format: LyricFormat,
+    isCacheCopy: Boolean,
+    isBlankDraft: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val parts = resolveSourceLabelParts(
+        source = source,
+        format = format,
+        isCacheCopy = isCacheCopy,
+        isBlankDraft = isBlankDraft
+    )
+    EllaMiuixChip(
+        selected = true,
+        onClick = onClick,
+        horizontalPadding = 10.dp,
+        verticalPadding = 6.dp,
+        modifier = modifier
+    ) { color ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = parts.prefix,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (parts.readOnlySuffix != null) {
+                Text(
+                    text = parts.readOnlySuffix,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = color,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+private data class SourceLabelParts(
+    val prefix: String,
+    val readOnlySuffix: String? = null
+)
+
+@Composable
+private fun resolveSourceLabelParts(
+    source: LyricSource,
+    format: LyricFormat,
+    isCacheCopy: Boolean,
+    isBlankDraft: Boolean
+): SourceLabelParts {
+    if (isCacheCopy) {
+        val full = stringResource(R.string.lyric_timing_editor_source_cache_readonly)
+        return splitReadOnlySuffix(full)
+    }
+    if (isBlankDraft) return SourceLabelParts(stringResource(R.string.lyric_timing_editor_source_new))
+    val fmtName = when (format) {
+        LyricFormat.TTML -> "TTML"
+        LyricFormat.ELRC -> "ELRC"
+        LyricFormat.LRC -> "LRC"
+        LyricFormat.PLAIN_TEXT -> "TXT"
+        else -> format.name
+    }
+    return when (source) {
+        is LyricSource.ExternalFile, is LyricSource.ExternalDocumentUri ->
+            SourceLabelParts(stringResource(R.string.lyric_timing_editor_source_external, fmtName))
+        is LyricSource.EmbeddedTag -> {
+            val label = stringResource(R.string.lyric_timing_editor_source_embedded, fmtName)
+            if (source.isReadOnly) splitReadOnlySuffix(label) else SourceLabelParts(label)
+        }
+        is LyricSource.EmbeddedStpp ->
+            splitReadOnlySuffix(stringResource(R.string.lyric_timing_editor_source_stpp))
+        is LyricSource.Online, is LyricSource.RemoteSidecarCache ->
+            splitReadOnlySuffix(stringResource(R.string.lyric_timing_editor_source_online))
+        LyricSource.InMemory ->
+            SourceLabelParts(stringResource(R.string.lyric_timing_editor_source_new))
+    }
+}
+
+private fun splitReadOnlySuffix(full: String): SourceLabelParts {
+    val sep = " · "
+    val idx = full.lastIndexOf(sep)
+    if (idx <= 0) return SourceLabelParts(full)
+    return SourceLabelParts(
+        prefix = full.substring(0, idx),
+        readOnlySuffix = full.substring(idx)
     )
 }
 
 @Composable
 private fun BlankDraftInputArea(
     rawText: String,
+    enabled: Boolean,
+    cardBackground: Color,
     onRawTextChange: (String) -> Unit,
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val scrollState = rememberScrollState()
+    var isFocused by remember { mutableStateOf(false) }
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = rawText, selection = TextRange(rawText.length)))
+    }
+    if (textFieldValue.text != rawText) {
+        textFieldValue = TextFieldValue(text = rawText, selection = TextRange(rawText.length))
+    }
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var viewportHeightPx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(textFieldValue.selection, textLayoutResult, viewportHeightPx) {
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        if (viewportHeightPx <= 0) return@LaunchedEffect
+        val offset = textFieldValue.selection.end.coerceIn(0, textFieldValue.text.length)
+        val cursorRect = layout.getCursorRect(offset)
+        val topVisible = scrollState.value.toFloat()
+        val bottomVisible = topVisible + viewportHeightPx
+        val margin = 24f
+        when {
+            cursorRect.bottom + margin > bottomVisible -> {
+                val target = (cursorRect.bottom + margin - viewportHeightPx).roundToInt()
+                    .coerceIn(0, scrollState.maxValue)
+                scrollState.animateScrollTo(target)
+            }
+            cursorRect.top - margin < topVisible -> {
+                val target = (cursorRect.top - margin).roundToInt()
+                    .coerceIn(0, scrollState.maxValue)
+                scrollState.animateScrollTo(target)
+            }
+        }
+    }
+
+    val borderColor = if (isFocused) {
+        MiuixTheme.colorScheme.primary
+    } else {
+        MiuixTheme.colorScheme.outline.copy(alpha = 0.25f)
+    }
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = stringResource(R.string.lyric_timing_editor_blank_draft_hint),
-            fontSize = 13.sp,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-        )
-        TextField(
-            value = rawText,
-            onValueChange = onRawTextChange,
-            label = stringResource(R.string.lyric_timing_editor_text),
-            singleLine = false,
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-        )
+                .clip(RoundedCornerShape(16.dp))
+                .background(cardBackground)
+                .border(1.5.dp, borderColor, RoundedCornerShape(16.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { focusRequester.requestFocus() }
+                .padding(14.dp)
+                .onSizeChanged { viewportHeightPx = it.height },
+            contentAlignment = Alignment.TopStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState),
+                contentAlignment = Alignment.TopStart
+            ) {
+                BasicTextField(
+                    value = textFieldValue,
+                    onValueChange = { next ->
+                        textFieldValue = next
+                        if (next.text != rawText) {
+                            onRawTextChange(next.text)
+                        }
+                    },
+                    enabled = enabled,
+                    textStyle = TextStyle(
+                        color = MiuixTheme.colorScheme.onSurface,
+                        fontSize = 16.sp,
+                        lineHeight = 24.sp
+                    ),
+                    cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { isFocused = it.isFocused },
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.TopStart
+                        ) {
+                            if (textFieldValue.text.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.lyric_timing_editor_blank_draft_hint),
+                                    fontSize = 15.sp,
+                                    lineHeight = 22.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f)
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
+                )
+            }
+        }
         EllaMiuixActionRow(
             actions = listOf(
                 EllaMiuixAction(
                     text = stringResource(R.string.lyric_timing_editor_blank_draft_confirm),
                     onClick = onConfirm,
                     primary = true,
-                    enabled = rawText.isNotBlank()
+                    enabled = enabled && rawText.isNotBlank()
                 )
             ),
             modifier = Modifier.fillMaxWidth()
@@ -528,20 +984,30 @@ private fun DocumentLineCard(
     isSelected: Boolean,
     isActive: Boolean,
     isWordMode: Boolean,
+    isWordDraftLine: Boolean,
+    shouldAutoFocusLineText: Boolean,
+    onConsumedAutoFocus: () -> Unit,
+    enabled: Boolean,
     selectedWordIndex: Int,
     editability: LineEditability?,
     cardBackground: Color,
+    canStampBackground: Boolean,
+    modifier: Modifier = Modifier,
     onSelect: () -> Unit,
-    onLongClickDelete: () -> Unit,
+    onOpenLineActions: () -> Unit,
     onSelectWord: (Int) -> Unit,
     onLongClickWordDelete: (Int) -> Unit,
+    onCommitWordDraft: (String) -> Unit,
     onUpdatePrimaryText: (String) -> Unit,
     onUpdateWordText: (Int, String) -> Unit,
     onRequestRetokenize: () -> Unit,
     onUpdateTranslation: (String) -> Unit,
     onUpdateTransliteration: (String) -> Unit,
     onUpdateBackground: (String) -> Unit,
-    onUpdateAgent: (String?) -> Unit
+    onStampBackgroundStart: () -> Unit,
+    onStampBackgroundEnd: () -> Unit,
+    onUpdateAgent: (String?) -> Unit,
+    onFieldFocused: () -> Unit
 ) {
     val startMs = line.effectiveStartMs()
     val endMs = line.effectiveEndMs()
@@ -550,28 +1016,35 @@ private fun DocumentLineCard(
         isActive -> MiuixTheme.colorScheme.primary.copy(alpha = 0.07f)
         else -> cardBackground
     }
+    val primary = line.primary
+    val agentLabel = (primary?.agentIds ?: line.backgrounds.firstOrNull()?.agentIds.orEmpty())
+        .joinToString(", ")
+
+    var showMoreFields by remember(line.id) { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(containerColor)
             .combinedClickable(
+                enabled = enabled,
                 onClick = onSelect,
-                onLongClick = onLongClickDelete
+                onLongClick = onOpenLineActions
             )
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Header row: line number + timestamp or "缺时间" badge + agent tag
+        // Header row: line number + timestamp/"缺时间" + agent badge + "⋯" menu on selected card
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
+            FlowRow(
+                modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = "#${index + 1}",
@@ -603,7 +1076,19 @@ private fun DocumentLineCard(
                         color = MiuixTheme.colorScheme.primary
                     )
                 }
-                if (line.primary == null && line.backgrounds.isNotEmpty()) {
+                if (agentLabel.isNotBlank()) {
+                    Text(
+                        text = agentLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+                if (primary == null && line.backgrounds.isNotEmpty()) {
                     Text(
                         text = stringResource(R.string.lyric_timing_editor_independent_bg_label),
                         fontSize = 11.sp,
@@ -611,20 +1096,27 @@ private fun DocumentLineCard(
                     )
                 }
             }
-            val agentLabel = (line.primary?.agentIds ?: line.backgrounds.firstOrNull()?.agentIds.orEmpty())
-                .joinToString(", ")
-            if (agentLabel.isNotBlank()) {
-                Text(
-                    text = agentLabel,
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
+            if (isSelected) {
+                IconButton(
+                    onClick = onOpenLineActions,
+                    enabled = enabled,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = EllaIcons.More,
+                        contentDescription = stringResource(R.string.lyric_timing_editor_line_actions),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
-        // Primary text preview (with explicit Ruby shown read-only; never guessed from pronunciationWords)
-        val primary = line.primary
-        if (primary != null) {
+        // Non-selected preview OR read-only complex preview (no duplicate preview for simple editable fields!)
+        val showPrimaryPreview = !isSelected ||
+            isWordMode ||
+            editability?.primaryText == PrimaryTextEditability.COMPLEX_RUBY_READ_ONLY
+        if (primary != null && showPrimaryPreview && !isWordDraftLine) {
             Text(
                 text = primary.fullText().ifBlank { "—" },
                 fontSize = 15.sp,
@@ -647,40 +1139,51 @@ private fun DocumentLineCard(
             }
         }
 
-        // Background preview (independent or attached)
-        line.backgrounds.forEach { bg ->
-            Text(
-                text = "(${bg.fullText()})",
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-        }
-
-        // Translation / Transliteration preview
-        primary?.translations?.forEach { tr ->
-            val t = tr.fullText()
-            if (t.isNotBlank()) {
-                Text(
-                    text = t,
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
+        val showBgPreview = !isSelected || editability?.background == FieldEditability.COMPLEX_READ_ONLY
+        if (showBgPreview) {
+            line.backgrounds.forEach { bg ->
+                val bgText = bg.fullText()
+                if (bgText.isNotBlank()) {
+                    Text(
+                        text = "${stringResource(R.string.lyric_timing_editor_background_text)}: $bgText",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
             }
         }
-        primary?.transliterations?.forEach { tl ->
-            val t = tl.fullText()
-            if (t.isNotBlank()) {
-                Text(
-                    text = t,
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f)
-                )
+
+        val showTrPreview = !isSelected || editability?.translation == FieldEditability.COMPLEX_READ_ONLY
+        if (showTrPreview) {
+            primary?.translations?.forEach { tr ->
+                val t = tr.fullText()
+                if (t.isNotBlank()) {
+                    Text(
+                        text = t,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+            }
+        }
+
+        val showTlPreview = !isSelected || editability?.transliteration == FieldEditability.COMPLEX_READ_ONLY
+        if (showTlPreview) {
+            primary?.transliterations?.forEach { tl ->
+                val t = tl.fullText()
+                if (t.isNotBlank()) {
+                    Text(
+                        text = t,
+                        fontSize = 11.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f)
+                    )
+                }
             }
         }
 
         // Expanded editing controls when this line is selected
         if (isSelected && editability != null) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
             if (editability.hasAnyComplexField) {
                 Text(
                     text = stringResource(R.string.lyric_timing_editor_complex_hint),
@@ -689,96 +1192,65 @@ private fun DocumentLineCard(
                 )
             }
 
-            when (editability.primaryText) {
-                PrimaryTextEditability.SIMPLE_LINE -> {
-                    TextField(
-                        value = primary?.fullText().orEmpty(),
-                        onValueChange = onUpdatePrimaryText,
-                        label = stringResource(R.string.lyric_timing_editor_line_text),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                PrimaryTextEditability.SIMPLE_WORD -> {
-                    val units = primary?.units.orEmpty()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.lyric_timing_editor_word_mode_hint),
-                            fontSize = 11.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        EllaMiuixChip(
-                            selected = false,
-                            onClick = onRequestRetokenize,
-                            horizontalPadding = 10.dp,
-                            verticalPadding = 4.dp
-                        ) { color ->
-                            Text(
-                                stringResource(R.string.lyric_timing_editor_retokenize),
-                                fontSize = 11.sp,
-                                color = color
-                            )
-                        }
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        units.forEachIndexed { wIdx, unit ->
-                            val wordSelected = wIdx == selectedWordIndex
-                            EllaMiuixChip(
-                                selected = wordSelected,
-                                onClick = { onSelectWord(wIdx) },
-                                onLongClick = { onLongClickWordDelete(wIdx) },
-                                horizontalPadding = 10.dp,
-                                verticalPadding = 6.dp
-                            ) { color ->
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = unit.text.ifEmpty { "␣" },
-                                        fontSize = 13.sp,
-                                        fontWeight = if (wordSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = color
-                                    )
-                                    Text(
-                                        text = unit.startMs?.let { LyricEditTokenizer.formatTimingDisplay(it) } ?: "--:--",
-                                        fontSize = 9.sp,
-                                        color = color.copy(alpha = 0.75f)
-                                    )
-                                }
+            val scope = rememberCoroutineScope()
+
+            if (isWordDraftLine) {
+                WordDraftLineField(
+                    lineId = line.id,
+                    enabled = enabled,
+                    onCommit = onCommitWordDraft,
+                    onFieldFocused = onFieldFocused
+                )
+            } else {
+                when (editability.primaryText) {
+                    PrimaryTextEditability.SIMPLE_LINE -> {
+                        val lineFocusRequester = remember(line.id) { FocusRequester() }
+                        val bringIntoViewRequester = remember(line.id) { BringIntoViewRequester() }
+                        LaunchedEffect(shouldAutoFocusLineText) {
+                            if (shouldAutoFocusLineText) {
+                                lineFocusRequester.requestFocus()
+                                onConsumedAutoFocus()
                             }
                         }
-                    }
-                    units.getOrNull(selectedWordIndex)?.let { activeUnit ->
                         TextField(
-                            value = activeUnit.text,
-                            onValueChange = { onUpdateWordText(selectedWordIndex, it) },
-                            label = stringResource(R.string.lyric_timing_editor_selected_word),
-                            modifier = Modifier.fillMaxWidth()
+                            value = primary?.fullText().orEmpty(),
+                            onValueChange = onUpdatePrimaryText,
+                            label = stringResource(R.string.lyric_timing_editor_line_text),
+                            enabled = enabled,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(bringIntoViewRequester)
+                                .focusRequester(lineFocusRequester)
+                                .onFocusChanged { fs ->
+                                    if (fs.isFocused) {
+                                        onFieldFocused()
+                                        scope.launch { bringIntoViewRequester.bringIntoView() }
+                                    }
+                                }
                         )
                     }
-                }
-                PrimaryTextEditability.COMPLEX_RUBY_READ_ONLY -> {
-                    if (isWordMode && primary != null && primary.units.isNotEmpty()) {
+                    PrimaryTextEditability.SIMPLE_WORD -> {
+                        val units = primary?.units.orEmpty()
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            primary.units.forEachIndexed { wIdx, unit ->
+                            units.forEachIndexed { wIdx, unit ->
                                 val wordSelected = wIdx == selectedWordIndex
                                 EllaMiuixChip(
                                     selected = wordSelected,
                                     onClick = { onSelectWord(wIdx) },
+                                    onLongClick = { onLongClickWordDelete(wIdx) },
                                     horizontalPadding = 10.dp,
                                     verticalPadding = 6.dp
                                 ) { color ->
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(text = unit.text, fontSize = 13.sp, color = color)
+                                        Text(
+                                            text = unit.text.ifEmpty { "␣" },
+                                            fontSize = 13.sp,
+                                            fontWeight = if (wordSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = color
+                                        )
                                         Text(
                                             text = unit.startMs?.let { LyricEditTokenizer.formatTimingDisplay(it) } ?: "--:--",
                                             fontSize = 9.sp,
@@ -788,46 +1260,314 @@ private fun DocumentLineCard(
                                 }
                             }
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val activeUnit = units.getOrNull(selectedWordIndex)
+                            if (activeUnit != null) {
+                                val wordBringIntoView = remember(line.id, selectedWordIndex) { BringIntoViewRequester() }
+                                TextField(
+                                    value = activeUnit.text,
+                                    onValueChange = { onUpdateWordText(selectedWordIndex, it) },
+                                    label = stringResource(R.string.lyric_timing_editor_selected_word),
+                                    singleLine = true,
+                                    enabled = enabled,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .bringIntoViewRequester(wordBringIntoView)
+                                        .onFocusChanged { fs ->
+                                            if (fs.isFocused) {
+                                                onFieldFocused()
+                                                scope.launch { wordBringIntoView.bringIntoView() }
+                                            }
+                                        }
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            EllaMiuixChip(
+                                selected = false,
+                                onClick = { if (enabled) onRequestRetokenize() },
+                                horizontalPadding = 10.dp,
+                                verticalPadding = 8.dp
+                            ) { color ->
+                                Text(
+                                    stringResource(R.string.lyric_timing_editor_retokenize),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    color = color
+                                )
+                            }
+                        }
                     }
+                    PrimaryTextEditability.COMPLEX_RUBY_READ_ONLY -> {
+                        if (isWordMode && primary != null && primary.units.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                primary.units.forEachIndexed { wIdx, unit ->
+                                    val wordSelected = wIdx == selectedWordIndex
+                                    EllaMiuixChip(
+                                        selected = wordSelected,
+                                        onClick = { onSelectWord(wIdx) },
+                                        horizontalPadding = 10.dp,
+                                        verticalPadding = 6.dp
+                                    ) { color ->
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(text = unit.text, fontSize = 13.sp, color = color)
+                                            Text(
+                                                text = unit.startMs?.let { LyricEditTokenizer.formatTimingDisplay(it) } ?: "--:--",
+                                                fontSize = 9.sp,
+                                                color = color.copy(alpha = 0.75f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    PrimaryTextEditability.NO_PRIMARY -> Unit
                 }
-                PrimaryTextEditability.NO_PRIMARY -> Unit
             }
 
-            // Simple companion fields (only editable when FieldEditability.SIMPLE)
-            if (primary != null && editability.translation == FieldEditability.SIMPLE) {
+            // Optional fields: show existing non-empty fields directly; collapse empty fields under "More fields"
+            val trValue = primary?.translations?.firstOrNull()?.fullText().orEmpty()
+            val tlValue = primary?.transliterations?.firstOrNull()?.fullText().orEmpty()
+            val bgVocal = line.backgrounds.firstOrNull()
+            val bgValue = bgVocal?.fullText().orEmpty()
+            val currentAgent = (primary?.agentIds ?: bgVocal?.agentIds.orEmpty()).firstOrNull().orEmpty()
+
+            val canEditTr = primary != null && editability.translation == FieldEditability.SIMPLE
+            val canEditTl = primary != null && editability.transliteration == FieldEditability.SIMPLE
+            val canEditBg = editability.background == FieldEditability.SIMPLE
+            val canEditAgent = editability.agent == FieldEditability.SIMPLE
+
+            val hasEmptyOptionalFields = (canEditTr && trValue.isBlank()) ||
+                (canEditTl && tlValue.isBlank()) ||
+                (canEditBg && bgValue.isBlank()) ||
+                (canEditAgent && currentAgent.isBlank())
+
+            if (canEditTr && (trValue.isNotBlank() || showMoreFields)) {
+                val bringIntoView = remember(line.id) { BringIntoViewRequester() }
                 TextField(
-                    value = primary.translations.firstOrNull()?.fullText().orEmpty(),
+                    value = trValue,
                     onValueChange = onUpdateTranslation,
                     label = stringResource(R.string.lyric_timing_editor_translation),
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(bringIntoView)
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) {
+                                onFieldFocused()
+                                scope.launch { bringIntoView.bringIntoView() }
+                            }
+                        }
                 )
             }
-            if (primary != null && editability.transliteration == FieldEditability.SIMPLE) {
+            if (canEditTl && (tlValue.isNotBlank() || showMoreFields)) {
+                val bringIntoView = remember(line.id) { BringIntoViewRequester() }
                 TextField(
-                    value = primary.transliterations.firstOrNull()?.fullText().orEmpty(),
+                    value = tlValue,
                     onValueChange = onUpdateTransliteration,
                     label = stringResource(R.string.lyric_timing_editor_pronunciation),
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(bringIntoView)
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) {
+                                onFieldFocused()
+                                scope.launch { bringIntoView.bringIntoView() }
+                            }
+                        }
                 )
             }
-            if (editability.background == FieldEditability.SIMPLE) {
+            if (canEditBg && (bgValue.isNotBlank() || showMoreFields)) {
+                val bringIntoView = remember(line.id) { BringIntoViewRequester() }
                 TextField(
-                    value = line.backgrounds.firstOrNull()?.fullText().orEmpty(),
+                    value = bgValue,
                     onValueChange = onUpdateBackground,
                     label = stringResource(R.string.lyric_timing_editor_background_text),
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(bringIntoView)
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) {
+                                onFieldFocused()
+                                scope.launch { bringIntoView.bringIntoView() }
+                            }
+                        }
                 )
+                if (bgValue.isNotBlank()) {
+                    val bgStartText = bgVocal?.startMs?.let { LyricEditTokenizer.formatTimingDisplay(it) } ?: "--:--"
+                    val bgEndText = bgVocal?.endMs?.let { LyricEditTokenizer.formatTimingDisplay(it) } ?: "--:--"
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EllaMiuixChip(
+                            selected = canStampBackground,
+                            onClick = { if (canStampBackground) onStampBackgroundStart() },
+                            horizontalPadding = 10.dp,
+                            verticalPadding = 5.dp
+                        ) { color ->
+                            Text(
+                                text = "${stringResource(R.string.lyric_timing_editor_background_start)} $bgStartText",
+                                fontSize = 11.sp,
+                                color = if (canStampBackground) color else color.copy(alpha = 0.4f)
+                            )
+                        }
+                        EllaMiuixChip(
+                            selected = canStampBackground,
+                            onClick = { if (canStampBackground) onStampBackgroundEnd() },
+                            horizontalPadding = 10.dp,
+                            verticalPadding = 5.dp
+                        ) { color ->
+                            Text(
+                                text = "${stringResource(R.string.lyric_timing_editor_background_end)} $bgEndText",
+                                fontSize = 11.sp,
+                                color = if (canStampBackground) color else color.copy(alpha = 0.4f)
+                            )
+                        }
+                    }
+                }
             }
-            if (editability.agent == FieldEditability.SIMPLE) {
-                val currentAgent = (primary?.agentIds ?: line.backgrounds.firstOrNull()?.agentIds.orEmpty())
-                    .firstOrNull().orEmpty()
+            if (canEditAgent && (currentAgent.isNotBlank() || showMoreFields)) {
+                val bringIntoView = remember(line.id) { BringIntoViewRequester() }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val noneLabel = stringResource(R.string.lyric_timing_editor_none)
+                    EllaMiuixChip(
+                        selected = currentAgent.isBlank(),
+                        onClick = { if (enabled) onUpdateAgent(null) },
+                        horizontalPadding = 10.dp,
+                        verticalPadding = 5.dp
+                    ) { color ->
+                        Text(noneLabel, fontSize = 12.sp, color = color)
+                    }
+                    listOf("v1", "v2", "v1000").forEach { preset ->
+                        EllaMiuixChip(
+                            selected = currentAgent == preset,
+                            onClick = { if (enabled) onUpdateAgent(preset) },
+                            horizontalPadding = 10.dp,
+                            verticalPadding = 5.dp
+                        ) { color ->
+                            Text(preset, fontSize = 12.sp, color = color)
+                        }
+                    }
+                }
                 TextField(
                     value = currentAgent,
                     onValueChange = { onUpdateAgent(it) },
                     label = stringResource(R.string.lyric_timing_editor_agent),
-                    modifier = Modifier.fillMaxWidth()
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(bringIntoView)
+                        .onFocusChanged { fs ->
+                            if (fs.isFocused) {
+                                onFieldFocused()
+                                scope.launch { bringIntoView.bringIntoView() }
+                            }
+                        }
                 )
             }
+
+            if (hasEmptyOptionalFields) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start
+                ) {
+                    EllaMiuixChip(
+                        selected = showMoreFields,
+                        onClick = { showMoreFields = !showMoreFields },
+                        horizontalPadding = 10.dp,
+                        verticalPadding = 5.dp
+                    ) { color ->
+                        Text(
+                            text = stringResource(
+                                if (showMoreFields) R.string.lyric_timing_editor_less_fields
+                                else R.string.lyric_timing_editor_more_fields
+                            ),
+                            fontSize = 11.sp,
+                            color = color
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WordDraftLineField(
+    lineId: String,
+    enabled: Boolean,
+    onCommit: (String) -> Unit,
+    onFieldFocused: () -> Unit
+) {
+    var draftText by remember(lineId) { mutableStateOf("") }
+    var hadFocus by remember(lineId) { mutableStateOf(false) }
+    var committed by remember(lineId) { mutableStateOf(false) }
+    val focusRequester = remember(lineId) { FocusRequester() }
+    val bringIntoView = remember(lineId) { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(lineId) {
+        focusRequester.requestFocus()
+    }
+
+    fun submit() {
+        if (committed) return
+        committed = true
+        onCommit(draftText)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TextField(
+            value = draftText,
+            onValueChange = { draftText = it },
+            label = stringResource(R.string.lyric_timing_editor_word_draft_placeholder),
+            singleLine = true,
+            enabled = enabled,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier = Modifier
+                .weight(1f)
+                .bringIntoViewRequester(bringIntoView)
+                .focusRequester(focusRequester)
+                .onFocusChanged { fs ->
+                    if (fs.isFocused) {
+                        hadFocus = true
+                        onFieldFocused()
+                        scope.launch { bringIntoView.bringIntoView() }
+                    } else if (hadFocus && !committed) {
+                        submit()
+                    }
+                }
+        )
+        IconButton(
+            onClick = { submit() },
+            enabled = enabled,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = EllaIcons.Ok,
+                contentDescription = stringResource(R.string.common_confirm),
+                tint = MiuixTheme.colorScheme.primary
+            )
         }
     }
 }
@@ -838,189 +1578,379 @@ private fun EditorBottomControlPanel(
     currentPositionMs: Long,
     isPlaying: Boolean,
     canStamp: Boolean,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    isContinuous: Boolean,
+    canShift: Boolean,
     showSameStartToggle: Boolean,
     syncSameStart: Boolean,
-    selectedIndex: Int,
-    totalLines: Int,
     playbackSpeed: Float,
     cardBackground: Color,
     onTogglePlay: () -> Unit,
+    onSeekBack: () -> Unit,
+    onSeekForward: () -> Unit,
     onSeek: (Long) -> Unit,
     onToggleSpeed: () -> Unit,
+    onLocatePlayback: () -> Unit,
     onStampStart: () -> Unit,
-    onToggleContinuous: () -> Unit,
+    onStampNext: () -> Unit,
     onStampEnd: () -> Unit,
     onShiftDelta: (Long) -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onAddLine: () -> Unit,
-    onDeleteSelectedLine: () -> Unit,
-    onToggleSyncSameStart: () -> Unit
+    onToggleSyncSameStart: () -> Unit,
+    onTimingActionsPositioned: (Rect) -> Unit,
+    onLocateButtonPositioned: (Rect) -> Unit
 ) {
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(cardBackground)
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // Seek row
-        Row(
+        val isNarrow = maxWidth < 360.dp
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            IconButton(onClick = onTogglePlay, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = if (isPlaying) EllaIcons.Pause else EllaIcons.Play,
-                    contentDescription = null,
-                    tint = MiuixTheme.colorScheme.primary
-                )
+            if (showSameStartToggle) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (syncSameStart) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            else MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (syncSameStart) {
+                                MiuixTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            } else {
+                                MiuixTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable(onClick = onToggleSyncSameStart)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SelectionCheck(
+                        selected = syncSameStart,
+                        size = 18.dp,
+                        unselectedColor = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.2f)
+                    )
+                    Text(
+                        text = stringResource(R.string.lyric_timing_editor_sync_same_start),
+                        fontSize = 12.sp,
+                        fontWeight = if (syncSameStart) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (syncSameStart) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
+                    )
+                }
             }
-            Text(
-                text = LyricEditTokenizer.formatTimingDisplay(currentPositionMs),
-                fontSize = 11.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
+
+            // Bottom Row 1: -2s | Play/Pause | +2s | Large bold current time | Speed | Locate
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 4.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EditorTransportTextButton(
+                    text = "-2s",
+                    onClick = onSeekBack,
+                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                )
+                IconButton(
+                    onClick = onTogglePlay,
+                    modifier = Modifier.size(if (isNarrow) 34.dp else 40.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) EllaIcons.Pause else EllaIcons.Play,
+                        contentDescription = stringResource(if (isPlaying) R.string.common_pause else R.string.common_play),
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(if (isNarrow) 24.dp else 28.dp)
+                    )
+                }
+                EditorTransportTextButton(
+                    text = "+2s",
+                    onClick = onSeekForward,
+                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                )
+                Text(
+                    text = LyricEditTokenizer.formatTimingDisplay(currentPositionMs),
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = if (isNarrow) 17.sp else 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 2.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                EditorTransportTextButton(
+                    text = "${if (playbackSpeed == 1.0f) "1.0" else playbackSpeed.toString()}x",
+                    onClick = onToggleSpeed,
+                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                )
+                IconButton(
+                    onClick = onLocatePlayback,
+                    modifier = Modifier
+                        .size(if (isNarrow) 34.dp else 40.dp)
+                        .onGloballyPositioned { onLocateButtonPositioned(it.boundsInRoot()) }
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_my_location),
+                        contentDescription = stringResource(R.string.player_locate_current_song),
+                        tint = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier.size(if (isNarrow) 20.dp else 23.dp)
+                    )
+                }
+            }
+
+            // Bottom Row 2: Dedicated progress slider
             Slider(
                 value = (currentPositionMs.toFloat() / songDurationMs.toFloat()).coerceIn(0f, 1f),
                 onValueChange = { fraction -> onSeek((fraction * songDurationMs).toLong()) },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxWidth()
             )
-            EllaMiuixChip(
-                selected = playbackSpeed != 1.0f,
-                onClick = onToggleSpeed,
-                horizontalPadding = 8.dp,
-                verticalPadding = 4.dp
-            ) { color ->
-                Text("${playbackSpeed}x", fontSize = 11.sp, color = color)
-            }
-        }
 
-        // Same-start LRC/ELRC group sync toggle (shown only when current line has same-start peers)
-        if (showSameStartToggle) {
+            // Bottom Row 3: -50 | Start | Next | End | +50
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { onTimingActionsPositioned(it.boundsInRoot()) },
+                horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 4.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                EllaMiuixChip(
-                    selected = syncSameStart,
-                    onClick = onToggleSyncSameStart,
-                    horizontalPadding = 10.dp,
-                    verticalPadding = 4.dp
-                ) { color ->
-                    Text(
-                        text = stringResource(R.string.lyric_timing_editor_sync_same_start),
-                        fontSize = 11.sp,
-                        color = color
-                    )
-                }
+                EditorTransportTextButton(
+                    text = "-50",
+                    onClick = { onShiftDelta(-50L) },
+                    enabled = canShift,
+                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                )
+                EditorTransportTextButton(
+                    text = stringResource(R.string.lyric_timing_editor_start),
+                    onClick = onStampStart,
+                    primary = canStamp,
+                    enabled = canStamp,
+                    horizontalPadding = if (isNarrow) 6.dp else 10.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                EditorTransportTextButton(
+                    text = stringResource(R.string.lyric_timing_editor_continuous),
+                    onClick = onStampNext,
+                    primary = canStamp,
+                    enabled = canStamp,
+                    horizontalPadding = if (isNarrow) 6.dp else 10.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                EditorTransportTextButton(
+                    text = stringResource(R.string.lyric_timing_editor_end),
+                    onClick = onStampEnd,
+                    primary = canStamp,
+                    enabled = canStamp,
+                    horizontalPadding = if (isNarrow) 6.dp else 10.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                EditorTransportTextButton(
+                    text = "+50",
+                    onClick = { onShiftDelta(50L) },
+                    enabled = canShift,
+                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorTransportTextButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 12.dp
+) {
+    val bgColor = when {
+        !enabled -> MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+        primary -> MiuixTheme.colorScheme.primary
+        else -> MiuixTheme.colorScheme.surfaceContainerHigh
+    }
+    val textColor = when {
+        !enabled -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.38f)
+        primary -> MiuixTheme.colorScheme.onPrimary
+        else -> MiuixTheme.colorScheme.onSurface
+    }
+    Text(
+        text = text,
+        color = textColor,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = horizontalPadding, vertical = 10.dp)
+    )
+}
+
+@Composable
+private fun EditorCoachMarkOverlay(
+    step: Int,
+    targetBounds: Rect?,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onSkip: () -> Unit
+) {
+    val density = LocalDensity.current
+    val primaryColor = MiuixTheme.colorScheme.primary
+    val title = when (step) {
+        0 -> stringResource(R.string.lyric_timing_editor_guide_step_1_title)
+        1 -> stringResource(R.string.lyric_timing_editor_guide_step_2_title)
+        2 -> stringResource(R.string.lyric_timing_editor_guide_step_3_title)
+        else -> stringResource(R.string.lyric_timing_editor_guide_step_4_title)
+    }
+    val desc = when (step) {
+        0 -> stringResource(R.string.lyric_timing_editor_guide_step_1_desc)
+        1 -> stringResource(R.string.lyric_timing_editor_guide_step_2_desc)
+        2 -> stringResource(R.string.lyric_timing_editor_guide_step_3_desc)
+        else -> stringResource(R.string.lyric_timing_editor_guide_step_4_desc)
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        val screenHeightPx = with(density) { maxHeight.toPx() }
+        val padPx = with(density) { 6.dp.toPx() }
+        val radiusPx = with(density) { 14.dp.toPx() }
+        val strokePx = with(density) { 2.dp.toPx() }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        ) {
+            drawRect(Color.Black.copy(alpha = 0.65f))
+            if (targetBounds != null && !targetBounds.isEmpty) {
+                val left = (targetBounds.left - padPx).coerceAtLeast(0f)
+                val top = (targetBounds.top - padPx).coerceAtLeast(0f)
+                val right = (targetBounds.right + padPx).coerceAtMost(size.width)
+                val bottom = (targetBounds.bottom + padPx).coerceAtMost(size.height)
+                val rectSize = Size((right - left).coerceAtLeast(0f), (bottom - top).coerceAtLeast(0f))
+                drawRoundRect(
+                    color = Color.Transparent,
+                    topLeft = Offset(left, top),
+                    size = rectSize,
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    blendMode = BlendMode.Clear
+                )
+                drawRoundRect(
+                    color = primaryColor,
+                    topLeft = Offset(left, top),
+                    size = rectSize,
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(width = strokePx)
+                )
             }
         }
 
-        // Primary timing action row: Start | Continuous | End | -100ms | +100ms
-        Row(
+        val showBelow = targetBounds == null || targetBounds.center.y < screenHeightPx * 0.5f
+        var cardHeightPx by remember { mutableIntStateOf(0) }
+        val marginPx = with(density) { 14.dp.toPx() }
+        val yOffsetPx = if (targetBounds == null || targetBounds.isEmpty) {
+            ((screenHeightPx - cardHeightPx) / 2f).roundToInt().coerceAtLeast(0)
+        } else if (showBelow) {
+            (targetBounds.bottom + padPx + marginPx).roundToInt()
+                .coerceIn(0, (screenHeightPx - cardHeightPx - marginPx).roundToInt().coerceAtLeast(0))
+        } else {
+            (targetBounds.top - padPx - marginPx - cardHeightPx).roundToInt()
+                .coerceIn(0, (screenHeightPx - cardHeightPx - marginPx).roundToInt().coerceAtLeast(0))
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 18.dp)
+                .offset { IntOffset(0, yOffsetPx) }
+                .onSizeChanged { cardHeightPx = it.height }
+                .clip(RoundedCornerShape(20.dp))
+                .background(MiuixTheme.colorScheme.surface)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            EllaMiuixChip(
-                selected = canStamp,
-                onClick = { if (canStamp) onStampStart() }
-            ) { color ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    stringResource(R.string.lyric_timing_editor_start),
-                    fontSize = 13.sp,
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${step + 1} / 4",
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (canStamp) color else color.copy(alpha = 0.4f)
+                    color = MiuixTheme.colorScheme.primary
                 )
             }
-            EllaMiuixChip(
-                selected = isContinuous,
-                onClick = onToggleContinuous
-            ) { color ->
-                Text(stringResource(R.string.lyric_timing_editor_continuous), fontSize = 13.sp, color = color)
-            }
-            EllaMiuixChip(
-                selected = false,
-                onClick = { if (canStamp) onStampEnd() }
-            ) { color ->
-                Text(
-                    stringResource(R.string.lyric_timing_editor_end),
-                    fontSize = 13.sp,
-                    color = if (canStamp) color else color.copy(alpha = 0.4f)
-                )
-            }
-            EllaMiuixChip(selected = false, onClick = { onShiftDelta(-100L) }) { color ->
-                Text("-100ms", fontSize = 12.sp, color = color)
-            }
-            EllaMiuixChip(selected = false, onClick = { onShiftDelta(100L) }) { color ->
-                Text("+100ms", fontSize = 12.sp, color = color)
-            }
-        }
-
-        // Utility row: Undo | Redo | Add line | Delete | Line counter
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = desc,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 EllaMiuixChip(
                     selected = false,
-                    onClick = { if (canUndo) onUndo() },
-                    horizontalPadding = 10.dp,
-                    verticalPadding = 5.dp
+                    onClick = onSkip,
+                    horizontalPadding = 12.dp,
+                    verticalPadding = 7.dp
                 ) { color ->
-                    Text(
-                        stringResource(R.string.lyric_timing_editor_undo),
-                        fontSize = 12.sp,
-                        color = if (canUndo) color else color.copy(alpha = 0.35f)
-                    )
+                    Text(stringResource(R.string.lyric_timing_editor_guide_skip), fontSize = 12.sp, color = color)
                 }
-                EllaMiuixChip(
-                    selected = false,
-                    onClick = { if (canRedo) onRedo() },
-                    horizontalPadding = 10.dp,
-                    verticalPadding = 5.dp
-                ) { color ->
-                    Text(
-                        stringResource(R.string.lyric_timing_editor_redo),
-                        fontSize = 12.sp,
-                        color = if (canRedo) color else color.copy(alpha = 0.35f)
-                    )
-                }
-                EllaMiuixChip(
-                    selected = false,
-                    onClick = onAddLine,
-                    horizontalPadding = 10.dp,
-                    verticalPadding = 5.dp
-                ) { color ->
-                    Text(stringResource(R.string.lyric_timing_editor_add_line), fontSize = 12.sp, color = color)
-                }
-                if (selectedIndex >= 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (step > 0) {
+                        EllaMiuixChip(
+                            selected = false,
+                            onClick = onPrev,
+                            horizontalPadding = 12.dp,
+                            verticalPadding = 7.dp
+                        ) { color ->
+                            Text(stringResource(R.string.lyric_timing_editor_guide_prev), fontSize = 12.sp, color = color)
+                        }
+                    }
                     EllaMiuixChip(
-                        selected = false,
-                        onClick = onDeleteSelectedLine,
-                        horizontalPadding = 10.dp,
-                        verticalPadding = 5.dp
+                        selected = true,
+                        onClick = onNext,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 7.dp
                     ) { color ->
-                        Text(stringResource(R.string.common_delete), fontSize = 12.sp, color = MiuixTheme.colorScheme.error)
+                        Text(
+                            text = stringResource(
+                                if (step < 3) R.string.lyric_timing_editor_guide_next
+                                else R.string.lyric_timing_editor_guide_done
+                            ),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = color
+                        )
                     }
                 }
-            }
-            if (totalLines > 0 && selectedIndex >= 0) {
-                Text(
-                    text = stringResource(R.string.lyric_timing_editor_selected_line, selectedIndex + 1, totalLines),
-                    fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
             }
         }
     }
@@ -1035,14 +1965,17 @@ private fun EditorDialogsHost(
     onImportFile: () -> Unit,
     onCreateBlank: () -> Unit,
     onExportFormat: (ExportFormat) -> Unit,
-    onSaveAsCopy: (com.ella.music.data.lyrics.export.PreparedOutput) -> Unit,
+    onSaveAsCopy: (PreparedOutput) -> Unit,
     onConfirmForceOverwrite: (com.ella.music.data.lyrics.edit.SaveDecision.ConfirmLossyOverwrite) -> Unit,
     onReloadFromDisk: () -> Unit,
     onWriteAudioTag: () -> Unit,
-    onDiscardUnsaved: (com.ella.music.viewmodel.UnsavedPendingAction) -> Unit,
-    onSaveUnsaved: (com.ella.music.viewmodel.UnsavedPendingAction) -> Unit,
+    onDiscardUnsaved: (UnsavedPendingAction) -> Unit,
+    onSaveUnsaved: (UnsavedPendingAction) -> Unit,
     onConfirmDelete: (EditorDeleteTarget) -> Unit,
-    onConfirmRetokenize: (String, String) -> Unit
+    onConfirmRetokenize: (String, String) -> Unit,
+    onInsertLineBefore: (String) -> Unit,
+    onInsertLineAfter: (String) -> Unit,
+    onDeleteLineFromMenu: (String) -> Unit
 ) {
     when (dialog) {
         EditorDialogState.None -> Unit
@@ -1055,12 +1988,13 @@ private fun EditorDialogsHost(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     availableSources.forEach { loaded ->
-                        val label = formatSourceTagLabel(
+                        val parts = resolveSourceLabelParts(
                             source = loaded.source,
                             format = loaded.document.sourceFormat,
                             isCacheCopy = false,
                             isBlankDraft = false
                         )
+                        val label = parts.prefix + (parts.readOnlySuffix ?: "")
                         DialogOptionRow(
                             text = label,
                             onClick = { onSwitchSource(loaded) }
@@ -1092,6 +2026,31 @@ private fun EditorDialogsHost(
                     ).forEach { (fmt, label) ->
                         DialogOptionRow(text = label, onClick = { onExportFormat(fmt) })
                     }
+                }
+            }
+        }
+
+        is EditorDialogState.LineActions -> {
+            EllaMiuixDialog(
+                show = true,
+                title = "#${dialog.oneBasedIndex}",
+                summary = dialog.previewText.takeIf { it.isNotBlank() },
+                onDismissRequest = onDismiss
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DialogOptionRow(
+                        text = stringResource(R.string.lyric_timing_editor_insert_above),
+                        onClick = { onInsertLineBefore(dialog.lineId) }
+                    )
+                    DialogOptionRow(
+                        text = stringResource(R.string.lyric_timing_editor_insert_below),
+                        onClick = { onInsertLineAfter(dialog.lineId) }
+                    )
+                    DialogOptionRow(
+                        text = stringResource(R.string.lyric_timing_editor_delete_this_line),
+                        textColor = MiuixTheme.colorScheme.error,
+                        onClick = { onDeleteLineFromMenu(dialog.lineId) }
+                    )
                 }
             }
         }
@@ -1128,21 +2087,31 @@ private fun EditorDialogsHost(
                     } else {
                         stringResource(R.string.lyric_timing_editor_force_overwrite)
                     }
-                    EllaMiuixActionRow(
-                        actions = listOf(
-                            EllaMiuixAction(
-                                text = overwriteLabel,
-                                onClick = { onConfirmForceOverwrite(dialog.decision) },
-                                dangerous = true,
-                                enabled = countdown == 0
-                            ),
-                            EllaMiuixAction(
-                                text = stringResource(R.string.lyric_timing_editor_save_as_copy),
-                                onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
-                                primary = true
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        TextButton(
+                            text = overwriteLabel,
+                            onClick = { onConfirmForceOverwrite(dialog.decision) },
+                            enabled = countdown == 0,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            colors = ButtonDefaults.textButtonColors(
+                                color = MiuixTheme.colorScheme.error,
+                                textColor = MiuixTheme.colorScheme.onError
                             )
                         )
-                    )
+                        TextButton(
+                            text = stringResource(R.string.lyric_timing_editor_save_as_copy),
+                            onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            colors = ButtonDefaults.textButtonColorsPrimary()
+                        )
+                    }
                 }
             }
         }
@@ -1175,7 +2144,10 @@ private fun EditorDialogsHost(
             EllaMiuixDialog(
                 show = true,
                 title = stringResource(R.string.lyric_timing_editor_readonly_title),
-                summary = stringResource(R.string.lyric_timing_editor_readonly_message),
+                summary = stringResource(
+                    if (dialog.decision.canWriteAudioTag) R.string.lyric_timing_editor_readonly_message
+                    else R.string.lyric_timing_editor_readonly_message_export_only
+                ),
                 onDismissRequest = onDismiss
             ) {
                 val actions = buildList {
@@ -1194,6 +2166,34 @@ private fun EditorDialogsHost(
                             primary = true
                         )
                     )
+                }
+                EllaMiuixActionRow(actions = actions)
+            }
+        }
+
+        is EditorDialogState.SaveFailed -> {
+            EllaMiuixDialog(
+                show = true,
+                title = stringResource(R.string.lyric_timing_editor_write_failed_title),
+                summary = dialog.reason ?: stringResource(R.string.lyric_timing_editor_write_failed_default),
+                onDismissRequest = onDismiss
+            ) {
+                val actions = buildList {
+                    add(
+                        EllaMiuixAction(
+                            text = stringResource(R.string.common_close),
+                            onClick = onDismiss
+                        )
+                    )
+                    dialog.recommendedCopy?.let { copy ->
+                        add(
+                            EllaMiuixAction(
+                                text = stringResource(R.string.lyric_timing_editor_save_as_copy),
+                                onClick = { onSaveAsCopy(copy) },
+                                primary = true
+                            )
+                        )
+                    }
                 }
                 EllaMiuixActionRow(actions = actions)
             }
@@ -1274,6 +2274,7 @@ private fun EditorDialogsHost(
 @Composable
 private fun DialogOptionRow(
     text: String,
+    textColor: Color = MiuixTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
     Box(
@@ -1288,51 +2289,21 @@ private fun DialogOptionRow(
             text = text,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = MiuixTheme.colorScheme.onSurface
+            color = textColor
         )
-    }
-}
-
-@Composable
-private fun formatSourceTagLabel(
-    source: LyricSource,
-    format: LyricFormat,
-    isCacheCopy: Boolean,
-    isBlankDraft: Boolean
-): String {
-    if (isCacheCopy) return stringResource(R.string.lyric_timing_editor_source_cache_readonly)
-    if (isBlankDraft) return stringResource(R.string.lyric_timing_editor_source_new)
-    val fmtName = when (format) {
-        LyricFormat.TTML -> "TTML"
-        LyricFormat.ELRC -> "ELRC"
-        LyricFormat.LRC -> "LRC"
-        LyricFormat.PLAIN_TEXT -> "TXT"
-        else -> format.name
-    }
-    return when (source) {
-        is LyricSource.ExternalFile, is LyricSource.ExternalDocumentUri ->
-            stringResource(R.string.lyric_timing_editor_source_external, fmtName)
-        is LyricSource.EmbeddedTag ->
-            stringResource(R.string.lyric_timing_editor_source_embedded, fmtName)
-        is LyricSource.EmbeddedStpp ->
-            stringResource(R.string.lyric_timing_editor_source_stpp)
-        is LyricSource.Online, is LyricSource.RemoteSidecarCache ->
-            stringResource(R.string.lyric_timing_editor_source_online)
-        LyricSource.InMemory ->
-            stringResource(R.string.lyric_timing_editor_source_new)
     }
 }
 
 @Composable
 private fun formatLossSummaryLines(
     impact: ImpactSummary?,
-    overwriteRisks: Set<com.ella.music.data.lyrics.edit.OverwriteRisk> = emptySet()
+    overwriteRisks: Set<OverwriteRisk> = emptySet()
 ): List<String> {
     val lines = mutableListOf<String>()
-    if (com.ella.music.data.lyrics.edit.OverwriteRisk.MULTI_VALUE_SAME_KEY in overwriteRisks) {
+    if (OverwriteRisk.MULTI_VALUE_SAME_KEY in overwriteRisks) {
         lines += stringResource(R.string.lyric_timing_editor_loss_multi_value_tag)
     }
-    if (com.ella.music.data.lyrics.edit.OverwriteRisk.TARGET_TAG_OCCUPIED in overwriteRisks) {
+    if (OverwriteRisk.TARGET_TAG_OCCUPIED in overwriteRisks) {
         lines += stringResource(R.string.lyric_timing_editor_loss_target_tag_occupied)
     }
     if (impact != null) {

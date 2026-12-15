@@ -63,6 +63,15 @@ internal sealed interface EditorDialogState {
     data class UnsavedChanges(val pendingAction: UnsavedPendingAction) : EditorDialogState
     data class DeleteConfirm(val target: EditorDeleteTarget) : EditorDialogState
     data class Retokenize(val lineId: String, val initialText: String) : EditorDialogState
+    data class LineActions(
+        val lineId: String,
+        val oneBasedIndex: Int,
+        val previewText: String
+    ) : EditorDialogState
+    data class SaveFailed(
+        val reason: String?,
+        val recommendedCopy: PreparedOutput?
+    ) : EditorDialogState
 }
 
 internal sealed interface EditorUiEvent {
@@ -493,12 +502,32 @@ internal class LyricTimingEditorViewModel(
         setDialog(EditorDialogState.ExportFormatPicker)
     }
 
+    fun openLineActionsMenu(lineId: String) {
+        if (_uiState.value.isSaving) return
+        val lines = session.state.document.lines
+        val index = lines.indexOfFirst { it.id == lineId }
+        if (index < 0) return
+        val line = lines[index]
+        val rawPreview = line.primary?.fullText()?.takeIf { it.isNotBlank() }
+            ?: line.backgrounds.firstOrNull()?.fullText()?.takeIf { it.isNotBlank() }
+            ?: ""
+        val truncated = if (rawPreview.length > 36) rawPreview.take(36) + "…" else rawPreview
+        setDialog(
+            EditorDialogState.LineActions(
+                lineId = lineId,
+                oneBasedIndex = index + 1,
+                previewText = truncated
+            )
+        )
+    }
+
     fun dismissDialog() {
         val currentDialog = _uiState.value.dialog
         if (currentDialog is EditorDialogState.LossyOverwriteConfirm ||
             currentDialog is EditorDialogState.ExternalConflict ||
             currentDialog is EditorDialogState.ReadOnlyTargetChoice ||
-            currentDialog is EditorDialogState.UnsavedChanges
+            currentDialog is EditorDialogState.UnsavedChanges ||
+            currentDialog is EditorDialogState.SaveFailed
         ) {
             pendingAfterSaveAction = null
         }
@@ -587,6 +616,10 @@ internal class LyricTimingEditorViewModel(
     fun requestSaveOriginal() {
         if (_uiState.value.isSaving) return
         val activeCoordinator = coordinator ?: return
+        session.state.pendingWordDraftLineId?.let {
+            session.discardEmptyWordDraftLine(it)
+            publishSession()
+        }
         if (session.state.isBlankDraftMode) {
             if (session.confirmBlankDraft() is EditResult.Rejected) {
                 emitToast(R.string.lyric_timing_editor_no_lines)
@@ -673,6 +706,10 @@ internal class LyricTimingEditorViewModel(
         if (_uiState.value.isSaving) return
         val activeCoordinator = coordinator ?: return
         setDialog(EditorDialogState.None)
+        session.state.pendingWordDraftLineId?.let {
+            session.discardEmptyWordDraftLine(it)
+            publishSession()
+        }
         if (session.state.isBlankDraftMode) {
             if (session.confirmBlankDraft() is EditResult.Rejected) {
                 emitToast(R.string.lyric_timing_editor_no_lines)
@@ -891,10 +928,17 @@ internal class LyricTimingEditorViewModel(
             is SaveDecision.Failed -> {
                 pendingSavedDocument = null
                 pendingSavedSessionToken = -1L
-                pendingAfterSaveAction = null
-                val msg = decision.message?.takeIf { it.isNotBlank() }
-                    ?: ctx.getString(R.string.song_more_metadata_save_failed)
-                _events.trySend(EditorUiEvent.ToastText(msg, longDuration = true))
+                val sanitized = sanitizeWriteFailureReason(decision.message)
+                val fallbackCopy = coordinator
+                    ?.prepareExportCopy(session.state, session.recommendedNewFormat())
+                    ?.let { it as? SaveDecision.ExportReadyForPicker }
+                    ?.output
+                setDialog(
+                    EditorDialogState.SaveFailed(
+                        reason = sanitized,
+                        recommendedCopy = fallbackCopy
+                    )
+                )
             }
         }
     }
@@ -983,5 +1027,13 @@ internal class LyricTimingEditorViewModel(
                 longDuration = longDuration
             )
         )
+    }
+
+    private fun sanitizeWriteFailureReason(rawMessage: String?): String? {
+        val trimmed = rawMessage?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        // Strip raw local storage paths like "/storage/emulated/0/...: EACCES (Permission denied)"
+        val pathPrefixMatch = Regex("""^/(?:storage|data|sdcard|mnt|proc|system)/\S+?:\s*(.+)$""").find(trimmed)
+        val cleaned = pathPrefixMatch?.groupValues?.getOrNull(1)?.trim() ?: trimmed
+        return cleaned.takeIf { it.isNotBlank() && !it.startsWith("/") }
     }
 }
