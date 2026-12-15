@@ -94,6 +94,7 @@ import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.document.TextUnit
 import com.ella.music.data.lyrics.edit.FieldEditability
 import com.ella.music.data.lyrics.edit.LineEditability
 import com.ella.music.data.lyrics.edit.LyricEditTokenizer
@@ -550,6 +551,9 @@ internal fun LyricTimingEditorScreen(
                         } else {
                             Modifier
                         }
+                        val displayUnits = remember(line, editState.isWordMode) {
+                            editorViewModel.displayWordUnits(line)
+                        }
                         DocumentLineCard(
                             line = line,
                             index = index,
@@ -557,6 +561,12 @@ internal fun LyricTimingEditorScreen(
                             isActive = isActive,
                             isWordMode = editState.isWordMode,
                             isWordDraftLine = editState.pendingWordDraftLineId == line.id,
+                            wordDraftText = if (editState.pendingWordDraftLineId == line.id) {
+                                editState.pendingWordDraftText
+                            } else {
+                                ""
+                            },
+                            displayWordUnits = displayUnits,
                             shouldAutoFocusLineText = pendingAutoFocusLineId == line.id,
                             onConsumedAutoFocus = {
                                 if (pendingAutoFocusLineId == line.id) pendingAutoFocusLineId = null
@@ -589,7 +599,8 @@ internal fun LyricTimingEditorScreen(
                             onLongClickWordDelete = { wordIdx ->
                                 if (isInteractive) editorViewModel.requestDeleteWord(line.id, wordIdx)
                             },
-                            onCommitWordDraft = { text -> editorViewModel.commitWordDraftLine(line.id, text) },
+                            onWordDraftTextChange = { text -> editorViewModel.updatePendingWordDraftText(line.id, text) },
+                            onCommitWordDraft = { editorViewModel.commitPendingWordDraft(line.id) },
                             onUpdatePrimaryText = { text -> editorViewModel.updatePrimaryLineText(line.id, text) },
                             onUpdateWordText = { wordIdx, text -> editorViewModel.updateWordText(line.id, wordIdx, text) },
                             onRequestRetokenize = { editorViewModel.openRetokenizeDialog(line.id) },
@@ -993,6 +1004,8 @@ private fun DocumentLineCard(
     isActive: Boolean,
     isWordMode: Boolean,
     isWordDraftLine: Boolean,
+    wordDraftText: String,
+    displayWordUnits: List<TextUnit>,
     shouldAutoFocusLineText: Boolean,
     onConsumedAutoFocus: () -> Unit,
     enabled: Boolean,
@@ -1005,7 +1018,8 @@ private fun DocumentLineCard(
     onOpenLineActions: () -> Unit,
     onSelectWord: (Int) -> Unit,
     onLongClickWordDelete: (Int) -> Unit,
-    onCommitWordDraft: (String) -> Unit,
+    onWordDraftTextChange: (String) -> Unit,
+    onCommitWordDraft: () -> Unit,
     onUpdatePrimaryText: (String) -> Unit,
     onUpdateWordText: (Int, String) -> Unit,
     onRequestRetokenize: () -> Unit,
@@ -1205,7 +1219,9 @@ private fun DocumentLineCard(
             if (isWordDraftLine) {
                 WordDraftLineField(
                     lineId = line.id,
+                    draftText = wordDraftText,
                     enabled = enabled,
+                    onDraftTextChange = onWordDraftTextChange,
                     onCommit = onCommitWordDraft,
                     onFieldFocused = onFieldFocused
                 )
@@ -1238,7 +1254,7 @@ private fun DocumentLineCard(
                         )
                     }
                     PrimaryTextEditability.SIMPLE_WORD -> {
-                        val units = primary?.units.orEmpty()
+                        val units = displayWordUnits
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1516,27 +1532,22 @@ private fun DocumentLineCard(
 }
 
 @Composable
-private fun WordDraftLineField(
+internal fun WordDraftLineField(
     lineId: String,
+    draftText: String,
     enabled: Boolean,
-    onCommit: (String) -> Unit,
+    onDraftTextChange: (String) -> Unit,
+    onCommit: () -> Unit,
     onFieldFocused: () -> Unit
 ) {
-    var draftText by remember(lineId) { mutableStateOf("") }
+    val context = LocalContext.current
     var hadFocus by remember(lineId) { mutableStateOf(false) }
-    var committed by remember(lineId) { mutableStateOf(false) }
     val focusRequester = remember(lineId) { FocusRequester() }
     val bringIntoView = remember(lineId) { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(lineId) {
         focusRequester.requestFocus()
-    }
-
-    fun submit() {
-        if (committed) return
-        committed = true
-        onCommit(draftText)
     }
 
     Row(
@@ -1546,12 +1557,12 @@ private fun WordDraftLineField(
     ) {
         TextField(
             value = draftText,
-            onValueChange = { draftText = it },
+            onValueChange = onDraftTextChange,
             label = stringResource(R.string.lyric_timing_editor_word_draft_placeholder),
             singleLine = true,
             enabled = enabled,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { submit() }),
+            keyboardActions = KeyboardActions(onDone = { onCommit() }),
             modifier = Modifier
                 .weight(1f)
                 .bringIntoViewRequester(bringIntoView)
@@ -1561,13 +1572,13 @@ private fun WordDraftLineField(
                         hadFocus = true
                         onFieldFocused()
                         scope.launch { bringIntoView.bringIntoView() }
-                    } else if (hadFocus && !committed) {
-                        submit()
+                    } else if (hadFocus && (context as? Activity)?.isChangingConfigurations != true) {
+                        onCommit()
                     }
                 }
         )
         IconButton(
-            onClick = { submit() },
+            onClick = onCommit,
             enabled = enabled,
             modifier = Modifier.size(36.dp)
         ) {

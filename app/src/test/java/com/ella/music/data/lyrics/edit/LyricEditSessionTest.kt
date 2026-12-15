@@ -671,4 +671,116 @@ class LyricEditSessionTest {
         // Primary timing untouched
         assertEquals(1000L, session.state.document.lines[0].primary?.startMs)
     }
+
+    @Test
+    fun wordDraftLine_persistsRawInputInSession_commitsNonEmptyBeforeSaveAndRemovesOnlyEmpty() {
+        val doc = LyricDocument(
+            sourceFormat = LyricFormat.LRC,
+            timingKind = LyricTimingKind.LINE,
+            lines = listOf(
+                DocumentLine(
+                    id = "L1",
+                    startMs = 1000L,
+                    primary = Vocal("V1", startMs = 1000L, units = listOf(TextUnit("夏夜的风")))
+                )
+            )
+        )
+        val session = LyricEditSession(LoadedLyrics(doc, LyricSource.InMemory))
+        session.setWordMode(true)
+        assertFalse(session.state.hasUnsavedChanges)
+
+        // Insert above -> draft line created; typing into draft marks unsaved without losing text
+        assertEquals(EditResult.Applied, session.insertLineBefore("L1"))
+        val draftId = session.state.pendingWordDraftLineId!!
+        session.updatePendingWordDraftText(draftId, "777123")
+        assertTrue(session.state.hasUnsavedChanges)
+        assertEquals("777123", session.state.pendingWordDraftText)
+
+        // Switching lines / triggering save resolves non-empty draft instead of discarding it
+        assertEquals(EditResult.Applied, session.resolvePendingWordDraft())
+        assertNull(session.state.pendingWordDraftLineId)
+        assertEquals("", session.state.pendingWordDraftText)
+        assertEquals(2, session.state.document.lines.size)
+        assertEquals("777123", session.state.document.lines[0].primary?.fullText())
+        assertNull(session.state.document.lines[0].effectiveStartMs())
+
+        // ExportPlanner sees missing start time on line 1 (draft is kept, not dropped)
+        val plan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = session.state.loaded,
+                revision = session.state.revision,
+                original = session.state.baselineDocument,
+                intent = ExportIntent.SaveOriginal,
+                destination = TargetState.OriginalUnchanged
+            )
+        )
+        assertTrue(plan is ExportPlan.NeedsEdit)
+        assertEquals(
+            com.ella.music.data.lyrics.export.ReadablePosition.LineNumber(1),
+            (plan as ExportPlan.NeedsEdit).problem.position
+        )
+
+        // Inserting an empty draft and resolving removes it cleanly without leaving dirty state after undo
+        assertTrue(session.undo())
+        assertFalse(session.state.hasUnsavedChanges)
+        assertEquals(EditResult.Applied, session.insertLineBefore("L1"))
+        val emptyDraftId = session.state.pendingWordDraftLineId!!
+        assertEquals(EditResult.Applied, session.resolvePendingWordDraft(emptyDraftId))
+        assertEquals(1, session.state.document.lines.size)
+        assertFalse(session.state.hasUnsavedChanges)
+        assertFalse(session.state.canUndo)
+    }
+
+    @Test
+    fun wordModeBrowsing_doesNotMutateOrDirty_andFirstWordEditUndoesInOneStep() {
+        val doc = LyricDocument(
+            sourceFormat = LyricFormat.LRC,
+            timingKind = LyricTimingKind.LINE,
+            lines = listOf(
+                DocumentLine(
+                    id = "L1",
+                    startMs = 1000L,
+                    primary = Vocal("V1", startMs = 1000L, units = listOf(TextUnit("风吹过")))
+                ),
+                DocumentLine(
+                    id = "L2",
+                    startMs = 3000L,
+                    primary = Vocal("V2", startMs = 3000L, units = listOf(TextUnit("星空闪耀")))
+                )
+            )
+        )
+        val session = LyricEditSession(LoadedLyrics(doc, LyricSource.InMemory))
+
+        // Switching to word mode and selecting lines/words displays preview tokens with zero mutation
+        session.setWordMode(true)
+        assertEquals(listOf("风", "吹", "过"), session.displayWordUnits(session.state.document.lines[0]).map { it.text })
+        session.selectLine("L2")
+        session.selectWord("L2", 2)
+        assertEquals(2, session.state.selectedWordIndex)
+        assertFalse(session.state.hasUnsavedChanges)
+        assertFalse(session.state.canUndo)
+        assertEquals(1, session.state.document.lines[1].primary?.units?.size)
+
+        // First actual word edit (edit word text) materializes tokens + applies edit in ONE undo step
+        assertEquals(EditResult.Applied, session.updateWordText("L2", 2, "闪亮"))
+        assertEquals(listOf("星", "空", "闪亮", "耀"), session.state.document.lines[1].primary?.units?.map { it.text })
+        assertTrue(session.state.hasUnsavedChanges)
+        assertTrue(session.state.canUndo)
+
+        // A single undo restores the clean unmodified line-level state
+        assertTrue(session.undo())
+        assertFalse(session.state.hasUnsavedChanges)
+        assertFalse(session.state.canUndo)
+        assertEquals(1, session.state.document.lines[1].primary?.units?.size)
+        assertEquals("星空闪耀", session.state.document.lines[1].primary?.fullText())
+
+        // Same 1-step undo guarantee for word timing tap on an untokenized line
+        assertEquals(EditResult.Applied, session.stampWordContinuous("L1", 0, 1400L))
+        assertEquals(listOf("风", "吹", "过"), session.state.document.lines[0].primary?.units?.map { it.text })
+        assertEquals(1400L, session.state.document.lines[0].primary?.units?.get(0)?.endMs)
+        assertEquals(1400L, session.state.document.lines[0].primary?.units?.get(1)?.startMs)
+        assertTrue(session.undo())
+        assertFalse(session.state.hasUnsavedChanges)
+        assertFalse(session.state.canUndo)
+    }
 }

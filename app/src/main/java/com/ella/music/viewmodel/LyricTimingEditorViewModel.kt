@@ -7,11 +7,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
+import com.ella.music.data.lyrics.document.TextUnit
 import com.ella.music.data.lyrics.edit.AndroidLyricEditStorage
 import com.ella.music.data.lyrics.edit.EditRejectionReason
 import com.ella.music.data.lyrics.edit.EditResult
@@ -236,6 +238,8 @@ internal class LyricTimingEditorViewModel(
 
     fun lineEditability(lineId: String): LineEditability? = session.lineEditability(lineId)
 
+    fun displayWordUnits(line: DocumentLine): List<TextUnit> = session.displayWordUnits(line)
+
     fun hasSameStartPeers(lineId: String?): Boolean =
         lineId != null && session.hasSameStartPeers(lineId)
 
@@ -248,9 +252,6 @@ internal class LyricTimingEditorViewModel(
     fun selectLine(lineId: String?, wordIndex: Int = 0) {
         if (_uiState.value.isSaving) return
         session.selectLine(lineId, wordIndex)
-        if (session.state.isWordMode && session.state.pendingWordDraftLineId != lineId) {
-            lineId?.let { session.ensureLineTokenizedForWordMode(it) }
-        }
         publishSession()
     }
 
@@ -263,12 +264,6 @@ internal class LyricTimingEditorViewModel(
     fun setWordMode(enabled: Boolean) {
         if (_uiState.value.isSaving) return
         session.setWordMode(enabled)
-        if (enabled) {
-            val selectedId = session.state.selectedLineId
-            if (selectedId != null && selectedId != session.state.pendingWordDraftLineId) {
-                session.ensureLineTokenizedForWordMode(selectedId)
-            }
-        }
         publishSession()
     }
 
@@ -305,10 +300,10 @@ internal class LyricTimingEditorViewModel(
 
     fun stampStartAt(audioPositionMs: Long) {
         if (_uiState.value.isSaving) return
+        resolvePendingWordDraftIfNeeded()
         val fileTimeMs = session.audioPositionToFileTimeMs(audioPositionMs)
         val lineId = session.state.selectedLineId ?: return
         val result = if (session.state.isWordMode) {
-            session.ensureLineTokenizedForWordMode(lineId)
             session.stampWordStart(
                 lineId = lineId,
                 wordIndex = session.state.selectedWordIndex,
@@ -327,10 +322,10 @@ internal class LyricTimingEditorViewModel(
 
     fun stampNextAt(audioPositionMs: Long) {
         if (_uiState.value.isSaving) return
+        resolvePendingWordDraftIfNeeded()
         val fileTimeMs = session.audioPositionToFileTimeMs(audioPositionMs)
         val lineId = session.state.selectedLineId ?: return
         val result = if (session.state.isWordMode) {
-            session.ensureLineTokenizedForWordMode(lineId)
             session.stampWordContinuous(
                 lineId = lineId,
                 wordIndex = session.state.selectedWordIndex,
@@ -348,10 +343,10 @@ internal class LyricTimingEditorViewModel(
 
     fun stampEndAt(audioPositionMs: Long) {
         if (_uiState.value.isSaving) return
+        resolvePendingWordDraftIfNeeded()
         val fileTimeMs = session.audioPositionToFileTimeMs(audioPositionMs)
         val lineId = session.state.selectedLineId ?: return
         val result = if (session.state.isWordMode) {
-            session.ensureLineTokenizedForWordMode(lineId)
             session.stampWordEnd(
                 lineId = lineId,
                 wordIndex = session.state.selectedWordIndex,
@@ -419,8 +414,19 @@ internal class LyricTimingEditorViewModel(
 
     fun insertLineBefore(targetLineId: String) {
         if (_uiState.value.isSaving) return
-        session.state.pendingWordDraftLineId?.let { session.discardEmptyWordDraftLine(it) }
-        val result = session.insertLineBefore(targetLineId)
+        val linesBefore = session.state.document.lines
+        val targetIdx = linesBefore.indexOfFirst { it.id == targetLineId }
+        resolvePendingWordDraftIfNeeded()
+        val effectiveTargetId = if (session.state.document.lines.any { it.id == targetLineId }) {
+            targetLineId
+        } else {
+            session.state.document.lines.getOrNull(targetIdx)?.id
+        }
+        val result = if (effectiveTargetId != null) {
+            session.insertLineBefore(effectiveTargetId)
+        } else {
+            session.insertLineAfter(null)
+        }
         handleEditResult(result)
         val idx = session.state.document.lines.indexOfFirst { it.id == session.state.selectedLineId }
         if (idx >= 0) _scrollEvents.trySend(idx)
@@ -428,8 +434,15 @@ internal class LyricTimingEditorViewModel(
 
     fun insertLineAfter(targetLineId: String) {
         if (_uiState.value.isSaving) return
-        session.state.pendingWordDraftLineId?.let { session.discardEmptyWordDraftLine(it) }
-        val result = session.insertLineAfter(targetLineId)
+        val linesBefore = session.state.document.lines
+        val targetIdx = linesBefore.indexOfFirst { it.id == targetLineId }
+        resolvePendingWordDraftIfNeeded()
+        val result = if (session.state.document.lines.any { it.id == targetLineId }) {
+            session.insertLineAfter(targetLineId)
+        } else {
+            val prevId = if (targetIdx > 0) session.state.document.lines.getOrNull(targetIdx - 1)?.id else null
+            if (prevId != null) session.insertLineAfter(prevId) else session.insertLineBefore(null)
+        }
         handleEditResult(result)
         val idx = session.state.document.lines.indexOfFirst { it.id == session.state.selectedLineId }
         if (idx >= 0) _scrollEvents.trySend(idx)
@@ -443,6 +456,18 @@ internal class LyricTimingEditorViewModel(
         } else {
             handleEditResult(session.insertLineAfter(null))
         }
+    }
+
+    fun updatePendingWordDraftText(lineId: String, text: String) {
+        if (_uiState.value.isSaving) return
+        session.updatePendingWordDraftText(lineId, text)
+        publishSession()
+    }
+
+    fun commitPendingWordDraft(lineId: String) {
+        if (_uiState.value.isSaving) return
+        if (session.state.pendingWordDraftLineId != lineId) return
+        handleEditResult(session.resolvePendingWordDraft(lineId))
     }
 
     fun commitWordDraftLine(lineId: String, text: String) {
@@ -508,10 +533,14 @@ internal class LyricTimingEditorViewModel(
         val index = lines.indexOfFirst { it.id == lineId }
         if (index < 0) return
         val line = lines[index]
-        val rawPreview = line.primary?.fullText()?.takeIf { it.isNotBlank() }
-            ?: line.backgrounds.firstOrNull()?.fullText()?.takeIf { it.isNotBlank() }
-            ?: ""
-        val truncated = if (rawPreview.length > 36) rawPreview.take(36) + "…" else rawPreview
+        val rawPreview = if (session.state.pendingWordDraftLineId == lineId && session.state.pendingWordDraftText.isNotBlank()) {
+            session.state.pendingWordDraftText
+        } else {
+            line.primary?.fullText()?.takeIf { it.isNotBlank() }
+                ?: line.backgrounds.firstOrNull()?.fullText()?.takeIf { it.isNotBlank() }
+                ?: ""
+        }
+        val truncated = if (rawPreview.length > 120) rawPreview.take(120) + "…" else rawPreview
         setDialog(
             EditorDialogState.LineActions(
                 lineId = lineId,
@@ -536,6 +565,7 @@ internal class LyricTimingEditorViewModel(
 
     fun requestBack() {
         if (_uiState.value.isSaving) return
+        resolvePendingWordDraftIfNeeded()
         if (session.state.hasUnsavedChanges) {
             setDialog(EditorDialogState.UnsavedChanges(UnsavedPendingAction.ExitEditor))
         } else {
@@ -546,6 +576,7 @@ internal class LyricTimingEditorViewModel(
     fun requestSwitchToSource(loaded: LoadedLyrics) {
         if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
+        resolvePendingWordDraftIfNeeded()
         if (session.state.hasUnsavedChanges) {
             setDialog(EditorDialogState.UnsavedChanges(UnsavedPendingAction.SwitchSource(loaded)))
         } else {
@@ -556,6 +587,7 @@ internal class LyricTimingEditorViewModel(
     fun requestImportLocalFile() {
         if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
+        resolvePendingWordDraftIfNeeded()
         if (session.state.hasUnsavedChanges) {
             setDialog(EditorDialogState.UnsavedChanges(UnsavedPendingAction.ImportFile))
         } else {
@@ -566,6 +598,7 @@ internal class LyricTimingEditorViewModel(
     fun requestCreateBlank() {
         if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
+        resolvePendingWordDraftIfNeeded()
         if (session.state.hasUnsavedChanges) {
             setDialog(EditorDialogState.UnsavedChanges(UnsavedPendingAction.CreateBlank))
         } else {
@@ -616,10 +649,7 @@ internal class LyricTimingEditorViewModel(
     fun requestSaveOriginal() {
         if (_uiState.value.isSaving) return
         val activeCoordinator = coordinator ?: return
-        session.state.pendingWordDraftLineId?.let {
-            session.discardEmptyWordDraftLine(it)
-            publishSession()
-        }
+        resolvePendingWordDraftIfNeeded()
         if (session.state.isBlankDraftMode) {
             if (session.confirmBlankDraft() is EditResult.Rejected) {
                 emitToast(R.string.lyric_timing_editor_no_lines)
@@ -706,10 +736,7 @@ internal class LyricTimingEditorViewModel(
         if (_uiState.value.isSaving) return
         val activeCoordinator = coordinator ?: return
         setDialog(EditorDialogState.None)
-        session.state.pendingWordDraftLineId?.let {
-            session.discardEmptyWordDraftLine(it)
-            publishSession()
-        }
+        resolvePendingWordDraftIfNeeded()
         if (session.state.isBlankDraftMode) {
             if (session.confirmBlankDraft() is EditResult.Rejected) {
                 emitToast(R.string.lyric_timing_editor_no_lines)
@@ -1010,6 +1037,12 @@ internal class LyricTimingEditorViewModel(
                 }
             }
         }
+    }
+
+    private fun resolvePendingWordDraftIfNeeded() {
+        if (session.state.pendingWordDraftLineId == null) return
+        session.resolvePendingWordDraft()
+        publishSession()
     }
 
     private fun publishSession() {

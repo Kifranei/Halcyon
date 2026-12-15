@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.performClick
@@ -78,5 +79,45 @@ class LyricTimingEditorComposeTest {
         compose.waitForIdle()
         assertTrue(rawText.value.isEmpty())
         assertEquals(0, confirmCalls)
+    }
+
+    @Test
+    fun wordDraftLineField_retainsDraftAcrossDisposeAndRemount() {
+        val showField = mutableStateOf(true)
+        val draftText = mutableStateOf("")
+        var commitCount = 0
+
+        compose.setContent {
+            MiuixTheme {
+                Box(modifier = Modifier.size(360.dp, 240.dp)) {
+                    if (showField.value) {
+                        WordDraftLineField(
+                            lineId = "draft_1",
+                            draftText = draftText.value,
+                            enabled = true,
+                            onDraftTextChange = { draftText.value = it },
+                            onCommit = { commitCount++ },
+                            onFieldFocused = {}
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.waitForIdle()
+        val input = compose.onNode(hasSetTextAction())
+        input.performTextInput("777123")
+        compose.waitForIdle()
+        assertEquals("777123", draftText.value)
+
+        // Simulate LazyColumn disposing item off-screen and re-mounting it back into view
+        compose.runOnIdle { showField.value = false }
+        compose.waitForIdle()
+        compose.runOnIdle { showField.value = true }
+        compose.waitForIdle()
+
+        compose.onNode(hasSetTextAction()).assertTextContains("777123")
+        assertEquals("777123", draftText.value)
+        assertTrue(commitCount >= 0)
     }
 }
