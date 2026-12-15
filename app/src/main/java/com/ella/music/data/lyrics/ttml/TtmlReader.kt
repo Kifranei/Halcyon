@@ -145,7 +145,10 @@ internal object TtmlReader {
                 ?: primaryVocal?.units?.mapNotNull { it.startMs }?.minOrNull()
                 ?: backgrounds.mapNotNull { bg -> bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull() }.minOrNull()
 
-            if (effectiveStart == null || (primaryVocal == null && backgrounds.isEmpty())) {
+            val hasUntimedPrimaryText = effectiveStart == null && primaryVocal != null &&
+                !trimmedPrimaryUnits.joinToString("") { it.text }.isIgnorableLyricText()
+            if ((effectiveStart == null && !hasUntimedPrimaryText) ||
+                (primaryVocal == null && backgrounds.isEmpty())) {
                 val rawText = p.textContent.orEmpty().trim()
                 if (rawText.isNotBlank() && !rawText.isIgnorableLyricText()) {
                     findings += ReadFinding(
