@@ -21,7 +21,7 @@ class LyricEditCoordinatorTest {
 
     private class FakeStorage : LyricEditStorage {
         var readResult: OriginalReadResult = OriginalReadResult.Content("digest-1", "[00:01.00]Hello")
-        var newTagInspection: NewAudioTagInspection = NewAudioTagInspection(isOccupied = false)
+        var newTagInspection: NewAudioTagInspection = NewAudioTagInspection.Empty
         var writeResult: WriteTargetResult = WriteTargetResult.Success(
             updatedSource = LyricSource.ExternalFile("/tmp/a.lrc", "a.lrc", LyricFormat.LRC, "digest-2"),
             newContentDigest = "digest-2"
@@ -302,7 +302,7 @@ class LyricEditCoordinatorTest {
     @Test
     fun writeToNewAudioTag_whenTargetOccupied_requiresConfirmThenWrites() = runBlocking {
         val storage = FakeStorage().apply {
-            newTagInspection = NewAudioTagInspection(isOccupied = true, existingDigest = "old-tag-digest", keyValueCount = 1)
+            newTagInspection = NewAudioTagInspection.Occupied(existingDigest = "old-tag-digest", keyValueCount = 1)
             writeResult = WriteTargetResult.Success(
                 updatedSource = LyricSource.EmbeddedTag("/tmp/song.mp3", "LYRICS", contentDigest = "new-tag-digest"),
                 newContentDigest = "new-tag-digest"
@@ -322,7 +322,7 @@ class LyricEditCoordinatorTest {
         assertEquals(0, storage.writeNewTagCalls)
 
         // If target changed while countdown was open, block overwrite
-        storage.newTagInspection = NewAudioTagInspection(isOccupied = true, existingDigest = "changed-tag-digest", keyValueCount = 1)
+        storage.newTagInspection = NewAudioTagInspection.Occupied(existingDigest = "changed-tag-digest", keyValueCount = 1)
         val conflict = coordinator.executeForceOverwrite(
             source = session.state.source,
             forceOutput = confirm.forceOutput,
@@ -336,7 +336,7 @@ class LyricEditCoordinatorTest {
         assertEquals(0, storage.writeNewTagCalls)
 
         // With matching digest, overwrite succeeds
-        storage.newTagInspection = NewAudioTagInspection(isOccupied = true, existingDigest = "old-tag-digest", keyValueCount = 1)
+        storage.newTagInspection = NewAudioTagInspection.Occupied(existingDigest = "old-tag-digest", keyValueCount = 1)
         val forced = coordinator.executeForceOverwrite(
             source = session.state.source,
             forceOutput = confirm.forceOutput,
@@ -347,6 +347,70 @@ class LyricEditCoordinatorTest {
             expectedTargetOccupiedDigest = confirm.expectedTargetOccupiedDigest
         )
         assertTrue("Expected Saved, got $forced", forced is SaveDecision.Saved)
+        assertEquals(1, storage.writeNewTagCalls)
+    }
+
+    @Test
+    fun writeToNewAudioTag_unreadableTarget_allowsExportOnlyWithZeroWrites() = runBlocking {
+        val storage = FakeStorage().apply {
+            newTagInspection = NewAudioTagInspection.Unreadable
+        }
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession(source = LyricSource.InMemory)
+
+        val decision = coordinator.requestWriteToNewAudioTag(
+            state = session.state,
+            format = ExportFormat.LRC,
+            songPath = "/tmp/unreadable.mp3"
+        )
+        assertTrue("Expected ReadOnlyMustChooseTarget, got $decision", decision is SaveDecision.ReadOnlyMustChooseTarget)
+        assertFalse((decision as SaveDecision.ReadOnlyMustChooseTarget).canWriteAudioTag)
+        assertEquals(0, storage.writeNewTagCalls)
+    }
+
+    @Test
+    fun writeToNewAudioTag_emptyInitiallyThenOccupiedDuringPermission_blocksPostPermissionWrite() = runBlocking {
+        val storage = FakeStorage().apply {
+            newTagInspection = NewAudioTagInspection.Empty
+            writeResult = WriteTargetResult.PermissionRequired("/tmp/song.flac")
+        }
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession(source = LyricSource.InMemory)
+
+        val decision = coordinator.requestWriteToNewAudioTag(
+            state = session.state,
+            format = ExportFormat.LRC,
+            songPath = "/tmp/song.flac"
+        )
+        assertTrue("Expected NeedPermission, got $decision", decision is SaveDecision.NeedPermission)
+        val pending = (decision as SaveDecision.NeedPermission).pendingOp
+        assertEquals(NewAudioTagInspection.Empty, pending.expectedNewAudioTagState)
+        assertEquals(1, storage.writeNewTagCalls)
+
+        // Simulate external writer populating the target tag while user was granting permission
+        storage.newTagInspection = NewAudioTagInspection.Occupied(existingDigest = "external-lyrics-digest", keyValueCount = 1)
+        storage.writeResult = WriteTargetResult.Success(
+            updatedSource = LyricSource.EmbeddedTag("/tmp/song.flac", "LYRICS", contentDigest = "should-not-write"),
+            newContentDigest = "should-not-write"
+        )
+
+        val resumed = coordinator.executePendingWrite(
+            pendingOp = pending,
+            songPath = "/tmp/song.flac",
+            reverifyOriginal = true
+        )
+        assertTrue("Expected ConflictExternallyModified, got $resumed", resumed is SaveDecision.ConflictExternallyModified)
+        assertEquals(1, storage.writeNewTagCalls)
+
+        // Simulate target becoming unreadable while waiting for permission -> export only, zero writes
+        storage.newTagInspection = NewAudioTagInspection.Unreadable
+        val unreadableResume = coordinator.executePendingWrite(
+            pendingOp = pending,
+            songPath = "/tmp/song.flac",
+            reverifyOriginal = true
+        )
+        assertTrue("Expected ReadOnlyMustChooseTarget, got $unreadableResume", unreadableResume is SaveDecision.ReadOnlyMustChooseTarget)
+        assertFalse((unreadableResume as SaveDecision.ReadOnlyMustChooseTarget).canWriteAudioTag)
         assertEquals(1, storage.writeNewTagCalls)
     }
 }

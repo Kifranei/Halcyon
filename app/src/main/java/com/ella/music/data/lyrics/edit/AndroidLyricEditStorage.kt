@@ -64,7 +64,7 @@ internal class AndroidLyricEditStorage(
                 }
                 is LyricSource.EmbeddedTag -> {
                     audioTagRepository.clear(source.songPath)
-                    val info = runCatching { audioTagRepository.readTagsBlocking(source.songPath) }.getOrNull()
+                    val info = runCatching { audioTagRepository.readTagsForInspectionBlocking(source.songPath) }.getOrNull()
                         ?: return@withContext OriginalReadResult.Unreadable
                     val matchingKeyEntries = info.customTags.entries
                         .filter { it.key.equals(source.tagKey, ignoreCase = true) }
@@ -172,10 +172,10 @@ internal class AndroidLyricEditStorage(
         songPath: String,
         format: ExportFormat
     ): NewAudioTagInspection = withContext(Dispatchers.IO) {
-        if (songPath.isBlank()) return@withContext NewAudioTagInspection(isOccupied = false)
+        if (songPath.isBlank()) return@withContext NewAudioTagInspection.Unreadable
         audioTagRepository.clear(songPath)
-        val info = runCatching { audioTagRepository.readTagsBlocking(songPath) }.getOrNull()
-            ?: return@withContext NewAudioTagInspection(isOccupied = false)
+        val info = runCatching { audioTagRepository.readTagsForInspectionBlocking(songPath) }.getOrNull()
+            ?: return@withContext NewAudioTagInspection.Unreadable
         val isTtml = format == ExportFormat.TTML
         val targetKey = if (isTtml) "TTMLLYRIC" else "LYRICS"
         val keyValues = info.customTags.entries
@@ -196,10 +196,9 @@ internal class AndroidLyricEditStorage(
         }
         val effectiveValues = if (keyValues.isNotEmpty()) keyValues else listOfNotNull(fallbackExisting)
         if (effectiveValues.isEmpty()) {
-            NewAudioTagInspection(isOccupied = false)
+            NewAudioTagInspection.Empty
         } else {
-            NewAudioTagInspection(
-                isOccupied = true,
+            NewAudioTagInspection.Occupied(
                 existingDigest = LyricDocumentLoader.sha256Hex(effectiveValues.joinToString("\u0000")),
                 keyValueCount = effectiveValues.size
             )

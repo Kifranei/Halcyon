@@ -136,6 +136,25 @@ class AudioTagRepository(
         tags?.also { tagsCache.put(key, it) }
     }
 
+    /**
+     * Reads tags bypassing [tagsCache] and keeping tagless valid audio files distinguishable from
+     * unreadable files (returns non-null [AudioTagInfo] even when no tag fields are populated).
+     */
+    suspend fun readTagsForInspection(path: String): AudioTagInfo? = withContext(Dispatchers.IO) {
+        if (path.isBlank() || path.isHttpAudioSource()) return@withContext null
+        var tags = readWithFallback("tags-inspect", path) { it.readTags(path) }
+        if (isWavFile(path)) {
+            val wavTags = WavMetadataReader.read(path)?.toAudioTagInfo()
+            if (wavTags != null) {
+                tags = tags?.mergeMissingFieldsFrom(wavTags) ?: wavTags
+            }
+        }
+        if (tags == null) {
+            tags = WavMetadataReader.read(path)?.toAudioTagInfo()
+        }
+        tags
+    }
+
     suspend fun readEmbeddedCover(path: String): AudioCoverInfo? = withContext(Dispatchers.IO) {
         val key = cacheKey(path) ?: return@withContext null
         coverDataCache.get(key)?.let { return@withContext it }
@@ -172,6 +191,9 @@ class AudioTagRepository(
         writer?.removeEmbeddedCover(pfd)?.onSuccess { clear(pathForCache) } ?: Result.failure(UnsupportedOperationException("No audio tag writer"))
 
     fun readTagsBlocking(path: String): AudioTagInfo? = runBlocking(Dispatchers.IO) { readTags(path) }
+
+    fun readTagsForInspectionBlocking(path: String): AudioTagInfo? =
+        runBlocking(Dispatchers.IO) { readTagsForInspection(path) }
 
     fun readEmbeddedCoverDataBlocking(path: String): ByteArray? =
         runBlocking(Dispatchers.IO) { readEmbeddedCover(path)?.bytes }

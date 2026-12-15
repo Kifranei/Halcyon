@@ -19,11 +19,14 @@ internal sealed interface OriginalReadResult {
     data object Unreadable : OriginalReadResult
 }
 
-internal data class NewAudioTagInspection(
-    val isOccupied: Boolean,
-    val existingDigest: String? = null,
-    val keyValueCount: Int = 0
-)
+internal sealed interface NewAudioTagInspection {
+    data object Empty : NewAudioTagInspection
+    data class Occupied(
+        val existingDigest: String,
+        val keyValueCount: Int = 1
+    ) : NewAudioTagInspection
+    data object Unreadable : NewAudioTagInspection
+}
 
 internal sealed interface WriteTargetResult {
     data class Success(
@@ -38,7 +41,7 @@ internal sealed interface WriteTargetResult {
 internal interface LyricEditStorage {
     suspend fun readOriginalBypassingCache(source: LyricSource): OriginalReadResult
     suspend fun inspectNewAudioTagTarget(songPath: String, format: ExportFormat): NewAudioTagInspection =
-        NewAudioTagInspection(isOccupied = false)
+        NewAudioTagInspection.Empty
     suspend fun writeToOriginal(source: LyricSource, output: PreparedOutput): WriteTargetResult
     suspend fun writeToNewAudioTag(songPath: String, output: PreparedOutput): WriteTargetResult
     suspend fun writeToExportUri(uri: String, output: PreparedOutput): WriteTargetResult
