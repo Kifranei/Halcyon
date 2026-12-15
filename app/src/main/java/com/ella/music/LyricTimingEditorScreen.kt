@@ -81,7 +81,6 @@ import com.ella.music.viewmodel.LyricTimingEditorViewModel
 import com.ella.music.viewmodel.MainViewModel
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Slider
@@ -93,7 +92,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 internal fun LyricTimingEditorScreen(
     song: Song,
-    readTarget: ExternalLyricsReadTarget?,
+    resolveReadTarget: suspend () -> ExternalLyricsReadTarget,
     preferEmbeddedLyrics: Boolean = false,
     preferTtmlOverride: Boolean? = null,
     mainViewModel: MainViewModel,
@@ -114,15 +113,13 @@ internal fun LyricTimingEditorScreen(
 
     val audioTagRepository = mainViewModel.repository.tagRepository
 
-    // Initialize ViewModel session once readTarget is resolved (survives configuration changes).
-    LaunchedEffect(readTarget, song.id, song.path) {
-        val target = readTarget ?: return@LaunchedEffect
+    // Initialize ViewModel session once per logical song/intent (survives rotation).
+    LaunchedEffect(song.id, song.path, preferEmbeddedLyrics, preferTtmlOverride) {
         editorViewModel.initialize(
             song = song,
-            readSong = target.song,
+            resolveReadTarget = resolveReadTarget,
             preferEmbeddedLyrics = preferEmbeddedLyrics,
             preferTtml = preferTtmlOverride,
-            isCopiedToCache = target.copiedToCache,
             musicRepository = mainViewModel.repository,
             audioTagRepository = audioTagRepository,
             writeSongTags = { s, tags -> mainViewModel.writeSongMetadata(s, tags).map { Unit } }
@@ -168,17 +165,13 @@ internal fun LyricTimingEditorScreen(
     }
 
     LaunchedEffect(editorViewModel, isCurrentSong) {
-        editorViewModel.events.collectLatest { event ->
+        editorViewModel.events.collect { event ->
             when (event) {
                 is EditorUiEvent.ToastText -> {
                     context.toast(
                         event.text,
                         if (event.longDuration) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
                     )
-                }
-                is EditorUiEvent.ScrollToLine -> {
-                    followPlayback = false
-                    lyricListState.animateScrollToItem(event.lineIndex)
                 }
                 is EditorUiEvent.LaunchWritePermission -> {
                     writePermissionLauncher.launch(
@@ -199,6 +192,13 @@ internal fun LyricTimingEditorScreen(
                 }
                 EditorUiEvent.Finish -> onBack()
             }
+        }
+    }
+
+    LaunchedEffect(editorViewModel) {
+        editorViewModel.scrollEvents.collect { lineIndex ->
+            followPlayback = false
+            lyricListState.animateScrollToItem(lineIndex)
         }
     }
 

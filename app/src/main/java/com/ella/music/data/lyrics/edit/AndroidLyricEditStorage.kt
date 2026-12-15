@@ -3,6 +3,7 @@ package com.ella.music.data.lyrics.edit
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.ella.music.data.SettingsManager
 import com.ella.music.data.exception.WritePermissionRequiredException
 import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.document.LoadedLyrics
@@ -12,11 +13,13 @@ import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.PreparedOutput
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.metadata.AudioTagRepository
+import com.ella.music.data.metadata.EmbeddedLyricOrigin
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.data.repository.embeddedLyricsSelection
 import com.ella.music.ui.components.TagEditorEditTracker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -231,24 +234,105 @@ internal class AndroidLyricEditStorage(
      */
     suspend fun loadImportedDocumentUri(uri: Uri): Pair<LoadedLyrics, OriginalSnapshot>? =
         withContext(Dispatchers.IO) {
-            val raw = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-            }.getOrNull() ?: return@withContext null
-            if (raw.isBlank()) return@withContext null
-            val displayName = queryDisplayName(uri) ?: "imported.lrc"
-            val formatHint = formatHintFromName(displayName)
-            val digest = LyricDocumentLoader.sha256Hex(raw)
-            val source = LyricSource.ExternalDocumentUri(
-                uri = uri.toString(),
-                displayName = displayName,
-                formatHint = formatHint,
-                contentDigest = digest
-            )
-            val loaded = LyricDocumentLoader.load(raw, source, ignoreHeaderTags = false)
-                ?: LyricDocumentLoader.loadPlainTextFallback(raw, source, ignoreHeaderTags = false)
-                ?: return@withContext null
-            loaded to OriginalSnapshot(source = source, contentDigest = digest)
+            val ignoreHeaderTags = SettingsManager.getInstance(context).ignoreLyricHeaderTags.first()
+            loadDocumentUriInternal(uri, ignoreHeaderTags)
         }
+
+    /**
+     * Reloads the exact currently opened [source] bypassing caches.
+     * Returns null when the exact target is missing, unreadable, or fails to parse so the caller
+     * can keep the user's unsaved draft intact.
+     */
+    suspend fun reloadExactSource(
+        source: LyricSource,
+        readSong: Song,
+        preferEmbedded: Boolean,
+        preferTtmlOverride: Boolean?
+    ): Pair<LoadedLyrics, OriginalSnapshot?>? = withContext(Dispatchers.IO) {
+        val ignoreHeaderTags = SettingsManager.getInstance(context).ignoreLyricHeaderTags.first()
+        musicRepository.clearMetadataCache(readSong)
+        when (source) {
+            is LyricSource.ExternalFile -> {
+                val file = File(source.path)
+                if (!file.exists()) return@withContext null
+                val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: return@withContext null
+                val digest = LyricDocumentLoader.sha256Hex(raw)
+                val updatedSource = source.copy(contentDigest = digest)
+                val loaded = LyricDocumentLoader.load(raw, updatedSource, ignoreHeaderTags)
+                    ?: LyricDocumentLoader.loadPlainTextFallback(raw, updatedSource, ignoreHeaderTags)
+                    ?: return@withContext null
+                loaded to OriginalSnapshot(source = updatedSource, contentDigest = digest)
+            }
+            is LyricSource.ExternalDocumentUri -> {
+                val uri = runCatching { Uri.parse(source.uri) }.getOrNull() ?: return@withContext null
+                loadDocumentUriInternal(uri, ignoreHeaderTags)
+            }
+            is LyricSource.EmbeddedTag -> {
+                audioTagRepository.clear(source.songPath)
+                val raw = when (val read = readOriginalBypassingCache(source)) {
+                    is OriginalReadResult.Content -> read.rawText
+                    else -> return@withContext null
+                }
+                val digest = LyricDocumentLoader.sha256Hex(raw)
+                val updatedSource = source.copy(contentDigest = digest)
+                val loaded = LyricDocumentLoader.load(raw, updatedSource, ignoreHeaderTags)
+                    ?: LyricDocumentLoader.loadPlainTextFallback(raw, updatedSource, ignoreHeaderTags)
+                    ?: return@withContext null
+                loaded to OriginalSnapshot(source = updatedSource, contentDigest = digest)
+            }
+            is LyricSource.EmbeddedStpp -> {
+                audioTagRepository.clear(source.songPath)
+                val info = runCatching { audioTagRepository.readTags(source.songPath) }.getOrNull()
+                    ?: return@withContext null
+                val stppSelection = info.embeddedLyrics.ttmlSelection
+                    ?.takeIf { it.origin == EmbeddedLyricOrigin.STPP }
+                    ?: return@withContext null
+                val digest = LyricDocumentLoader.sha256Hex(stppSelection.content)
+                val updatedSource = source.copy(contentDigest = digest)
+                val loaded = LyricDocumentLoader.load(stppSelection.content, updatedSource, ignoreHeaderTags)
+                    ?: return@withContext null
+                loaded to null
+            }
+            is LyricSource.RemoteSidecarCache, is LyricSource.Online, LyricSource.InMemory -> {
+                val loaded = when {
+                    preferEmbedded -> {
+                        musicRepository.getLoadedLyrics(readSong, SettingsManager.LYRIC_SOURCE_EMBEDDED)
+                            ?: musicRepository.getLoadedLyrics(readSong)
+                    }
+                    preferTtmlOverride != null -> {
+                        musicRepository.reloadLoadedLyricsByFormat(readSong, preferTtmlOverride)
+                            ?: musicRepository.getLoadedLyrics(readSong)
+                    }
+                    else -> musicRepository.getLoadedLyrics(readSong)
+                } ?: return@withContext null
+                loaded to null
+            }
+        }
+    }
+
+    private fun loadDocumentUriInternal(
+        uri: Uri,
+        ignoreHeaderTags: Boolean
+    ): Pair<LoadedLyrics, OriginalSnapshot>? {
+        val raw = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull() ?: return null
+        if (raw.isBlank()) return null
+        val displayName = queryDisplayName(uri) ?: "imported.lrc"
+        val formatHint = formatHintFromName(displayName)
+        val digest = LyricDocumentLoader.sha256Hex(raw)
+        val source = LyricSource.ExternalDocumentUri(
+            uri = uri.toString(),
+            displayName = displayName,
+            formatHint = formatHint,
+            contentDigest = digest
+        )
+        val loaded = LyricDocumentLoader.load(raw, source, ignoreHeaderTags = ignoreHeaderTags)
+            ?: LyricDocumentLoader.loadPlainTextFallback(raw, source, ignoreHeaderTags = ignoreHeaderTags)
+            ?: return null
+        return loaded to OriginalSnapshot(source = source, contentDigest = digest)
+    }
 
     private fun singleKeyTagInfo(tagKey: String, text: String): AudioTagInfo = when {
         tagKey.equals("LYRICS", ignoreCase = true) -> AudioTagInfo(lyrics = text)

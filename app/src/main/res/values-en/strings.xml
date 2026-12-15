@@ -3220,6 +3220,7 @@
     <string name="lyric_timing_editor_conflict_title">Original modified externally</string>
     <string name="lyric_timing_editor_conflict_message">The original file or tag changed since it was opened. Save a copy or reload to avoid overwriting external edits.</string>
     <string name="lyric_timing_editor_reload">Reload</string>
+    <string name="lyric_timing_editor_reload_failed">Could not reload original source; current edits kept</string>
     <string name="lyric_timing_editor_readonly_title">Source is read-only</string>
     <string name="lyric_timing_editor_readonly_message">Choose to export a new lyric file or write into the audio tag.</string>
     <string name="lyric_timing_editor_write_audio_tag">Write audio tag</string>

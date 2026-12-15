@@ -11,13 +11,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import com.ella.music.data.SettingsManager
-import com.ella.music.ui.components.ExternalLyricsReadTarget
 import com.ella.music.ui.components.LyricTimingEditorLauncher
 import com.ella.music.ui.theme.EllaTheme
 import com.ella.music.ui.theme.MONET_COVER
@@ -66,23 +64,26 @@ class LyricTimingEditorActivity : ComponentActivity() {
                     containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0)
                 ) { _ ->
-                    val readTarget by produceState<ExternalLyricsReadTarget?>(
-                        initialValue = if (preferEmbeddedLyrics) null else ExternalLyricsReadTarget(song, copiedToCache = false),
-                        song.path,
-                        preferEmbeddedLyrics
-                    ) {
-                        value = runCatching {
-                            LyricTimingEditorLauncher.lyricsReadTargetFromExternal(
-                                this@LyricTimingEditorActivity,
-                                sourceIntent,
-                                song
+                    val resolveReadTarget = remember(song.path, preferEmbeddedLyrics, sourceIntent) {
+                        suspend {
+                            runCatching {
+                                LyricTimingEditorLauncher.lyricsReadTargetFromExternal(
+                                    applicationContext,
+                                    sourceIntent,
+                                    song
+                                )
+                            }.getOrDefault(
+                                com.ella.music.ui.components.ExternalLyricsReadTarget(
+                                    song = song,
+                                    copiedToCache = false
+                                )
                             )
-                        }.getOrDefault(ExternalLyricsReadTarget(song, copiedToCache = false))
+                        }
                     }
                     Box(Modifier.fillMaxSize()) {
                         LyricTimingEditorScreen(
                             song = song,
-                            readTarget = readTarget,
+                            resolveReadTarget = resolveReadTarget,
                             preferEmbeddedLyrics = preferEmbeddedLyrics,
                             preferTtmlOverride = preferTtmlOverride,
                             mainViewModel = mainViewModel,

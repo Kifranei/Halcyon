@@ -31,13 +31,13 @@ import com.ella.music.data.metadata.AudioTagRepository
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.data.sanitizeExportFileName
+import com.ella.music.ui.components.ExternalLyricsReadTarget
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -67,7 +67,6 @@ internal sealed interface EditorDialogState {
 
 internal sealed interface EditorUiEvent {
     data class ToastText(val text: String, val longDuration: Boolean = false) : EditorUiEvent
-    data class ScrollToLine(val lineIndex: Int) : EditorUiEvent
     data class LaunchWritePermission(val intentSender: IntentSender) : EditorUiEvent
     data class LaunchCreateDocument(val suggestedFileName: String, val mimeType: String) : EditorUiEvent
     data object LaunchOpenDocument : EditorUiEvent
@@ -102,6 +101,10 @@ internal class LyricTimingEditorViewModel(
     private var preferTtmlOverride: Boolean? = null
     private var copiedToCache: Boolean = false
 
+    private var sessionToken: Long = 0L
+    private var pendingSavedDocument: LyricDocument? = null
+    private var pendingSavedSessionToken: Long = -1L
+
     private var session: LyricEditSession = LyricEditSession(
         initialLoaded = LoadedLyrics(
             document = LyricDocument(sourceFormat = LyricFormat.PLAIN_TEXT, timingKind = LyricTimingKind.NONE),
@@ -119,28 +122,28 @@ internal class LyricTimingEditorViewModel(
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<EditorUiEvent>(extraBufferCapacity = 8)
-    val events: SharedFlow<EditorUiEvent> = _events.asSharedFlow()
+    private val _events = Channel<EditorUiEvent>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
+
+    private val _scrollEvents = Channel<Int>(Channel.BUFFERED)
+    val scrollEvents = _scrollEvents.receiveAsFlow()
 
     fun initialize(
         song: Song,
-        readSong: Song,
+        resolveReadTarget: suspend () -> ExternalLyricsReadTarget,
         preferEmbeddedLyrics: Boolean,
         preferTtml: Boolean?,
-        isCopiedToCache: Boolean,
         musicRepository: MusicRepository,
         audioTagRepository: AudioTagRepository,
         writeSongTags: suspend (Song, AudioTagInfo) -> Result<Unit>
     ) {
-        val key = "${song.id}:${song.path}:${readSong.path}:$preferEmbeddedLyrics:$preferTtml:$isCopiedToCache"
+        val key = "${song.id}:${song.path}:$preferEmbeddedLyrics:$preferTtml"
         if (initializedKey == key) return
         initializedKey = key
 
         currentSong = song
-        currentReadSong = readSong
         preferEmbedded = preferEmbeddedLyrics
         preferTtmlOverride = preferTtml
-        copiedToCache = isCopiedToCache
 
         val androidStorage = AndroidLyricEditStorage(
             context = getApplication(),
@@ -152,29 +155,33 @@ internal class LyricTimingEditorViewModel(
         storage = androidStorage
         coordinator = LyricEditCoordinator(androidStorage)
 
-        loadInitialLyrics(musicRepository, readSong)
-    }
-
-    private fun loadInitialLyrics(musicRepository: MusicRepository, readSong: Song) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
-            val (loaded, locals) = withContext(Dispatchers.IO) {
-                val initial = when {
-                    preferEmbedded -> {
-                        musicRepository.getLoadedLyrics(readSong, SettingsManager.LYRIC_SOURCE_EMBEDDED)
-                            ?: musicRepository.getLoadedLyrics(readSong)
-                    }
-                    preferTtmlOverride != null -> {
-                        musicRepository.reloadLoadedLyricsByFormat(readSong, preferTtmlOverride!!)
-                            ?: musicRepository.getLoadedLyrics(readSong)
-                    }
-                    else -> musicRepository.getLoadedLyrics(readSong)
-                }
-                val available = if (copiedToCache) emptyList() else musicRepository.listAvailableLocalLoadedLyrics(readSong)
-                initial to available
-            }
-            openLoadedLyrics(loaded, locals)
+            val resolvedTarget = withContext(Dispatchers.IO) { resolveReadTarget() }
+            currentReadSong = resolvedTarget.song
+            copiedToCache = resolvedTarget.copiedToCache
+            loadInitialLyrics(musicRepository, resolvedTarget.song)
         }
+    }
+
+    private suspend fun loadInitialLyrics(musicRepository: MusicRepository, readSong: Song) {
+        _uiState.value = _uiState.value.copy(isLoading = true)
+        val (loaded, locals) = withContext(Dispatchers.IO) {
+            val initial = when {
+                preferEmbedded -> {
+                    musicRepository.getLoadedLyrics(readSong, SettingsManager.LYRIC_SOURCE_EMBEDDED)
+                        ?: musicRepository.getLoadedLyrics(readSong)
+                }
+                preferTtmlOverride != null -> {
+                    musicRepository.reloadLoadedLyricsByFormat(readSong, preferTtmlOverride!!)
+                        ?: musicRepository.getLoadedLyrics(readSong)
+                }
+                else -> musicRepository.getLoadedLyrics(readSong)
+            }
+            val available = if (copiedToCache) emptyList() else musicRepository.listAvailableLocalLoadedLyrics(readSong)
+            initial to available
+        }
+        openLoadedLyrics(loaded, locals)
     }
 
     private fun openLoadedLyrics(
@@ -190,8 +197,13 @@ internal class LyricTimingEditorViewModel(
             else -> rawLoaded
         }
         val startBlank = rawLoaded == null || effectiveLoaded.document.lines.isEmpty()
+        sessionToken++
         session = LyricEditSession(effectiveLoaded, startInBlankDraftMode = startBlank)
         openedSnapshot = snapshotFor(effectiveLoaded.source)
+        pendingWriteOp = null
+        pendingExportOutput = null
+        pendingSavedDocument = null
+        pendingSavedSessionToken = -1L
         _uiState.value = EditorUiState(
             isLoading = false,
             isSaving = false,
@@ -222,16 +234,19 @@ internal class LyricTimingEditorViewModel(
         session.audioPositionToFileTimeMs(audioPositionMs)
 
     fun selectLine(lineId: String?, wordIndex: Int = 0) {
+        if (_uiState.value.isSaving) return
         session.selectLine(lineId, wordIndex)
         publishSession()
     }
 
     fun selectWord(lineId: String, wordIndex: Int) {
+        if (_uiState.value.isSaving) return
         session.selectWord(lineId, wordIndex)
         publishSession()
     }
 
     fun setWordMode(enabled: Boolean) {
+        if (_uiState.value.isSaving) return
         session.setWordMode(enabled)
         if (enabled) {
             session.state.selectedLineId?.let { session.ensureLineTokenizedForWordMode(it) }
@@ -240,21 +255,25 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun setContinuousMode(enabled: Boolean) {
+        if (_uiState.value.isSaving) return
         session.setContinuousMode(enabled)
         publishSession()
     }
 
     fun setSyncSameStartLines(enabled: Boolean) {
+        if (_uiState.value.isSaving) return
         session.setSyncSameStartLines(enabled)
         publishSession()
     }
 
     fun updateDraftRawText(rawText: String) {
+        if (_uiState.value.isSaving) return
         session.updateDraftRawText(rawText)
         publishSession()
     }
 
     fun confirmBlankDraft() {
+        if (_uiState.value.isSaving) return
         val result = session.confirmBlankDraft()
         if (result is EditResult.Rejected && result.reason == EditRejectionReason.EMPTY_INPUT) {
             emitToast(R.string.lyric_timing_editor_no_lines)
@@ -263,14 +282,17 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun undo() {
+        if (_uiState.value.isSaving) return
         if (session.undo()) publishSession()
     }
 
     fun redo() {
+        if (_uiState.value.isSaving) return
         if (session.redo()) publishSession()
     }
 
     fun stampStartAt(audioPositionMs: Long) {
+        if (_uiState.value.isSaving) return
         val fileTimeMs = session.audioPositionToFileTimeMs(audioPositionMs)
         val lineId = session.state.selectedLineId ?: return
         val result = if (session.state.isWordMode) {
@@ -292,6 +314,7 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun stampEndAt(audioPositionMs: Long) {
+        if (_uiState.value.isSaving) return
         val fileTimeMs = session.audioPositionToFileTimeMs(audioPositionMs)
         val lineId = session.state.selectedLineId ?: return
         val result = if (session.state.isWordMode) {
@@ -303,6 +326,7 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun shiftSelected(deltaMs: Long) {
+        if (_uiState.value.isSaving) return
         val lineId = session.state.selectedLineId ?: return
         val result = if (session.state.isWordMode) {
             session.shiftWord(lineId, session.state.selectedWordIndex, deltaMs)
@@ -313,34 +337,42 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun updatePrimaryLineText(lineId: String, text: String) {
+        if (_uiState.value.isSaving) return
         handleEditResult(session.updatePrimaryLineText(lineId, text))
     }
 
     fun updateWordText(lineId: String, wordIndex: Int, text: String) {
+        if (_uiState.value.isSaving) return
         handleEditResult(session.updateWordText(lineId, wordIndex, text))
     }
 
     fun updateTranslation(lineId: String, text: String) {
+        if (_uiState.value.isSaving) return
         handleEditResult(session.updateTranslation(lineId, text))
     }
 
     fun updateTransliteration(lineId: String, text: String) {
+        if (_uiState.value.isSaving) return
         handleEditResult(session.updateTransliteration(lineId, text))
     }
 
     fun updateSimpleBackground(lineId: String, text: String) {
+        if (_uiState.value.isSaving) return
         handleEditResult(session.updateSimpleBackground(lineId, text))
     }
 
     fun updateAgent(lineId: String, agentId: String?) {
+        if (_uiState.value.isSaving) return
         handleEditResult(session.updateAgent(lineId, agentId))
     }
 
     fun insertLineAfterSelected() {
+        if (_uiState.value.isSaving) return
         handleEditResult(session.insertLineAfter(session.state.selectedLineId))
     }
 
     fun openRetokenizeDialog(lineId: String) {
+        if (_uiState.value.isSaving) return
         val line = session.state.document.lines.firstOrNull { it.id == lineId } ?: return
         val editability = session.lineEditability(lineId) ?: return
         if (editability.primaryText == com.ella.music.data.lyrics.edit.PrimaryTextEditability.COMPLEX_RUBY_READ_ONLY) {
@@ -351,19 +383,23 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun confirmRetokenize(lineId: String, newText: String) {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
         handleEditResult(session.retokenizePrimaryLine(lineId, newText))
     }
 
     fun requestDeleteLine(lineId: String) {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.DeleteConfirm(EditorDeleteTarget.Line(lineId)))
     }
 
     fun requestDeleteWord(lineId: String, wordIndex: Int) {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.DeleteConfirm(EditorDeleteTarget.Word(lineId, wordIndex)))
     }
 
     fun confirmDelete(target: EditorDeleteTarget) {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
         val res = when (target) {
             is EditorDeleteTarget.Line -> session.deleteLine(target.lineId)
@@ -373,26 +409,38 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun openSourceMenu() {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.SourceMenu)
     }
 
     fun openExportFormatPicker() {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.ExportFormatPicker)
     }
 
     fun dismissDialog() {
+        val currentDialog = _uiState.value.dialog
+        if (currentDialog is EditorDialogState.LossyOverwriteConfirm ||
+            currentDialog is EditorDialogState.ExternalConflict ||
+            currentDialog is EditorDialogState.ReadOnlyTargetChoice ||
+            currentDialog is EditorDialogState.UnsavedChanges
+        ) {
+            pendingAfterSaveAction = null
+        }
         setDialog(EditorDialogState.None)
     }
 
     fun requestBack() {
+        if (_uiState.value.isSaving) return
         if (session.state.hasUnsavedChanges) {
             setDialog(EditorDialogState.UnsavedChanges(UnsavedPendingAction.ExitEditor))
         } else {
-            _events.tryEmit(EditorUiEvent.Finish)
+            _events.trySend(EditorUiEvent.Finish)
         }
     }
 
     fun requestSwitchToSource(loaded: LoadedLyrics) {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
         if (session.state.hasUnsavedChanges) {
             setDialog(EditorDialogState.UnsavedChanges(UnsavedPendingAction.SwitchSource(loaded)))
@@ -402,15 +450,17 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun requestImportLocalFile() {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
         if (session.state.hasUnsavedChanges) {
             setDialog(EditorDialogState.UnsavedChanges(UnsavedPendingAction.ImportFile))
         } else {
-            _events.tryEmit(EditorUiEvent.LaunchOpenDocument)
+            _events.trySend(EditorUiEvent.LaunchOpenDocument)
         }
     }
 
     fun requestCreateBlank() {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
         if (session.state.hasUnsavedChanges) {
             setDialog(EditorDialogState.UnsavedChanges(UnsavedPendingAction.CreateBlank))
@@ -420,17 +470,21 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun discardUnsavedAndProceed(action: UnsavedPendingAction) {
+        if (_uiState.value.isSaving) return
+        pendingAfterSaveAction = null
         setDialog(EditorDialogState.None)
         executePendingAction(action)
     }
 
     fun saveAndProceed(action: UnsavedPendingAction) {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
         pendingAfterSaveAction = action
         requestSaveOriginal()
     }
 
     fun onImportedDocumentPicked(uri: Uri) {
+        if (_uiState.value.isSaving) return
         val activeStorage = storage ?: return
         viewModelScope.launch {
             val loadedPair = activeStorage.loadImportedDocumentUri(uri)
@@ -439,8 +493,14 @@ internal class LyricTimingEditorViewModel(
                 return@launch
             }
             val (loaded, snapshot) = loadedPair
+            sessionToken++
             session = LyricEditSession(loaded, startInBlankDraftMode = loaded.document.lines.isEmpty())
             openedSnapshot = snapshot
+            pendingWriteOp = null
+            pendingExportOutput = null
+            pendingAfterSaveAction = null
+            pendingSavedDocument = null
+            pendingSavedSessionToken = -1L
             _uiState.value = _uiState.value.copy(
                 editState = session.state,
                 isCacheCopyReadOnly = false,
@@ -450,6 +510,7 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun requestSaveOriginal() {
+        if (_uiState.value.isSaving) return
         val activeCoordinator = coordinator ?: return
         if (session.state.isBlankDraftMode) {
             if (session.confirmBlankDraft() is EditResult.Rejected) {
@@ -459,43 +520,60 @@ internal class LyricTimingEditorViewModel(
             }
             publishSession()
         }
+        val stateSnapshot = session.state
+        val snapshotAtStart = openedSnapshot
+        val tokenAtStart = sessionToken
+        pendingSavedDocument = stateSnapshot.document
+        pendingSavedSessionToken = tokenAtStart
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true)
             val decision = activeCoordinator.requestSaveOriginal(
-                state = session.state,
-                openedSnapshot = openedSnapshot,
+                state = stateSnapshot,
+                openedSnapshot = snapshotAtStart,
                 songPath = currentSong?.path,
                 allowWriteAudioTag = !copiedToCache
             )
             _uiState.value = _uiState.value.copy(isSaving = false)
-            handleSaveDecision(decision, isAudioTagTarget = session.state.source is LyricSource.EmbeddedTag)
+            handleSaveDecision(decision, isAudioTagTarget = stateSnapshot.source is LyricSource.EmbeddedTag)
         }
     }
 
     fun confirmForceOverwrite(decision: SaveDecision.ConfirmLossyOverwrite) {
+        if (_uiState.value.isSaving) return
         val activeCoordinator = coordinator ?: return
         setDialog(EditorDialogState.None)
+        val sourceSnapshot = session.state.source
+        val docSnapshot = session.state.document
+        val tokenAtStart = sessionToken
+        pendingSavedDocument = docSnapshot
+        pendingSavedSessionToken = tokenAtStart
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true)
             val result = activeCoordinator.executeForceOverwrite(
-                source = session.state.source,
+                source = sourceSnapshot,
                 forceOutput = decision.forceOutput,
-                songPath = currentSong?.path
+                songPath = currentSong?.path,
+                expectedOriginalSnapshot = decision.expectedOriginalSnapshot,
+                recommendedCopy = decision.recommendedCopy
             )
             _uiState.value = _uiState.value.copy(isSaving = false)
-            handleSaveDecision(result, isAudioTagTarget = session.state.source is LyricSource.EmbeddedTag)
+            handleSaveDecision(result, isAudioTagTarget = sourceSnapshot is LyricSource.EmbeddedTag)
         }
     }
 
     fun writeToNewAudioTagFromReadOnly() {
+        if (_uiState.value.isSaving) return
         val activeCoordinator = coordinator ?: return
         val songPath = currentSong?.path ?: return
         setDialog(EditorDialogState.None)
         val format = session.recommendedNewFormat()
+        val stateSnapshot = session.state
+        pendingSavedDocument = stateSnapshot.document
+        pendingSavedSessionToken = sessionToken
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true)
             val result = activeCoordinator.requestWriteToNewAudioTag(
-                state = session.state,
+                state = stateSnapshot,
                 format = format,
                 songPath = songPath
             )
@@ -505,12 +583,14 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun startExportWithPreparedOutput(output: PreparedOutput) {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
         pendingExportOutput = output
         launchCreateDocumentFor(output.format)
     }
 
     fun requestExportFormat(format: ExportFormat) {
+        if (_uiState.value.isSaving) return
         val activeCoordinator = coordinator ?: return
         setDialog(EditorDialogState.None)
         if (session.state.isBlankDraftMode) {
@@ -534,7 +614,10 @@ internal class LyricTimingEditorViewModel(
     fun onExportDocumentCreated(uri: Uri?) {
         val output = pendingExportOutput
         pendingExportOutput = null
-        if (uri == null || output == null) return
+        if (uri == null || output == null) {
+            pendingAfterSaveAction = null
+            return
+        }
         val activeCoordinator = coordinator ?: return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true)
@@ -547,7 +630,7 @@ internal class LyricTimingEditorViewModel(
             when (result) {
                 is SaveDecision.Saved -> {
                     emitToast(R.string.lyric_timing_editor_exported)
-                    _events.tryEmit(EditorUiEvent.NotifyLyricsSaved)
+                    _events.trySend(EditorUiEvent.NotifyLyricsSaved)
                     pendingAfterSaveAction?.let { action ->
                         pendingAfterSaveAction = null
                         executePendingAction(action)
@@ -572,6 +655,8 @@ internal class LyricTimingEditorViewModel(
         pendingWriteOp = null
         if (!granted || pending == null) {
             pendingAfterSaveAction = null
+            pendingSavedDocument = null
+            pendingSavedSessionToken = -1L
             if (!granted) {
                 emitToast(R.string.lyric_timing_editor_permission_denied)
             }
@@ -580,22 +665,72 @@ internal class LyricTimingEditorViewModel(
         val activeCoordinator = coordinator ?: return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true)
-            val result = activeCoordinator.executePendingWrite(pending, currentSong?.path)
+            val result = activeCoordinator.executePendingWrite(
+                pendingOp = pending,
+                songPath = currentSong?.path,
+                reverifyOriginal = true
+            )
             _uiState.value = _uiState.value.copy(isSaving = false)
-            handleSaveDecision(result, isAudioTagTarget = true)
+            handleSaveDecision(
+                result,
+                isAudioTagTarget = pending.destination is com.ella.music.data.lyrics.edit.PendingWriteDestination.NewAudioTag ||
+                    (pending.destination as? com.ella.music.data.lyrics.edit.PendingWriteDestination.Original)?.source is LyricSource.EmbeddedTag
+            )
         }
     }
 
     fun reloadFromDisk(musicRepository: MusicRepository) {
+        if (_uiState.value.isSaving) return
         setDialog(EditorDialogState.None)
+        pendingAfterSaveAction = null
+        val activeStorage = storage
         val readSong = currentReadSong ?: return
-        loadInitialLyrics(musicRepository, readSong)
+        val currentSource = session.state.source
+        if (activeStorage == null) {
+            viewModelScope.launch { loadInitialLyrics(musicRepository, readSong) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true)
+            val reloaded = activeStorage.reloadExactSource(
+                source = currentSource,
+                readSong = readSong,
+                preferEmbedded = preferEmbedded,
+                preferTtmlOverride = preferTtmlOverride
+            )
+            if (reloaded == null) {
+                _uiState.value = _uiState.value.copy(isLoading = false)
+                emitToast(R.string.lyric_timing_editor_reload_failed, longDuration = true)
+                return@launch
+            }
+            val (loaded, newSnapshot) = reloaded
+            val available = if (copiedToCache) emptyList() else withContext(Dispatchers.IO) {
+                musicRepository.listAvailableLocalLoadedLyrics(readSong)
+            }
+            sessionToken++
+            session = LyricEditSession(loaded, startInBlankDraftMode = loaded.document.lines.isEmpty())
+            openedSnapshot = newSnapshot
+            pendingWriteOp = null
+            pendingExportOutput = null
+            pendingSavedDocument = null
+            pendingSavedSessionToken = -1L
+            _uiState.value = EditorUiState(
+                isLoading = false,
+                isSaving = false,
+                editState = session.state,
+                availableSources = available,
+                isCacheCopyReadOnly = copiedToCache,
+                dialog = EditorDialogState.None
+            )
+        }
     }
 
     private fun handleSaveDecision(decision: SaveDecision, isAudioTagTarget: Boolean) {
         val ctx = getApplication<Application>()
         when (decision) {
             SaveDecision.Unchanged -> {
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
                 emitToast(R.string.lyric_timing_editor_unchanged)
                 pendingAfterSaveAction?.let { action ->
                     pendingAfterSaveAction = null
@@ -603,25 +738,38 @@ internal class LyricTimingEditorViewModel(
                 }
             }
             is SaveDecision.NeedsEdit -> {
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
                 pendingAfterSaveAction = null
                 handleNeedsEdit(decision)
             }
             SaveDecision.GenerationFailed -> {
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
                 pendingAfterSaveAction = null
                 emitToast(R.string.lyric_timing_editor_generation_failed)
             }
             is SaveDecision.Saved -> {
-                val updatedLoaded = session.state.loaded.copy(source = decision.updatedSource)
-                session.markSaved(updatedLoaded)
-                openedSnapshot = decision.newSnapshot
-                publishSession()
-                _events.tryEmit(EditorUiEvent.NotifyLyricsSaved)
+                val expectedDoc = pendingSavedDocument
+                val expectedToken = pendingSavedSessionToken
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
+                if (expectedToken == sessionToken) {
+                    val updatedLoaded = session.state.loaded.copy(source = decision.updatedSource)
+                    session.markSaved(
+                        updatedLoaded = updatedLoaded,
+                        savedBaselineDocument = expectedDoc ?: updatedLoaded.document
+                    )
+                    openedSnapshot = decision.newSnapshot
+                    publishSession()
+                }
+                _events.trySend(EditorUiEvent.NotifyLyricsSaved)
                 val msg = if (isAudioTagTarget) {
                     ctx.getString(R.string.lyric_timing_editor_saved_audio_tag, decision.format.name)
                 } else {
                     ctx.getString(R.string.lyric_timing_editor_saved_original, decision.format.name)
                 }
-                _events.tryEmit(EditorUiEvent.ToastText(msg))
+                _events.trySend(EditorUiEvent.ToastText(msg))
                 pendingAfterSaveAction?.let { action ->
                     pendingAfterSaveAction = null
                     executePendingAction(action)
@@ -631,33 +779,42 @@ internal class LyricTimingEditorViewModel(
                 val sender = decision.permissionPayload as? IntentSender
                 if (sender != null) {
                     pendingWriteOp = decision.pendingOp
-                    _events.tryEmit(EditorUiEvent.LaunchWritePermission(sender))
+                    _events.trySend(EditorUiEvent.LaunchWritePermission(sender))
                 } else {
+                    pendingSavedDocument = null
+                    pendingSavedSessionToken = -1L
                     pendingAfterSaveAction = null
                     emitToast(R.string.song_more_metadata_save_failed)
                 }
             }
             is SaveDecision.ConflictExternallyModified -> {
-                pendingAfterSaveAction = null
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
                 setDialog(EditorDialogState.ExternalConflict(decision))
             }
             is SaveDecision.ConfirmLossyOverwrite -> {
-                pendingAfterSaveAction = null
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
                 setDialog(EditorDialogState.LossyOverwriteConfirm(decision))
             }
             is SaveDecision.ReadOnlyMustChooseTarget -> {
-                pendingAfterSaveAction = null
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
                 setDialog(EditorDialogState.ReadOnlyTargetChoice(decision))
             }
             is SaveDecision.ExportReadyForPicker -> {
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
                 pendingExportOutput = decision.output
                 launchCreateDocumentFor(decision.output.format)
             }
             is SaveDecision.Failed -> {
+                pendingSavedDocument = null
+                pendingSavedSessionToken = -1L
                 pendingAfterSaveAction = null
                 val msg = decision.message?.takeIf { it.isNotBlank() }
                     ?: ctx.getString(R.string.song_more_metadata_save_failed)
-                _events.tryEmit(EditorUiEvent.ToastText(msg, longDuration = true))
+                _events.trySend(EditorUiEvent.ToastText(msg, longDuration = true))
             }
         }
     }
@@ -671,7 +828,7 @@ internal class LyricTimingEditorViewModel(
                 session.selectLine(line.id)
                 publishSession()
             }
-            _events.tryEmit(EditorUiEvent.ScrollToLine(idx))
+            _scrollEvents.trySend(idx)
         }
         val msg = when (decision.problem.reason) {
             EditProblemReason.NO_SINGABLE_CONTENT -> ctx.getString(R.string.lyric_timing_editor_no_lines)
@@ -685,7 +842,7 @@ internal class LyricTimingEditorViewModel(
                 lineNum ?: 1
             )
         }
-        _events.tryEmit(EditorUiEvent.ToastText(msg, longDuration = true))
+        _events.trySend(EditorUiEvent.ToastText(msg, longDuration = true))
     }
 
     private fun launchCreateDocumentFor(format: ExportFormat) {
@@ -704,14 +861,14 @@ internal class LyricTimingEditorViewModel(
             ExportFormat.TTML -> "application/ttml+xml"
             ExportFormat.LRC, ExportFormat.ELRC -> "text/plain"
         }
-        _events.tryEmit(EditorUiEvent.LaunchCreateDocument("$baseName.$ext", mime))
+        _events.trySend(EditorUiEvent.LaunchCreateDocument("$baseName.$ext", mime))
     }
 
     private fun executePendingAction(action: UnsavedPendingAction) {
         when (action) {
-            UnsavedPendingAction.ExitEditor -> _events.tryEmit(EditorUiEvent.Finish)
+            UnsavedPendingAction.ExitEditor -> _events.trySend(EditorUiEvent.Finish)
             is UnsavedPendingAction.SwitchSource -> openLoadedLyrics(action.loaded)
-            UnsavedPendingAction.ImportFile -> _events.tryEmit(EditorUiEvent.LaunchOpenDocument)
+            UnsavedPendingAction.ImportFile -> _events.trySend(EditorUiEvent.LaunchOpenDocument)
             UnsavedPendingAction.CreateBlank -> openLoadedLyrics(null)
         }
     }
@@ -740,7 +897,7 @@ internal class LyricTimingEditorViewModel(
     }
 
     private fun emitToast(resId: Int, longDuration: Boolean = false) {
-        _events.tryEmit(
+        _events.trySend(
             EditorUiEvent.ToastText(
                 text = getApplication<Application>().getString(resId),
                 longDuration = longDuration

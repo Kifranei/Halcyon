@@ -190,4 +190,66 @@ class LyricEditCoordinatorTest {
         assertEquals(ExportFormat.TTML, (decision as SaveDecision.ExportReadyForPicker).output.format)
         assertFalse(decision.output.text.isBlank())
     }
+
+    @Test
+    fun confirmLossyOverwrite_detectsExternalModificationDuringCountdown() = runBlocking {
+        val storage = FakeStorage()
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession(
+            findings = listOf(ReadFinding(ReadFindingCode.UNREPRESENTED_STRUCTURE, blocksInPlaceOverwrite = true))
+        )
+        session.shiftLine("L1", 500L)
+
+        val snapshot = OriginalSnapshot(session.state.source, "digest-1")
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = snapshot,
+            songPath = "/tmp/a.flac"
+        )
+        assertTrue(decision is SaveDecision.ConfirmLossyOverwrite)
+        val confirm = decision as SaveDecision.ConfirmLossyOverwrite
+
+        // Simulate external modification while user waited for 3s countdown
+        storage.readResult = OriginalReadResult.Content("digest-EXTERNAL", "[00:09.00]Edited elsewhere")
+        val forced = coordinator.executeForceOverwrite(
+            source = session.state.source,
+            forceOutput = confirm.forceOutput,
+            songPath = "/tmp/a.flac",
+            expectedOriginalSnapshot = confirm.expectedOriginalSnapshot,
+            recommendedCopy = confirm.recommendedCopy
+        )
+        assertTrue("Expected ConflictExternallyModified, got $forced", forced is SaveDecision.ConflictExternallyModified)
+        assertEquals(0, storage.writeOriginalCalls)
+    }
+
+    @Test
+    fun permissionResume_detectsExternalModificationWhileDialogWasOpen() = runBlocking {
+        val storage = FakeStorage().apply {
+            writeResult = WriteTargetResult.PermissionRequired("/tmp/a.flac")
+        }
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession()
+        session.shiftLine("L1", 500L)
+
+        val snapshot = OriginalSnapshot(session.state.source, "digest-1")
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = snapshot,
+            songPath = "/tmp/a.flac"
+        )
+        assertTrue(decision is SaveDecision.NeedPermission)
+        assertEquals(1, storage.writeOriginalCalls)
+        val pending = (decision as SaveDecision.NeedPermission).pendingOp
+
+        // Simulate external edit while permission dialog was shown
+        storage.readResult = OriginalReadResult.Content("digest-CHANGED", "[00:09.00]External")
+        storage.writeResult = WriteTargetResult.Success(session.state.source, "digest-2")
+        val resumed = coordinator.executePendingWrite(
+            pendingOp = pending,
+            songPath = "/tmp/a.flac",
+            reverifyOriginal = true
+        )
+        assertTrue("Expected ConflictExternallyModified, got $resumed", resumed is SaveDecision.ConflictExternallyModified)
+        assertEquals(1, storage.writeOriginalCalls)
+    }
 }

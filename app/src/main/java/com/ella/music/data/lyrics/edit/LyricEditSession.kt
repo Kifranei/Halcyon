@@ -272,14 +272,17 @@ internal class LyricEditSession(
         return true
     }
 
-    fun markSaved(updatedLoaded: LoadedLyrics = state.loaded) {
+    fun markSaved(
+        updatedLoaded: LoadedLyrics = state.loaded,
+        savedBaselineDocument: LyricDocument = updatedLoaded.document
+    ) {
         val prepared = LyricEditTokenizer.prepareForEditing(updatedLoaded)
         val keepSelection = state.selectedLineId?.takeIf { id ->
             prepared.document.lines.any { it.id == id }
         } ?: prepared.document.lines.firstOrNull()?.id
         state = state.copy(
             loaded = prepared,
-            baselineDocument = prepared.document,
+            baselineDocument = savedBaselineDocument,
             selectedLineId = keepSelection,
             isBlankDraftMode = false,
             draftRawText = ""

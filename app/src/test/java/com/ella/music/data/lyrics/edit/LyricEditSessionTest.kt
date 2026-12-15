@@ -507,4 +507,38 @@ class LyricEditSessionTest {
         assertNull(roOffer.forceOverwriteOutput)
         assertEquals(CopyReason.SOURCE_READ_ONLY, roOffer.reason)
     }
+
+    @Test
+    fun exportPlanner_offscreenMissingTimingLine_reportsExactLineNumber() {
+        val lines = (1..20).map { idx ->
+            val time = if (idx == 15) null else idx * 1_000L
+            DocumentLine(
+                id = "L$idx",
+                startMs = time,
+                primary = Vocal("V$idx", startMs = time, units = listOf(TextUnit("Line $idx")))
+            )
+        }
+        val doc = LyricDocument(sourceFormat = LyricFormat.LRC, lines = lines)
+        val session = LyricEditSession(
+            LoadedLyrics(doc, LyricSource.ExternalFile("/tmp/long.lrc", "long.lrc", LyricFormat.LRC))
+        )
+        session.shiftLine("L1", 100L)
+
+        val plan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = session.state.loaded,
+                revision = session.state.revision,
+                original = session.state.baselineDocument,
+                intent = ExportIntent.SaveOriginal,
+                destination = TargetState.OriginalUnchanged
+            )
+        )
+        assertTrue(plan is ExportPlan.NeedsEdit)
+        val problem = (plan as ExportPlan.NeedsEdit).problem
+        assertEquals(EditProblemReason.MISSING_REQUIRED_TIMING, problem.reason)
+        assertEquals(
+            com.ella.music.data.lyrics.export.ReadablePosition.LineNumber(15),
+            problem.position
+        )
+    }
 }
