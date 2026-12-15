@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -74,19 +76,26 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit as ComposeTextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,7 +120,6 @@ import com.ella.music.ui.components.EllaMiuixAction
 import com.ella.music.ui.components.EllaMiuixActionRow
 import com.ella.music.ui.components.EllaMiuixChip
 import com.ella.music.ui.components.EllaMiuixDialog
-import com.ella.music.ui.components.EllaMiuixDialogActions
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import com.ella.music.ui.components.ExternalLyricsReadTarget
 import com.ella.music.ui.components.GlassChevronBackwardIcon
@@ -126,12 +134,12 @@ import com.ella.music.viewmodel.PlayerViewModel
 import com.ella.music.viewmodel.UnsavedPendingAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -1591,8 +1599,132 @@ internal fun WordDraftLineField(
     }
 }
 
+internal data class ControlDeckMetrics(
+    val isCompact: Boolean,
+    val fontSizeSp: ComposeTextUnit,
+    val visualFontSizeDp: Float,
+    val row1Gap: Dp,
+    val row3Gap: Dp,
+    val playBtnSize: Dp,
+    val playIconSize: Dp,
+    val locateBtnSize: Dp,
+    val locateIconSize: Dp,
+    val edgeBtnHPadding: Dp,
+    val centerBtnHPadding: Dp
+)
+
+internal fun computeControlDeckMetrics(
+    availableWidthPx: Float,
+    density: Density,
+    textMeasurer: TextMeasurer,
+    fontFamily: FontFamily?,
+    durationDigits: Int,
+    startLabel: String,
+    nextLabel: String,
+    endLabel: String
+): ControlDeckMetrics {
+    val safeDensity = density.density.coerceAtLeast(1f)
+    val fontScale = density.fontScale.coerceAtLeast(1f)
+    val availableDp = availableWidthPx / safeDensity
+    val isCompact = availableDp < 340f
+
+    val row1Gap = if (isCompact) 4.dp else 8.dp
+    val row3Gap = if (isCompact) 4.dp else 6.dp
+    val playBtnSize = if (isCompact) 34.dp else 40.dp
+    val playIconSize = if (isCompact) 22.dp else 28.dp
+    val locateBtnSize = if (isCompact) 34.dp else 40.dp
+    val locateIconSize = if (isCompact) 19.dp else 23.dp
+    val edgeBtnHPadding = if (isCompact) 6.dp else 12.dp
+    val centerBtnHPadding = if (isCompact) 4.dp else 8.dp
+
+    val minVisualDp = 10f
+    val baseTargetVisualDp = 13.5f
+    val scaledTargetVisualDp = (baseTargetVisualDp * fontScale).coerceAtLeast(minVisualDp)
+    val searchCeilingDp = scaledTargetVisualDp.coerceAtLeast(minVisualDp)
+
+    val row1FixedPx = with(density) {
+        playBtnSize.toPx() + locateBtnSize.toPx() + row1Gap.toPx() * 5f + edgeBtnHPadding.toPx() * 6f + 3.dp.toPx()
+    }
+    val row3FixedPx = with(density) {
+        row3Gap.toPx() * 4f + edgeBtnHPadding.toPx() * 4f + 3.dp.toPx()
+    }
+    val centerPadPerBtnPx = with(density) { centerBtnHPadding.toPx() * 2f + 2.dp.toPx() }
+
+    val widestTimeSample = buildString {
+        repeat(durationDigits.coerceAtLeast(2)) { append('8') }
+        append(":88.88")
+    }
+    val speedOptions = listOf("0.5x", "0.75x", "1.0x", "1.25x")
+
+    fun measureWidthPx(text: String, visualDp: Float, weight: FontWeight): Float {
+        val sp = (visualDp / fontScale).sp
+        return textMeasurer.measure(
+            text = text,
+            style = TextStyle(
+                fontFamily = fontFamily,
+                fontSize = sp,
+                fontWeight = weight
+            ),
+            density = density,
+            maxLines = 1,
+            softWrap = false
+        ).size.width.toFloat()
+    }
+
+    fun row1Fits(visualDp: Float): Boolean {
+        val seekBackW = measureWidthPx("-2s", visualDp, FontWeight.SemiBold)
+        val seekFwdW = measureWidthPx("+2s", visualDp, FontWeight.SemiBold)
+        val maxSpeedW = speedOptions.maxOf { measureWidthPx(it, visualDp, FontWeight.SemiBold) }
+        val timeW = measureWidthPx(widestTimeSample, visualDp, FontWeight.Bold)
+        return row1FixedPx + seekBackW + seekFwdW + maxSpeedW + timeW <= availableWidthPx
+    }
+
+    fun row3Fits(visualDp: Float): Boolean {
+        val minus50W = measureWidthPx("-50", visualDp, FontWeight.SemiBold)
+        val plus50W = measureWidthPx("+50", visualDp, FontWeight.SemiBold)
+        val remainingForThree = availableWidthPx - row3FixedPx - minus50W - plus50W
+        if (remainingForThree <= 0f) return false
+        val eachSlotMaxTextW = remainingForThree / 3f - centerPadPerBtnPx
+        if (eachSlotMaxTextW <= 0f) return false
+        return measureWidthPx(startLabel, visualDp, FontWeight.SemiBold) <= eachSlotMaxTextW &&
+            measureWidthPx(nextLabel, visualDp, FontWeight.SemiBold) <= eachSlotMaxTextW &&
+            measureWidthPx(endLabel, visualDp, FontWeight.SemiBold) <= eachSlotMaxTextW
+    }
+
+    fun maxFittingVisualDp(predicate: (Float) -> Boolean): Float {
+        if (!predicate(minVisualDp)) return minVisualDp
+        if (predicate(searchCeilingDp)) return searchCeilingDp
+        var lo = minVisualDp
+        var hi = searchCeilingDp
+        repeat(12) {
+            val mid = (lo + hi) * 0.5f
+            if (predicate(mid)) lo = mid else hi = mid
+        }
+        return lo
+    }
+
+    val row1Max = maxFittingVisualDp(::row1Fits)
+    val row3Max = maxFittingVisualDp(::row3Fits)
+    val deckCap = minOf(row1Max, row3Max)
+    val actualVisualDp = minOf(scaledTargetVisualDp, deckCap).coerceAtLeast(minVisualDp)
+
+    return ControlDeckMetrics(
+        isCompact = isCompact,
+        fontSizeSp = (actualVisualDp / fontScale).sp,
+        visualFontSizeDp = actualVisualDp,
+        row1Gap = row1Gap,
+        row3Gap = row3Gap,
+        playBtnSize = playBtnSize,
+        playIconSize = playIconSize,
+        locateBtnSize = locateBtnSize,
+        locateIconSize = locateIconSize,
+        edgeBtnHPadding = edgeBtnHPadding,
+        centerBtnHPadding = centerBtnHPadding
+    )
+}
+
 @Composable
-private fun EditorBottomControlPanel(
+internal fun EditorBottomControlPanel(
     songDurationMs: Long,
     currentPositionMs: Long,
     isPlaying: Boolean,
@@ -1616,6 +1748,22 @@ private fun EditorBottomControlPanel(
     onTimingActionsPositioned: (Rect) -> Unit,
     onLocateButtonPositioned: (Rect) -> Unit
 ) {
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val textMeasurer = rememberTextMeasurer()
+    val baseFontFamily = MiuixTheme.textStyles.main.fontFamily
+    val localeTag = remember(configuration) {
+        configuration.locales.toLanguageTags()
+    }
+    val durationDigits = when {
+        songDurationMs >= 60_000_000L -> 4
+        songDurationMs >= 6_000_000L -> 3
+        else -> 2
+    }
+    val startLabel = stringResource(R.string.lyric_timing_editor_start)
+    val nextLabel = stringResource(R.string.lyric_timing_editor_continuous)
+    val endLabel = stringResource(R.string.lyric_timing_editor_end)
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -1623,7 +1771,30 @@ private fun EditorBottomControlPanel(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        val isNarrow = maxWidth < 360.dp
+        val availableWidthPx = with(density) { maxWidth.coerceAtLeast(1.dp).toPx() }
+        val metrics = remember(
+            availableWidthPx,
+            density.density,
+            density.fontScale,
+            localeTag,
+            durationDigits,
+            startLabel,
+            nextLabel,
+            endLabel,
+            baseFontFamily
+        ) {
+            computeControlDeckMetrics(
+                availableWidthPx = availableWidthPx,
+                density = density,
+                textMeasurer = textMeasurer,
+                fontFamily = baseFontFamily,
+                durationDigits = durationDigits,
+                startLabel = startLabel,
+                nextLabel = nextLabel,
+                endLabel = endLabel
+            )
+        }
+
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -1660,64 +1831,73 @@ private fun EditorBottomControlPanel(
                         text = stringResource(R.string.lyric_timing_editor_sync_same_start),
                         fontSize = 12.sp,
                         fontWeight = if (syncSameStart) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (syncSameStart) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
+                        color = if (syncSameStart) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // Bottom Row 1: -2s | Play/Pause | +2s | Large bold current time | Speed | Locate
+            // Bottom Row 1: -2s | Play/Pause | +2s | Bold current time | Speed | Locate
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 4.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(metrics.row1Gap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 EditorTransportTextButton(
                     text = "-2s",
                     onClick = onSeekBack,
-                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                    fontSize = metrics.fontSizeSp,
+                    horizontalPadding = metrics.edgeBtnHPadding
                 )
                 IconButton(
                     onClick = onTogglePlay,
-                    modifier = Modifier.size(if (isNarrow) 34.dp else 40.dp)
+                    modifier = Modifier.size(metrics.playBtnSize)
                 ) {
                     Icon(
                         imageVector = if (isPlaying) EllaIcons.Pause else EllaIcons.Play,
                         contentDescription = stringResource(if (isPlaying) R.string.common_pause else R.string.common_play),
                         tint = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.size(if (isNarrow) 24.dp else 28.dp)
+                        modifier = Modifier.size(metrics.playIconSize)
                     )
                 }
                 EditorTransportTextButton(
                     text = "+2s",
                     onClick = onSeekForward,
-                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                    fontSize = metrics.fontSizeSp,
+                    horizontalPadding = metrics.edgeBtnHPadding
                 )
-                Text(
-                    text = LyricEditTokenizer.formatTimingDisplay(currentPositionMs),
-                    color = MiuixTheme.colorScheme.onSurface,
-                    fontSize = if (isNarrow) 17.sp else 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(start = 2.dp)
-                )
-                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = LyricEditTokenizer.formatTimingDisplay(currentPositionMs),
+                        color = MiuixTheme.colorScheme.onSurface,
+                        fontSize = metrics.fontSizeSp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(start = 2.dp)
+                    )
+                }
                 EditorTransportTextButton(
                     text = "${if (playbackSpeed == 1.0f) "1.0" else playbackSpeed.toString()}x",
                     onClick = onToggleSpeed,
-                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                    fontSize = metrics.fontSizeSp,
+                    horizontalPadding = metrics.edgeBtnHPadding
                 )
                 IconButton(
                     onClick = onLocatePlayback,
                     modifier = Modifier
-                        .size(if (isNarrow) 34.dp else 40.dp)
+                        .size(metrics.locateBtnSize)
                         .onGloballyPositioned { onLocateButtonPositioned(it.boundsInRoot()) }
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_my_location),
                         contentDescription = stringResource(R.string.player_locate_current_song),
                         tint = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.size(if (isNarrow) 20.dp else 23.dp)
+                        modifier = Modifier.size(metrics.locateIconSize)
                     )
                 }
             }
@@ -1734,44 +1914,49 @@ private fun EditorBottomControlPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onGloballyPositioned { onTimingActionsPositioned(it.boundsInRoot()) },
-                horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 4.dp else 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(metrics.row3Gap),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 EditorTransportTextButton(
                     text = "-50",
                     onClick = { onShiftDelta(-50L) },
                     enabled = canShift,
-                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                    fontSize = metrics.fontSizeSp,
+                    horizontalPadding = metrics.edgeBtnHPadding
                 )
                 EditorTransportTextButton(
-                    text = stringResource(R.string.lyric_timing_editor_start),
+                    text = startLabel,
                     onClick = onStampStart,
                     primary = canStamp,
                     enabled = canStamp,
-                    horizontalPadding = if (isNarrow) 6.dp else 10.dp,
+                    fontSize = metrics.fontSizeSp,
+                    horizontalPadding = metrics.centerBtnHPadding,
                     modifier = Modifier.weight(1f)
                 )
                 EditorTransportTextButton(
-                    text = stringResource(R.string.lyric_timing_editor_continuous),
+                    text = nextLabel,
                     onClick = onStampNext,
                     primary = canStamp,
                     enabled = canStamp,
-                    horizontalPadding = if (isNarrow) 6.dp else 10.dp,
+                    fontSize = metrics.fontSizeSp,
+                    horizontalPadding = metrics.centerBtnHPadding,
                     modifier = Modifier.weight(1f)
                 )
                 EditorTransportTextButton(
-                    text = stringResource(R.string.lyric_timing_editor_end),
+                    text = endLabel,
                     onClick = onStampEnd,
                     primary = canStamp,
                     enabled = canStamp,
-                    horizontalPadding = if (isNarrow) 6.dp else 10.dp,
+                    fontSize = metrics.fontSizeSp,
+                    horizontalPadding = metrics.centerBtnHPadding,
                     modifier = Modifier.weight(1f)
                 )
                 EditorTransportTextButton(
                     text = "+50",
                     onClick = { onShiftDelta(50L) },
                     enabled = canShift,
-                    horizontalPadding = if (isNarrow) 8.dp else 12.dp
+                    fontSize = metrics.fontSizeSp,
+                    horizontalPadding = metrics.edgeBtnHPadding
                 )
             }
         }
@@ -1785,7 +1970,8 @@ private fun EditorTransportTextButton(
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     enabled: Boolean = true,
-    horizontalPadding: androidx.compose.ui.unit.Dp = 12.dp
+    fontSize: ComposeTextUnit = 13.sp,
+    horizontalPadding: Dp = 12.dp
 ) {
     val bgColor = when {
         !enabled -> MiuixTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
@@ -1800,12 +1986,12 @@ private fun EditorTransportTextButton(
     Text(
         text = text,
         color = textColor,
-        fontSize = 13.sp,
+        fontSize = fontSize,
         fontWeight = FontWeight.SemiBold,
         textAlign = TextAlign.Center,
         maxLines = 1,
         softWrap = false,
-        overflow = TextOverflow.Ellipsis,
+        overflow = TextOverflow.Clip,
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
@@ -2101,36 +2287,31 @@ private fun EditorDialogsHost(
                         )
                     }
                     Spacer(Modifier.height(4.dp))
+                    val countdownVariants = (3 downTo 1).map {
+                        stringResource(R.string.lyric_timing_editor_force_overwrite_countdown, it)
+                    } + stringResource(R.string.lyric_timing_editor_force_overwrite)
                     val overwriteLabel = if (countdown > 0) {
                         stringResource(R.string.lyric_timing_editor_force_overwrite_countdown, countdown)
                     } else {
                         stringResource(R.string.lyric_timing_editor_force_overwrite)
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        TextButton(
-                            text = overwriteLabel,
-                            onClick = { onConfirmForceOverwrite(dialog.decision) },
-                            enabled = countdown == 0,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            colors = ButtonDefaults.textButtonColors(
-                                color = MiuixTheme.colorScheme.error,
-                                textColor = MiuixTheme.colorScheme.onError
-                            )
-                        )
-                        TextButton(
-                            text = stringResource(R.string.lyric_timing_editor_save_as_copy),
-                            onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
-                        )
-                    }
+                    val saveCopyLabel = stringResource(R.string.lyric_timing_editor_save_as_copy)
+                    val overwriteAction = AdaptiveDialogAction(
+                        text = overwriteLabel,
+                        measureVariants = countdownVariants,
+                        onClick = { onConfirmForceOverwrite(dialog.decision) },
+                        dangerous = true,
+                        enabled = countdown == 0
+                    )
+                    val saveCopyAction = AdaptiveDialogAction(
+                        text = saveCopyLabel,
+                        onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
+                        primary = true
+                    )
+                    AdaptiveDialogActionRow(
+                        horizontalActions = listOf(overwriteAction, saveCopyAction),
+                        verticalActions = listOf(saveCopyAction, overwriteAction)
+                    )
                 }
             }
         }
@@ -2142,19 +2323,19 @@ private fun EditorDialogsHost(
                 summary = stringResource(R.string.lyric_timing_editor_conflict_message),
                 onDismissRequest = onDismiss
             ) {
-                EllaMiuixActionRow(
-                    actions = listOf(
-                        EllaMiuixAction(
-                            text = stringResource(R.string.lyric_timing_editor_reload),
-                            onClick = onReloadFromDisk,
-                            dangerous = true
-                        ),
-                        EllaMiuixAction(
-                            text = stringResource(R.string.lyric_timing_editor_save_as_copy),
-                            onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
-                            primary = true
-                        )
-                    )
+                val reloadAction = AdaptiveDialogAction(
+                    text = stringResource(R.string.lyric_timing_editor_reload),
+                    onClick = onReloadFromDisk,
+                    dangerous = true
+                )
+                val saveCopyAction = AdaptiveDialogAction(
+                    text = stringResource(R.string.lyric_timing_editor_save_as_copy),
+                    onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
+                    primary = true
+                )
+                AdaptiveDialogActionRow(
+                    horizontalActions = listOf(reloadAction, saveCopyAction),
+                    verticalActions = listOf(saveCopyAction, reloadAction)
                 )
             }
         }
@@ -2169,24 +2350,23 @@ private fun EditorDialogsHost(
                 ),
                 onDismissRequest = onDismiss
             ) {
-                val actions = buildList {
-                    if (dialog.decision.canWriteAudioTag) {
-                        add(
-                            EllaMiuixAction(
-                                text = stringResource(R.string.lyric_timing_editor_write_audio_tag),
-                                onClick = onWriteAudioTag
-                            )
-                        )
-                    }
-                    add(
-                        EllaMiuixAction(
-                            text = stringResource(R.string.lyric_timing_editor_export_as_file),
-                            onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
-                            primary = true
-                        )
+                val writeTagAction = if (dialog.decision.canWriteAudioTag) {
+                    AdaptiveDialogAction(
+                        text = stringResource(R.string.lyric_timing_editor_write_audio_tag),
+                        onClick = onWriteAudioTag
                     )
+                } else {
+                    null
                 }
-                EllaMiuixActionRow(actions = actions)
+                val exportAction = AdaptiveDialogAction(
+                    text = stringResource(R.string.lyric_timing_editor_export_as_file),
+                    onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
+                    primary = true
+                )
+                AdaptiveDialogActionRow(
+                    horizontalActions = listOfNotNull(writeTagAction, exportAction),
+                    verticalActions = listOfNotNull(exportAction, writeTagAction)
+                )
             }
         }
 
@@ -2197,24 +2377,21 @@ private fun EditorDialogsHost(
                 summary = dialog.reason ?: stringResource(R.string.lyric_timing_editor_write_failed_default),
                 onDismissRequest = onDismiss
             ) {
-                val actions = buildList {
-                    add(
-                        EllaMiuixAction(
-                            text = stringResource(R.string.common_close),
-                            onClick = onDismiss
-                        )
+                val closeAction = AdaptiveDialogAction(
+                    text = stringResource(R.string.common_close),
+                    onClick = onDismiss
+                )
+                val saveCopyAction = dialog.recommendedCopy?.let { copy ->
+                    AdaptiveDialogAction(
+                        text = stringResource(R.string.lyric_timing_editor_save_as_copy),
+                        onClick = { onSaveAsCopy(copy) },
+                        primary = true
                     )
-                    dialog.recommendedCopy?.let { copy ->
-                        add(
-                            EllaMiuixAction(
-                                text = stringResource(R.string.lyric_timing_editor_save_as_copy),
-                                onClick = { onSaveAsCopy(copy) },
-                                primary = true
-                            )
-                        )
-                    }
                 }
-                EllaMiuixActionRow(actions = actions)
+                AdaptiveDialogActionRow(
+                    horizontalActions = listOfNotNull(closeAction, saveCopyAction),
+                    verticalActions = listOfNotNull(saveCopyAction, closeAction)
+                )
             }
         }
 
@@ -2225,23 +2402,23 @@ private fun EditorDialogsHost(
                 summary = stringResource(R.string.lyric_timing_editor_unsaved_message),
                 onDismissRequest = onDismiss
             ) {
-                EllaMiuixActionRow(
-                    actions = listOf(
-                        EllaMiuixAction(
-                            text = stringResource(R.string.common_cancel),
-                            onClick = onDismiss
-                        ),
-                        EllaMiuixAction(
-                            text = stringResource(R.string.lyric_timing_editor_discard),
-                            onClick = { onDiscardUnsaved(dialog.pendingAction) },
-                            dangerous = true
-                        ),
-                        EllaMiuixAction(
-                            text = stringResource(R.string.lyric_timing_editor_save_action),
-                            onClick = { onSaveUnsaved(dialog.pendingAction) },
-                            primary = true
-                        )
-                    )
+                val cancelAction = AdaptiveDialogAction(
+                    text = stringResource(R.string.common_cancel),
+                    onClick = onDismiss
+                )
+                val discardAction = AdaptiveDialogAction(
+                    text = stringResource(R.string.lyric_timing_editor_discard),
+                    onClick = { onDiscardUnsaved(dialog.pendingAction) },
+                    dangerous = true
+                )
+                val saveAction = AdaptiveDialogAction(
+                    text = stringResource(R.string.lyric_timing_editor_save_action),
+                    onClick = { onSaveUnsaved(dialog.pendingAction) },
+                    primary = true
+                )
+                AdaptiveDialogActionRow(
+                    horizontalActions = listOf(cancelAction, discardAction, saveAction),
+                    verticalActions = listOf(saveAction, discardAction, cancelAction)
                 )
             }
         }
@@ -2278,15 +2455,163 @@ private fun EditorDialogsHost(
                         label = stringResource(R.string.lyric_timing_editor_line_text),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    EllaMiuixDialogActions(
-                        cancelText = stringResource(R.string.common_cancel),
-                        confirmText = stringResource(R.string.lyric_timing_editor_retokenize),
-                        onCancel = onDismiss,
-                        onConfirm = { onConfirmRetokenize(dialog.lineId, draft) }
+                    val cancelAction = AdaptiveDialogAction(
+                        text = stringResource(R.string.common_cancel),
+                        onClick = onDismiss
+                    )
+                    val confirmAction = AdaptiveDialogAction(
+                        text = stringResource(R.string.lyric_timing_editor_retokenize),
+                        onClick = { onConfirmRetokenize(dialog.lineId, draft) },
+                        primary = true
+                    )
+                    AdaptiveDialogActionRow(
+                        horizontalActions = listOf(cancelAction, confirmAction),
+                        verticalActions = listOf(confirmAction, cancelAction)
                     )
                 }
             }
         }
+    }
+}
+
+internal data class AdaptiveDialogAction(
+    val text: String,
+    val measureVariants: List<String> = listOf(text),
+    val onClick: () -> Unit,
+    val primary: Boolean = false,
+    val dangerous: Boolean = false,
+    val enabled: Boolean = true
+)
+
+@Composable
+internal fun AdaptiveDialogActionRow(
+    horizontalActions: List<AdaptiveDialogAction>,
+    verticalActions: List<AdaptiveDialogAction> = horizontalActions,
+    modifier: Modifier = Modifier,
+    spacing: Dp = 12.dp
+) {
+    if (horizontalActions.isEmpty()) return
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val measureStyle = TextStyle(
+        fontFamily = MiuixTheme.textStyles.main.fontFamily,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.SemiBold
+    )
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val availableWidthPx = with(density) { maxWidth.toPx() }
+        val spacingPx = with(density) { spacing.toPx() }
+        val innerHorizontalPadPx = with(density) { 28.dp.toPx() }
+        val slotWidthPx = if (horizontalActions.size <= 1) {
+            availableWidthPx
+        } else {
+            (availableWidthPx - spacingPx * (horizontalActions.size - 1)) / horizontalActions.size
+        }
+        val maxTextWidthPx = (slotWidthPx - innerHorizontalPadPx).coerceAtLeast(0f)
+
+        val useVertical = horizontalActions.size > 1 && horizontalActions.any { action ->
+            action.measureVariants.any { variant ->
+                val measured = textMeasurer.measure(
+                    text = variant,
+                    style = measureStyle,
+                    density = density,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                measured.size.width.toFloat() > maxTextWidthPx
+            }
+        }
+
+        if (useVertical) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                verticalActions.forEach { action ->
+                    AdaptiveDialogButton(
+                        action = action,
+                        allowWrap = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacing)
+            ) {
+                horizontalActions.forEach { action ->
+                    AdaptiveDialogButton(
+                        action = action,
+                        allowWrap = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdaptiveDialogButton(
+    action: AdaptiveDialogAction,
+    allowWrap: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = when {
+        action.dangerous -> ButtonDefaults.buttonColors(
+            color = MiuixTheme.colorScheme.error,
+            disabledColor = MiuixTheme.colorScheme.error.copy(alpha = 0.42f),
+            contentColor = MiuixTheme.colorScheme.onError,
+            disabledContentColor = MiuixTheme.colorScheme.onError.copy(alpha = 0.72f)
+        )
+        action.primary -> ButtonDefaults.buttonColorsPrimary()
+        else -> ButtonDefaults.buttonColors(
+            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+            contentColor = MiuixTheme.colorScheme.onSurface
+        )
+    }
+    val textColor = when {
+        action.dangerous -> if (action.enabled) {
+            MiuixTheme.colorScheme.onError
+        } else {
+            MiuixTheme.colorScheme.onError.copy(alpha = 0.72f)
+        }
+        action.primary -> if (action.enabled) {
+            MiuixTheme.colorScheme.onPrimary
+        } else {
+            MiuixTheme.colorScheme.disabledOnPrimary
+        }
+        else -> if (action.enabled) {
+            MiuixTheme.colorScheme.onSurface
+        } else {
+            MiuixTheme.colorScheme.disabledOnSecondary
+        }
+    }
+    Button(
+        onClick = action.onClick,
+        enabled = action.enabled,
+        minWidth = 0.dp,
+        minHeight = 48.dp,
+        colors = colors,
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = action.text,
+            color = textColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = if (allowWrap) 2 else 1,
+            softWrap = allowWrap,
+            overflow = TextOverflow.Clip
+        )
     }
 }
 
