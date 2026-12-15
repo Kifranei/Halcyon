@@ -849,7 +849,7 @@ private fun splitReadOnlySuffix(full: String): SourceLabelParts {
 }
 
 @Composable
-private fun BlankDraftInputArea(
+internal fun BlankDraftInputArea(
     rawText: String,
     enabled: Boolean,
     cardBackground: Color,
@@ -860,19 +860,25 @@ private fun BlankDraftInputArea(
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
     var isFocused by remember { mutableStateOf(false) }
+    var lastSeenRawText by remember { mutableStateOf(rawText) }
     var textFieldValue by remember {
         mutableStateOf(TextFieldValue(text = rawText, selection = TextRange(rawText.length)))
     }
-    if (textFieldValue.text != rawText) {
-        textFieldValue = TextFieldValue(text = rawText, selection = TextRange(rawText.length))
+    if (rawText != lastSeenRawText) {
+        lastSeenRawText = rawText
+        if (textFieldValue.text != rawText) {
+            textFieldValue = TextFieldValue(text = rawText, selection = TextRange(rawText.length))
+        }
     }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(textFieldValue.selection, textLayoutResult, viewportHeightPx) {
+    LaunchedEffect(textFieldValue.text, textFieldValue.selection, textLayoutResult, viewportHeightPx) {
         val layout = textLayoutResult ?: return@LaunchedEffect
         if (viewportHeightPx <= 0) return@LaunchedEffect
-        val offset = textFieldValue.selection.end.coerceIn(0, textFieldValue.text.length)
+        val layoutText = layout.layoutInput.text.text
+        if (layoutText != textFieldValue.text) return@LaunchedEffect
+        val offset = textFieldValue.selection.end.coerceIn(0, layoutText.length)
         val cursorRect = layout.getCursorRect(offset)
         val topVisible = scrollState.value.toFloat()
         val bottomVisible = topVisible + viewportHeightPx
@@ -934,7 +940,8 @@ private fun BlankDraftInputArea(
                     textStyle = TextStyle(
                         color = MiuixTheme.colorScheme.onSurface,
                         fontSize = 16.sp,
-                        lineHeight = 24.sp
+                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.Normal
                     ),
                     cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
                     onTextLayout = { textLayoutResult = it },
@@ -953,7 +960,8 @@ private fun BlankDraftInputArea(
                                     text = stringResource(R.string.lyric_timing_editor_blank_draft_hint),
                                     fontSize = 15.sp,
                                     lineHeight = 22.sp,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f)
+                                    fontWeight = FontWeight.Normal,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f)
                                 )
                             }
                             innerTextField()
