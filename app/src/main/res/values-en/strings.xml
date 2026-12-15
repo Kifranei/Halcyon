@@ -2358,12 +2358,12 @@
     <string name="lyric_timing_editor_mode_line">Line</string>
     <string name="lyric_timing_editor_mode_word">Word</string>
     <string name="lyric_timing_editor_line_text">Original lyrics</string>
-    <string name="lyric_timing_editor_pronunciation">Romanization / phonetics</string>
+    <string name="lyric_timing_editor_pronunciation">Romanization</string>
     <string name="lyric_timing_editor_selected_word">Word</string>
     <string name="lyric_timing_editor_selected_pronunciation">Word Pronunciation</string>
     <string name="lyric_timing_editor_translation">Translation</string>
-    <string name="lyric_timing_editor_background_start">BG start</string>
-    <string name="lyric_timing_editor_background_end">BG end</string>
+    <string name="lyric_timing_editor_background_start">x-bg start</string>
+    <string name="lyric_timing_editor_background_end">x-bg end</string>
     <string name="lyric_timing_editor_start">Start</string>
     <string name="lyric_timing_editor_continuous">Next</string>
     <string name="lyric_timing_editor_end">End</string>
@@ -3183,11 +3183,11 @@
     <string name="settings_desktop_lyric_style_glow">Luminous</string>
     <string name="settings_desktop_lyric_style_sonnet">Sonnet</string>
 
-    <string name="lyric_timing_editor_source_external">External · %1$s</string>
-    <string name="lyric_timing_editor_source_embedded">Embedded · %1$s</string>
+    <string name="lyric_timing_editor_source_external">File · %1$s</string>
+    <string name="lyric_timing_editor_source_embedded">Tag · %1$s</string>
     <string name="lyric_timing_editor_source_stpp">STPP · Read-only</string>
     <string name="lyric_timing_editor_source_online">Online · Read-only</string>
-    <string name="lyric_timing_editor_source_cache_readonly">Cache copy · Read-only</string>
+    <string name="lyric_timing_editor_source_cache_readonly">Cache · Read-only</string>
     <string name="lyric_timing_editor_source_new">New lyrics</string>
     <string name="lyric_timing_editor_source_menu_title">Lyric source</string>
     <string name="lyric_timing_editor_source_import_file">Import local lyric file</string>
@@ -3196,7 +3196,7 @@
     <string name="lyric_timing_editor_missing_time">No time</string>
     <string name="lyric_timing_editor_complex_hint">Read-only text · timing only</string>
     <string name="lyric_timing_editor_word_mode_hint">Edit individual word cells or use Re-split words</string>
-    <string name="lyric_timing_editor_retokenize">Re-split words</string>
+    <string name="lyric_timing_editor_retokenize">Re-split</string>
     <string name="lyric_timing_editor_retokenize_title">Re-split words</string>
     <string name="lyric_timing_editor_retokenize_hint">Edit full line text and re-split into word cells (resets word timing for this line)</string>
     <string name="lyric_timing_editor_sync_same_start">Shift same-start lines together</string>
@@ -3257,12 +3257,14 @@
     <string name="lyric_timing_editor_guide_next">Next</string>
     <string name="lyric_timing_editor_guide_skip">Skip</string>
     <string name="lyric_timing_editor_guide_done">Done</string>
+    <string name="lyric_timing_editor_title">Lyric timing</string>
     <string name="lyric_timing_editor_guide_step_1_title">Source &amp; Save Split</string>
-    <string name="lyric_timing_editor_guide_step_1_desc">Tap the source badge to switch or import local lyrics. Tap ✓ to save to the original, or ↓ to export a copy.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc">Tap the source badge to switch or import local lyrics. Tap the Save icon to write back to the original, or ↓ to export a copy.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc_readonly">This copy is read-only. Tap ↓ to export a copy, or tap the source badge to switch or import local lyrics.</string>
     <string name="lyric_timing_editor_guide_step_2_title">Line Menu &amp; Word Cells</string>
     <string name="lyric_timing_editor_guide_step_2_desc">Long-press any line or tap ⋯ to insert above/below or delete. In Word mode, tap a word to select or long-press to delete.</string>
     <string name="lyric_timing_editor_guide_step_3_title">Start / Next / End</string>
-    <string name="lyric_timing_editor_guide_step_3_desc">Start stamps begin time; Next stamps and advances to the next line or word; End stamps finish time. Use -50/+50 to nudge.</string>
+    <string name="lyric_timing_editor_guide_step_3_desc">Start stamps begin time; Next advances lines or, in Word mode, sets current word end and next word start; End stamps finish time. Use -50/+50 to nudge.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Seek &amp; Locate</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Tap a timed line to jump playback there and pause auto-follow. Tap Locate anytime to jump back and resume following.</string>
 </resources>

@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -328,7 +329,7 @@ internal fun LyricTimingEditorScreen(
         ) {
             // Row 1: Top bar (Back | Title | Guide ? | Export Save As | Save)
             EllaSmallTopAppBar(
-                title = stringResource(R.string.settings_lyric_timing_editor),
+                title = stringResource(R.string.lyric_timing_editor_title),
                 color = pageBackground,
                 titleEndPadding = 148.dp,
                 navigationIcon = {
@@ -375,7 +376,7 @@ internal fun LyricTimingEditorScreen(
                         enabled = isInteractive
                     ) {
                         Icon(
-                            imageVector = EllaIcons.Ok,
+                            imageVector = EllaIcons.Save,
                             contentDescription = stringResource(R.string.lyric_timing_editor_save_action),
                             tint = MiuixTheme.colorScheme.primary
                         )
@@ -714,6 +715,7 @@ internal fun LyricTimingEditorScreen(
         if (showCoachMark && hasEditableLines) {
             EditorCoachMarkOverlay(
                 step = coachMarkStep,
+                isReadOnlySource = uiState.isCacheCopyReadOnly || editState.source.isReadOnly,
                 targetBounds = when (coachMarkStep) {
                     0 -> sourceTagBounds
                     1 -> lineCardBounds
@@ -843,10 +845,9 @@ private fun resolveSourceLabelParts(
     }
     return when (source) {
         is LyricSource.ExternalFile, is LyricSource.ExternalDocumentUri ->
-            SourceLabelParts(stringResource(R.string.lyric_timing_editor_source_external, fmtName))
+            splitReadOnlySuffix(stringResource(R.string.lyric_timing_editor_source_external, fmtName))
         is LyricSource.EmbeddedTag -> {
-            val label = stringResource(R.string.lyric_timing_editor_source_embedded, fmtName)
-            if (source.isReadOnly) splitReadOnlySuffix(label) else SourceLabelParts(label)
+            splitReadOnlySuffix(stringResource(R.string.lyric_timing_editor_source_embedded, fmtName))
         }
         is LyricSource.EmbeddedStpp ->
             splitReadOnlySuffix(stringResource(R.string.lyric_timing_editor_source_stpp))
@@ -859,7 +860,7 @@ private fun resolveSourceLabelParts(
 
 private fun splitReadOnlySuffix(full: String): SourceLabelParts {
     val sep = " · "
-    val idx = full.lastIndexOf(sep)
+    val idx = full.indexOf(sep)
     if (idx <= 0) return SourceLabelParts(full)
     return SourceLabelParts(
         prefix = full.substring(0, idx),
@@ -1052,6 +1053,18 @@ private fun DocumentLineCard(
 
     var showMoreFields by remember(line.id) { mutableStateOf(false) }
 
+    val trValue = primary?.translations?.firstOrNull()?.fullText().orEmpty()
+    val tlValue = primary?.transliterations?.firstOrNull()?.fullText().orEmpty()
+    val bgVocal = line.backgrounds.firstOrNull()
+    val bgValue = bgVocal?.fullText().orEmpty()
+    val currentAgent = (primary?.agentIds ?: bgVocal?.agentIds.orEmpty()).firstOrNull().orEmpty()
+
+    val canEditTr = primary != null && editability?.translation == FieldEditability.SIMPLE
+    val canEditTl = primary != null && editability?.transliteration == FieldEditability.SIMPLE
+    val canEditBg = editability?.background == FieldEditability.SIMPLE
+    val canEditAgent = editability?.agent == FieldEditability.SIMPLE
+    val showsAgentEditor = isSelected && canEditAgent && (currentAgent.isNotBlank() || showMoreFields)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1106,7 +1119,7 @@ private fun DocumentLineCard(
                         color = MiuixTheme.colorScheme.primary
                     )
                 }
-                if (agentLabel.isNotBlank()) {
+                if (agentLabel.isNotBlank() && !showsAgentEditor) {
                     Text(
                         text = agentLabel,
                         fontSize = 11.sp,
@@ -1244,7 +1257,7 @@ private fun DocumentLineCard(
                                 onConsumedAutoFocus()
                             }
                         }
-                        TextField(
+                        EditorLabeledTextField(
                             value = primary?.fullText().orEmpty(),
                             onValueChange = onUpdatePrimaryText,
                             label = stringResource(R.string.lyric_timing_editor_line_text),
@@ -1322,13 +1335,16 @@ private fun DocumentLineCard(
                             EllaMiuixChip(
                                 selected = false,
                                 onClick = { if (enabled) onRequestRetokenize() },
-                                horizontalPadding = 10.dp,
-                                verticalPadding = 8.dp
+                                horizontalPadding = 12.dp,
+                                verticalPadding = 8.dp,
+                                modifier = Modifier.widthIn(max = 128.dp)
                             ) { color ->
                                 Text(
                                     stringResource(R.string.lyric_timing_editor_retokenize),
                                     fontSize = 12.sp,
-                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = color
                                 )
                             }
@@ -1365,18 +1381,6 @@ private fun DocumentLineCard(
                 }
             }
 
-            // Optional fields: show existing non-empty fields directly; collapse empty fields under "More fields"
-            val trValue = primary?.translations?.firstOrNull()?.fullText().orEmpty()
-            val tlValue = primary?.transliterations?.firstOrNull()?.fullText().orEmpty()
-            val bgVocal = line.backgrounds.firstOrNull()
-            val bgValue = bgVocal?.fullText().orEmpty()
-            val currentAgent = (primary?.agentIds ?: bgVocal?.agentIds.orEmpty()).firstOrNull().orEmpty()
-
-            val canEditTr = primary != null && editability.translation == FieldEditability.SIMPLE
-            val canEditTl = primary != null && editability.transliteration == FieldEditability.SIMPLE
-            val canEditBg = editability.background == FieldEditability.SIMPLE
-            val canEditAgent = editability.agent == FieldEditability.SIMPLE
-
             val hasEmptyOptionalFields = (canEditTr && trValue.isBlank()) ||
                 (canEditTl && tlValue.isBlank()) ||
                 (canEditBg && bgValue.isBlank()) ||
@@ -1384,7 +1388,7 @@ private fun DocumentLineCard(
 
             if (canEditTr && (trValue.isNotBlank() || showMoreFields)) {
                 val bringIntoView = remember(line.id) { BringIntoViewRequester() }
-                TextField(
+                EditorLabeledTextField(
                     value = trValue,
                     onValueChange = onUpdateTranslation,
                     label = stringResource(R.string.lyric_timing_editor_translation),
@@ -1402,7 +1406,7 @@ private fun DocumentLineCard(
             }
             if (canEditTl && (tlValue.isNotBlank() || showMoreFields)) {
                 val bringIntoView = remember(line.id) { BringIntoViewRequester() }
-                TextField(
+                EditorLabeledTextField(
                     value = tlValue,
                     onValueChange = onUpdateTransliteration,
                     label = stringResource(R.string.lyric_timing_editor_pronunciation),
@@ -1420,7 +1424,7 @@ private fun DocumentLineCard(
             }
             if (canEditBg && (bgValue.isNotBlank() || showMoreFields)) {
                 val bringIntoView = remember(line.id) { BringIntoViewRequester() }
-                TextField(
+                EditorLabeledTextField(
                     value = bgValue,
                     onValueChange = onUpdateBackground,
                     label = stringResource(R.string.lyric_timing_editor_background_text),
@@ -1438,31 +1442,44 @@ private fun DocumentLineCard(
                 if (bgValue.isNotBlank()) {
                     val bgStartText = bgVocal?.startMs?.let { LyricEditTokenizer.formatTimingDisplay(it) } ?: "--:--"
                     val bgEndText = bgVocal?.endMs?.let { LyricEditTokenizer.formatTimingDisplay(it) } ?: "--:--"
+                    if (bgVocal?.startMs != null || bgVocal?.endMs != null) {
+                        Text(
+                            text = "$bgStartText - $bgEndText",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         EllaMiuixChip(
                             selected = canStampBackground,
                             onClick = { if (canStampBackground) onStampBackgroundStart() },
-                            horizontalPadding = 10.dp,
-                            verticalPadding = 5.dp
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 8.dp
                         ) { color ->
                             Text(
-                                text = "${stringResource(R.string.lyric_timing_editor_background_start)} $bgStartText",
-                                fontSize = 11.sp,
+                                text = stringResource(R.string.lyric_timing_editor_background_start),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
                                 color = if (canStampBackground) color else color.copy(alpha = 0.4f)
                             )
                         }
                         EllaMiuixChip(
                             selected = canStampBackground,
                             onClick = { if (canStampBackground) onStampBackgroundEnd() },
-                            horizontalPadding = 10.dp,
-                            verticalPadding = 5.dp
+                            horizontalPadding = 14.dp,
+                            verticalPadding = 8.dp
                         ) { color ->
                             Text(
-                                text = "${stringResource(R.string.lyric_timing_editor_background_end)} $bgEndText",
-                                fontSize = 11.sp,
+                                text = stringResource(R.string.lyric_timing_editor_background_end),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
                                 color = if (canStampBackground) color else color.copy(alpha = 0.4f)
                             )
                         }
@@ -1495,7 +1512,7 @@ private fun DocumentLineCard(
                         }
                     }
                 }
-                TextField(
+                EditorLabeledTextField(
                     value = currentAgent,
                     onValueChange = { onUpdateAgent(it) },
                     label = stringResource(R.string.lyric_timing_editor_agent),
@@ -1534,6 +1551,67 @@ private fun DocumentLineCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorLabeledTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = false
+) {
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = TextStyle(
+        fontFamily = MiuixTheme.textStyles.main.fontFamily,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Normal
+    )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val maxLabelWidthPx = with(density) { (maxWidth - 34.dp).coerceAtLeast(1.dp).toPx() }
+        val fitsInside = remember(label, maxLabelWidthPx, density.density, density.fontScale, labelStyle.fontFamily) {
+            textMeasurer.measure(
+                text = label,
+                style = labelStyle,
+                density = density,
+                maxLines = 1,
+                softWrap = false
+            ).size.width.toFloat() <= maxLabelWidthPx
+        }
+        if (fitsInside) {
+            TextField(
+                value = value,
+                onValueChange = onValueChange,
+                label = label,
+                singleLine = singleLine,
+                enabled = enabled,
+                modifier = modifier
+            )
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                TextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    label = "",
+                    singleLine = singleLine,
+                    enabled = enabled,
+                    modifier = modifier
+                )
             }
         }
     }
@@ -2003,6 +2081,7 @@ private fun EditorTransportTextButton(
 @Composable
 private fun EditorCoachMarkOverlay(
     step: Int,
+    isReadOnlySource: Boolean,
     targetBounds: Rect?,
     onPrev: () -> Unit,
     onNext: () -> Unit,
@@ -2017,7 +2096,10 @@ private fun EditorCoachMarkOverlay(
         else -> stringResource(R.string.lyric_timing_editor_guide_step_4_title)
     }
     val desc = when (step) {
-        0 -> stringResource(R.string.lyric_timing_editor_guide_step_1_desc)
+        0 -> stringResource(
+            if (isReadOnlySource) R.string.lyric_timing_editor_guide_step_1_desc_readonly
+            else R.string.lyric_timing_editor_guide_step_1_desc
+        )
         1 -> stringResource(R.string.lyric_timing_editor_guide_step_2_desc)
         2 -> stringResource(R.string.lyric_timing_editor_guide_step_3_desc)
         else -> stringResource(R.string.lyric_timing_editor_guide_step_4_desc)
@@ -2239,10 +2321,23 @@ private fun EditorDialogsHost(
             EllaMiuixDialog(
                 show = true,
                 title = "#${dialog.oneBasedIndex}",
-                summary = dialog.previewText.takeIf { it.isNotBlank() },
+                summary = null,
                 onDismissRequest = onDismiss
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (dialog.previewText.isNotBlank()) {
+                        Text(
+                            text = dialog.previewText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
                     DialogOptionRow(
                         text = stringResource(R.string.lyric_timing_editor_insert_above),
                         onClick = { onInsertLineBefore(dialog.lineId) }

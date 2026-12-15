@@ -2211,8 +2211,8 @@
     <string name="lyric_timing_editor_selected_word">Wort</string>
     <string name="lyric_timing_editor_selected_pronunciation">Wortaussprache</string>
     <string name="lyric_timing_editor_translation">Übersetzung</string>
-    <string name="lyric_timing_editor_background_start">HG-Start</string>
-    <string name="lyric_timing_editor_background_end">HG-Ende</string>
+    <string name="lyric_timing_editor_background_start">x-bg starten</string>
+    <string name="lyric_timing_editor_background_end">x-bg beenden</string>
     <string name="lyric_timing_editor_start">Start</string>
     <string name="lyric_timing_editor_continuous">Weiter</string>
     <string name="lyric_timing_editor_end">Ende</string>
@@ -3162,8 +3162,8 @@
     <string name="settings_desktop_lyric_style_color_field">Farbfelder</string>
     <string name="settings_desktop_lyric_style_glow">Luminous</string>
     <string name="settings_desktop_lyric_style_sonnet">Sonett</string>
-    <string name="lyric_timing_editor_source_external">Extern · %1$s</string>
-    <string name="lyric_timing_editor_source_embedded">Eingebettet · %1$s</string>
+    <string name="lyric_timing_editor_source_external">Datei · %1$s</string>
+    <string name="lyric_timing_editor_source_embedded">Tag · %1$s</string>
     <string name="lyric_timing_editor_source_stpp">STPP · Nur lesen</string>
     <string name="lyric_timing_editor_source_online">Online · Nur lesen</string>
     <string name="lyric_timing_editor_source_cache_readonly">Cache · Nur lesen</string>
@@ -3236,12 +3236,14 @@
     <string name="lyric_timing_editor_guide_next">Weiter</string>
     <string name="lyric_timing_editor_guide_skip">Überspringen</string>
     <string name="lyric_timing_editor_guide_done">Fertig</string>
+    <string name="lyric_timing_editor_title">Liedtext-Timing</string>
     <string name="lyric_timing_editor_guide_step_1_title">Quelle &amp;amp; Speichern</string>
-    <string name="lyric_timing_editor_guide_step_1_desc">Quellen-Badge antippen zum Wechseln oder Importieren. ✓ speichert ins Original, ↓ exportiert eine Kopie.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc">Quellen-Badge antippen zum Wechseln oder Importieren. Speichern-Symbol schreibt ins Original, ↓ exportiert eine Kopie.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc_readonly">Diese Kopie ist schreibgeschützt. Tippen Sie ↓ zum Exportieren oder das Quellen-Badge zum Wechseln.</string>
     <string name="lyric_timing_editor_guide_step_2_title">Zeilenmenü &amp;amp; Wortzellen</string>
     <string name="lyric_timing_editor_guide_step_2_desc">Zeile gedrückt halten oder ⋯ antippen zum Einfügen/Löschen. Im Wort-Modus Wort antippen oder zum Löschen halten.</string>
     <string name="lyric_timing_editor_guide_step_3_title">Start / Weiter / Ende</string>
-    <string name="lyric_timing_editor_guide_step_3_desc">Start setzt Beginn, Weiter stempelt und rückt vor, Ende setzt Schlusszeit. -50/+50 verschiebt fein.</string>
+    <string name="lyric_timing_editor_guide_step_3_desc">Start setzt Beginn; Weiter wechselt Zeilen oder setzt im Wort-Modus das Wortende und den nächsten Wortbeginn; Ende setzt Schlusszeit. -50/+50 verschiebt fein.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Springen &amp;amp; Folgen</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Getimte Zeile antippen springt dorthin und pausiert das Folgen. Das Standort-Symbol setzt das Folgen fort.</string>
 </resources>

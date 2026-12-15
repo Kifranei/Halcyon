@@ -1138,8 +1138,8 @@
     <string name="lyric_timing_editor_selected_word">كلمة</string>
     <string name="lyric_timing_editor_selected_pronunciation">نطق الكلمة</string>
     <string name="lyric_timing_editor_translation">الترجمة</string>
-    <string name="lyric_timing_editor_background_start">بداية الخلفي</string>
-    <string name="lyric_timing_editor_background_end">نهاية الخلفي</string>
+    <string name="lyric_timing_editor_background_start">بداية x-bg</string>
+    <string name="lyric_timing_editor_background_end">نهاية x-bg</string>
     <string name="lyric_timing_editor_start">البداية</string>
     <string name="lyric_timing_editor_continuous">التالي</string>
     <string name="lyric_timing_editor_end">النهاية</string>
@@ -3196,12 +3196,14 @@
     <string name="lyric_timing_editor_guide_next">التالي</string>
     <string name="lyric_timing_editor_guide_skip">تخطي</string>
     <string name="lyric_timing_editor_guide_done">تم</string>
+    <string name="lyric_timing_editor_title">توقيت الكلمات</string>
     <string name="lyric_timing_editor_guide_step_1_title">المصدر والحفظ</string>
-    <string name="lyric_timing_editor_guide_step_1_desc">انقر شارة المصدر للتبديل أو الاستيراد. ✓ يحفظ للأصل، و↓ يصدّر نسخة.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc">انقر شارة المصدر للتبديل أو الاستيراد. أيقونة الحفظ تكتب للأصل، و↓ يصدّر نسخة.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc_readonly">هذه النسخة للقراءة فقط. انقر ↓ لتصدير نسخة أو انقر شارة المصدر للتبديل.</string>
     <string name="lyric_timing_editor_guide_step_2_title">قائمة السطر والكلمات</string>
     <string name="lyric_timing_editor_guide_step_2_desc">اضغط مطولاً على أي سطر أو انقر ⋯ للإدراج أو الحذف. في وضع الكلمة انقر للتحديد أو اضغط مطولاً للحذف.</string>
     <string name="lyric_timing_editor_guide_step_3_title">بداية / التالي / نهاية</string>
-    <string name="lyric_timing_editor_guide_step_3_desc">بداية يلتقط البدء، التالي يلتقط ويتقدم، نهاية يلتقط الختام. -50/+50 للضبط الدقيق.</string>
+    <string name="lyric_timing_editor_guide_step_3_desc">بداية يلتقط البدء، التالي يتقدم بالسطر أو يضبط نهاية الكلمة الحالية وبداية التالية في وضع الكلمة، نهاية يلتقط الختام. -50/+50 للضبط الدقيق.</string>
     <string name="lyric_timing_editor_guide_step_4_title">الانتقال والمتابعة</string>
     <string name="lyric_timing_editor_guide_step_4_desc">النقر على سطر موقّت ينقل التشغيل إليه ويوقف المتابعة. أيقونة الموقع تستعيد المتابعة.</string>
 </resources>

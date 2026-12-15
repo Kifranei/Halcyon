@@ -1138,8 +1138,8 @@
     <string name="lyric_timing_editor_selected_word">Kelime</string>
     <string name="lyric_timing_editor_selected_pronunciation">Kelime telaffuzu</string>
     <string name="lyric_timing_editor_translation">Çeviri</string>
-    <string name="lyric_timing_editor_background_start">Arka başl.</string>
-    <string name="lyric_timing_editor_background_end">Arka bitiş</string>
+    <string name="lyric_timing_editor_background_start">x-bg başlangıcı</string>
+    <string name="lyric_timing_editor_background_end">x-bg bitişi</string>
     <string name="lyric_timing_editor_start">Başlangıç</string>
     <string name="lyric_timing_editor_continuous">Sonraki</string>
     <string name="lyric_timing_editor_end">Bitiş</string>
@@ -3122,8 +3122,8 @@
     <string name="settings_desktop_lyric_style_color_field">Renk alanları</string>
     <string name="settings_desktop_lyric_style_glow">Işıltı</string>
     <string name="settings_desktop_lyric_style_sonnet">Sonet</string>
-    <string name="lyric_timing_editor_source_external">Harici · %1$s</string>
-    <string name="lyric_timing_editor_source_embedded">Gömülü · %1$s</string>
+    <string name="lyric_timing_editor_source_external">Dosya · %1$s</string>
+    <string name="lyric_timing_editor_source_embedded">Etiket · %1$s</string>
     <string name="lyric_timing_editor_source_stpp">STPP · Salt okunur</string>
     <string name="lyric_timing_editor_source_online">Çevrimiçi · Salt okunur</string>
     <string name="lyric_timing_editor_source_cache_readonly">Önbellek · Salt okunur</string>
@@ -3196,12 +3196,14 @@
     <string name="lyric_timing_editor_guide_next">Sonraki</string>
     <string name="lyric_timing_editor_guide_skip">Atla</string>
     <string name="lyric_timing_editor_guide_done">Bitti</string>
+    <string name="lyric_timing_editor_title">Söz zamanlama</string>
     <string name="lyric_timing_editor_guide_step_1_title">Kaynak ve Kaydetme</string>
-    <string name="lyric_timing_editor_guide_step_1_desc">Değiştirmek veya içe aktarmak için kaynak etiketine dokunun. ✓ orijinale kaydeder, ↓ kopya dışa aktarır.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc">Değiştirmek veya içe aktarmak için kaynak etiketine dokunun. Kaydet simgesi orijinale yazar, ↓ kopya dışa aktarır.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc_readonly">Bu kopya salt okunurdur. Dışa aktarmak için ↓ simgesine veya kaynak değiştirmek için etikete dokunun.</string>
     <string name="lyric_timing_editor_guide_step_2_title">Satır Menüsü ve Kelimeler</string>
     <string name="lyric_timing_editor_guide_step_2_desc">Üste/alta eklemek veya silmek için satıra uzun basın ya da ⋯ simgesine dokunun. Kelime modunda silmek için kelimeye uzun basın.</string>
     <string name="lyric_timing_editor_guide_step_3_title">Başlat / Sonraki / Bitir</string>
-    <string name="lyric_timing_editor_guide_step_3_desc">Başlat başı, Sonraki işaretleyip ilerlemeyi, Bitir sonu damgalar. İnce ayar için -50/+50 kullanın.</string>
+    <string name="lyric_timing_editor_guide_step_3_desc">Başlat başı damgalar; Sonraki satır ilerletir veya kelime modunda geçerli kelimenin bitişini ve sonrakinin başlangıcını yazar; Bitir sonu damgalar. İnce ayar için -50/+50 kullanın.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Satıra Git ve Konumla</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Zamanlı satıra dokunmak oynatmayı oraya taşır ve takibi duraklatır. Takibe dönmek için Konumla simgesine dokunun.</string>
 </resources>

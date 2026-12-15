@@ -2211,8 +2211,8 @@
     <string name="lyric_timing_editor_selected_word">Mot</string>
     <string name="lyric_timing_editor_selected_pronunciation">Prononciation du mot</string>
     <string name="lyric_timing_editor_translation">Traduction</string>
-    <string name="lyric_timing_editor_background_start">Début arr.</string>
-    <string name="lyric_timing_editor_background_end">Fin arr.</string>
+    <string name="lyric_timing_editor_background_start">Début de x-bg</string>
+    <string name="lyric_timing_editor_background_end">Fin de x-bg</string>
     <string name="lyric_timing_editor_start">Début</string>
     <string name="lyric_timing_editor_continuous">Suivant</string>
     <string name="lyric_timing_editor_end">Fin</string>
@@ -3162,8 +3162,8 @@
     <string name="settings_desktop_lyric_style_color_field">Champs de couleur</string>
     <string name="settings_desktop_lyric_style_glow">Lumineux</string>
     <string name="settings_desktop_lyric_style_sonnet">Sonnet</string>
-    <string name="lyric_timing_editor_source_external">Externe · %1$s</string>
-    <string name="lyric_timing_editor_source_embedded">Intégré · %1$s</string>
+    <string name="lyric_timing_editor_source_external">Fichier · %1$s</string>
+    <string name="lyric_timing_editor_source_embedded">Tag · %1$s</string>
     <string name="lyric_timing_editor_source_stpp">STPP · Lecture seule</string>
     <string name="lyric_timing_editor_source_online">En ligne · Lecture seule</string>
     <string name="lyric_timing_editor_source_cache_readonly">Cache · Lecture seule</string>
@@ -3236,12 +3236,14 @@
     <string name="lyric_timing_editor_guide_next">Suivant</string>
     <string name="lyric_timing_editor_guide_skip">Passer</string>
     <string name="lyric_timing_editor_guide_done">Terminé</string>
+    <string name="lyric_timing_editor_title">Synchro paroles</string>
     <string name="lyric_timing_editor_guide_step_1_title">Source et sauvegarde</string>
-    <string name="lyric_timing_editor_guide_step_1_desc">Touchez le badge de source pour changer ou importer. ✓ enregistre l’original, ↓ exporte une copie.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc">Touchez le badge de source pour changer ou importer. L’icône Enregistrer écrit l’original, ↓ exporte une copie.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc_readonly">Cette copie est en lecture seule. Touchez ↓ pour exporter ou le badge pour changer de source.</string>
     <string name="lyric_timing_editor_guide_step_2_title">Menu de ligne et mots</string>
     <string name="lyric_timing_editor_guide_step_2_desc">Appui long ou ⋯ pour insérer/supprimer. En mode Mot, touchez un mot ou maintenez pour le supprimer.</string>
     <string name="lyric_timing_editor_guide_step_3_title">Début / Suivant / Fin</string>
-    <string name="lyric_timing_editor_guide_step_3_desc">Début marque le départ, Suivant marque et avance, Fin marque la fin. -50/+50 ajuste finement.</string>
+    <string name="lyric_timing_editor_guide_step_3_desc">Début marque le départ ; Suivant avance par ligne ou, en mode Mot, fixe la fin du mot actuel et le début du suivant ; Fin marque la fin. -50/+50 ajuste finement.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Aller à la ligne et suivre</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Touchez une ligne timée pour y sauter et pauser le suivi. L’icône de position reprend le suivi.</string>
 </resources>

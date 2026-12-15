@@ -2211,8 +2211,8 @@
     <string name="lyric_timing_editor_selected_word">단어</string>
     <string name="lyric_timing_editor_selected_pronunciation">단어 발음</string>
     <string name="lyric_timing_editor_translation">번역 가사</string>
-    <string name="lyric_timing_editor_background_start">배경 시작</string>
-    <string name="lyric_timing_editor_background_end">배경 끝</string>
+    <string name="lyric_timing_editor_background_start">x-bg 시작</string>
+    <string name="lyric_timing_editor_background_end">x-bg 종료</string>
     <string name="lyric_timing_editor_start">시작</string>
     <string name="lyric_timing_editor_continuous">연속</string>
     <string name="lyric_timing_editor_end">종료</string>
@@ -3206,7 +3206,7 @@
     <string name="lyric_timing_editor_export_as_file">파일로 내보내기</string>
     <string name="lyric_timing_editor_unsaved_title">저장하지 않은 변경 사항</string>
     <string name="lyric_timing_editor_unsaved_message">나가면 저장하지 않은 변경 사항이 사라집니다</string>
-    <string name="lyric_timing_editor_discard">변경 버리기</string>
+    <string name="lyric_timing_editor_discard">버리기</string>
     <string name="lyric_timing_editor_save_action">저장</string>
     <string name="lyric_timing_editor_independent_bg_label">독립 배경 보컬</string>
     <string name="lyric_timing_editor_loss_word_timing">단어별 타이밍</string>
@@ -3236,8 +3236,10 @@
     <string name="lyric_timing_editor_guide_next">다음</string>
     <string name="lyric_timing_editor_guide_skip">건너뛰기</string>
     <string name="lyric_timing_editor_guide_done">완료</string>
+    <string name="lyric_timing_editor_title">가사 타이밍</string>
     <string name="lyric_timing_editor_guide_step_1_title">원본 전환 및 저장 구분</string>
-    <string name="lyric_timing_editor_guide_step_1_desc">원본 배지를 눌러 가사를 바꾸거나 가져올 수 있습니다. 오른쪽 위 ✓는 원본 저장, ↓는 새 파일 내보내기입니다.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc">원본 배지를 눌러 가사를 바꾸거나 가져올 수 있습니다. 오른쪽 위 저장 아이콘은 원본 저장, ↓는 새 파일 내보내기입니다.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc_readonly">이 사본은 읽기 전용입니다. ↓ 아이콘으로 내보내거나 원본 배지를 눌러 로컬 가사를 전환·가져오기하세요.</string>
     <string name="lyric_timing_editor_guide_step_2_title">줄 추가·삭제 및 단어 편집</string>
     <string name="lyric_timing_editor_guide_step_2_desc">아무 줄이나 길게 누르거나 ⋯을 눌러 위아래 줄 삽입 및 삭제를 할 수 있습니다. 단어 모드에서는 단어를 눌러 선택, 길게 눌러 삭제합니다.</string>
     <string name="lyric_timing_editor_guide_step_3_title">연속 타이밍 찍기</string>

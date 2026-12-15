@@ -2198,8 +2198,8 @@
     <string name="lyric_timing_editor_selected_word">Слово</string>
     <string name="lyric_timing_editor_selected_pronunciation">Произношение слова</string>
     <string name="lyric_timing_editor_translation">Перевод</string>
-    <string name="lyric_timing_editor_background_start">Начало фона</string>
-    <string name="lyric_timing_editor_background_end">Конец фона</string>
+    <string name="lyric_timing_editor_background_start">Начало x-bg</string>
+    <string name="lyric_timing_editor_background_end">Конец x-bg</string>
     <string name="lyric_timing_editor_start">Начало</string>
     <string name="lyric_timing_editor_continuous">Далее</string>
     <string name="lyric_timing_editor_end">Конец</string>
@@ -3223,12 +3223,14 @@
     <string name="lyric_timing_editor_guide_next">Далее</string>
     <string name="lyric_timing_editor_guide_skip">Пропустить</string>
     <string name="lyric_timing_editor_guide_done">Готово</string>
+    <string name="lyric_timing_editor_title">Тайминг текста</string>
     <string name="lyric_timing_editor_guide_step_1_title">Источник и сохранение</string>
-    <string name="lyric_timing_editor_guide_step_1_desc">Нажмите метку источника для смены или импорта. ✓ сохраняет оригинал, ↓ экспортирует копию.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc">Нажмите метку источника для смены или импорта. Значок сохранения записывает оригинал, ↓ экспортирует копию.</string>
+    <string name="lyric_timing_editor_guide_step_1_desc_readonly">Эта копия только для чтения. Нажмите ↓ для экспорта или метку источника для смены.</string>
     <string name="lyric_timing_editor_guide_step_2_title">Меню строки и слова</string>
     <string name="lyric_timing_editor_guide_step_2_desc">Удерживайте строку или нажмите ⋯ для вставки и удаления. В пословном режиме нажмите слово или удерживайте для удаления.</string>
     <string name="lyric_timing_editor_guide_step_3_title">Старт / Далее / Конец</string>
-    <string name="lyric_timing_editor_guide_step_3_desc">Старт ставит начало, Далее отмечает и переходит дальше, Конец ставит конец. -50/+50 для точной подгонки.</string>
+    <string name="lyric_timing_editor_guide_step_3_desc">Старт ставит начало; Далее переходит к следующей строке или, в пословном режиме, ставит конец текущего и начало следующего слова; Конец ставит конец. -50/+50 для точной подгонки.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Переход и слежение</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Нажатие размеченной строки перематывает к ней и ставит слежение на паузу. Значок позиции возвращает слежение.</string>
 </resources>

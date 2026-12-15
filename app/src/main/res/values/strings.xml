@@ -1177,8 +1177,8 @@
     <string name="lyric_timing_editor_selected_word">字词</string>
     <string name="lyric_timing_editor_selected_pronunciation">字词注音</string>
     <string name="lyric_timing_editor_translation">翻译歌词</string>
-    <string name="lyric_timing_editor_background_start">背景开始</string>
-    <string name="lyric_timing_editor_background_end">背景结束</string>
+    <string name="lyric_timing_editor_background_start">x-bg 开始</string>
+    <string name="lyric_timing_editor_background_end">x-bg 结束</string>
     <string name="lyric_timing_editor_start">开始</string>
     <string name="lyric_timing_editor_continuous">连续</string>
     <string name="lyric_timing_editor_end">结束</string>
@@ -3217,8 +3217,8 @@
     <string name="lyric_timing_editor_lossy_title">覆盖原件会损失部分信息</string>
     <string name="lyric_timing_editor_lossy_summary">直接写回当前原件可能导致以下信息丢失，建议另存为副本：</string>
     <string name="lyric_timing_editor_save_as_copy">另存副本</string>
-    <string name="lyric_timing_editor_force_overwrite">仍覆盖</string>
-    <string name="lyric_timing_editor_force_overwrite_countdown">仍覆盖 (%1$d)</string>
+    <string name="lyric_timing_editor_force_overwrite">仍要覆盖</string>
+    <string name="lyric_timing_editor_force_overwrite_countdown">仍要覆盖 (%1$d)</string>
     <string name="lyric_timing_editor_conflict_title">原件已被外部修改</string>
     <string name="lyric_timing_editor_conflict_message">打开后原文件或标签内容已发生变化，为避免覆盖外部改动，请选择另存为副本或重新加载。</string>
     <string name="lyric_timing_editor_reload">重新加载</string>
@@ -3229,7 +3229,7 @@
     <string name="lyric_timing_editor_export_as_file">导出为文件</string>
     <string name="lyric_timing_editor_unsaved_title">有未保存的修改</string>
     <string name="lyric_timing_editor_unsaved_message">离开后将丢失未保存的修改</string>
-    <string name="lyric_timing_editor_discard">放弃修改</string>
+    <string name="lyric_timing_editor_discard">放弃</string>
     <string name="lyric_timing_editor_save_action">保存</string>
     <string name="lyric_timing_editor_independent_bg_label">独立背景人声</string>
     <string name="lyric_timing_editor_loss_word_timing">逐字时间</string>
@@ -3259,12 +3259,14 @@
     <string name="lyric_timing_editor_guide_next">下一步</string>
     <string name="lyric_timing_editor_guide_skip">跳过</string>
     <string name="lyric_timing_editor_guide_done">完成</string>
+    <string name="lyric_timing_editor_title">歌词打轴</string>
     <string name="lyric_timing_editor_guide_step_1_title">来源与保存分流</string>
-    <string name="lyric_timing_editor_guide_step_1_desc">点击来源标签可切换本地歌词或导入文件；点右上角「✓」写回当前原件，点「↓」导出为新格式或副本。</string>
+    <string name="lyric_timing_editor_guide_step_1_desc">点击来源标签可切换本地歌词或导入文件；点右上角保存图标写回当前原件，点「↓」导出为新格式或副本。</string>
+    <string name="lyric_timing_editor_guide_step_1_desc_readonly">此副本只读，不能直接写回原件；请点右上角「↓」导出为新文件或副本，或点击来源标签切换或导入本地歌词。</string>
     <string name="lyric_timing_editor_guide_step_2_title">插删行与词块编辑</string>
     <string name="lyric_timing_editor_guide_step_2_desc">长按任意歌词行或点选中行右上角「⋯」可上下插行或删除；逐词模式下点击词块选中，长按词块可删除。</string>
     <string name="lyric_timing_editor_guide_step_3_title">连续打轴操作</string>
-    <string name="lyric_timing_editor_guide_step_3_desc">「开始」打起点，「连续」打点并自动前进到下一句或下一词，「结束」打完当前句/词终点；-50/+50 可微调时间。</string>
+    <string name="lyric_timing_editor_guide_step_3_desc">「开始」打起点；「连续」在逐行时打起点并跳下一句，在逐词时同时写当前词尾和下词起点；「结束」打完当前句/词终点；-50/+50 可微调时间。</string>
     <string name="lyric_timing_editor_guide_step_4_title">点行跳转与定位</string>
     <string name="lyric_timing_editor_guide_step_4_desc">点击已打轴的歌词行会暂停跟随并跳到该行起点播放；随时点右下角定位图标回到当前播放行并恢复跟随。</string>
 </resources>
