@@ -74,7 +74,8 @@ class TimedLyricsCompatibilityTest {
         assertEquals("中文", line.text)
         assertEquals(listOf("中", "文"), line.words.map { it.text })
         assertEquals(listOf(10200L,10600L), line.words.map { it.startMs })
-        assertEquals(11000L, line.endMs)
+        assertEquals(11000L, line.words.last().endMs)
+        assertEquals(11200L, line.endMs)
         assertWordRendererAccepts(line)
     }
 
