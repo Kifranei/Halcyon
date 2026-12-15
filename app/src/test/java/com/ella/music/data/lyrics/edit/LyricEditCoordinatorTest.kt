@@ -1,5 +1,6 @@
 package com.ella.music.data.lyrics.edit
 
+import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
@@ -11,6 +12,8 @@ import com.ella.music.data.lyrics.document.TextUnit
 import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.PreparedOutput
+import com.ella.music.data.metadata.AudioTagInfo
+import com.ella.music.data.repository.embeddedLyricsSelection
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -412,5 +415,45 @@ class LyricEditCoordinatorTest {
         assertTrue("Expected ReadOnlyMustChooseTarget, got $unreadableResume", unreadableResume is SaveDecision.ReadOnlyMustChooseTarget)
         assertFalse((unreadableResume as SaveDecision.ReadOnlyMustChooseTarget).canWriteAudioTag)
         assertEquals(1, storage.writeNewTagCalls)
+    }
+
+    @Test
+    fun embeddedMultiValueWithTrailingNewline_matchesOpenedDigestAndTriggersLossyOverwrite() = runBlocking {
+        val rawFirst = "[00:01.00]First\n[00:05.00]Line two\n"
+        val rawSecond = "[00:01.00]Second\n"
+        val info = AudioTagInfo(
+            lyrics = rawFirst,
+            customTags = mapOf("LYRICS" to listOf(rawFirst, rawSecond))
+        )
+        val selection = info.embeddedLyricsSelection(preferTtml = false)!!
+        val openedDigest = LyricDocumentLoader.sha256Hex(selection.content)
+        val source = LyricSource.EmbeddedTag(
+            songPath = "/tmp/multi.flac",
+            tagKey = selection.tagKey ?: "LYRICS",
+            valueIndex = selection.valueIndex,
+            isDedicatedTtmlKey = false,
+            isAmbiguousMergedValue = false,
+            contentDigest = openedDigest,
+            keyValueCount = selection.keyValueCount
+        )
+
+        val reread = readEmbeddedTagOriginal(info, source)
+        assertTrue("Expected Content, got $reread", reread is OriginalReadResult.Content)
+        val content = reread as OriginalReadResult.Content
+        assertEquals(openedDigest, content.contentDigest)
+        assertEquals(2, content.keyValueCount)
+
+        val storage = FakeStorage().apply { readResult = content }
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession(source = source)
+        session.shiftLine("L1", 500L)
+
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = OriginalSnapshot(source, openedDigest),
+            songPath = "/tmp/multi.flac"
+        )
+        assertTrue("Expected ConfirmLossyOverwrite, got $decision", decision is SaveDecision.ConfirmLossyOverwrite)
+        assertTrue(OverwriteRisk.MULTI_VALUE_SAME_KEY in (decision as SaveDecision.ConfirmLossyOverwrite).overwriteRisks)
     }
 }

@@ -783,7 +783,10 @@ private fun String.normalizedTagName(): String {
     return s.filter { it.isLetterOrDigit() }
 }
 
-private fun String?.cleanTagValue(): String? =
+private fun String?.cleanTagValue(): String? = cleanEmbeddedTagValue()
+
+/** Normalizes embedded lyric tag values consistently across playback reading and save-time re-reads. */
+internal fun String?.cleanEmbeddedTagValue(): String? =
     this?.trim('\uFEFF', '\u0000', ' ', '\t', '\r', '\n')?.takeIf { it.isNotBlank() }
 
 private fun String.extractNeteaseKeyCandidate(): String? {
