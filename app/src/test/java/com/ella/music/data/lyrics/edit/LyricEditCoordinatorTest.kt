@@ -1,0 +1,193 @@
+package com.ella.music.data.lyrics.edit
+
+import com.ella.music.data.lyrics.document.DocumentLine
+import com.ella.music.data.lyrics.document.LoadedLyrics
+import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.document.LyricFormat
+import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.document.ReadFinding
+import com.ella.music.data.lyrics.document.ReadFindingCode
+import com.ella.music.data.lyrics.document.TextUnit
+import com.ella.music.data.lyrics.document.Vocal
+import com.ella.music.data.lyrics.export.ExportFormat
+import com.ella.music.data.lyrics.export.PreparedOutput
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LyricEditCoordinatorTest {
+
+    private class FakeStorage : LyricEditStorage {
+        var readResult: OriginalReadResult = OriginalReadResult.Content("digest-1", "[00:01.00]Hello")
+        var writeResult: WriteTargetResult = WriteTargetResult.Success(
+            updatedSource = LyricSource.ExternalFile("/tmp/a.lrc", "a.lrc", LyricFormat.LRC, "digest-2"),
+            newContentDigest = "digest-2"
+        )
+        var readCalls = 0
+        var writeOriginalCalls = 0
+        var writeNewTagCalls = 0
+        var writeUriCalls = 0
+        val invalidatedPaths = mutableListOf<String>()
+
+        override suspend fun readOriginalBypassingCache(source: LyricSource): OriginalReadResult {
+            readCalls++
+            return readResult
+        }
+
+        override suspend fun writeToOriginal(source: LyricSource, output: PreparedOutput): WriteTargetResult {
+            writeOriginalCalls++
+            return writeResult
+        }
+
+        override suspend fun writeToNewAudioTag(songPath: String, output: PreparedOutput): WriteTargetResult {
+            writeNewTagCalls++
+            return writeResult
+        }
+
+        override suspend fun writeToExportUri(uri: String, output: PreparedOutput): WriteTargetResult {
+            writeUriCalls++
+            return writeResult
+        }
+
+        override suspend fun invalidateCaches(songPath: String) {
+            invalidatedPaths += songPath
+        }
+    }
+
+    private fun simpleLrcSession(
+        source: LyricSource = LyricSource.ExternalFile("/tmp/a.lrc", "a.lrc", LyricFormat.LRC, "digest-1"),
+        findings: List<ReadFinding> = emptyList()
+    ): LyricEditSession {
+        val doc = LyricDocument(
+            sourceFormat = LyricFormat.LRC,
+            lines = listOf(
+                DocumentLine(
+                    id = "L1",
+                    startMs = 1000L,
+                    primary = Vocal("V1", startMs = 1000L, units = listOf(TextUnit("Hello")))
+                )
+            )
+        )
+        return LyricEditSession(LoadedLyrics(doc, source, findings))
+    }
+
+    @Test
+    fun unchangedDocument_performsZeroIO() = runBlocking {
+        val storage = FakeStorage()
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession()
+
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = OriginalSnapshot(session.state.source, "digest-1"),
+            songPath = "/tmp/a.flac"
+        )
+        assertEquals(SaveDecision.Unchanged, decision)
+        assertEquals(0, storage.readCalls)
+        assertEquals(0, storage.writeOriginalCalls)
+        assertTrue(storage.invalidatedPaths.isEmpty())
+    }
+
+    @Test
+    fun externallyModifiedOriginal_blocksOverwriteWithoutWriting() = runBlocking {
+        val storage = FakeStorage().apply {
+            readResult = OriginalReadResult.Content("digest-CHANGED", "[00:02.00]Changed externally")
+        }
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession()
+        session.shiftLine("L1", 500L)
+
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = OriginalSnapshot(session.state.source, "digest-1"),
+            songPath = "/tmp/a.flac"
+        )
+        assertTrue("Expected ConflictExternallyModified, got $decision", decision is SaveDecision.ConflictExternallyModified)
+        assertEquals(1, storage.readCalls)
+        assertEquals(0, storage.writeOriginalCalls)
+    }
+
+    @Test
+    fun readOnlyStppSource_cannotOverwriteInPlace() = runBlocking {
+        val storage = FakeStorage()
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession(source = LyricSource.EmbeddedStpp("/tmp/a.m4a", "digest-1"))
+        session.shiftLine("L1", 500L)
+
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = OriginalSnapshot(session.state.source, "digest-1"),
+            songPath = "/tmp/a.m4a"
+        )
+        assertTrue(decision is SaveDecision.ReadOnlyMustChooseTarget)
+        assertEquals(0, storage.writeOriginalCalls)
+    }
+
+    @Test
+    fun writableButLossySource_requestsConfirmThenAllowsForceOverwriteAndInvalidatesCache() = runBlocking {
+        val storage = FakeStorage()
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession(
+            findings = listOf(ReadFinding(ReadFindingCode.UNREPRESENTED_STRUCTURE, blocksInPlaceOverwrite = true))
+        )
+        session.shiftLine("L1", 500L)
+
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = OriginalSnapshot(session.state.source, "digest-1"),
+            songPath = "/tmp/a.flac"
+        )
+        assertTrue("Expected ConfirmLossyOverwrite, got $decision", decision is SaveDecision.ConfirmLossyOverwrite)
+        assertEquals(0, storage.writeOriginalCalls)
+
+        val confirm = decision as SaveDecision.ConfirmLossyOverwrite
+        val forced = coordinator.executeForceOverwrite(
+            source = session.state.source,
+            forceOutput = confirm.forceOutput,
+            songPath = "/tmp/a.flac"
+        )
+        assertTrue("Expected Saved, got $forced", forced is SaveDecision.Saved)
+        assertEquals(1, storage.writeOriginalCalls)
+        assertEquals(listOf("/tmp/a.flac"), storage.invalidatedPaths)
+    }
+
+    @Test
+    fun permissionRequired_haltsUntilExplicitlyResumed() = runBlocking {
+        val storage = FakeStorage().apply {
+            writeResult = WriteTargetResult.PermissionRequired("/tmp/a.flac")
+        }
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession()
+        session.shiftLine("L1", 500L)
+
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = OriginalSnapshot(session.state.source, "digest-1"),
+            songPath = "/tmp/a.flac"
+        )
+        assertTrue(decision is SaveDecision.NeedPermission)
+        assertTrue(storage.invalidatedPaths.isEmpty())
+
+        // If user denies permission, caller simply drops pendingOp -> zero extra writes or cache invalidation.
+        // If user grants permission (RESULT_OK), caller invokes executePendingWrite:
+        val pending = (decision as SaveDecision.NeedPermission).pendingOp
+        storage.writeResult = WriteTargetResult.Success(session.state.source, "digest-2")
+        val resumed = coordinator.executePendingWrite(pending, songPath = "/tmp/a.flac")
+        assertTrue(resumed is SaveDecision.Saved)
+        assertEquals(listOf("/tmp/a.flac"), storage.invalidatedPaths)
+    }
+
+    @Test
+    fun prepareExportCopy_succeedsEvenWhenDocumentUnchanged() {
+        val storage = FakeStorage()
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession()
+
+        val decision = coordinator.prepareExportCopy(session.state, ExportFormat.TTML)
+        assertTrue("Expected ExportReadyForPicker, got $decision", decision is SaveDecision.ExportReadyForPicker)
+        assertEquals(ExportFormat.TTML, (decision as SaveDecision.ExportReadyForPicker).output.format)
+        assertFalse(decision.output.text.isBlank())
+    }
+}
