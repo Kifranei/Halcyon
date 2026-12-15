@@ -369,7 +369,8 @@ internal class MusicLyricsManager(
                 valueIndex = valueIndex,
                 isDedicatedTtmlKey = true,
                 isAmbiguousMergedValue = false,
-                contentDigest = digest
+                contentDigest = digest,
+                keyValueCount = keyValueCount
             )
             EmbeddedLyricOrigin.STANDARD_TAG -> LyricSource.EmbeddedTag(
                 songPath = songPath,
@@ -377,7 +378,8 @@ internal class MusicLyricsManager(
                 valueIndex = valueIndex,
                 isDedicatedTtmlKey = false,
                 isAmbiguousMergedValue = false,
-                contentDigest = digest
+                contentDigest = digest,
+                keyValueCount = keyValueCount
             )
             EmbeddedLyricOrigin.MERGED_STANDARD -> LyricSource.EmbeddedTag(
                 songPath = songPath,
@@ -385,7 +387,8 @@ internal class MusicLyricsManager(
                 valueIndex = valueIndex,
                 isDedicatedTtmlKey = false,
                 isAmbiguousMergedValue = true,
-                contentDigest = digest
+                contentDigest = digest,
+                keyValueCount = keyValueCount
             )
         }
     }

@@ -1101,7 +1101,10 @@ private fun EditorDialogsHost(
                     countdown--
                 }
             }
-            val lossLines = formatLossSummaryLines(dialog.decision.lossImpact)
+            val lossLines = formatLossSummaryLines(
+                impact = dialog.decision.lossImpact,
+                overwriteRisks = dialog.decision.overwriteRisks
+            )
             EllaMiuixDialog(
                 show = true,
                 title = stringResource(R.string.lyric_timing_editor_lossy_title),
@@ -1318,21 +1321,33 @@ private fun formatSourceTagLabel(
 }
 
 @Composable
-private fun formatLossSummaryLines(impact: ImpactSummary?): List<String> {
-    if (impact == null) return listOf(stringResource(R.string.lyric_timing_editor_loss_structure))
+private fun formatLossSummaryLines(
+    impact: ImpactSummary?,
+    overwriteRisks: Set<com.ella.music.data.lyrics.edit.OverwriteRisk> = emptySet()
+): List<String> {
     val lines = mutableListOf<String>()
-    val categories = impact.items.map { it.category }.distinct()
-    categories.forEach { cat ->
-        val label = when (cat) {
-            ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_background)
-            ExportLossCategory.TIMING_STRUCTURE_CHANGED -> stringResource(R.string.lyric_timing_editor_loss_word_timing)
-            ExportLossCategory.TRANSLATION_OR_READING_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_companion)
-            ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_agent)
-            ExportLossCategory.TIMING_PRECISION_ROUNDED -> stringResource(R.string.lyric_timing_editor_loss_precision)
-        }
-        lines += label
+    if (com.ella.music.data.lyrics.edit.OverwriteRisk.MULTI_VALUE_SAME_KEY in overwriteRisks) {
+        lines += stringResource(R.string.lyric_timing_editor_loss_multi_value_tag)
     }
-    if (impact.hasSourceRisk || lines.isEmpty()) {
+    if (com.ella.music.data.lyrics.edit.OverwriteRisk.TARGET_TAG_OCCUPIED in overwriteRisks) {
+        lines += stringResource(R.string.lyric_timing_editor_loss_target_tag_occupied)
+    }
+    if (impact != null) {
+        val categories = impact.items.map { it.category }.distinct()
+        categories.forEach { cat ->
+            val label = when (cat) {
+                ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_background)
+                ExportLossCategory.TIMING_STRUCTURE_CHANGED -> stringResource(R.string.lyric_timing_editor_loss_word_timing)
+                ExportLossCategory.TRANSLATION_OR_READING_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_companion)
+                ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_agent)
+                ExportLossCategory.TIMING_PRECISION_ROUNDED -> stringResource(R.string.lyric_timing_editor_loss_precision)
+            }
+            lines += label
+        }
+        if (impact.hasSourceRisk || (lines.isEmpty() && overwriteRisks.isEmpty())) {
+            lines += stringResource(R.string.lyric_timing_editor_loss_structure)
+        }
+    } else if (lines.isEmpty()) {
         lines += stringResource(R.string.lyric_timing_editor_loss_structure)
     }
     return lines.distinct()

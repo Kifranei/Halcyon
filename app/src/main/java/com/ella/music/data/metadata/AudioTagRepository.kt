@@ -524,7 +524,8 @@ internal data class EmbeddedLyricSelection(
     val content: String,
     val tagKey: String?,
     val valueIndex: Int = 0,
-    val origin: EmbeddedLyricOrigin
+    val origin: EmbeddedLyricOrigin,
+    val keyValueCount: Int = 1
 )
 
 internal data class ResolvedEmbeddedLyrics(
@@ -568,6 +569,11 @@ internal fun resolveEmbeddedLyrics(
     }
     fun candidates(keys: List<String>) = keys.asSequence()
         .flatMap { tags[it].orEmpty().asSequence() }
+    fun nonBlankCountForRawKey(rawKey: String): Int =
+        rawProperties.entries
+            .filter { it.key.equals(rawKey, ignoreCase = true) }
+            .sumOf { entry -> entry.value.count { v -> v.cleanTagValue() != null } }
+            .coerceAtLeast(1)
 
     var ttmlSelection: EmbeddedLyricSelection? = ttmlLyrics.cleanTagValue()
         ?.takeIf(TtmlContentValidator::isValidTtmlLyrics)
@@ -578,14 +584,16 @@ internal fun resolveEmbeddedLyrics(
                     content = content,
                     tagKey = matchedDedicated.rawKey,
                     valueIndex = matchedDedicated.valueIndex,
-                    origin = EmbeddedLyricOrigin.DEDICATED_TAG
+                    origin = EmbeddedLyricOrigin.DEDICATED_TAG,
+                    keyValueCount = nonBlankCountForRawKey(matchedDedicated.rawKey)
                 )
             } else {
                 EmbeddedLyricSelection(
                     content = content,
                     tagKey = "TTMLLYRICS",
                     valueIndex = 0,
-                    origin = EmbeddedLyricOrigin.DEDICATED_TAG
+                    origin = EmbeddedLyricOrigin.DEDICATED_TAG,
+                    keyValueCount = nonBlankCountForRawKey("TTMLLYRICS")
                 )
             }
         }
@@ -596,7 +604,8 @@ internal fun resolveEmbeddedLyrics(
                     content = it.value,
                     tagKey = it.rawKey,
                     valueIndex = it.valueIndex,
-                    origin = EmbeddedLyricOrigin.DEDICATED_TAG
+                    origin = EmbeddedLyricOrigin.DEDICATED_TAG,
+                    keyValueCount = nonBlankCountForRawKey(it.rawKey)
                 )
             }
 
@@ -608,7 +617,8 @@ internal fun resolveEmbeddedLyrics(
                     content = entry.value,
                     tagKey = entry.rawKey,
                     valueIndex = entry.valueIndex,
-                    origin = EmbeddedLyricOrigin.STANDARD_TAG
+                    origin = EmbeddedLyricOrigin.STANDARD_TAG,
+                    keyValueCount = nonBlankCountForRawKey(entry.rawKey)
                 )
             }
         } else if (plainSelection == null) {
@@ -616,7 +626,8 @@ internal fun resolveEmbeddedLyrics(
                 content = entry.value,
                 tagKey = entry.rawKey,
                 valueIndex = entry.valueIndex,
-                origin = EmbeddedLyricOrigin.STANDARD_TAG
+                origin = EmbeddedLyricOrigin.STANDARD_TAG,
+                keyValueCount = nonBlankCountForRawKey(entry.rawKey)
             )
         }
         if (ttmlSelection != null && plainSelection != null) break

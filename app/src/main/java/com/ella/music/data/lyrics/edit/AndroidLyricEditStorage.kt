@@ -66,19 +66,34 @@ internal class AndroidLyricEditStorage(
                     audioTagRepository.clear(source.songPath)
                     val info = runCatching { audioTagRepository.readTagsBlocking(source.songPath) }.getOrNull()
                         ?: return@withContext OriginalReadResult.Unreadable
+                    val matchingKeyEntries = info.customTags.entries
+                        .filter { it.key.equals(source.tagKey, ignoreCase = true) }
+                    val keyValueCount = matchingKeyEntries
+                        .sumOf { entry -> entry.value.count { v -> v.isNotBlank() } }
+                        .coerceAtLeast(1)
+                    val indexedCustomRaw = matchingKeyEntries
+                        .firstOrNull()
+                        ?.value
+                        ?.getOrNull(source.valueIndex)
+                        ?.takeIf { it.isNotBlank() }
                     val selection = info.embeddedLyricsSelection(preferTtml = source.isDedicatedTtmlKey)
                     val raw = when {
+                        indexedCustomRaw != null -> indexedCustomRaw
                         selection != null && (selection.tagKey == null || selection.tagKey.equals(source.tagKey, ignoreCase = true)) ->
                             selection.content
                         source.tagKey.equals("LYRICS", ignoreCase = true) -> info.lyrics
                         source.tagKey.equals("TTMLLYRIC", ignoreCase = true) || source.tagKey.equals("TTMLLYRICS", ignoreCase = true) ->
-                            info.ttmlLyrics ?: info.customTags[source.tagKey]?.getOrNull(source.valueIndex)
-                        else -> info.customTags[source.tagKey]?.getOrNull(source.valueIndex)
+                            info.ttmlLyrics ?: matchingKeyEntries.firstOrNull()?.value?.getOrNull(source.valueIndex)
+                        else -> matchingKeyEntries.firstOrNull()?.value?.getOrNull(source.valueIndex)
                     }
                     if (raw == null) {
                         OriginalReadResult.Missing
                     } else {
-                        OriginalReadResult.Content(LyricDocumentLoader.sha256Hex(raw), raw)
+                        OriginalReadResult.Content(
+                            contentDigest = LyricDocumentLoader.sha256Hex(raw),
+                            rawText = raw,
+                            keyValueCount = keyValueCount
+                        )
                     }
                 }
                 else -> OriginalReadResult.Unreadable
@@ -134,7 +149,7 @@ internal class AndroidLyricEditStorage(
                 val res = writeSongTags(targetSong, tags)
                 if (res.isSuccess) {
                     WriteTargetResult.Success(
-                        updatedSource = source.copy(contentDigest = newDigest),
+                        updatedSource = source.copy(contentDigest = newDigest, keyValueCount = 1),
                         newContentDigest = newDigest
                     )
                 } else {
@@ -150,6 +165,44 @@ internal class AndroidLyricEditStorage(
                 }
             }
             else -> WriteTargetResult.Failure("Read-only source")
+        }
+    }
+
+    override suspend fun inspectNewAudioTagTarget(
+        songPath: String,
+        format: ExportFormat
+    ): NewAudioTagInspection = withContext(Dispatchers.IO) {
+        if (songPath.isBlank()) return@withContext NewAudioTagInspection(isOccupied = false)
+        audioTagRepository.clear(songPath)
+        val info = runCatching { audioTagRepository.readTagsBlocking(songPath) }.getOrNull()
+            ?: return@withContext NewAudioTagInspection(isOccupied = false)
+        val isTtml = format == ExportFormat.TTML
+        val targetKey = if (isTtml) "TTMLLYRIC" else "LYRICS"
+        val keyValues = info.customTags.entries
+            .filter { it.key.equals(targetKey, ignoreCase = true) }
+            .flatMap { it.value }
+            .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+        val fallbackExisting = if (isTtml) {
+            info.embeddedLyrics.ttmlSelection
+                ?.takeIf { it.tagKey.equals(targetKey, ignoreCase = true) }
+                ?.content
+        } else {
+            info.embeddedLyrics.lyricsSelection
+                ?.takeIf { it.tagKey.equals(targetKey, ignoreCase = true) }
+                ?.content
+                ?: info.lyrics?.takeIf {
+                    it.isNotBlank() && info.embeddedLyrics.lyricsSelection?.origin == EmbeddedLyricOrigin.MERGED_STANDARD
+                }
+        }
+        val effectiveValues = if (keyValues.isNotEmpty()) keyValues else listOfNotNull(fallbackExisting)
+        if (effectiveValues.isEmpty()) {
+            NewAudioTagInspection(isOccupied = false)
+        } else {
+            NewAudioTagInspection(
+                isOccupied = true,
+                existingDigest = LyricDocumentLoader.sha256Hex(effectiveValues.joinToString("\u0000")),
+                keyValueCount = effectiveValues.size
+            )
         }
     }
 
@@ -270,12 +323,11 @@ internal class AndroidLyricEditStorage(
             }
             is LyricSource.EmbeddedTag -> {
                 audioTagRepository.clear(source.songPath)
-                val raw = when (val read = readOriginalBypassingCache(source)) {
-                    is OriginalReadResult.Content -> read.rawText
-                    else -> return@withContext null
-                }
+                val read = readOriginalBypassingCache(source) as? OriginalReadResult.Content
+                    ?: return@withContext null
+                val raw = read.rawText
                 val digest = LyricDocumentLoader.sha256Hex(raw)
-                val updatedSource = source.copy(contentDigest = digest)
+                val updatedSource = source.copy(contentDigest = digest, keyValueCount = read.keyValueCount)
                 val loaded = LyricDocumentLoader.load(raw, updatedSource, ignoreHeaderTags)
                     ?: LyricDocumentLoader.loadPlainTextFallback(raw, updatedSource, ignoreHeaderTags)
                     ?: return@withContext null

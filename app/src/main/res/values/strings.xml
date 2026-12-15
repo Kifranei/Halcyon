@@ -3240,4 +3240,6 @@
     <string name="lyric_timing_editor_loss_metadata">扩展元信息或曲目段落</string>
     <string name="lyric_timing_editor_loss_precision">毫秒级时间精度</string>
     <string name="lyric_timing_editor_loss_structure">原文件中的未识别高级结构</string>
+    <string name="lyric_timing_editor_loss_multi_value_tag">同键下的其余歌词值将被覆盖</string>
+    <string name="lyric_timing_editor_loss_target_tag_occupied">目标音频标签中已有歌词，覆盖将替换原有内容</string>
 </resources>

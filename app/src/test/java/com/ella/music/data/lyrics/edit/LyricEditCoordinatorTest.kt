@@ -21,6 +21,7 @@ class LyricEditCoordinatorTest {
 
     private class FakeStorage : LyricEditStorage {
         var readResult: OriginalReadResult = OriginalReadResult.Content("digest-1", "[00:01.00]Hello")
+        var newTagInspection: NewAudioTagInspection = NewAudioTagInspection(isOccupied = false)
         var writeResult: WriteTargetResult = WriteTargetResult.Success(
             updatedSource = LyricSource.ExternalFile("/tmp/a.lrc", "a.lrc", LyricFormat.LRC, "digest-2"),
             newContentDigest = "digest-2"
@@ -35,6 +36,9 @@ class LyricEditCoordinatorTest {
             readCalls++
             return readResult
         }
+
+        override suspend fun inspectNewAudioTagTarget(songPath: String, format: ExportFormat): NewAudioTagInspection =
+            newTagInspection
 
         override suspend fun writeToOriginal(source: LyricSource, output: PreparedOutput): WriteTargetResult {
             writeOriginalCalls++
@@ -251,5 +255,98 @@ class LyricEditCoordinatorTest {
         )
         assertTrue("Expected ConflictExternallyModified, got $resumed", resumed is SaveDecision.ConflictExternallyModified)
         assertEquals(1, storage.writeOriginalCalls)
+    }
+
+    @Test
+    fun multiValueSameKeyEmbeddedTag_requiresForceConfirmThenWrites() = runBlocking {
+        val multiValueSource = LyricSource.EmbeddedTag(
+            songPath = "/tmp/song.flac",
+            tagKey = "LYRICS",
+            valueIndex = 0,
+            isDedicatedTtmlKey = false,
+            isAmbiguousMergedValue = false,
+            contentDigest = "digest-1",
+            keyValueCount = 2
+        )
+        val storage = FakeStorage().apply {
+            readResult = OriginalReadResult.Content("digest-1", "[00:01.00]Hello", keyValueCount = 2)
+            writeResult = WriteTargetResult.Success(multiValueSource.copy(contentDigest = "digest-2", keyValueCount = 1), "digest-2")
+        }
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession(source = multiValueSource)
+        session.shiftLine("L1", 500L)
+
+        val decision = coordinator.requestSaveOriginal(
+            state = session.state,
+            openedSnapshot = OriginalSnapshot(multiValueSource, "digest-1"),
+            songPath = "/tmp/song.flac"
+        )
+        assertTrue("Expected ConfirmLossyOverwrite, got $decision", decision is SaveDecision.ConfirmLossyOverwrite)
+        val confirm = decision as SaveDecision.ConfirmLossyOverwrite
+        assertTrue(OverwriteRisk.MULTI_VALUE_SAME_KEY in confirm.overwriteRisks)
+        assertEquals(0, storage.writeOriginalCalls)
+
+        val forced = coordinator.executeForceOverwrite(
+            source = multiValueSource,
+            forceOutput = confirm.forceOutput,
+            songPath = "/tmp/song.flac",
+            expectedOriginalSnapshot = confirm.expectedOriginalSnapshot,
+            recommendedCopy = confirm.recommendedCopy,
+            forceDestination = confirm.forceDestination,
+            expectedTargetOccupiedDigest = confirm.expectedTargetOccupiedDigest
+        )
+        assertTrue("Expected Saved, got $forced", forced is SaveDecision.Saved)
+        assertEquals(1, storage.writeOriginalCalls)
+    }
+
+    @Test
+    fun writeToNewAudioTag_whenTargetOccupied_requiresConfirmThenWrites() = runBlocking {
+        val storage = FakeStorage().apply {
+            newTagInspection = NewAudioTagInspection(isOccupied = true, existingDigest = "old-tag-digest", keyValueCount = 1)
+            writeResult = WriteTargetResult.Success(
+                updatedSource = LyricSource.EmbeddedTag("/tmp/song.mp3", "LYRICS", contentDigest = "new-tag-digest"),
+                newContentDigest = "new-tag-digest"
+            )
+        }
+        val coordinator = LyricEditCoordinator(storage)
+        val session = simpleLrcSession(source = LyricSource.InMemory)
+
+        val decision = coordinator.requestWriteToNewAudioTag(
+            state = session.state,
+            format = ExportFormat.LRC,
+            songPath = "/tmp/song.mp3"
+        )
+        assertTrue("Expected ConfirmLossyOverwrite, got $decision", decision is SaveDecision.ConfirmLossyOverwrite)
+        val confirm = decision as SaveDecision.ConfirmLossyOverwrite
+        assertTrue(OverwriteRisk.TARGET_TAG_OCCUPIED in confirm.overwriteRisks)
+        assertEquals(0, storage.writeNewTagCalls)
+
+        // If target changed while countdown was open, block overwrite
+        storage.newTagInspection = NewAudioTagInspection(isOccupied = true, existingDigest = "changed-tag-digest", keyValueCount = 1)
+        val conflict = coordinator.executeForceOverwrite(
+            source = session.state.source,
+            forceOutput = confirm.forceOutput,
+            songPath = "/tmp/song.mp3",
+            expectedOriginalSnapshot = confirm.expectedOriginalSnapshot,
+            recommendedCopy = confirm.recommendedCopy,
+            forceDestination = confirm.forceDestination,
+            expectedTargetOccupiedDigest = confirm.expectedTargetOccupiedDigest
+        )
+        assertTrue("Expected ConflictExternallyModified, got $conflict", conflict is SaveDecision.ConflictExternallyModified)
+        assertEquals(0, storage.writeNewTagCalls)
+
+        // With matching digest, overwrite succeeds
+        storage.newTagInspection = NewAudioTagInspection(isOccupied = true, existingDigest = "old-tag-digest", keyValueCount = 1)
+        val forced = coordinator.executeForceOverwrite(
+            source = session.state.source,
+            forceOutput = confirm.forceOutput,
+            songPath = "/tmp/song.mp3",
+            expectedOriginalSnapshot = confirm.expectedOriginalSnapshot,
+            recommendedCopy = confirm.recommendedCopy,
+            forceDestination = confirm.forceDestination,
+            expectedTargetOccupiedDigest = confirm.expectedTargetOccupiedDigest
+        )
+        assertTrue("Expected Saved, got $forced", forced is SaveDecision.Saved)
+        assertEquals(1, storage.writeNewTagCalls)
     }
 }

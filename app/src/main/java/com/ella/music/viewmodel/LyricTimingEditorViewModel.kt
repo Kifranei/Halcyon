@@ -547,6 +547,9 @@ internal class LyricTimingEditorViewModel(
         val tokenAtStart = sessionToken
         pendingSavedDocument = docSnapshot
         pendingSavedSessionToken = tokenAtStart
+        val isAudioTarget = decision.forceDestination is com.ella.music.data.lyrics.edit.PendingWriteDestination.NewAudioTag ||
+            ((decision.forceDestination as? com.ella.music.data.lyrics.edit.PendingWriteDestination.Original)?.source
+                ?: sourceSnapshot) is LyricSource.EmbeddedTag
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true)
             val result = activeCoordinator.executeForceOverwrite(
@@ -554,10 +557,12 @@ internal class LyricTimingEditorViewModel(
                 forceOutput = decision.forceOutput,
                 songPath = currentSong?.path,
                 expectedOriginalSnapshot = decision.expectedOriginalSnapshot,
-                recommendedCopy = decision.recommendedCopy
+                recommendedCopy = decision.recommendedCopy,
+                forceDestination = decision.forceDestination,
+                expectedTargetOccupiedDigest = decision.expectedTargetOccupiedDigest
             )
             _uiState.value = _uiState.value.copy(isSaving = false)
-            handleSaveDecision(result, isAudioTagTarget = sourceSnapshot is LyricSource.EmbeddedTag)
+            handleSaveDecision(result, isAudioTagTarget = isAudioTarget)
         }
     }
 

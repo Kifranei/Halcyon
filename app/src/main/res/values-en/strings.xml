@@ -3238,4 +3238,6 @@
     <string name="lyric_timing_editor_loss_metadata">Extended metadata or song sections</string>
     <string name="lyric_timing_editor_loss_precision">Millisecond precision</string>
     <string name="lyric_timing_editor_loss_structure">Unrecognized advanced structure from original file</string>
+    <string name="lyric_timing_editor_loss_multi_value_tag">Other lyric values under the same tag key will be overwritten</string>
+    <string name="lyric_timing_editor_loss_target_tag_occupied">Target audio tag already contains lyrics and will be overwritten</string>
 </resources>
