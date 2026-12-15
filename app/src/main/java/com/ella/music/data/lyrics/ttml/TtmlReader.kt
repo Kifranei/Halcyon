@@ -125,7 +125,7 @@ internal object TtmlReader {
 
             val primaryVocal = if (hasPrimaryText) {
                 val pStart = explicitStart ?: trimmedPrimaryUnits.mapNotNull { it.startMs }.minOrNull()
-                val pEnd = explicitEnd ?: trimmedPrimaryUnits.mapNotNull { it.endMs }.maxOrNull()
+                val pEnd = deriveVocalEndMs(explicitEnd, trimmedPrimaryUnits)
                 MutableVocal(
                     id = "$lineId-primary",
                     sourceXmlId = null,
@@ -605,8 +605,7 @@ internal object TtmlReader {
                             if (trimmedBgUnits.any { !it.isLineBreak && it.text.isNotBlank() }) {
                                 val bgStart = child.timeAttr("begin", clock)
                                     ?: trimmedBgUnits.mapNotNull { it.startMs }.minOrNull()
-                                val bgEnd = child.timeAttr("end", clock)
-                                    ?: trimmedBgUnits.mapNotNull { it.endMs }.maxOrNull()
+                                val bgEnd = deriveVocalEndMs(child.timeAttr("end", clock), trimmedBgUnits)
                                 backgrounds += MutableVocal(
                                     id = bgId,
                                     sourceXmlId = bgXmlId,
@@ -891,6 +890,13 @@ internal object TtmlReader {
             }
         }
         return sb.toString()
+    }
+
+    private fun deriveVocalEndMs(explicitEndMs: Long?, units: List<TextUnit>): Long? {
+        if (explicitEndMs != null) return explicitEndMs
+        val lastMeaningfulUnit = units.lastOrNull { !it.isLineBreak && it.text.isNotBlank() }
+        if (lastMeaningfulUnit == null || lastMeaningfulUnit.endMs == null) return null
+        return units.mapNotNull { it.endMs }.maxOrNull()
     }
 
     private fun trimOuterFormattingUnits(units: List<TextUnit>): List<TextUnit> =

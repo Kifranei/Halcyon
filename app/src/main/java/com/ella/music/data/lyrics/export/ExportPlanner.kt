@@ -1,5 +1,6 @@
 package com.ella.music.data.lyrics.export
 
+import com.ella.music.data.lyrics.document.CompanionKind
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.CompanionTrack
 import com.ella.music.data.lyrics.document.DocumentLine
@@ -10,11 +11,13 @@ import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.ReadFinding
+import com.ella.music.data.lyrics.document.RubyPart
 import com.ella.music.data.lyrics.document.TextUnit
 import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
+import com.ella.music.data.parser.isIgnorableLyricText
 import java.util.Locale
 
 internal sealed interface ExportIntent {
@@ -364,13 +367,30 @@ internal object ExportPlanner {
 
         document.lines.forEachIndexed { index, line ->
             if (!line.hasSingableContent()) return@forEachIndexed
-            val isPurelyEstimated = line.primary?.isTimingEstimated == true ||
-                (line.primary == null && line.backgrounds.isNotEmpty() && line.backgrounds.all { it.isTimingEstimated })
-            if (line.effectiveStartMs() == null || isPurelyEstimated) {
-                return EditProblem(
-                    reason = EditProblemReason.MISSING_REQUIRED_TIMING,
-                    position = ReadablePosition.LineNumber(index + 1)
-                )
+            val primary = line.primary
+            val primaryText = primary?.fullText()?.normalizeKeepingSpaces().orEmpty()
+            val hasEffectivePrimary = primary != null &&
+                primaryText.isNotBlank() &&
+                !primaryText.isIgnorableLyricText()
+            val primaryStart = primary?.let { p ->
+                p.startMs ?: line.startMs ?: p.units.mapNotNull { it.startMs }.minOrNull()
+            }
+            if (hasEffectivePrimary) {
+                if (primaryStart == null || primary.isTimingEstimated) {
+                    return EditProblem(
+                        reason = EditProblemReason.MISSING_REQUIRED_TIMING,
+                        position = ReadablePosition.LineNumber(index + 1)
+                    )
+                }
+            } else {
+                val isPurelyEstimated = primary?.isTimingEstimated == true ||
+                    (primaryStart == null && line.backgrounds.isNotEmpty() && line.backgrounds.all { it.isTimingEstimated })
+                if (line.effectiveStartMs() == null || isPurelyEstimated) {
+                    return EditProblem(
+                        reason = EditProblemReason.MISSING_REQUIRED_TIMING,
+                        position = ReadablePosition.LineNumber(index + 1)
+                    )
+                }
             }
         }
 
@@ -479,13 +499,28 @@ internal object ExportPlanner {
         val endMs: Long?
     )
 
+    private data class VerifiedTtmlRubyUnit(
+        val text: String,
+        val rubies: List<RubyPart>
+    )
+
+    private data class VerifiedTtmlTrack(
+        val kind: CompanionKind,
+        val language: String?,
+        val type: String?,
+        val text: String,
+        val timedParts: List<VerifiedWordTiming>
+    )
+
     private data class VerifiedTtmlVocal(
         val text: String,
+        val agentIds: List<String>,
         val startMs: Long?,
         val endMs: Long?,
         val timedUnits: List<VerifiedWordTiming>,
-        val translationCount: Int,
-        val transliterationCount: Int
+        val rubyUnits: List<VerifiedTtmlRubyUnit>,
+        val translations: List<VerifiedTtmlTrack>,
+        val transliterations: List<VerifiedTtmlTrack>
     )
 
     private fun verifyTtmlWrite(
@@ -515,19 +550,30 @@ internal object ExportPlanner {
                 val expectedPrimaryStart = expLine.startMs
                     ?: expPrimary.units.mapNotNull { it.startMs }.minOrNull()
                     ?: expPrimary.startMs
-                val expectedPrimaryEnd = expLine.endMs
-                    ?: expPrimary.units.mapNotNull { it.endMs }.maxOrNull()
-                if (toVerifiedTtmlVocal(expPrimary, expectedPrimaryStart, expectedPrimaryEnd) != toVerifiedTtmlVocal(actPrimary, actPrimary.startMs, actPrimary.endMs)) {
+                val expectedPrimaryEnd = deriveTtmlVocalEndMs(expLine.endMs, expPrimary.units)
+                if (toVerifiedTtmlVocal(expPrimary, expectedPrimaryStart, expectedPrimaryEnd, expPrimary.agentIds) !=
+                    toVerifiedTtmlVocal(actPrimary, actPrimary.startMs, actPrimary.endMs, actPrimary.agentIds)
+                ) {
                     return null
                 }
             }
 
+            val fallbackBgAgents = expLine.primary?.agentIds.orEmpty()
             val expBgs = expLine.backgrounds
                 .filter { it.fullText().normalizeKeepingSpaces().isNotEmpty() }
-                .map { bg -> toVerifiedTtmlVocal(bg, bg.startMs, bg.endMs) }
+                .map { bg ->
+                    val expectedBgStart = bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull()
+                    val expectedBgEnd = deriveTtmlVocalEndMs(bg.endMs, bg.units)
+                    toVerifiedTtmlVocal(
+                        vocal = bg,
+                        expectedStartMs = expectedBgStart,
+                        expectedEndMs = expectedBgEnd,
+                        expectedAgentIds = bg.agentIds.ifEmpty { fallbackBgAgents }
+                    )
+                }
             val actBgs = actLine.backgrounds
                 .filter { it.fullText().normalizeKeepingSpaces().isNotEmpty() }
-                .map { bg -> toVerifiedTtmlVocal(bg, bg.startMs, bg.endMs) }
+                .map { bg -> toVerifiedTtmlVocal(bg, bg.startMs, bg.endMs, bg.agentIds) }
             if (expBgs != actBgs) return null
         }
 
@@ -540,16 +586,25 @@ internal object ExportPlanner {
         return VerifiedWrite(result, reparsed)
     }
 
+    private fun deriveTtmlVocalEndMs(explicitEndMs: Long?, units: List<TextUnit>): Long? {
+        if (explicitEndMs != null) return explicitEndMs
+        val lastMeaningfulUnit = units.lastOrNull { !it.isLineBreak && it.text.isNotBlank() }
+        if (lastMeaningfulUnit == null || lastMeaningfulUnit.endMs == null) return null
+        return units.mapNotNull { it.endMs }.maxOrNull()
+    }
+
     private fun toVerifiedTtmlVocal(
         vocal: Vocal,
         expectedStartMs: Long?,
-        expectedEndMs: Long?
+        expectedEndMs: Long?,
+        expectedAgentIds: List<String>
     ): VerifiedTtmlVocal = VerifiedTtmlVocal(
         text = vocal.fullText().normalizeKeepingSpaces(),
+        agentIds = expectedAgentIds.map { it.trim().trimStart('#') }.filter { it.isNotEmpty() }.distinct(),
         startMs = expectedStartMs,
         endMs = expectedEndMs,
         timedUnits = vocal.units
-            .filter { !it.isLineBreak && it.text.isNotBlank() && it.hasExplicitTiming }
+            .filter { !it.isLineBreak && it.text.isNotBlank() && it.hasExplicitTiming && (it.startMs != null || it.endMs != null) }
             .map { u ->
                 VerifiedWordTiming(
                     text = u.text.replace("\r", "").replace("\n", " "),
@@ -557,9 +612,63 @@ internal object ExportPlanner {
                     endMs = u.endMs
                 )
             },
-        translationCount = vocal.translations.count { it.fullText().normalizeKeepingSpaces().isNotEmpty() },
-        transliterationCount = vocal.transliterations.count { it.fullText().normalizeKeepingSpaces().isNotEmpty() }
+        rubyUnits = vocal.units
+            .filter { !it.isLineBreak && it.text.isNotBlank() && it.rubies.isNotEmpty() }
+            .map { u ->
+                VerifiedTtmlRubyUnit(
+                    text = u.text.replace("\r", "").replace("\n", " "),
+                    rubies = u.rubies.map { r ->
+                        RubyPart(
+                            text = r.text.replace("\r", "").replace("\n", " "),
+                            startMs = r.startMs,
+                            endMs = r.endMs
+                        )
+                    }
+                )
+            },
+        translations = toVerifiedTtmlTracks(vocal.translations),
+        transliterations = toVerifiedTtmlTracks(vocal.transliterations)
     )
+
+    private fun toVerifiedTtmlTracks(tracks: List<CompanionTrack>): List<VerifiedTtmlTrack> =
+        tracks
+            .filter { it.fullText().normalizeKeepingSpaces().isNotEmpty() }
+            .map { track ->
+                val timedParts = if (track.hasTimedParts()) {
+                    track.parts
+                        .filter { it.startMs != null || it.endMs != null }
+                        .map { p ->
+                            VerifiedWordTiming(
+                                text = p.text.replace("\r", "").replace("\n", " "),
+                                startMs = p.startMs,
+                                endMs = p.endMs
+                            )
+                        }
+                } else {
+                    emptyList()
+                }
+                VerifiedTtmlTrack(
+                    kind = track.kind,
+                    language = track.language?.trim()?.takeIf { it.isNotEmpty() },
+                    type = if (track.origin == CompanionOrigin.HEADER) {
+                        track.type?.trim()?.takeIf { it.isNotEmpty() }
+                    } else {
+                        null
+                    },
+                    text = track.fullText().normalizeKeepingSpaces(),
+                    timedParts = timedParts
+                )
+            }
+            .sortedWith(
+                compareBy<VerifiedTtmlTrack>(
+                    { it.kind.ordinal },
+                    { it.language.orEmpty() },
+                    { it.type.orEmpty() },
+                    { it.text },
+                    { it.timedParts.size },
+                    { it.timedParts.joinToString("|") { p -> "${p.startMs}:${p.endMs}:${p.text}" } }
+                )
+            )
 
     private data class VerifiedBgRecord(
         val text: String,

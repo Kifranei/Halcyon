@@ -17,6 +17,7 @@ import com.ella.music.data.lyrics.ttml.TtmlReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -540,5 +541,202 @@ class ExportPlannerTest {
         assertTrue(plan.impact.items.any { it.detail == ExportLossDetail.UNREPRESENTED_SOURCE_INFO })
         assertTrue(plan.impact.items.any { it.detail == ExportLossDetail.BACKGROUND_PROMOTED_TO_MAIN })
         assertFalse(plan.impact.toString().contains("SENTINEL_"))
+    }
+
+    @Test
+    fun untimedPrimaryMaskedByTimedBackgroundNeedsEditWhilePureBgAndPlaceholderSucceed() {
+        val ttmlWithUntimedPrimary = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p>Main<span ttm:role="x-bg" begin="1s">Echo</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loadedUntimedPrimary = TtmlReader.read(
+            ttmlWithUntimedPrimary,
+            LyricSource.ExternalFile("/music/untimed-primary.ttml", "untimed-primary.ttml")
+        )!!
+
+        val intents = listOf(
+            ExportIntent.SaveOriginal to TargetState.OriginalUnchanged,
+            ExportIntent.ExportCopy(ExportFormat.LRC) to TargetState.NewCopyTarget,
+            ExportIntent.ExportCopy(ExportFormat.ELRC) to TargetState.NewCopyTarget,
+            ExportIntent.ExportCopy(ExportFormat.TTML) to TargetState.NewCopyTarget
+        )
+        intents.forEach { (intent, destination) ->
+            val plan = ExportPlanner.planExport(
+                ExportRequest(
+                    lyrics = loadedUntimedPrimary,
+                    revision = 1L,
+                    original = null,
+                    intent = intent,
+                    destination = destination
+                )
+            )
+            assertTrue("Expected NeedsEdit for $intent, got $plan", plan is ExportPlan.NeedsEdit)
+            val needsEdit = plan as ExportPlan.NeedsEdit
+            assertEquals(EditProblemReason.MISSING_REQUIRED_TIMING, needsEdit.problem.reason)
+            assertEquals(ReadablePosition.LineNumber(1), needsEdit.problem.position)
+        }
+
+        // Pure background with timed bg succeeds for save and export (LRC, ELRC, TTML)
+        val pureBgTtml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p><span ttm:role="x-bg" begin="1s">Echo</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loadedPureBg = TtmlReader.read(
+            pureBgTtml,
+            LyricSource.ExternalFile("/music/pure-bg.ttml", "pure-bg.ttml")
+        )!!
+        intents.forEach { (intent, destination) ->
+            val plan = ExportPlanner.planExport(
+                ExportRequest(
+                    lyrics = loadedPureBg,
+                    revision = 1L,
+                    original = null,
+                    intent = intent,
+                    destination = destination
+                )
+            )
+            assertTrue(
+                "Expected Ready or OfferCopy for pure bg with $intent, got $plan",
+                plan is ExportPlan.Ready || plan is ExportPlan.OfferCopy
+            )
+        }
+
+        // Ignorable placeholder primary (♪) + timed background succeeds for save and export (LRC, ELRC, TTML)
+        val placeholderWithTimedBgTtml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p>♪<span ttm:role="x-bg" begin="1s">Echo</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loadedPlaceholderBg = TtmlReader.read(
+            placeholderWithTimedBgTtml,
+            LyricSource.ExternalFile("/music/placeholder-bg.ttml", "placeholder-bg.ttml")
+        )!!
+        intents.forEach { (intent, destination) ->
+            val plan = ExportPlanner.planExport(
+                ExportRequest(
+                    lyrics = loadedPlaceholderBg,
+                    revision = 1L,
+                    original = null,
+                    intent = intent,
+                    destination = destination
+                )
+            )
+            assertTrue(
+                "Expected Ready or OfferCopy for ♪ + timed bg with $intent, got $plan",
+                plan is ExportPlan.Ready || plan is ExportPlan.OfferCopy
+            )
+        }
+    }
+
+    @Test
+    fun ttmlUnclosedLastWordDoesNotDeriveBogusEndWhileExplicitParagraphEndPreserved() {
+        val unclosedLastWordTtml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div>
+                <p begin="1s"><span begin="1s" end="2s">A</span><span begin="2s">B</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loadedUnclosed = TtmlReader.read(
+            unclosedLastWordTtml,
+            LyricSource.ExternalFile("/music/unclosed.ttml", "unclosed.ttml")
+        )!!
+        val unclosedLine = loadedUnclosed.document.lines.single()
+        assertNull(unclosedLine.endMs)
+        assertNull(unclosedLine.primary?.endMs)
+        assertEquals(2_000L, unclosedLine.primary?.units?.get(0)?.endMs)
+        assertNull(unclosedLine.primary?.units?.get(1)?.endMs)
+
+        val lrcPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = loadedUnclosed,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        ) as ExportPlan.OfferCopy
+        assertTrue(lrcPlan.output.text.contains("[00:01.00]AB"))
+        assertFalse(lrcPlan.output.text.contains("[00:02.00]"))
+
+        val ttmlPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = loadedUnclosed,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.TTML),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertTrue("Expected Ready for unclosed TTML round-trip, got $ttmlPlan", ttmlPlan is ExportPlan.Ready)
+
+        // Control case: explicit paragraph end="4s" is preserved even when last word is unclosed
+        val explicitEndTtml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div>
+                <p begin="1s" end="4s"><span begin="1s" end="2s">A</span><span begin="2s">B</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loadedExplicit = TtmlReader.read(
+            explicitEndTtml,
+            LyricSource.ExternalFile("/music/explicit-end.ttml", "explicit-end.ttml")
+        )!!
+        val explicitLine = loadedExplicit.document.lines.single()
+        assertEquals(4_000L, explicitLine.endMs)
+        assertEquals(4_000L, explicitLine.primary?.endMs)
+        assertNull(explicitLine.primary?.units?.get(1)?.endMs)
+
+        val explicitLrcPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = loadedExplicit,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        ) as ExportPlan.OfferCopy
+        assertTrue(explicitLrcPlan.output.text.contains("[00:01.00]AB"))
+        assertTrue(explicitLrcPlan.output.text.contains("[00:04.00]"))
+    }
+
+    @Test
+    fun ttmlRereadVerificationDetectsCorruptedCompanionTrack() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="1s">Main<span ttm:role="x-translation">Original</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loaded = TtmlReader.read(
+            ttml,
+            LyricSource.ExternalFile("/music/translation.ttml", "translation.ttml")
+        )!!
+
+        val corruptWriter: (LyricDocument, ExportFormat, String?) -> FormatWriteResult = { doc, fmt, lang ->
+            val res = DocumentFormatWriters.write(doc, fmt, lang)
+            res.copy(text = res.text.replace("Original", "Corrupt"))
+        }
+
+        val plan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = loaded,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.TTML),
+                destination = TargetState.NewCopyTarget
+            ),
+            writer = corruptWriter
+        )
+        assertEquals(ExportPlan.GenerationFailed, plan)
     }
 }
