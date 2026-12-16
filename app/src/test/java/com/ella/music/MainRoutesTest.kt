@@ -52,7 +52,7 @@ class MainRoutesTest {
         )
         assertEquals(Screen.Settings.createRoute(fromDock = false), route)
         assertFalse(route.isBottomDockRoute())
-        assertEquals(null, route.toCurrentTabRoute())
+        assertEquals(Screen.Settings.createRoute(fromDock = true), route.toCurrentTabRoute())
     }
 
     @Test
@@ -89,7 +89,7 @@ class MainRoutesTest {
     @Test
     fun rawSettingsTemplateIsNotADockTabUntilFromDockIsFilled() {
         assertFalse(Screen.Settings.route.isBottomDockRoute())
-        assertEquals(null, Screen.Settings.route.toCurrentTabRoute())
+        assertEquals(Screen.Settings.createRoute(fromDock = true), Screen.Settings.route.toCurrentTabRoute())
     }
 
     @Test

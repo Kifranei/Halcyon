@@ -17,7 +17,15 @@ class AppLogcatParserTest {
             08-29 18:15:38.400 12899 12954 E PlayerError: Playback failed
         """.trimIndent()
 
-        val entries = AppLogcatParser.parseDump(dump, "12899")
+        val entries = buildList {
+            var pending: AppLogEntry? = null
+            dump.lineSequence().forEach { line ->
+                val (completed, nextPending) = AppLogcatParser.consumeLine(line, pending, pidFilter = "12899")
+                if (completed != null) add(completed)
+                pending = nextPending
+            }
+            pending?.let(::add)
+        }
         assertEquals(2, entries.size)
         assertEquals("DEBUG", entries[0].level)
         assertEquals("EllaPlaybackTiming", entries[0].tag)

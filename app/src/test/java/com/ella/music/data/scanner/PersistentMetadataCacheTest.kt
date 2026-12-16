@@ -123,6 +123,7 @@ class PersistentMetadataCacheTest {
             composer = "Composer",
             arranger = "Arranger",
             lyricist = "Lyricist",
+            producer = "Producer",
             trackNumber = 5,
             discNumber = 2
         )

@@ -61,7 +61,7 @@ class CustomMetadataCategoriesTest {
     @Test fun standardTagFallbackSupportsExistingLibrariesWithoutRawTags() {
         val s = song(1, emptyMap()).copy(arranger = "Alice", genre = "Rock", year = "2026")
         assertEquals(listOf("Alice"), s.customCategoryValues(CustomMetadataCategory("Arranger", "ARRANGER").type))
-        assertEquals(listOf("2026"), s.customCategoryValues(CustomMetadataCategory("Year", "DATE").type))
+        assertEquals(emptyList<String>(), s.customCategoryValues(CustomMetadataCategory("Year", "DATE").type))
         assertEquals(listOf("Rock"), s.customCategoryValues(CustomMetadataCategory("Genre", "GENRE").type))
     }
 

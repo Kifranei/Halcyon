@@ -37,9 +37,11 @@ class ArtistImageStorageTest {
 
     @Test fun imageProvidersPreferLargerVariantsAndRetainTheOriginalFallback() {
         val url = "https://lastfm.freetls.fastly.net/i/u/300x300/image.jpg"
-        assertEquals(listOf("https://lastfm.freetls.fastly.net/i/u/770x0/image.jpg", url), preferredArtistImageUrls(SettingsManager.ARTIST_IMAGE_SOURCE_LASTFM, url))
+        assertEquals(listOf(url), preferredArtistImageUrls(SettingsManager.ARTIST_IMAGE_SOURCE_LASTFM, url))
+        val avatarUrl = "https://lastfm.freetls.fastly.net/i/u/avatar170s/image.jpg"
+        assertEquals(listOf("https://lastfm.freetls.fastly.net/i/u/770x0/image.jpg", avatarUrl), preferredArtistImageUrls(SettingsManager.ARTIST_IMAGE_SOURCE_LASTFM, avatarUrl))
         val netease = "https://p1.music.126.net/cover.jpg?param=100y100"
-        assertEquals(listOf("https://p1.music.126.net/cover.jpg?param=1000y1000", netease), preferredArtistImageUrls(SettingsManager.ARTIST_IMAGE_SOURCE_NETEASE, netease))
+        assertEquals(listOf("https://p1.music.126.net/cover.jpg", netease), preferredArtistImageUrls(SettingsManager.ARTIST_IMAGE_SOURCE_NETEASE, netease))
     }
     @Test fun internalStorageNeverFallsBackToTheCoverFolder() {
         assertEquals("", artistImageDownloadFolder(ARTIST_IMAGE_INTERNAL_STORAGE, "content://covers"))

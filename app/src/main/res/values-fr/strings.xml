@@ -3248,4 +3248,23 @@
     <string name="lyric_timing_editor_guide_step_3_desc">Début marque le départ ; Suivant avance par ligne ou, en mode Mot, fixe la fin du mot actuel et le début du suivant ; Fin marque la fin. -50/+50 ajuste finement.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Aller à la ligne et suivre</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Touchez une ligne timée pour y sauter et pauser le suivi. L’icône de position reprend le suivi.</string>
+    <string name="custom_category_album_tab">Afficher l\'onglet Albums sur la page de détails</string>
+    <string name="custom_category_album_tab_summary">Basculer entre les morceaux et les albums</string>
+    <string name="custom_category_count">%1$d</string>
+    <string name="custom_category_edit">Modifier la catégorie personnalisée</string>
+    <string name="library_search_all_loaded">Tous les résultats chargés</string>
+    <string name="originos_media_island_notification_channel">Lecture Media Island</string>
+    <string name="player_canvas_auto_hide">Masquer auto les contrôles</string>
+    <string name="player_detail_language">Langue</string>
+    <string name="player_detail_producer">Producteur</string>
+    <string name="settings_enable_vivo_media_island">Media Island OriginOS</string>
+    <string name="settings_enable_vivo_media_island_summary">Nécessite l\'autorisation Shizuku pour afficher la pochette, la forme d\'onde et les contrôles média sur l\'île</string>
+    <string name="settings_player_quality_chip_outline">Contour du badge de qualité</string>
+    <string name="settings_player_quality_chip_outline_summary">Donne au badge de qualité sous la barre de progression le même contour translucide que le bouton lecture. Désactivé affiche uniquement le texte</string>
+    <string name="settings_spotify_canvas_auto_hide">Masquer les contrôles pendant Canvas</string>
+    <string name="settings_spotify_canvas_auto_hide_summary">Une fois Canvas en plein écran, masquer le titre et les contrôles. Touchez la vidéo pour les réafficher</string>
+    <string name="settings_vivo_media_island_failed">Impossible de mettre à jour le paramètre. Vérifiez que Shizuku est actif et autorisé, et que les notifications en direct système sont activées</string>
+    <string name="settings_vivo_media_island_only">Afficher uniquement sur l\'île</string>
+    <string name="settings_vivo_media_island_only_summary">Masquer la carte de notification en direct supplémentaire dans le volet tout en conservant la notification musicale et l\'île</string>
+    <string name="song_info_custom_fields">Champs personnalisés</string>
 </resources>

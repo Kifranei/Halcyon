@@ -3260,4 +3260,11 @@
     <string name="lyric_timing_editor_guide_step_3_desc">「開始」打起點；「連續」在逐行時打起點並跳下一句，在逐詞時同時寫目前詞尾和下詞起點；「結束」打完目前句/詞終點；-50/+50 可微調時間。</string>
     <string name="lyric_timing_editor_guide_step_4_title">點行跳轉與定位</string>
     <string name="lyric_timing_editor_guide_step_4_desc">點擊已打軸的歌詞行會暫停跟隨並跳到該行起點播放；隨時點右下角定位圖示回到目前播放行並恢復跟隨。</string>
+    <string name="library_search_all_loaded">已載入全部結果</string>
+    <string name="originos_media_island_notification_channel">原子島播放狀態</string>
+    <string name="settings_enable_vivo_media_island">OriginOS 播放狀態原子島</string>
+    <string name="settings_enable_vivo_media_island_summary">需要 Shizuku 授權，在原子島顯示專輯封面、播放波形與媒體控制按鈕</string>
+    <string name="settings_vivo_media_island_only">僅在原子島顯示</string>
+    <string name="settings_vivo_media_island_only_summary">隱藏通知中心的超級通知卡片，保留一般音樂通知與原子島</string>
+    <string name="settings_vivo_media_island_failed">設定失敗，請確認 Shizuku 已執行並授權，且系統即時通知已開啟</string>
 </resources>

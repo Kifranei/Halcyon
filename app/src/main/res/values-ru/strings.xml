@@ -3235,4 +3235,23 @@
     <string name="lyric_timing_editor_guide_step_3_desc">Старт ставит начало; Далее переходит к следующей строке или, в пословном режиме, ставит конец текущего и начало следующего слова; Конец ставит конец. -50/+50 для точной подгонки.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Переход и слежение</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Нажатие размеченной строки перематывает к ней и ставит слежение на паузу. Значок позиции возвращает слежение.</string>
+    <string name="custom_category_album_tab">Вкладка альбомов на странице деталей</string>
+    <string name="custom_category_album_tab_summary">Переключение между песнями и альбомами</string>
+    <string name="custom_category_count">%1$d</string>
+    <string name="custom_category_edit">Изменить пользовательскую категорию</string>
+    <string name="library_search_all_loaded">Все результаты загружены</string>
+    <string name="originos_media_island_notification_channel">Воспроизведение Media Island</string>
+    <string name="player_canvas_auto_hide">Скрывать элементы управления</string>
+    <string name="player_detail_language">Язык</string>
+    <string name="player_detail_producer">Продюсер</string>
+    <string name="settings_enable_vivo_media_island">Media Island OriginOS</string>
+    <string name="settings_enable_vivo_media_island_summary">Требуется разрешение Shizuku для отображения обложки альбома, волны воспроизведения и кнопок управления на острове</string>
+    <string name="settings_player_quality_chip_outline">Контур метки качества</string>
+    <string name="settings_player_quality_chip_outline_summary">Придать метке качества под полосой прогресса такой же полупрозрачный контур, как у кнопки воспроизведения. Если выключено, отображается только текст</string>
+    <string name="settings_spotify_canvas_auto_hide">Скрывать управление во время Canvas</string>
+    <string name="settings_spotify_canvas_auto_hide_summary">Через несколько секунд после заполнения экрана Canvas скрывает заголовок и элементы управления. Нажмите на видео, чтобы вернуть их</string>
+    <string name="settings_vivo_media_island_failed">Не удалось изменить настройку. Убедитесь, что Shizuku запущен и авторизован, а системные живые уведомления включены</string>
+    <string name="settings_vivo_media_island_only">Показывать только на острове</string>
+    <string name="settings_vivo_media_island_only_summary">Скрыть дополнительную карточку живого уведомления в шторке, сохранив обычное музыкальное уведомление и остров</string>
+    <string name="song_info_custom_fields">Пользовательские поля</string>
 </resources>

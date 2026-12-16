@@ -85,8 +85,9 @@ internal object LegacyLyricsProjection {
                 ?.fullText()
                 ?.cleanLyricSecondaryText()
 
+            val preserveLineSpace = document.xmlSpacePreserve || line.xmlSpacePreserve
             val selectedBgPair = line.backgrounds.firstNotNullOfOrNull { bgVocal ->
-                projectTtmlBackground(bgVocal, lineEnd, headerTranslationRaw)?.let { bgVocal to it }
+                projectTtmlBackground(bgVocal, lineEnd, headerTranslationRaw, preserveLineSpace)?.let { bgVocal to it }
             }
             val selectedBg = selectedBgPair?.first
             val bg = selectedBgPair?.second
@@ -100,7 +101,7 @@ internal object LegacyLyricsProjection {
 
             val text = if (
                 collectedText.isNotBlank() &&
-                !document.xmlSpacePreserve &&
+                !preserveLineSpace &&
                 !collectedText.contains(' ') &&
                 !collectedText.hasCjk() &&
                 words.size > 1
@@ -771,7 +772,8 @@ internal object LegacyLyricsProjection {
     private fun projectTtmlBackground(
         bg: Vocal,
         fallbackEnd: Long?,
-        fallbackPrimaryHeaderTranslation: String?
+        fallbackPrimaryHeaderTranslation: String?,
+        preserveSpace: Boolean = false
     ): ProjectedBg? {
         if (!bg.hasPlayableBackgroundText()) return null
         val ownTranslation = bg.translations
@@ -790,7 +792,13 @@ internal object LegacyLyricsProjection {
             .map { word -> word.copy(text = word.text.removeBackgroundParentheses()) }
             .filter { it.text.isNotBlank() }
 
-        val displayText = if (cleanedWords.size > 1 && text.isNotBlank() && !text.hasCjk() && !text.contains(' ')) {
+        val displayText = if (
+            !preserveSpace &&
+            cleanedWords.size > 1 &&
+            text.isNotBlank() &&
+            !text.hasCjk() &&
+            !text.contains(' ')
+        ) {
             cleanedWords.joinLatinLyricUnits()
         } else {
             text
