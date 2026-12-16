@@ -40,7 +40,7 @@ class PlaybackSourceNavigationTest {
 
         PlaybackSourceNavigation.clearSourceForSong(songKey)
 
-        assertNull(PlaybackSourceNavigation.sourceForSong(songKey))
+        assertNull(PlaybackSourceNavigation.resolvedSourceKey(songKey))
     }
 
     private fun song(id: Long, title: String): Song = Song(

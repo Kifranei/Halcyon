@@ -52,12 +52,10 @@ class MusicSnapshotManagerTest {
         val manager = snapshotManager()
         val refreshed = song(path = "/music/song.flac", dateModified = 9_000L, fileSize = 777L)
 
-        manager.updateRatingSnapshot(refreshed, 5)
+        manager.updateRatingSnapshot(refreshed, 5, trustedLocalWrite = false)
 
-        val entry = manager.ratingSnapshotEntry(refreshed)
-        assertEquals(9_000L, entry?.dateModified)
-        assertEquals(777L, entry?.fileSize)
-        assertEquals("/music/song.flac", entry?.path)
+        assertEquals(5, manager.getSongRating(refreshed))
+        assertEquals(0, manager.getSongRating(refreshed.copy(dateModified = 10_000L, fileSize = 888L)))
     }
 
     @Test

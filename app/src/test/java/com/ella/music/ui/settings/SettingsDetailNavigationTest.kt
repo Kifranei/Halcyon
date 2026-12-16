@@ -78,11 +78,14 @@ class SettingsDetailNavigationTest {
         val song = Song(0, "Track", "Artist", "Album", 0, 1000, file.absolutePath, file.name)
         runBlocking { settings.setSpectrumViewerId(SpectrumViewerLauncher.ASK_EACH_TIME) }
         val show = mutableStateOf(false)
-        var selected = ""
         compose.setContent {
             MiuixTheme {
-                SpectrumViewerChoiceSheet(show.value, onDismiss = { show.value = false },
-                    onSelect = { selected = it; show.value = false }, externalOnly = true)
+                SpectrumViewerChoiceSheet(
+                    show = show.value,
+                    song = song,
+                    onDismiss = { show.value = false },
+                    externalOnly = true
+                )
             }
         }
         repeat(2) {
@@ -92,7 +95,7 @@ class SettingsDetailNavigationTest {
             if (builtinLabel != 0) compose.onNodeWithText(context.getString(builtinLabel)).assertDoesNotExist()
             // The production picker only offers external IDs here; no preference is written by choosing.
             compose.onNodeWithText(context.getString(R.string.settings_spectrum_aspect_pro)).performClick()
-            compose.runOnIdle { assertEquals(SpectrumViewerLauncher.ASPECT_PRO, selected) }
+            compose.runOnIdle { assertFalse(show.value) }
             assertEquals(SpectrumViewerLauncher.ASK_EACH_TIME, runBlocking { settings.spectrumViewerId.first() })
         }
         compose.runOnIdle { show.value = true }

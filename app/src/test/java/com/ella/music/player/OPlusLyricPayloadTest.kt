@@ -35,7 +35,6 @@ class OPlusLyricPayloadTest {
         assertEquals(null, OPlusLyricPayload.stringField(json, "rawLyric"))
         assertEquals(null, OPlusLyricPayload.stringField(json, "translationLyric"))
         assertTrue(OPlusLyricPayload.matchesSong(json, song))
-        assertTrue(OPlusLyricPayload.matchesMode(json, SettingsManager.OPLUS_LYRIC_MODE_SYSTEM))
     }
 
     @Test
@@ -66,7 +65,6 @@ class OPlusLyricPayloadTest {
         )
         assertEquals("[00:01.000]你好世界", OPlusLyricPayload.stringField(json, "translationLyric"))
         assertTrue(OPlusLyricPayload.matchesSong(json, song))
-        assertTrue(OPlusLyricPayload.matchesMode(json, SettingsManager.OPLUS_LYRIC_MODE_MODULE))
     }
 
     @Test

@@ -103,7 +103,7 @@ class NeteaseCommentsTest {
     }
 
     @Test fun threadIdAndSortValues() {
-        assertEquals("R_SO_4_186016", neteaseSongThreadId("186016"))
+        assertEquals("R_SO_4_186016", NeteaseCommentResource.Song.threadId("186016"))
         assertEquals(listOf(1, 2, 3), NeteaseCommentSort.entries.map { it.apiValue })
         assertEquals(NeteaseCommentSort.Latest, NeteaseCommentSort.fromApiValue(3))
     }

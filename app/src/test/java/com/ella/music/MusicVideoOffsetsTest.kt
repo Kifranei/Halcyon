@@ -8,8 +8,8 @@ class MusicVideoOffsetsTest {
     @Test
     fun parsesSecondsAndMatchesBasenameCaseInsensitively() {
         val offsets = MusicVideoOffsetsParser.parse("""{"version":1,"unit":"seconds","offsets":{"Folder/Video.MP4":-7.8,"other.mp4":27}}""")
-        assertEquals(-7800L, offsets.forFileName("/storage/emulated/0/Music/video.mp4"))
-        assertEquals(27000L, offsets.forFileName("/storage/emulated/0/Music/other.mp4"))
+        assertEquals(-7800L, offsets.forFileNames(listOf("/storage/emulated/0/Music/video.mp4")))
+        assertEquals(27000L, offsets.forFileNames(listOf("/storage/emulated/0/Music/other.mp4")))
     }
 
     @Test
@@ -20,7 +20,7 @@ class MusicVideoOffsetsTest {
 
         assertEquals(
             2500L,
-            offsets.forFileName("/document/primary%3AMovies%2FMy%20Song_MV.mp4")
+            offsets.forFileNames(listOf("/document/primary%3AMovies%2FMy%20Song_MV.mp4"))
         )
     }
 
@@ -30,8 +30,8 @@ class MusicVideoOffsetsTest {
             """{"unit":"milliseconds","items":[{"fileName":"clip.mp4","delay":1250},{"path":"other.mov","offsetSeconds":-1.25}]}"""
         )
 
-        assertEquals(1250L, offsets.forFileName("clip.mp4"))
-        assertEquals(-1250L, offsets.forFileName("other.mov"))
+        assertEquals(1250L, offsets.forFileNames(listOf("clip.mp4")))
+        assertEquals(-1250L, offsets.forFileNames(listOf("other.mov")))
     }
 
     @Test

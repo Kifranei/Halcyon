@@ -283,30 +283,30 @@ class LastFmArtistWikiTest {
     fun neteaseSearchPrefersExactArtistName() {
         val json = """{"result":{"artists":[{"id":1,"name":"Muse Tribute"},{"id":2,"name":"Muse"}]}}"""
 
-        assertEquals("2", parseNeteaseArtistId(json, "muse"))
+        assertEquals("2", parseNeteaseArtistIds(json, "muse").firstOrNull())
     }
 
     @Test
     fun neteaseSearchPrefersCaseSensitiveArtistNameBeforeLooseMatch() {
         val json = """{"result":{"artists":[{"id":12062254,"name":"LISA"},{"id":16995,"name":"LiSA"}]}}"""
 
-        assertEquals("16995", parseNeteaseArtistId(json, "LiSA"))
-        assertEquals("12062254", parseNeteaseArtistId(json, "LISA"))
+        assertEquals("16995", parseNeteaseArtistIds(json, "LiSA").firstOrNull())
+        assertEquals("12062254", parseNeteaseArtistIds(json, "LISA").firstOrNull())
     }
 
     @Test
     fun wikipediaSearchPrefersCaseSensitiveArtistNameBeforeLooseMatch() {
         val json = """{"query":{"search":[{"title":"LiSA"},{"title":"LISA"}]}}"""
 
-        assertEquals("LISA", parseWikipediaSearchTitle(json, "LISA"))
-        assertEquals("LiSA", parseWikipediaSearchTitle(json, "LiSA"))
+        assertEquals("LISA", parseWikipediaSearchTitles(json, "LISA").firstOrNull())
+        assertEquals("LiSA", parseWikipediaSearchTitles(json, "LiSA").firstOrNull())
     }
 
     @Test
     fun biographySearchDoesNotFallBackToDifferentArtist() {
         val json = """{"result":{"artists":[{"id":1,"name":"LISA Tribute"}]}}"""
 
-        assertEquals(null, parseNeteaseArtistId(json, "LISA"))
+        assertEquals(null, parseNeteaseArtistIds(json, "LISA").firstOrNull())
     }
 
     @Test
