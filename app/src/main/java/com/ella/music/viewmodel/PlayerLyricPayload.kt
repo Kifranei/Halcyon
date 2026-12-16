@@ -20,9 +20,12 @@ internal fun List<LyricLine>.lyricPayloadAt(
     includePronunciation: Boolean = false
 ): Pair<String, String?>? {
     val line = getOrNull(index) ?: return null
-    val text = line.text.cleanBluetoothLyricText() ?: return null
+    val text = line.text.cleanBluetoothLyricText()
+        ?: line.backgroundVocal?.text?.cleanBluetoothLyricText()
+        ?: line.backgroundText?.cleanBluetoothLyricText()
+        ?: return null
     val directTranslation = when {
-        includePronunciation -> line.pronunciation?.cleanBluetoothLyricText()
+        includePronunciation -> (line.pronunciation ?: line.backgroundVocal?.pronunciation)?.cleanBluetoothLyricText()
         else -> line.secondaryLyricText(includeTranslation)?.cleanBluetoothLyricText()
     }
 
@@ -33,6 +36,9 @@ internal fun List<LyricLine>.lyricPayloadAt(
     }
 
     if (directTranslation != null) {
+        // Explicit TTML sources already declare primary vs translation tracks; never swap them
+        // with the legacy CJK/Latin heuristic.
+        if (line.isTtml) return text to directTranslation
         return orderBluetoothLyricPair(text, directTranslation, preferFirstAsPrimary = true)
     }
 

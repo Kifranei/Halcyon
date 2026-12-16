@@ -1486,32 +1486,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun resendDesktopLyric() {
         if (!desktopLyricBridge.isEnabled()) return
         if (activeDesktopLyricHideWhenPaused() && !isPlaying.value) return
-        val index = _currentLyricIndex.value
         val currentLyrics = loadedLyricsForCurrentSong()
         if (currentLyrics.isEmpty()) return
+        val position = effectiveLyricPositionMs()
+        val index = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric).index
         desktopLyricBridge.sendLyric(
             line = currentLyrics.getOrNull(index),
-            positionMs = effectiveLyricPositionMs(),
+            positionMs = position,
             showTranslation = _showLyricTranslation.value,
             showPronunciation = _showLyricPronunciation.value,
-            interlude = desktopInterludeAt(currentLyrics, effectiveLyricPositionMs()),
+            interlude = desktopInterludeAt(currentLyrics, position),
             songHasPronunciation = desktopLyricSetHasPronunciation(currentLyrics),
-            songHasTranslation = desktopLyricSetHasTranslation(currentLyrics)
+            songHasTranslation = desktopLyricSetHasTranslation(currentLyrics),
+            showRuby = _showLyricRuby.value
         )
     }
 
     private fun updateDesktopLyricFrame() {
         if (!desktopLyricBridge.isEnabled()) return
         if (activeDesktopLyricHideWhenPaused() && !isPlaying.value) return
-        val index = _currentLyricIndex.value
         val currentLyrics = loadedLyricsForCurrentSong()
         val position = effectiveLyricPositionMs()
+        val index = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric).index
         desktopLyricBridge.sendLyric(
-            currentLyrics.getOrNull(index), position,
-            _showLyricTranslation.value, _showLyricPronunciation.value,
-            desktopInterludeAt(currentLyrics, position),
+            line = currentLyrics.getOrNull(index),
+            positionMs = position,
+            showTranslation = _showLyricTranslation.value,
+            showPronunciation = _showLyricPronunciation.value,
+            interlude = desktopInterludeAt(currentLyrics, position),
             songHasPronunciation = desktopLyricSetHasPronunciation(currentLyrics),
-            songHasTranslation = desktopLyricSetHasTranslation(currentLyrics)
+            songHasTranslation = desktopLyricSetHasTranslation(currentLyrics),
+            showRuby = _showLyricRuby.value
         )
     }
 

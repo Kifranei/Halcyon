@@ -975,8 +975,13 @@ class PlaybackService : MediaLibraryService() {
             return TransitionHints(keepSeamless = true)
         }
         if (sourceSong == null || fadeMs <= 0L || sourceDurationMs <= 0L) return null
-        val lyrics = runCatching { musicRepository.getLyrics(sourceSong) }.getOrNull()
-            ?.filter { it.text.isNotBlank() && !it.isOpeningMetadata }
+        val lyrics = runCatching {
+            com.ella.music.data.lyrics.display.preparePlaybackLyrics(
+                loaded = musicRepository.getLoadedLyrics(sourceSong),
+                song = sourceSong
+            ).lines
+        }.getOrNull()
+            ?.filter { (it.text.isNotBlank() || !it.backgroundText.isNullOrBlank()) && !it.isOpeningMetadata }
             ?.takeIf { it.isNotEmpty() }
             ?: return null
         val plannedStart = (sourceDurationMs - fadeMs).coerceAtLeast(0L)
