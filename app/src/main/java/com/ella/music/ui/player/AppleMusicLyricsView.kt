@@ -42,7 +42,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.isSingingAt
+import com.ella.music.data.lyrics.display.PronunciationPlacement
+import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
+import com.ella.music.viewmodel.activeVocalsAt
 import com.ella.music.data.parser.needsPhoneticAnnotation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -76,6 +79,7 @@ internal fun AppleMusicLyricsView(
     pageVisible: Boolean = true,
     showTranslation: Boolean,
     showPronunciation: Boolean,
+    showRuby: Boolean = true,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily? = fontFamily,
     fontWeight: FontWeight,
@@ -207,6 +211,7 @@ internal fun AppleMusicLyricsView(
                         currentPositionMs = Long.MIN_VALUE,
                         showTranslation = presentation?.showTranslation ?: showTranslation,
                         showPronunciation = presentation?.showPronunciation ?: showPronunciation,
+                        showRuby = showRuby,
                         pronunciationBelow = pronunciationBelow,
                         inactiveOpacityBase = dimmedOpacityTenths / 1000f,
                         untimedLineAlpha = unsungLineOpacityTenths / 1000f,
@@ -546,7 +551,18 @@ internal fun AppleMusicLyricsView(
                                 line.isSingingAt(smoothPositionMs, nextLine = followingLine)
                         }
                     }
-                    val lineIsActive = activeInterlude == null && (index == activeIndex || duetActive)
+                    val activeVocalWindow = if (activeInterlude == null) {
+                        activeVocalsAt(smoothPositionMs, renderedLyrics)[index]
+                    } else null
+                    val lineIsActive = activeInterlude == null && (
+                        index == activeIndex || duetActive || activeVocalWindow?.anyActive == true
+                    )
+                    val primaryLineActive = activeInterlude == null && (
+                        activeVocalWindow?.primaryActive ?: (index == activeIndex || duetActive)
+                    )
+                    val backgroundLineActive = activeInterlude == null && (
+                        activeVocalWindow?.backgroundActive ?: (index == activeIndex || duetActive)
+                    )
                     val presentation = linePresentation?.invoke(index, line)
                     // #815.5: the opening blank lyric is tap-to-seek only, like a word-timed row.
                     // It no longer reports scrub previews/commits and no drag gesture starts on it.
@@ -554,6 +570,8 @@ internal fun AppleMusicLyricsView(
                     AppleMusicLyricLine(
                         line = line,
                         active = lineIsActive,
+                        primaryActive = primaryLineActive,
+                        backgroundActive = backgroundLineActive,
                         paused = isPaused && revealAllLinesWhilePaused,
                         distance = (index - activeIndex).coerceIn(-4, 4),
                         userScrolling = userDragging || keepLinesSharp,
@@ -567,6 +585,7 @@ internal fun AppleMusicLyricsView(
                         currentPositionState = smoothPositionState.takeIf { lineIsActive },
                         showTranslation = presentation?.showTranslation ?: showTranslation,
                         showPronunciation = presentation?.showPronunciation ?: showPronunciation,
+                        showRuby = showRuby,
                         pronunciationBelow = pronunciationBelow,
                         inactiveOpacityBase = dimmedOpacityTenths / 1000f,
                         untimedLineAlpha = unsungLineOpacityTenths / 1000f,
@@ -783,24 +802,20 @@ internal fun estimatePlayerLyricBlockSectionsPx(
     secondaryRowPx: Float,
     backgroundRowPx: Float
 ): Pair<Float, Float> {
-    val pronunciation = line.pronunciation.orEmpty()
     var abovePx = 0f
     var belowPx = 0f
-    if (showPronunciation && pronunciation.isNotBlank()) {
-        val annotatableBase = line.text.ifBlank { line.backgroundText.orEmpty() }
-            .needsPhoneticAnnotation()
-        val timedKanaReading = line.pronunciationWords.any { it.endMs > it.startMs } &&
-            line.pronunciationWords.all { isInlineRubyPronunciation(it.text) }
-        val inlineRuby = (annotatableBase || timedKanaReading) &&
-            (line.pronunciationWords.isNotEmpty() || isInlineRubyPronunciation(pronunciation))
-        if (!inlineRuby) {
-            if (pronunciationBelow) belowPx += secondaryRowPx else abovePx += secondaryRowPx
-        }
+    val placement = resolvePronunciationPlacement(
+        line = line,
+        showPronunciation = showPronunciation
+    )
+    if (placement == PronunciationPlacement.SEPARATE_ROW) {
+        if (pronunciationBelow) belowPx += secondaryRowPx else abovePx += secondaryRowPx
     }
     if (showTranslation && !line.translation.isNullOrBlank()) belowPx += secondaryRowPx
     if (showBackground) {
-        belowPx += backgroundRowPx *
-            if (showTranslation && !line.backgroundTranslation.isNullOrBlank()) 2f else 1f
+        val bgHeight = backgroundRowPx *
+            if (showTranslation && !(line.backgroundVocal?.translation ?: line.backgroundTranslation).isNullOrBlank()) 2f else 1f
+        if (line.backgroundBeforePrimary) abovePx += bgHeight else belowPx += bgHeight
     }
     return abovePx to belowPx
 }

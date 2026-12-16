@@ -1739,6 +1739,7 @@
     <string name="player_quick_more">Daha fazla</string>
     <string name="player_queue_title">Şu an çalan sırası</string>
     <string name="player_show_pronunciation">Telaffuzu göster</string>
+    <string name="player_show_ruby">Ruby göster</string>
     <string name="player_pronunciation_below">Telaffuz altta gösterilir</string>
     <string name="player_show_translation">Çeviriyi göster</string>
     <string name="player_enable_keep_screen_on">Şarkı sözü ekranını sürekli açık tutmayı etkinleştir</string>

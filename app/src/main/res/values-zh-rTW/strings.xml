@@ -1169,6 +1169,7 @@
     <string name="player_quick_more">更多</string>
     <string name="player_queue_title">目前播放佇列</string>
     <string name="player_show_pronunciation">顯示發音</string>
+    <string name="player_show_ruby">顯示字符注音</string>
     <string name="player_pronunciation_below">發音顯示在下方</string>
     <string name="player_show_translation">顯示翻譯</string>
     <string name="player_enable_keep_screen_on">開啟歌詞頁永不休眠</string>

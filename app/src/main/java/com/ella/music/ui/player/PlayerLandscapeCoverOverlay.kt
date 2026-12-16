@@ -88,6 +88,7 @@ internal fun LandscapeCoverPlaybackOverlay(
     currentLyricIndex: Int,
     showTranslation: Boolean,
     showPronunciation: Boolean,
+    showRuby: Boolean = true,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily? = fontFamily,
     fontPath: String,

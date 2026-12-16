@@ -1111,6 +1111,7 @@
     <string name="player_quick_more">Подробнее</string>
     <string name="player_queue_title">Сейчас играю в очереди</string>
     <string name="player_show_pronunciation">Показать произношение</string>
+    <string name="player_show_ruby">Показать руби</string>
     <string name="player_pronunciation_below">Произношение снизу</string>
     <string name="player_show_translation">Показать перевод</string>
     <string name="player_enable_keep_screen_on">Включить экран текстов песен всегда включенным</string>

@@ -1803,6 +1803,7 @@
     <string name="player_quick_more">更多</string>
     <string name="player_queue_title">当前播放列表</string>
     <string name="player_show_pronunciation">显示注音</string>
+    <string name="player_show_ruby">显示字符注音</string>
     <string name="player_pronunciation_below">注音显示在下方</string>
     <string name="player_show_translation">显示翻译</string>
     <string name="player_enable_keep_screen_on">开启歌词页常亮</string>

@@ -264,6 +264,7 @@ internal fun MiniLyricsPreview(
         brightenAllLinesWhenPaused = false,
         showTranslation = showTranslation,
         showPronunciation = showPronunciation,
+        showRuby = false,
         fontFamily = fontFamily,
         translationFontFamily = translationFontFamily,
         fontWeight = fontWeight,

@@ -1113,6 +1113,7 @@
     <string name="player_quick_more">その他</string>
     <string name="player_queue_title">現在の再生キュー</string>
     <string name="player_show_pronunciation">読み仮名を表示</string>
+    <string name="player_show_ruby">ルビを表示</string>
     <string name="player_pronunciation_below">読み仮名を下に表示</string>
     <string name="player_show_translation">翻訳を表示</string>
     <string name="player_enable_keep_screen_on">歌詞ページの画面常時オンを有効化</string>

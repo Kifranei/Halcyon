@@ -473,7 +473,22 @@ private fun AutoScrollingMiniText(
         )
     }
     val canvasHeight = with(density) { textLayout.size.height.toDp() }
-    val horizontalPaddingPx = with(density) { 2.dp.toPx() }
+    val wordRanges = remember(text, wordTiming) {
+        miniPlayerWordCharacterRanges(text, wordTiming)
+    }
+    val wordBounds = remember(textLayout, wordRanges) {
+        val lefts = FloatArray(wordRanges.size)
+        val rights = FloatArray(wordRanges.size)
+        wordRanges.forEachIndexed { index, range ->
+            val start = range.first
+            val endExclusive = range.last + 1
+            if (endExclusive > start && endExclusive <= text.length) {
+                lefts[index] = textLayout.getBoundingBox(start).left
+                rights[index] = textLayout.getBoundingBox(endExclusive - 1).right
+            }
+        }
+        lefts to rights
+    }
     Canvas(
         modifier = modifier
             .fillMaxWidth()
@@ -487,22 +502,31 @@ private fun AutoScrollingMiniText(
         // Only real per-word timing drives the karaoke sweep; a line-level lyric stays plain
         // instead of faking a word-by-word highlight out of the whole-line duration.
         val hasWordTiming = wordTiming.isNotEmpty() && lyricTiming != null
-        val safeProgress = if (highlightWithProgress && hasWordTiming) {
-            miniPlayerWordProgress(
-                text = text,
-                textLayout = textLayout,
+        val sweepState = if (highlightWithProgress && hasWordTiming) {
+            miniPlayerWordSweepState(
                 words = wordTiming,
+                wordLefts = wordBounds.first,
+                wordRights = wordBounds.second,
+                textWidth = textWidth,
                 positionMs = smoothPositionMs,
-                fallback = timingProgress
+                fallbackProgress = timingProgress
             )
         } else {
-            timingProgress ?: fallbackProgress
-        }.coerceIn(0f, 1f)
+            val fallback = (timingProgress ?: fallbackProgress).coerceIn(0f, 1f)
+            MiniPlayerWordSweepState(
+                marqueeProgress = fallback,
+                highlightedRightPx = textWidth * fallback,
+                activeWordIndex = null,
+                activeWordLeftPx = 0f,
+                inGap = false,
+                allComplete = fallback >= 0.995f
+            )
+        }
         val overflowPx = (textWidth - size.width).coerceAtLeast(0f)
         val scrollProgress = if (enabled && overflowPx > 0f) {
             if (hasWordTiming) {
                 miniMarqueeProgress(
-                    progress = safeProgress,
+                    progress = sweepState.marqueeProgress,
                     overflowPx = overflowPx,
                     viewportPx = viewportPx,
                     autoScrollElapsedMs = autoScrollElapsedMs
@@ -520,7 +544,7 @@ private fun AutoScrollingMiniText(
             0f
         }
         val offsetPx = overflowPx * scrollProgress
-        val highlightRight = (textWidth * safeProgress - offsetPx + horizontalPaddingPx)
+        val highlightRight = (sweepState.highlightedRightPx - offsetPx)
             .coerceIn(0f, size.width)
         val topLeft = Offset(-offsetPx, 0f)
 
@@ -530,25 +554,32 @@ private fun AutoScrollingMiniText(
             topLeft = topLeft
         )
         if (hasWordTiming && enabled && highlightWithProgress && highlightRight > 0f) {
-            // Draw a solid sung section, then blend it into the dim copy.  The previous
-            // rectangular clip made every word boundary snap hard in the mini player.
-            // Once the last word is complete, do not leave the trailing feather visible:
-            // its transparent edge would otherwise keep the final glyphs permanently dim.
-            val featherWidth = if (safeProgress >= 0.995f) 0f else {
-                with(density) { 18.dp.toPx() }.coerceAtMost(highlightRight)
+            // Keep completed words crisp during inter-word gaps and at line end; apply the
+            // horizontal feather only inside the currently sweeping word so it never bleeds
+            // into the next unsung word or dims a finished word during a pause.
+            val featherWidth = if (sweepState.allComplete || sweepState.inGap || sweepState.activeWordIndex == null) {
+                0f
+            } else {
+                val activeWordFilledPx = (sweepState.highlightedRightPx - sweepState.activeWordLeftPx)
+                    .coerceAtLeast(0f)
+                with(density) { 18.dp.toPx() }
+                    .coerceAtMost(activeWordFilledPx)
+                    .coerceAtMost(highlightRight)
             }
             val solidHighlightRight = (highlightRight - featherWidth).coerceAtLeast(0f)
-            clipRect(
-                left = 0f,
-                top = 0f,
-                right = solidHighlightRight,
-                bottom = size.height
-            ) {
-                drawText(
-                    textLayoutResult = textLayout,
-                    color = highlightedColor,
-                    topLeft = topLeft
-                )
+            if (solidHighlightRight > 0f) {
+                clipRect(
+                    left = 0f,
+                    top = 0f,
+                    right = solidHighlightRight,
+                    bottom = size.height
+                ) {
+                    drawText(
+                        textLayoutResult = textLayout,
+                        color = highlightedColor,
+                        topLeft = topLeft
+                    )
+                }
             }
             if (featherWidth > 0f) {
                 clipRect(
@@ -607,40 +638,89 @@ private fun rememberSmoothedMiniPlayerLyricPosition(
  * treating a short word and a long word as equal-width chunks, which was the visible source of
  * the old step-like karaoke sweep.
  */
-private fun miniPlayerWordProgress(
-    text: String,
-    textLayout: TextLayoutResult,
+internal data class MiniPlayerWordSweepState(
+    val marqueeProgress: Float,
+    val highlightedRightPx: Float,
+    val activeWordIndex: Int?,
+    val activeWordLeftPx: Float,
+    val inGap: Boolean,
+    val allComplete: Boolean
+)
+
+/**
+ * Separates marquee scroll progress from per-word karaoke fill bounds.
+ * During inter-word pauses (`inGap == true`), `highlightedRightPx` stays anchored at the exact
+ * right edge of the last completed word without bleeding into the next unsung word.
+ */
+internal fun miniPlayerWordSweepState(
     words: List<LyricWord>,
+    wordLefts: FloatArray,
+    wordRights: FloatArray,
+    textWidth: Float,
     positionMs: Long,
-    fallback: Float?
-): Float {
-    if (text.isBlank() || words.isEmpty()) return fallback ?: 0f
-    val lastWordEndMs = words.maxOfOrNull { it.endMs } ?: return fallback ?: 0f
-    if (positionMs >= lastWordEndMs) return 1f
+    fallbackProgress: Float? = null
+): MiniPlayerWordSweepState {
+    val safeWidth = textWidth.coerceAtLeast(1f)
+    if (words.isEmpty() || wordLefts.isEmpty() || wordRights.isEmpty()) {
+        val fallback = (fallbackProgress ?: 0f).coerceIn(0f, 1f)
+        return MiniPlayerWordSweepState(
+            marqueeProgress = fallback,
+            highlightedRightPx = safeWidth * fallback,
+            activeWordIndex = null,
+            activeWordLeftPx = 0f,
+            inGap = false,
+            allComplete = fallback >= 0.995f
+        )
+    }
+
+    val lastWordEndMs = words.maxOfOrNull { it.endMs } ?: 0L
+    if (positionMs >= lastWordEndMs) {
+        val maxRight = wordRights.maxOrNull()?.coerceAtLeast(textWidth) ?: textWidth
+        return MiniPlayerWordSweepState(
+            marqueeProgress = 1f,
+            highlightedRightPx = maxRight,
+            activeWordIndex = null,
+            activeWordLeftPx = 0f,
+            inGap = false,
+            allComplete = true
+        )
+    }
 
     var highlightedRight = 0f
-    val wordRanges = miniPlayerWordCharacterRanges(text, words)
-    words.zip(wordRanges).forEach { (word, range) ->
-        val start = range.first
-        val endExclusive = range.last + 1
-        if (endExclusive <= start) return@forEach
-
-        val wordLeft = textLayout.getBoundingBox(start).left
-        val wordRight = textLayout.getBoundingBox(endExclusive - 1).right
+    var activeIndex: Int? = null
+    var activeLeft = 0f
+    val count = minOf(words.size, wordLefts.size, wordRights.size)
+    for (index in 0 until count) {
+        val word = words[index]
+        val wordLeft = wordLefts[index]
+        val wordRight = wordRights[index]
+        if (wordRight <= wordLeft) continue
         when {
-            positionMs >= word.endMs -> highlightedRight = maxOf(highlightedRight, wordRight)
+            positionMs >= word.endMs -> {
+                highlightedRight = maxOf(highlightedRight, wordRight)
+            }
             positionMs > word.startMs -> {
                 val fraction = ((positionMs - word.startMs).toFloat() /
                     (word.endMs - word.startMs).coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-                highlightedRight = maxOf(
-                    highlightedRight,
-                    wordLeft + (wordRight - wordLeft) * fraction
-                )
+                val edge = wordLeft + (wordRight - wordLeft) * fraction
+                if (edge >= highlightedRight) {
+                    highlightedRight = edge
+                    activeIndex = index
+                    activeLeft = wordLeft
+                }
             }
         }
     }
 
-    return (highlightedRight / textLayout.size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val progress = (highlightedRight / safeWidth).coerceIn(0f, 1f)
+    return MiniPlayerWordSweepState(
+        marqueeProgress = progress,
+        highlightedRightPx = highlightedRight,
+        activeWordIndex = activeIndex,
+        activeWordLeftPx = activeLeft,
+        inGap = activeIndex == null && highlightedRight > 0f,
+        allComplete = false
+    )
 }
 
 /**

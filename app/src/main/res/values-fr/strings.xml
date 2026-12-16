@@ -1113,6 +1113,7 @@
     <string name="player_quick_more">Plus</string>
     <string name="player_queue_title">File de lecture en cours</string>
     <string name="player_show_pronunciation">Afficher la prononciation</string>
+    <string name="player_show_ruby">Afficher le ruby</string>
     <string name="player_pronunciation_below">Prononciation affichée en dessous</string>
     <string name="player_show_translation">Afficher la traduction</string>
     <string name="player_enable_keep_screen_on">Activer l’écran toujours allumé pour les paroles</string>

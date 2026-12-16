@@ -1113,6 +1113,7 @@
     <string name="player_quick_more">더보기</string>
     <string name="player_queue_title">현재 재생 대기열 재생 중</string>
     <string name="player_show_pronunciation">발음 표시</string>
+    <string name="player_show_ruby">루비 표시</string>
     <string name="player_pronunciation_below">발음을 아래에 표시</string>
     <string name="player_show_translation">번역 표시</string>
     <string name="player_enable_keep_screen_on">가사 화면 항상 켜기 활성화</string>

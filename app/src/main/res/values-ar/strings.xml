@@ -1739,6 +1739,7 @@
     <string name="player_quick_more">المزيد</string>
     <string name="player_queue_title">قائمة الانتظار الحالية</string>
     <string name="player_show_pronunciation">إظهار النطق</string>
+    <string name="player_show_ruby">إظهار الروبي</string>
     <string name="player_pronunciation_below">يظهر النطق في الأسفل</string>
     <string name="player_show_translation">إظهار الترجمة</string>
     <string name="player_enable_keep_screen_on">تفعيل إبقاء شاشة كلمات الأغاني قيد التشغيل دائماً</string>

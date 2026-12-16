@@ -82,6 +82,7 @@ internal fun LandscapeCoverPlayerPage(
     currentLyricIndex: Int,
     showTranslation: Boolean,
     showPronunciation: Boolean,
+    showRuby: Boolean = true,
     appleMusicWordLiftEnabled: Boolean,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily? = fontFamily,

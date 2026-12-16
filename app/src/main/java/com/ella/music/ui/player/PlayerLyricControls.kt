@@ -38,6 +38,8 @@ import com.ella.music.ui.components.EllaSpinnerPreference
 internal fun LyricActionMenu(
     showPronunciation: Boolean,
     showTranslation: Boolean,
+    showRuby: Boolean = true,
+    songHasRuby: Boolean = false,
     keepScreenOn: Boolean,
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
     preferTtmlLyrics: Boolean?,
@@ -52,6 +54,7 @@ internal fun LyricActionMenu(
     showPerspectiveToggle: Boolean = true,
     onTogglePronunciation: () -> Unit,
     onToggleTranslation: () -> Unit,
+    onToggleRuby: (() -> Unit)? = null,
     onToggleKeepScreenOn: () -> Unit,
     onTogglePerspectiveEffect: () -> Unit,
     onPerspectiveYAngle: (Int) -> Unit,
@@ -104,6 +107,13 @@ internal fun LyricActionMenu(
             Spacer(modifier = Modifier.height(18.dp))
         }
         SettingsCardGroup {
+            if (songHasRuby && onToggleRuby != null) {
+                SwitchPreference(
+                    title = stringResource(R.string.player_show_ruby),
+                    checked = showRuby,
+                    onCheckedChange = { onToggleRuby() }
+                )
+            }
             SwitchPreference(
                 title = stringResource(R.string.player_show_pronunciation),
                 checked = showPronunciation,

@@ -1113,6 +1113,7 @@
     <string name="player_quick_more">Mehr</string>
     <string name="player_queue_title">Aktuelle Warteschlange</string>
     <string name="player_show_pronunciation">Aussprache anzeigen</string>
+    <string name="player_show_ruby">Ruby anzeigen</string>
     <string name="player_pronunciation_below">Aussprache unten anzeigen</string>
     <string name="player_show_translation">Übersetzung anzeigen</string>
     <string name="player_enable_keep_screen_on">Dauerhaft aktiven Liedtextbildschirm aktivieren</string>

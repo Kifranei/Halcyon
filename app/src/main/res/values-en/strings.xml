@@ -1435,6 +1435,7 @@
     <string name="player_quick_more">More</string>
     <string name="player_queue_title">Now playing queue</string>
     <string name="player_show_pronunciation">Show pronunciation</string>
+    <string name="player_show_ruby">Show ruby</string>
     <string name="player_pronunciation_below">Pronunciation shown below</string>
     <string name="player_show_translation">Show translation</string>
     <string name="player_enable_keep_screen_on">Enable lyrics screen always-on</string>
