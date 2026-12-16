@@ -3186,7 +3186,8 @@
     <string name="lyric_timing_editor_insert_above">Üste satır ekle</string>
     <string name="lyric_timing_editor_insert_below">Alta satır ekle</string>
     <string name="lyric_timing_editor_delete_this_line">Bu satırı sil</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">Satırı yazın; bitince kelimelere bölünür</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">Kelimelere bölmek için yazın</string>
+    <string name="lyric_timing_editor_audio_unreadable">Ses dosyası okunamıyor; dosyayı veya izinleri kontrol edin</string>
     <string name="lyric_timing_editor_more_fields">Diğer alanlar</string>
     <string name="lyric_timing_editor_less_fields">Boşları gizle</string>
     <string name="lyric_timing_editor_line_actions">Satır işlemleri</string>

@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 internal sealed interface EditorDeleteTarget {
     data class Line(val lineId: String) : EditorDeleteTarget
@@ -180,7 +181,7 @@ internal class LyricTimingEditorViewModel(
 
     private suspend fun loadInitialLyrics(musicRepository: MusicRepository, readSong: Song) {
         _uiState.value = _uiState.value.copy(isLoading = true)
-        val (loaded, locals) = withContext(Dispatchers.IO) {
+        val (loaded, locals, audioUnreadable) = withContext(Dispatchers.IO) {
             val initial = when {
                 preferEmbedded -> {
                     musicRepository.getLoadedLyrics(readSong, SettingsManager.LYRIC_SOURCE_EMBEDDED)
@@ -193,9 +194,19 @@ internal class LyricTimingEditorViewModel(
                 else -> musicRepository.getLoadedLyrics(readSong)
             }
             val available = if (copiedToCache) emptyList() else musicRepository.listAvailableLocalLoadedLyrics(readSong)
-            initial to available
+            val unreadable = initial == null && available.isEmpty() && isUnreadableLocalAudioFile(readSong.path)
+            Triple(initial, available, unreadable)
         }
         openLoadedLyrics(loaded, locals)
+        if (audioUnreadable) {
+            emitToast(R.string.lyric_timing_editor_audio_unreadable, longDuration = true)
+        }
+    }
+
+    private fun isUnreadableLocalAudioFile(songPath: String): Boolean {
+        if (!songPath.startsWith("/")) return false
+        val file = File(songPath)
+        return !file.exists() || !file.canRead()
     }
 
     private fun openLoadedLyrics(

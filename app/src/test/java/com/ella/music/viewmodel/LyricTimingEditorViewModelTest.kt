@@ -2,16 +2,23 @@ package com.ella.music.viewmodel
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.ella.music.R
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.ui.components.ExternalLyricsReadTarget
+import com.ella.music.ui.components.LyricTimingEditorLauncher
+import com.ella.music.ui.components.localFilePathOrNull
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -225,5 +232,94 @@ class LyricTimingEditorViewModelTest {
         drainMainLooperUntil { cacheVm.uiState.value.dialog is EditorDialogState.ReadOnlyTargetChoice }
         val cacheDialog = cacheVm.uiState.value.dialog as EditorDialogState.ReadOnlyTargetChoice
         assertFalse(cacheDialog.isNewLyrics)
+    }
+
+    @Test
+    fun localFilePathOrNull_handlesLocalRemoteAndContentUris() {
+        assertEquals(
+            "/storage/emulated/0/Music/My Song.flac",
+            Uri.parse("file:///storage/emulated/0/Music/My%20Song.flac").localFilePathOrNull()
+        )
+        assertEquals(
+            "/storage/emulated/0/Music/Line.flac",
+            Uri.parse("file://localhost/storage/emulated/0/Music/Line.flac").localFilePathOrNull()
+        )
+        assertNull(Uri.parse("file://remote-host/share/Line.flac").localFilePathOrNull())
+        assertNull(Uri.parse("content://com.android.providers.media.documents/document/audio%3A1").localFilePathOrNull())
+    }
+
+    @Test
+    fun externalFileUriWithSpaces_resolvesLocalPathAndLoadsExternalLyrics() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val dir = tempFolder.newFolder("external space")
+        val audioFile = File(dir, "My Line.flac").apply { writeBytes(byteArrayOf(0)) }
+        File(dir, "My Line.lrc").writeText("[00:01.00]Space line")
+
+        val intent = Intent(Intent.ACTION_EDIT).setDataAndType(Uri.fromFile(audioFile), "audio/flac")
+        val song = LyricTimingEditorLauncher.songFrom(app, intent)
+        assertNotNull(song)
+        assertEquals(audioFile.absolutePath, song!!.path)
+        assertEquals("My Line.flac", song.fileName)
+
+        val vm = LyricTimingEditorViewModel(app)
+        val musicRepo = MusicRepository(app)
+        vm.initialize(
+            song = song,
+            resolveReadTarget = { LyricTimingEditorLauncher.lyricsReadTargetFromExternal(app, intent, song) },
+            preferEmbeddedLyrics = true,
+            preferTtml = null,
+            musicRepository = musicRepo,
+            audioTagRepository = musicRepo.tagRepository,
+            writeSongTags = { _, _ -> Result.success(Unit) }
+        )
+
+        drainMainLooperUntil { !vm.uiState.value.isLoading }
+        assertFalse(vm.uiState.value.editState.isBlankDraftMode)
+        assertFalse(vm.uiState.value.isCacheCopyReadOnly)
+        assertEquals(1, vm.uiState.value.editState.document.lines.size)
+        assertEquals("Space line", vm.uiState.value.editState.document.lines.single().primary?.fullText())
+        assertTrue(vm.uiState.value.availableSources.isNotEmpty())
+    }
+
+    @Test
+    fun externalFileUri_unreadableLocalPath_emitsUnreadableToast() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val dir = tempFolder.newFolder("missing")
+        val missingAudio = File(dir, "Missing Song.flac")
+
+        val intent = Intent(Intent.ACTION_EDIT).setDataAndType(Uri.fromFile(missingAudio), "audio/flac")
+        val song = LyricTimingEditorLauncher.songFrom(app, intent)
+        assertNotNull(song)
+        assertEquals(missingAudio.absolutePath, song!!.path)
+
+        val vm = LyricTimingEditorViewModel(app)
+        val musicRepo = MusicRepository(app)
+        vm.initialize(
+            song = song,
+            resolveReadTarget = { LyricTimingEditorLauncher.lyricsReadTargetFromExternal(app, intent, song) },
+            preferEmbeddedLyrics = true,
+            preferTtml = null,
+            musicRepository = musicRepo,
+            audioTagRepository = musicRepo.tagRepository,
+            writeSongTags = { _, _ -> Result.success(Unit) }
+        )
+
+        drainMainLooperUntil { !vm.uiState.value.isLoading }
+        val event = withTimeout(1_000L) { vm.events.first() }
+        assertEquals(
+            EditorUiEvent.ToastText(
+                text = app.getString(R.string.lyric_timing_editor_audio_unreadable),
+                longDuration = true
+            ),
+            event
+        )
     }
 }

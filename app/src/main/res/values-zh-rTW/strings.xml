@@ -3238,7 +3238,8 @@
     <string name="lyric_timing_editor_insert_above">在上方插入一行</string>
     <string name="lyric_timing_editor_insert_below">在下方插入一行</string>
     <string name="lyric_timing_editor_delete_this_line">刪除此行</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">輸入本行歌詞，完成後自動分詞</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">輸入本行歌詞以分詞</string>
+    <string name="lyric_timing_editor_audio_unreadable">無法讀取音訊檔案，請檢查檔案或權限</string>
     <string name="lyric_timing_editor_more_fields">更多欄位</string>
     <string name="lyric_timing_editor_less_fields">收起欄位</string>
     <string name="lyric_timing_editor_line_actions">行操作</string>

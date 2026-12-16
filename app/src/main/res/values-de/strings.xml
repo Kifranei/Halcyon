@@ -3226,7 +3226,8 @@
     <string name="lyric_timing_editor_insert_above">Zeile darüber einfügen</string>
     <string name="lyric_timing_editor_insert_below">Zeile darunter einfügen</string>
     <string name="lyric_timing_editor_delete_this_line">Diese Zeile löschen</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">Zeile eingeben; wird bei Fertig geteilt</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">Zeile zum Aufteilen eingeben</string>
+    <string name="lyric_timing_editor_audio_unreadable">Audiodatei nicht lesbar; Datei oder Berechtigungen prüfen</string>
     <string name="lyric_timing_editor_more_fields">Weitere Felder</string>
     <string name="lyric_timing_editor_less_fields">Leere Felder ausblenden</string>
     <string name="lyric_timing_editor_line_actions">Zeilenaktionen</string>

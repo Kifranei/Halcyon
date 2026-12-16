@@ -3247,7 +3247,8 @@
     <string name="lyric_timing_editor_insert_above">Insert line above</string>
     <string name="lyric_timing_editor_insert_below">Insert line below</string>
     <string name="lyric_timing_editor_delete_this_line">Delete this line</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">Type line text; splits into words on done</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">Type a line to split into words</string>
+    <string name="lyric_timing_editor_audio_unreadable">Unable to read audio file; check file or permissions</string>
     <string name="lyric_timing_editor_more_fields">More fields</string>
     <string name="lyric_timing_editor_less_fields">Hide empty fields</string>
     <string name="lyric_timing_editor_line_actions">Line actions</string>

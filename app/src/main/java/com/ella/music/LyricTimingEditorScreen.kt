@@ -355,7 +355,7 @@ internal fun LyricTimingEditorScreen(
                         Icon(
                             imageVector = EllaIcons.Help,
                             contentDescription = stringResource(R.string.lyric_timing_editor_help),
-                            tint = if (hasEditableLines) {
+                            tint = if (isInteractive && hasEditableLines) {
                                 MiuixTheme.colorScheme.onSurface
                             } else {
                                 MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
@@ -369,7 +369,11 @@ internal fun LyricTimingEditorScreen(
                         Icon(
                             imageVector = EllaIcons.Download,
                             contentDescription = stringResource(R.string.common_export),
-                            tint = MiuixTheme.colorScheme.onSurface
+                            tint = if (isInteractive) {
+                                MiuixTheme.colorScheme.onSurface
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+                            }
                         )
                     }
                     IconButton(
@@ -379,7 +383,11 @@ internal fun LyricTimingEditorScreen(
                         Icon(
                             imageVector = EllaIcons.Save,
                             contentDescription = stringResource(R.string.lyric_timing_editor_save_action),
-                            tint = MiuixTheme.colorScheme.primary
+                            tint = if (isInteractive) {
+                                MiuixTheme.colorScheme.primary
+                            } else {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+                            }
                         )
                     }
                 }

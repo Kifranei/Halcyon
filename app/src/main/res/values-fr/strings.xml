@@ -3226,7 +3226,8 @@
     <string name="lyric_timing_editor_insert_above">Insérer au-dessus</string>
     <string name="lyric_timing_editor_insert_below">Insérer au-dessous</string>
     <string name="lyric_timing_editor_delete_this_line">Supprimer cette ligne</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">Saisissez la ligne ; découpage après validation</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">Saisissez une ligne à découper</string>
+    <string name="lyric_timing_editor_audio_unreadable">Impossible de lire le fichier audio ; vérifiez le fichier ou les autorisations</string>
     <string name="lyric_timing_editor_more_fields">Plus de champs</string>
     <string name="lyric_timing_editor_less_fields">Masquer vides</string>
     <string name="lyric_timing_editor_line_actions">Actions de ligne</string>

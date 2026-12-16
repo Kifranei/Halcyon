@@ -3226,7 +3226,8 @@
     <string name="lyric_timing_editor_insert_above">上に行を挿入</string>
     <string name="lyric_timing_editor_insert_below">下に行を挿入</string>
     <string name="lyric_timing_editor_delete_this_line">この行を削除</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">行のテキストを入力（完了で自動分割）</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">行を入力して単語に分割</string>
+    <string name="lyric_timing_editor_audio_unreadable">音声ファイルを読み込めません。ファイルまたは権限を確認してください</string>
     <string name="lyric_timing_editor_more_fields">詳細項目</string>
     <string name="lyric_timing_editor_less_fields">空の項目を隠す</string>
     <string name="lyric_timing_editor_line_actions">行操作</string>

@@ -3186,7 +3186,8 @@
     <string name="lyric_timing_editor_insert_above">إدراج سطر للأعلى</string>
     <string name="lyric_timing_editor_insert_below">إدراج سطر للأسفل</string>
     <string name="lyric_timing_editor_delete_this_line">حذف هذا السطر</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">اكتب السطر؛ يُقسّم لكلمات عند الانتهاء</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">اكتب سطراً لتقسيمه لكلمات</string>
+    <string name="lyric_timing_editor_audio_unreadable">تعذر قراءة الملف الصوتي؛ تحقق من الملف أو الأذونات</string>
     <string name="lyric_timing_editor_more_fields">حقول إضافية</string>
     <string name="lyric_timing_editor_less_fields">إخفاء الفارغة</string>
     <string name="lyric_timing_editor_line_actions">إجراءات السطر</string>

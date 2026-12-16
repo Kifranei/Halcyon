@@ -3226,7 +3226,8 @@
     <string name="lyric_timing_editor_insert_above">위에 줄 삽입</string>
     <string name="lyric_timing_editor_insert_below">아래에 줄 삽입</string>
     <string name="lyric_timing_editor_delete_this_line">이 줄 삭제</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">줄 가사를 입력하세요 (완료 시 자동 분할)</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">단어로 나눌 줄 입력</string>
+    <string name="lyric_timing_editor_audio_unreadable">오디오 파일을 읽을 수 없습니다. 파일 또는 권한을 확인하세요</string>
     <string name="lyric_timing_editor_more_fields">더 많은 항목</string>
     <string name="lyric_timing_editor_less_fields">빈 항목 접기</string>
     <string name="lyric_timing_editor_line_actions">줄 작업</string>

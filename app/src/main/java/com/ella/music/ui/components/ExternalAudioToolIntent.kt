@@ -12,6 +12,7 @@ import java.io.File
 
 internal fun Context.songFromExternalAudioToolIntent(intent: Intent): Song? {
     val uri = intent.audioToolUri() ?: return null
+    val localFilePath = uri.localFilePathOrNull()
     val cursorInfo = if (uri.scheme == "content") {
         runCatching {
             contentResolver.query(
@@ -29,7 +30,7 @@ internal fun Context.songFromExternalAudioToolIntent(intent: Intent): Song? {
             }
         }.getOrNull()
     } else {
-        val file = uri.path?.let(::File)
+        val file = (localFilePath ?: uri.path)?.let(::File)
         file?.name.orEmpty() to (file?.length() ?: 0L)
     }
     val metadata = runCatching {
@@ -47,21 +48,30 @@ internal fun Context.songFromExternalAudioToolIntent(intent: Intent): Song? {
             retriever.release()
         }
     }.getOrDefault(ExternalAudioToolMetadata())
+    val resolvedPath = localFilePath ?: uri.toString()
     val fileName = cursorInfo?.first.orEmpty().ifBlank {
-        uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "audio" }
+        localFilePath?.let { File(it).name }?.takeIf(String::isNotBlank)
+            ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "audio" }
     }
     return Song(
-        id = (uri.toString().hashCode().toLong() and Long.MAX_VALUE).coerceAtLeast(1L),
+        id = (resolvedPath.hashCode().toLong() and Long.MAX_VALUE).coerceAtLeast(1L),
         title = metadata.title.ifBlank { fileName.substringBeforeLast('.', fileName) },
         artist = metadata.artist,
         album = metadata.album,
         albumId = 0L,
         duration = metadata.duration,
-        path = uri.toString(),
+        path = resolvedPath,
         fileName = fileName,
         fileSize = cursorInfo?.second ?: 0L,
         mimeType = intent.type.orEmpty().ifBlank { contentResolver.getType(uri).orEmpty() }
     )
+}
+
+internal fun Uri.localFilePathOrNull(): String? {
+    if (!scheme.equals("file", ignoreCase = true)) return null
+    val host = authority.orEmpty()
+    if (host.isNotEmpty() && !host.equals("localhost", ignoreCase = true)) return null
+    return path?.takeIf { it.isNotBlank() }
 }
 
 private fun Intent.audioToolUri(): Uri? {

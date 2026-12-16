@@ -3213,7 +3213,8 @@
     <string name="lyric_timing_editor_insert_above">Вставить строку выше</string>
     <string name="lyric_timing_editor_insert_below">Вставить строку ниже</string>
     <string name="lyric_timing_editor_delete_this_line">Удалить эту строку</string>
-    <string name="lyric_timing_editor_word_draft_placeholder">Введите строку; разобьётся по завершении</string>
+    <string name="lyric_timing_editor_word_draft_placeholder">Введите строку для разбивки</string>
+    <string name="lyric_timing_editor_audio_unreadable">Не удалось прочитать аудиофайл; проверьте файл или разрешения</string>
     <string name="lyric_timing_editor_more_fields">Ещё поля</string>
     <string name="lyric_timing_editor_less_fields">Скрыть пустые</string>
     <string name="lyric_timing_editor_line_actions">Действия со строкой</string>
