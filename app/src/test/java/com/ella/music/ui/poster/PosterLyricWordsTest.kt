@@ -1,6 +1,8 @@
 package com.ella.music.ui.poster
 
+import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.LyricWord
 import org.junit.Assert.*
 import org.junit.Test
@@ -64,5 +66,66 @@ class PosterLyricWordsTest {
         assertEquals(listOf("Backing", "vocal"), posterLyricWords(LyricLine(0, "", backgroundText = "Backing vocal")).map { it.text })
     }
 
+    @Test fun singleReadingSpanningMultipleSlicedTokensIsNotDuplicated() {
+        val line = LyricLine(
+            timeMs = 0,
+            text = "運命",
+            words = listOf(LyricWord("運命", 0, 1000)),
+            pronunciationWords = listOf(LyricWord("sadame", 0, 1000))
+        )
+        val tokens = posterLyricWords(line)
+        assertEquals(listOf("運", "命"), tokens.map { it.text })
+        assertEquals(listOf("sadame", null), tokens.map { it.pronunciation })
+    }
 
+    @Test fun explicitRubyWordStaysAtomicAndPreservesBindingWithoutDuplication() {
+        val rubyParts = listOf(
+            LyricRubyPart("さ", 100, 300),
+            LyricRubyPart("だ", 300, 600),
+            LyricRubyPart("め", 600, 900)
+        )
+        val line = LyricLine(
+            timeMs = 100,
+            text = "運命の扉",
+            words = listOf(
+                LyricWord("運命", 100, 900, ruby = rubyParts),
+                LyricWord("の", 900, 1100),
+                LyricWord("扉", 1100, 1500)
+            ),
+            pronunciationWords = listOf(
+                LyricWord("sadame", 100, 900),
+                LyricWord("no", 900, 1100),
+                LyricWord("tobira", 1100, 1500)
+            ),
+            hasExplicitRuby = true
+        )
+        val tokens = posterLyricWords(line)
+        assertEquals(listOf("運命", "の", "扉"), tokens.map { it.text })
+        assertTrue(tokens[0].hasExplicitRuby)
+        assertEquals(rubyParts, tokens[0].words.single().ruby)
+        assertFalse(tokens[1].hasExplicitRuby)
+        assertFalse(tokens[2].hasExplicitRuby)
+        assertEquals(listOf("sadame", "no", "tobira"), tokens.map { it.pronunciation })
+    }
+
+    @Test fun backgroundOnlyLineWithBackgroundVocalSlicesCleanly() {
+        val line = LyricLine(
+            timeMs = 2000,
+            text = "",
+            endMs = 3000,
+            backgroundText = "星光",
+            backgroundVocal = LyricBackgroundVocal(
+                text = "星光",
+                startMs = 2000,
+                endMs = 3000,
+                words = listOf(LyricWord("星", 2000, 2500), LyricWord("光", 2500, 3000)),
+                pronunciation = "xing guang",
+                pronunciationWords = listOf(LyricWord("xing", 2000, 2500), LyricWord("guang", 2500, 3000))
+            )
+        )
+        val tokens = posterLyricWords(line)
+        assertEquals(listOf("星", "光"), tokens.map { it.text })
+        assertEquals(listOf("xing", "guang"), tokens.map { it.pronunciation })
+        assertTrue(tokens.all { it.backgroundVocal == null && !it.backgroundBeforePrimary })
+    }
 }
