@@ -791,41 +791,20 @@ fun EllaApp(
         }
     }
 
-    val currentLyricLine = lyrics.getOrNull(currentLyricIndex)
     val allowTabletExpandedMiniLyrics = isTabletDevice && bottomDockMode == BottomDockMode.Expanded
     val miniPlayerLyricsVisible = miniPlayerLyricsEnabled || allowTabletExpandedMiniLyrics
-    val miniPlayerLyricText = if (isPlaying && miniPlayerLyricsVisible) {
-        currentLyricLine?.text?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-    } else {
-        null
-    }
-    val miniPlayerLyricSecondaryText = if (isPlaying && miniPlayerLyricsVisible) {
-        com.ella.music.ui.components.miniPlayerBackingText(currentLyricLine)
-            ?: when (miniPlayerLyricSecondary) {
-            SettingsManager.LYRIC_SECONDARY_TRANSLATION -> currentLyricLine?.translation?.takeIf { it.isNotBlank() }
-            SettingsManager.LYRIC_SECONDARY_PRONUNCIATION -> currentLyricLine?.pronunciation?.takeIf { it.isNotBlank() }
-            else -> null
-        }
-    } else {
-        null
-    }
-
-    val nextLyricLine = lyrics.getOrNull(currentLyricIndex + 1)
-    val miniPlayerLyricTiming = if (isPlaying && miniPlayerLyricsVisible && currentLyricLine != null) {
-        val lineStartMs = currentLyricLine.timeMs
-        MiniPlayerLyricTiming(
-            lineStartMs = lineStartMs,
-            lineEndMs = currentLyricLine.endMs
-                ?: nextLyricLine?.timeMs
-                ?: (lineStartMs + 5_000L),
-            words = currentLyricLine.words,
-            agent = currentLyricLine.agent,
-            backgroundWords = currentLyricLine.backgroundWords,
-            backgroundText = currentLyricLine.backgroundText
+    val miniPlayerLyricPresentation = if (isPlaying && miniPlayerLyricsVisible) {
+        com.ella.music.ui.components.resolveMiniPlayerLyricPresentation(
+            lyrics = lyrics,
+            positionMs = currentPosition,
+            secondaryMode = miniPlayerLyricSecondary
         )
     } else {
         null
     }
+    val miniPlayerLyricText = miniPlayerLyricPresentation?.primaryText
+    val miniPlayerLyricSecondaryText = miniPlayerLyricPresentation?.secondaryText
+    val miniPlayerLyricTiming = miniPlayerLyricPresentation?.timing
 
     val miniPlayerLyricProgress = miniPlayerLyricTiming?.progressAt(currentPosition) ?: 0f
 

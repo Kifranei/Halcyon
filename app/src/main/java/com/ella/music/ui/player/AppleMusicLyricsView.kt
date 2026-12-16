@@ -234,10 +234,7 @@ internal fun AppleMusicLyricsView(
                         showBackgroundText = presentation?.showBackgroundText ?: showBackgroundText,
                         showPrimaryText = presentation?.showPrimaryText ?: true,
                         onClick = { onLineClick(line) },
-                        onBackgroundClick = {
-                            val bgStart = line.backgroundVocalStartMs()
-                            onLineClick(if (bgStart != null) line.copy(timeMs = bgStart) else line)
-                        },
+                        onBackgroundClick = { onLineClick(backgroundClickTarget(line)) },
                         onDoubleClick = effectiveLineDoubleClick,
                         onLongClick = { onLineLongClick(line) },
                         onWordClick = if (wordSeekEnabled && !line.isOpeningMetadata) {
@@ -608,6 +605,7 @@ internal fun AppleMusicLyricsView(
                         showBackgroundText = presentation?.showBackgroundText ?: showBackgroundText,
                         showPrimaryText = presentation?.showPrimaryText ?: true,
                         onClick = { onLineClick(line) },
+                        onBackgroundClick = { onLineClick(backgroundClickTarget(line)) },
                         onDoubleClick = effectiveLineDoubleClick,
                         onLongClick = { onLineLongClick(line) },
                         onWordClick = if (wordSeekEnabled && !line.isOpeningMetadata) {
@@ -713,6 +711,11 @@ internal fun lyricLineDoubleTapEnabled(wordSeekEnabled: Boolean): Boolean = !wor
  * drag branch of the touch ripple, so dragging across the row does not change playback.
  * Returns null for every other row (and for an opening row without a timed end).
  */
+internal fun backgroundClickTarget(line: LyricLine): LyricLine {
+    val bgStart = line.backgroundVocalStartMs()
+    return if (bgStart != null) line.copy(timeMs = bgStart) else line
+}
+
 private fun LyricLine.openingTapHandler(
     onLineClick: (LyricLine) -> Unit
 ): ((Float) -> Unit)? {

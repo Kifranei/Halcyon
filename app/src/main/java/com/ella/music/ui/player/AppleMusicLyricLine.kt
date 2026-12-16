@@ -430,6 +430,20 @@ internal fun AppleMusicLyricLine(
             (active || backgroundActive) &&
             backgroundBlockText.isNotBlank() &&
             line.text.isNotBlank()
+        val bgAuxAlphaFactor = combinedVocalAuxiliaryAlphaFactor(
+            isCombinedRow = showBackgroundBlock,
+            lineActive = active,
+            vocalActive = backgroundActive,
+            paused = paused,
+            unsungAlpha = unsungAlpha
+        )
+        val primaryAuxAlphaFactor = combinedVocalAuxiliaryAlphaFactor(
+            isCombinedRow = showBackgroundBlock,
+            lineActive = active,
+            vocalActive = primaryActive,
+            paused = paused,
+            unsungAlpha = unsungAlpha
+        )
         val renderBackgroundBlock: @Composable (Boolean) -> Unit = { abovePrimary ->
             val bgVocal = line.backgroundVocal
             val bgWords = bgVocal?.words?.ifEmpty { line.backgroundWords } ?: line.backgroundWords
@@ -453,7 +467,12 @@ internal fun AppleMusicLyricLine(
             val bgRubyFontSize = (secondaryTextSizeSp * fontScale * secondaryFontScale * 0.56f).coerceIn(8.5f, 11.5f)
             val bgRubyStyle = rubyStyle.copy(
                 fontSize = bgRubyFontSize.sp,
-                lineHeight = (bgRubyFontSize * 1.15f).sp
+                lineHeight = (bgRubyFontSize * 1.15f).sp,
+                color = rubyStyle.color.copy(alpha = rubyStyle.color.alpha * bgAuxAlphaFactor)
+            )
+            val bgAuxTextStyle = secondaryStyle.copy(color = contentColor.copy(alpha = 0.62f * bgAuxAlphaFactor))
+            val bgPrimaryTextStyle = secondaryStyle.copy(
+                color = contentColor.copy(alpha = 0.72f * if (bgWords.isEmpty()) bgAuxAlphaFactor else 1f)
             )
             Column(
                 modifier = Modifier
@@ -477,7 +496,7 @@ internal fun AppleMusicLyricLine(
                 if (bgShowPronAbove) {
                     BasicText(
                         text = bgPronunciation,
-                        style = secondaryStyle.copy(color = contentColor.copy(alpha = 0.62f)),
+                        style = bgAuxTextStyle,
                         maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                         softWrap = !singleLine,
                         overflow = TextOverflow.Clip,
@@ -490,7 +509,7 @@ internal fun AppleMusicLyricLine(
                     positionMs = currentPositionMs,
                     positionClock = currentPositionState,
                     active = backgroundActive,
-                    style = secondaryStyle.copy(color = contentColor.copy(alpha = 0.72f)),
+                    style = bgPrimaryTextStyle,
                     contentColor = contentColor,
                     wordLiftEnabled = wordLiftEnabled,
                     sustainThresholdMs = sustainThresholdMs,
@@ -514,7 +533,7 @@ internal fun AppleMusicLyricLine(
                 if (bgShowPronBelow) {
                     BasicText(
                         text = bgPronunciation,
-                        style = secondaryStyle.copy(color = contentColor.copy(alpha = 0.62f)),
+                        style = bgAuxTextStyle,
                         maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                         softWrap = !singleLine,
                         overflow = TextOverflow.Clip,
@@ -524,7 +543,7 @@ internal fun AppleMusicLyricLine(
                 if (bgTranslation != null) {
                     BasicText(
                         text = bgTranslation,
-                        style = secondaryStyle.copy(color = contentColor.copy(alpha = 0.62f)),
+                        style = bgAuxTextStyle,
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                     )
                 }
@@ -541,6 +560,8 @@ internal fun AppleMusicLyricLine(
                 fontWeight = if (backgroundActive) fontWeight else FontWeight.SemiBold,
                 color = contentColor.copy(alpha = 0.72f)
             )
+        } else if (primaryAuxAlphaFactor < 1f && line.words.isEmpty()) {
+            primaryStyle.copy(color = primaryStyle.color.copy(alpha = primaryStyle.color.alpha * primaryAuxAlphaFactor))
         } else {
             primaryStyle
         }
@@ -551,6 +572,8 @@ internal fun AppleMusicLyricLine(
                 lineHeight = (bgSubSize * 1.24f).sp,
                 color = contentColor.copy(alpha = 0.62f)
             )
+        } else if (primaryAuxAlphaFactor < 1f) {
+            secondaryStyle.copy(color = secondaryStyle.color.copy(alpha = secondaryStyle.color.alpha * primaryAuxAlphaFactor))
         } else {
             secondaryStyle
         }
@@ -560,6 +583,8 @@ internal fun AppleMusicLyricLine(
                 fontSize = bgOnlyRubySize.sp,
                 lineHeight = (bgOnlyRubySize * 1.15f).sp
             )
+        } else if (primaryAuxAlphaFactor < 1f) {
+            rubyStyle.copy(color = rubyStyle.color.copy(alpha = rubyStyle.color.alpha * primaryAuxAlphaFactor))
         } else {
             rubyStyle
         }
@@ -729,6 +754,18 @@ internal fun AppleMusicLyricLine(
  * lyric renders it on lines that lack pronunciation/translation while other lines in the same
  * song have them, so the original text keeps a fixed vertical position across lines (#727).
  */
+internal fun combinedVocalAuxiliaryAlphaFactor(
+    isCombinedRow: Boolean,
+    lineActive: Boolean,
+    vocalActive: Boolean,
+    paused: Boolean,
+    unsungAlpha: Float?
+): Float = if (isCombinedRow && lineActive && !paused && !vocalActive) {
+    (unsungAlpha ?: DefaultKaraokeDimAlphaFactor).coerceIn(0f, 1f)
+} else {
+    1f
+}
+
 @Composable
 private fun ReservedSecondaryRow(secondaryStyle: TextStyle, aboveOriginal: Boolean) {
     BasicText(

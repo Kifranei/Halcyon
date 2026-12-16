@@ -1342,17 +1342,10 @@ internal fun CoverPlayerPage(
                 secondaryTextSizeSp = secondaryTextSizeSp,
                 onDismiss = { lyricMenuExpanded = false },
                 onTogglePronunciation = {
-                    lyricMenuExpanded = false
                     onTogglePronunciation()
                 },
-                onToggleRuby = onToggleRuby?.let { toggle ->
-                    {
-                        lyricMenuExpanded = false
-                        toggle()
-                    }
-                },
+                onToggleRuby = onToggleRuby,
                 onToggleTranslation = {
-                    lyricMenuExpanded = false
                     onToggleTranslation()
                 },
                 onToggleKeepScreenOn = {
