@@ -72,4 +72,65 @@ class PlayerLyricPayloadTest {
         assertEquals("花火" to null, lines.lyricPayloadAt(0, includeTranslation = false, includePronunciation = true))
         assertEquals("花火" to "烟花", lines.lyricPayloadAt(0, includeTranslation = true, includePronunciation = false))
     }
+
+    @Test
+    fun compactPayloadEmitsBackgroundFirstThenPrimaryWhenLeadingBackgroundTransitionsToPrimary() {
+        val bgVocal = LyricBackgroundVocal(
+            text = "Bg intro",
+            words = listOf(LyricWord("Bg intro", 1_000L, 2_500L)),
+            pronunciation = "bg-pron",
+            translation = "背景译文",
+            startMs = 1_000L,
+            endMs = 2_500L
+        )
+        val combined = LyricLine(
+            timeMs = 3_000L,
+            text = "Lead vocal",
+            words = listOf(LyricWord("Lead vocal", 3_000L, 5_000L)),
+            pronunciation = "lead-pron",
+            translation = "主唱译文",
+            backgroundText = bgVocal.text,
+            backgroundWords = bgVocal.words,
+            backgroundTranslation = bgVocal.translation,
+            backgroundStartMs = bgVocal.startMs,
+            backgroundEndMs = bgVocal.endMs,
+            backgroundBeforePrimary = true,
+            backgroundVocal = bgVocal,
+            endMs = 5_000L,
+            isTtml = true
+        )
+        val lines = listOf(combined)
+
+        val bgTarget = compactLyricIndexAt(1_500L, lines)
+        assertEquals(CompactVocalRole.BACKGROUND, bgTarget.vocalRole)
+        assertEquals(
+            "Bg intro" to "背景译文",
+            lines.bluetoothPayloadAt(bgTarget.index, includeTranslation = true, includePronunciation = false, vocalRole = bgTarget.vocalRole)
+        )
+        assertEquals(
+            "Bg intro" to "bg-pron",
+            lines.bluetoothPayloadAt(bgTarget.index, includeTranslation = false, includePronunciation = true, vocalRole = bgTarget.vocalRole)
+        )
+        val projectedBg = combined.resolveForCompactVocalRole(bgTarget.vocalRole)
+        assertEquals("Bg intro", projectedBg.text)
+        assertEquals("背景译文", projectedBg.translation)
+        assertEquals(1_000L, projectedBg.timeMs)
+        assertEquals(2_500L, projectedBg.endMs)
+
+        val primaryTarget = compactLyricIndexAt(3_500L, lines)
+        assertEquals(CompactVocalRole.PRIMARY, primaryTarget.vocalRole)
+        assertEquals(
+            "Lead vocal" to "主唱译文",
+            lines.bluetoothPayloadAt(primaryTarget.index, includeTranslation = true, includePronunciation = false, vocalRole = primaryTarget.vocalRole)
+        )
+        assertEquals(
+            "Lead vocal" to "lead-pron",
+            lines.bluetoothPayloadAt(primaryTarget.index, includeTranslation = false, includePronunciation = true, vocalRole = primaryTarget.vocalRole)
+        )
+        val projectedPrimary = combined.resolveForCompactVocalRole(primaryTarget.vocalRole)
+        assertEquals("Lead vocal", projectedPrimary.text)
+        assertEquals("主唱译文", projectedPrimary.translation)
+        assertEquals(3_000L, projectedPrimary.timeMs)
+        assertEquals(5_000L, projectedPrimary.endMs)
+    }
 }

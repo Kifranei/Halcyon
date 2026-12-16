@@ -3,6 +3,8 @@ package com.ella.music.data.lyrics.display
 import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.model.earliestStartMs
+import com.ella.music.data.model.primaryVocalEndMs
+import com.ella.music.viewmodel.activeVocalsAt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -241,5 +243,57 @@ class PlaybackLyricsDisplayPipelineTest {
             preferences = PlaybackDisplayPreferences(preferredTranslationLanguage = "zh-Hans")
         )
         assertEquals("中文翻译", zhPrepared.lines.single().translation)
+    }
+
+    @Test
+    fun elrcMultiBackgroundWithNegativeOffsetPreservesAllBackgroundsAndEndTimes() {
+        val elrc = """
+            [offset:-250]
+            [bg:<00:01.000>(开场独立背景，无主唱)<00:03.500>]
+            [00:05.000]<00:05.000>Hello <00:05.450><00:06.100>world<00:06.875>
+            [bg:<00:05.200>(第一条伴唱)<00:06.000>]
+            [bg:<00:06.200>(第二条伴唱，触发多背景只读)<00:07.100>]
+            [00:05.000]你好世界（带显式词间停顿与双背景）
+        """.trimIndent()
+
+        val loaded = LyricDocumentLoader.load(elrc, LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded)
+        val lines = prepared.lines
+
+        // Opening independent bg + primary + 2 split independent bgs = 4 display lines
+        assertEquals(4, lines.size)
+
+        val openingBg = lines[0]
+        assertEquals("", openingBg.text)
+        assertEquals("(开场独立背景，无主唱)", openingBg.backgroundText)
+        assertEquals(1_250L, openingBg.backgroundStartMs)
+        assertEquals(3_750L, openingBg.backgroundEndMs)
+
+        val primary = lines[1]
+        assertEquals("Hello world", primary.text)
+        assertEquals("你好世界（带显式词间停顿与双背景）", primary.translation)
+        assertEquals(5_250L, primary.timeMs)
+        assertEquals(null, primary.backgroundText)
+
+        val bg1 = lines[2]
+        assertEquals("", bg1.text)
+        assertEquals("(第一条伴唱)", bg1.backgroundText)
+        assertEquals(5_450L, bg1.backgroundStartMs)
+        assertEquals(6_250L, bg1.backgroundEndMs)
+
+        val bg2 = lines[3]
+        assertEquals("", bg2.text)
+        assertEquals("(第二条伴唱，触发多背景只读)", bg2.backgroundText)
+        assertEquals(6_450L, bg2.backgroundStartMs)
+        assertEquals(7_350L, bg2.backgroundEndMs)
+
+        // Independent bg1 starting at 5450ms must not truncate primary's 7125ms end time
+        assertEquals(7_125L, primary.primaryVocalEndMs(nextLine = bg1))
+
+        // At 6800ms: primary and bg2 are active, bg1 has already ended at 6250ms
+        val activeAt6800 = activeVocalsAt(6_800L, lines)
+        assertEquals(true, activeAt6800[1]?.primaryActive)
+        assertEquals(null, activeAt6800[2])
+        assertEquals(true, activeAt6800[3]?.backgroundActive)
     }
 }

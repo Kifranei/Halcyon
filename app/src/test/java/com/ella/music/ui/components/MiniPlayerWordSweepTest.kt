@@ -86,4 +86,44 @@ class MiniPlayerWordSweepTest {
         assertFalse(rubyWord.shouldSplitForAppleMusicCharacters(sustainThresholdMs = 500))
         assertEquals(listOf(rubyWord), listOf(rubyWord).splitForAppleMusicRuby())
     }
+
+    @Test
+    fun rtlWordSweepHandlesReversedCharBoundsAndSweepsRightToLeft() {
+        // Two Arabic words laid out right-to-left in a 200px wide line:
+        // Word 0 ("مرحبا"): visual x in [110f, 200f], sung 1000..2000ms
+        // Gap: 2000..2500ms
+        // Word 1 ("بالعالم"): visual x in [0f, 100f], sung 2500..3500ms
+        val words = listOf(
+            LyricWord("مرحبا", 1_000L, 2_000L),
+            LyricWord("بالعالم", 2_500L, 3_500L)
+        )
+        // Deliberately pass swapped (left > right) bounds as getBoundingBox(start).left / (end-1).right would on RTL
+        val lefts = floatArrayOf(200f, 100f)
+        val rights = floatArrayOf(110f, 0f)
+
+        // Midpoint of first word (1500ms): halfway from 200f -> 110f = 155f
+        val midFirst = miniPlayerWordSweepState(words, lefts, rights, 200f, 1_500L, isRtl = true)
+        assertEquals(0, midFirst.activeWordIndex)
+        assertFalse(midFirst.inGap)
+        assertEquals(155f, midFirst.highlightedLeftPx, 0.01f)
+        assertEquals(200f, midFirst.activeWordRightPx, 0.01f)
+
+        // Inter-word gap (2250ms): anchored at 110f, does not bleed into word 1
+        val gap = miniPlayerWordSweepState(words, lefts, rights, 200f, 2_250L, isRtl = true)
+        assertEquals(null, gap.activeWordIndex)
+        assertTrue(gap.inGap)
+        assertEquals(110f, gap.highlightedLeftPx, 0.01f)
+
+        // Midpoint of second word (3000ms): halfway from 100f -> 0f = 50f
+        val midSecond = miniPlayerWordSweepState(words, lefts, rights, 200f, 3_000L, isRtl = true)
+        assertEquals(1, midSecond.activeWordIndex)
+        assertFalse(midSecond.inGap)
+        assertEquals(50f, midSecond.highlightedLeftPx, 0.01f)
+
+        // Complete at 3500ms
+        val done = miniPlayerWordSweepState(words, lefts, rights, 200f, 3_500L, isRtl = true)
+        assertTrue(done.allComplete)
+        assertEquals(0f, done.highlightedLeftPx, 0.01f)
+        assertEquals(1f, done.marqueeProgress, 0.001f)
+    }
 }
