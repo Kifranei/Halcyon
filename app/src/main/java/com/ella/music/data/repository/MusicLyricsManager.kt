@@ -161,7 +161,7 @@ internal class MusicLyricsManager(
         }
     }
 
-    suspend fun reloadLyricsByFormat(song: Song, preferTtml: Boolean): List<LyricLine> = withContext(Dispatchers.IO) {
+    suspend fun reloadLoadedLyricsByFormat(song: Song, preferTtml: Boolean): LoadedLyrics? = withContext(Dispatchers.IO) {
         val sourcePriority = settingsManager.lyricSourcePriority.first()
         val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
         val cacheKey = "${song.metadataCacheKey()}:format:$preferTtml:$sourcePriority:$ignoreHeaderTags"
@@ -192,7 +192,39 @@ internal class MusicLyricsManager(
                 lyricsCache[cacheKey] = emptyList()
             }
         }
-        resolvedLyrics
+        loaded
+    }
+
+    suspend fun listAvailableLocalLoadedLyrics(song: Song): List<LoadedLyrics> = withContext(Dispatchers.IO) {
+        val sourcePriority = settingsManager.lyricSourcePriority.first()
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val effectivePath = song.effectiveLocalPathForMetadataBlocking(
+            settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir
+        )
+        val seenKeys = LinkedHashSet<String>()
+        val results = mutableListOf<LoadedLyrics>()
+        for (sourceId in orderedLyricSourceIds(sourcePriority, SettingsManager.LYRIC_SOURCE_AUTO)) {
+            val loaded = loadLoadedLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags) ?: continue
+            val dedupKey = when (val src = loaded.source) {
+                is LyricSource.ExternalFile -> "file:${src.path}"
+                is LyricSource.ExternalDocumentUri -> "uri:${src.uri}"
+                is LyricSource.EmbeddedTag -> "tag:${src.songPath}:${src.tagKey}:${src.valueIndex}"
+                is LyricSource.EmbeddedStpp -> "stpp:${src.songPath}"
+                is LyricSource.RemoteSidecarCache -> "remote:${src.remoteUrl}"
+                is LyricSource.Online -> "online:${src.provider}:${src.songId}"
+                LyricSource.InMemory -> "mem"
+            }
+            if (seenKeys.add(dedupKey)) {
+                results += loaded
+            }
+        }
+        results
+    }
+
+    suspend fun reloadLyricsByFormat(song: Song, preferTtml: Boolean): List<LyricLine> = withContext(Dispatchers.IO) {
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val loaded = reloadLoadedLyricsByFormat(song, preferTtml)
+        loaded?.let { LegacyLyricsProjection.toLegacyResult(it.document, ignoreHeaderTags)?.lyrics }.orEmpty()
     }
 
     fun clearCache() {
@@ -337,7 +369,8 @@ internal class MusicLyricsManager(
                 valueIndex = valueIndex,
                 isDedicatedTtmlKey = true,
                 isAmbiguousMergedValue = false,
-                contentDigest = digest
+                contentDigest = digest,
+                keyValueCount = keyValueCount
             )
             EmbeddedLyricOrigin.STANDARD_TAG -> LyricSource.EmbeddedTag(
                 songPath = songPath,
@@ -345,7 +378,8 @@ internal class MusicLyricsManager(
                 valueIndex = valueIndex,
                 isDedicatedTtmlKey = false,
                 isAmbiguousMergedValue = false,
-                contentDigest = digest
+                contentDigest = digest,
+                keyValueCount = keyValueCount
             )
             EmbeddedLyricOrigin.MERGED_STANDARD -> LyricSource.EmbeddedTag(
                 songPath = songPath,
@@ -353,7 +387,8 @@ internal class MusicLyricsManager(
                 valueIndex = valueIndex,
                 isDedicatedTtmlKey = false,
                 isAmbiguousMergedValue = true,
-                contentDigest = digest
+                contentDigest = digest,
+                keyValueCount = keyValueCount
             )
         }
     }

@@ -31,7 +31,8 @@ internal sealed interface LyricSource {
         val valueIndex: Int = 0,
         val isDedicatedTtmlKey: Boolean = false,
         val isAmbiguousMergedValue: Boolean = false,
-        val contentDigest: String? = null
+        val contentDigest: String? = null,
+        val keyValueCount: Int = 1
     ) : LyricSource {
         override val isReadOnly: Boolean = isAmbiguousMergedValue
     }

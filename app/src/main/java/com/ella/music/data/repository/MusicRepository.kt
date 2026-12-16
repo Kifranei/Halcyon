@@ -115,6 +115,7 @@ class MusicRepository(private val context: Context) {
     private val audioTagRepository = AudioTagRepository(
         primary = LyricoAudioTagReaderWriter(context)
     )
+    internal val tagRepository: AudioTagRepository get() = audioTagRepository
     private val settingsManager = SettingsManager.getInstance(context)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -843,6 +844,15 @@ class MusicRepository(private val context: Context) {
     suspend fun reloadLyrics(song: Song, sourceMode: Int): List<LyricLine> = lyricsManager.reloadLyrics(neteaseLyricsSong(song), sourceMode)
 
     suspend fun getLyricFormatAvailability(song: Song): LyricFormatAvailability = lyricsManager.getLyricFormatAvailability(song)
+
+    internal suspend fun reloadLoadedLyricsByFormat(
+        song: Song,
+        preferTtml: Boolean
+    ): com.ella.music.data.lyrics.document.LoadedLyrics? = lyricsManager.reloadLoadedLyricsByFormat(neteaseLyricsSong(song), preferTtml)
+
+    internal suspend fun listAvailableLocalLoadedLyrics(
+        song: Song
+    ): List<com.ella.music.data.lyrics.document.LoadedLyrics> = lyricsManager.listAvailableLocalLoadedLyrics(neteaseLyricsSong(song))
 
     suspend fun reloadLyricsByFormat(song: Song, preferTtml: Boolean): List<LyricLine> = lyricsManager.reloadLyricsByFormat(song, preferTtml)
 

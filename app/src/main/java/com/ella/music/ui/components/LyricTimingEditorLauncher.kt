@@ -11,20 +11,44 @@ import java.io.File
 import org.json.JSONObject
 
 /** Launches the editor in the current task without making [Song] Parcelable. */
+internal data class ExternalLyricsReadTarget(
+    val song: Song,
+    val copiedToCache: Boolean
+)
+
 internal object LyricTimingEditorLauncher {
     private const val EXTRA_SONG = "lyric_timing_song"
+    private const val EXTRA_PREFER_TTML = "lyric_timing_prefer_ttml"
 
-    fun createIntent(context: Context, song: Song): Intent = Intent(context, LyricTimingEditorActivity::class.java)
+    fun createIntent(
+        context: Context,
+        song: Song,
+        preferTtmlOverride: Boolean? = null
+    ): Intent = Intent(context, LyricTimingEditorActivity::class.java)
         .putExtra(EXTRA_SONG, song.toEditorJson().toString())
+        .apply {
+            if (preferTtmlOverride != null) {
+                putExtra(EXTRA_PREFER_TTML, preferTtmlOverride)
+            }
+        }
 
     fun songFrom(context: Context, intent: Intent): Song? = runCatching {
         intent.getStringExtra(EXTRA_SONG)?.let(::JSONObject)?.toSong()
     }.getOrNull() ?: context.songFromExternalAudioToolIntent(intent)
 
+    fun preferTtmlOverrideFrom(intent: Intent): Boolean? =
+        if (intent.hasExtra(EXTRA_PREFER_TTML)) intent.getBooleanExtra(EXTRA_PREFER_TTML, false) else null
+
     fun isExternalLaunch(intent: Intent): Boolean = !intent.hasExtra(EXTRA_SONG)
 
-    suspend fun lyricsReadSongFromExternal(context: Context, intent: Intent, song: Song): Song {
-        if (!isExternalLaunch(intent) || !song.path.isContentAudioSource()) return song
+    suspend fun lyricsReadTargetFromExternal(
+        context: Context,
+        intent: Intent,
+        song: Song
+    ): ExternalLyricsReadTarget {
+        if (!isExternalLaunch(intent) || !song.path.isContentAudioSource()) {
+            return ExternalLyricsReadTarget(song = song, copiedToCache = false)
+        }
         val resolved = ExternalUriResolver(context).resolveForPlayback(
             uri = Uri.parse(song.path),
             grantFlags = intent.flags,
@@ -35,9 +59,12 @@ internal object LyricTimingEditorLauncher {
         } else {
             resolved.playbackUri.toString()
         }
-        return song.copy(
-            path = readPath,
-            fileSize = if (resolved.copiedToCache) File(readPath).length() else song.fileSize
+        return ExternalLyricsReadTarget(
+            song = song.copy(
+                path = readPath,
+                fileSize = if (resolved.copiedToCache) File(readPath).length() else song.fileSize
+            ),
+            copiedToCache = resolved.copiedToCache
         )
     }
 

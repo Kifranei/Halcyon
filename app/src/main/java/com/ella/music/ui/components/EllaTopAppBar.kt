@@ -377,7 +377,7 @@ fun EllaSmallTopAppBar(
             // (#544). The caller's titleEndPadding is only a first-frame fallback.
             var actionsWidthPx by remember { mutableIntStateOf(0) }
             val measuredTitleEndPadding = with(androidx.compose.ui.platform.LocalDensity.current) {
-                if (actionsWidthPx > 0) actionsWidthPx.toDp() else null
+                if (actionsWidthPx > 0) actionsWidthPx.toDp() + actionIconPadding + 8.dp else null
             }
             val availableTitleWidth =
                 (maxWidth - titleStartPadding - (measuredTitleEndPadding ?: titleEndPadding)).coerceAtLeast(0.dp)

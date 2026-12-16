@@ -130,7 +130,10 @@ internal sealed interface ExportPlan {
         val output: PreparedOutput,
         val reason: CopyReason,
         val secondaryReasons: List<CopyReason> = emptyList(),
-        val impact: ImpactSummary
+        val impact: ImpactSummary,
+        val canForceOverwriteOriginal: Boolean = false,
+        val forceOverwriteOutput: PreparedOutput? = null,
+        val forceOverwriteImpact: ImpactSummary? = null
     ) : ExportPlan
     data class NeedsEdit(val problem: EditProblem) : ExportPlan
     data object GenerationFailed : ExportPlan
@@ -182,6 +185,8 @@ internal object ExportPlanner {
     ): ExportPlan {
         val document = request.lyrics.document
         val sourceReasons = collectSourceBlockers(request.lyrics.source, request.destination, blockingFindings)
+        val canWriteOriginalTarget = !request.lyrics.source.isReadOnly &&
+            request.destination == TargetState.OriginalUnchanged
         val originalFormat = toWritableExportFormat(document.sourceFormat)
 
         if (originalFormat == null) {
@@ -189,6 +194,7 @@ internal object ExportPlanner {
                 ?: return ExportPlan.GenerationFailed
             val allReasons = mergeReasons(sourceReasons, CopyReason.FORMAT_NOT_WRITABLE_IN_PLACE)
             val impact = buildImpactSummary(ttmlVerified.result.losses, blockingFindings, hasSourceRisk = sourceReasons.isNotEmpty())
+            val allowForce = canWriteOriginalTarget && ttmlVerified.result.emittedLineCount > 0
             return ExportPlan.OfferCopy(
                 output = PreparedOutput(
                     format = ExportFormat.TTML,
@@ -198,7 +204,19 @@ internal object ExportPlanner {
                 ),
                 reason = allReasons.first(),
                 secondaryReasons = allReasons.drop(1),
-                impact = impact
+                impact = impact,
+                canForceOverwriteOriginal = allowForce,
+                forceOverwriteOutput = if (allowForce) {
+                    PreparedOutput(
+                        format = ExportFormat.TTML,
+                        text = ttmlVerified.result.text,
+                        revision = request.revision,
+                        targetScope = TargetScope.ORIGINAL_ONLY
+                    )
+                } else {
+                    null
+                },
+                forceOverwriteImpact = if (allowForce) impact else null
             )
         }
 
@@ -220,6 +238,12 @@ internal object ExportPlanner {
             }
             val allReasons = mergeReasons(sourceReasons, lossReason)
             val impact = buildImpactSummary(ttmlVerified.result.losses, blockingFindings, hasSourceRisk = sourceReasons.isNotEmpty())
+            val allowForce = canWriteOriginalTarget && originalResult.emittedLineCount > 0 && !lostAllPlayable
+            val forceImpact = if (allowForce) {
+                buildImpactSummary(originalResult.losses, blockingFindings, hasSourceRisk = blockingFindings.isNotEmpty())
+            } else {
+                null
+            }
             return ExportPlan.OfferCopy(
                 output = PreparedOutput(
                     format = ExportFormat.TTML,
@@ -229,7 +253,19 @@ internal object ExportPlanner {
                 ),
                 reason = allReasons.first(),
                 secondaryReasons = allReasons.drop(1),
-                impact = impact
+                impact = impact,
+                canForceOverwriteOriginal = allowForce,
+                forceOverwriteOutput = if (allowForce) {
+                    PreparedOutput(
+                        format = originalFormat,
+                        text = originalResult.text,
+                        revision = request.revision,
+                        targetScope = TargetScope.ORIGINAL_ONLY
+                    )
+                } else {
+                    null
+                },
+                forceOverwriteImpact = forceImpact
             )
         }
 
@@ -247,6 +283,7 @@ internal object ExportPlanner {
 
         val effectiveReasons = sourceReasons.ifEmpty { listOf(CopyReason.SOURCE_AMBIGUOUS) }
         val impact = buildImpactSummary(originalResult.losses, blockingFindings, hasSourceRisk = true)
+        val allowForce = canWriteOriginalTarget && originalResult.emittedLineCount > 0
         return ExportPlan.OfferCopy(
             output = PreparedOutput(
                 format = originalFormat,
@@ -256,7 +293,19 @@ internal object ExportPlanner {
             ),
             reason = effectiveReasons.first(),
             secondaryReasons = effectiveReasons.drop(1),
-            impact = impact
+            impact = impact,
+            canForceOverwriteOriginal = allowForce,
+            forceOverwriteOutput = if (allowForce) {
+                PreparedOutput(
+                    format = originalFormat,
+                    text = originalResult.text,
+                    revision = request.revision,
+                    targetScope = TargetScope.ORIGINAL_ONLY
+                )
+            } else {
+                null
+            },
+            forceOverwriteImpact = if (allowForce) impact else null
         )
     }
 
@@ -409,6 +458,16 @@ internal object ExportPlanner {
                 if (isInvalidSpan(unit.startMs, unit.endMs)) return true
                 for (ruby in unit.rubies) {
                     if (isInvalidSpan(ruby.startMs, ruby.endMs)) return true
+                }
+            }
+            for (track in vocal.translations) {
+                for (part in track.parts) {
+                    if (isInvalidSpan(part.startMs, part.endMs)) return true
+                }
+            }
+            for (track in vocal.transliterations) {
+                for (part in track.parts) {
+                    if (isInvalidSpan(part.startMs, part.endMs)) return true
                 }
             }
         }
