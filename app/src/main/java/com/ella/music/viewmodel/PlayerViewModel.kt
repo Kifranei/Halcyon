@@ -238,6 +238,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val lyricLoadVersion = AtomicLong(0L)
     private var ignoreLyricHeaderTags = false
     private var lastCompactLyricIndex = -1
+    private var lastCompactVocalRole = CompactVocalRole.PRIMARY
     /**
      * The backing lyric list is intentionally retained while a replacement is loaded so a
      * transient controller emission does not blank every surface.  It must not, however, be
@@ -928,14 +929,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun sendBluetoothLyric(index: Int, lyrics: List<LyricLine>) {
+    private fun sendBluetoothLyric(
+        index: Int,
+        lyrics: List<LyricLine>,
+        vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
+    ) {
         if (!bluetoothLyricEnabled) return
         if (!playerManager.isPlaying.value) return
 
         val payload = lyrics.bluetoothPayloadAt(
             index = index,
             includeTranslation = bluetoothLyricTranslationEnabled,
-            includePronunciation = bluetoothLyricPronunciationEnabled
+            includePronunciation = bluetoothLyricPronunciationEnabled,
+            vocalRole = vocalRole
         ) ?: return
         if (payload == lastBluetoothLyricPayload) return
 
@@ -950,13 +956,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun resendBluetoothLyric(force: Boolean = false) {
         if (!bluetoothLyricEnabled || !isPlaying.value) return
 
-        val index = _currentLyricIndex.value
         val currentLyrics = loadedLyricsForCurrentSong()
         if (currentLyrics.isEmpty()) return
+        val target = compactLyricIndexAt(
+            positionMs = effectiveLyricPositionMs(),
+            lyrics = currentLyrics,
+            suppressLeadingZero = suppressLeadingZeroLyric
+        )
         val payload = currentLyrics.bluetoothPayloadAt(
-            index = index,
+            index = target.index,
             includeTranslation = bluetoothLyricTranslationEnabled,
-            includePronunciation = bluetoothLyricPronunciationEnabled
+            includePronunciation = bluetoothLyricPronunciationEnabled,
+            vocalRole = target.vocalRole
         ) ?: return
         if (!force && payload == lastBluetoothLyricPayload) return
 
@@ -1052,6 +1063,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _currentLyricOffsetMs.value = 0L
                     _currentLyricIndex.value = -1
                     lastCompactLyricIndex = -1
+                    lastCompactVocalRole = CompactVocalRole.PRIMARY
                     PlaybackWidgetUpdater.clearLyrics(getApplication<Application>())
                     clearExternalLyrics(clearLyricon = true, clearSuperLyricSong = true)
                     return@collectLatest
@@ -1232,10 +1244,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun sendSuperLyricAt(index: Int, lyrics: List<LyricLine>) {
+    private fun sendSuperLyricAt(
+        index: Int,
+        lyrics: List<LyricLine>,
+        vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
+    ) {
         if (!superLyricBridge.isEnabled() || !isPlaying.value) return
 
-        val line = lyrics.getOrNull(index) ?: return
+        val line = lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole) ?: return
         superLyricBridge.sendLyric(
             line = line,
             positionMs = currentPosition.value,
@@ -1291,39 +1307,46 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!indexResult.suppressedLeadingZero) {
             suppressLeadingZeroLyric = false
         }
-        val compactIndex = compactLyricIndexAt(
+        val compactTarget = compactLyricIndexAt(
             positionMs = effectivePosition,
             lyrics = currentLyrics,
             suppressLeadingZero = suppressLeadingZeroLyric
-        ).index
+        )
+        val compactIndex = compactTarget.index
+        val compactVocalRole = compactTarget.vocalRole
         if (loopedToStart && index < 0 && _currentLyricIndex.value >= 0) {
             _currentLyricIndex.value = -1
         }
         if (loopedToStart && compactIndex < 0 && lastCompactLyricIndex >= 0) {
             lastCompactLyricIndex = -1
+            lastCompactVocalRole = CompactVocalRole.PRIMARY
         }
         if (index != _currentLyricIndex.value) {
             _currentLyricIndex.value = index
         }
-        if (compactIndex != lastCompactLyricIndex) {
+        if (compactIndex != lastCompactLyricIndex || compactVocalRole != lastCompactVocalRole) {
             lastCompactLyricIndex = compactIndex
+            lastCompactVocalRole = compactVocalRole
             if (compactIndex >= 0 && compactIndex < currentLyrics.size) {
-                sendTickerLyric(compactIndex, currentLyrics)
-                sendBluetoothLyric(compactIndex, currentLyrics)
-                sendSuperLyricAt(compactIndex, currentLyrics)
-                sendLyricGetterAt(compactIndex, currentLyrics)
+                sendTickerLyric(compactIndex, currentLyrics, compactVocalRole)
+                sendBluetoothLyric(compactIndex, currentLyrics, compactVocalRole)
+                sendSuperLyricAt(compactIndex, currentLyrics, compactVocalRole)
+                sendLyricGetterAt(compactIndex, currentLyrics, compactVocalRole)
             }
         }
         if (compactIndex >= 0 && compactIndex < currentLyrics.size) {
             // Word-timed lyrics can change while the line index remains stable. The Live Update
             // helper deduplicates unchanged results, so this stays a 10 Hz calculation rather
             // than a 10 Hz notification stream.
-            sendLiveUpdateLyric(compactIndex, currentLyrics, effectivePosition)
-            sendXiaomiSuperIslandLyric(compactIndex, currentLyrics, effectivePosition)
+            sendLiveUpdateLyric(compactIndex, currentLyrics, effectivePosition, compactVocalRole)
+            sendXiaomiSuperIslandLyric(compactIndex, currentLyrics, effectivePosition, compactVocalRole)
         }
         // Whole-line island text is independent of notification/translation lyric settings.
         // StateFlow suppresses the unchanged line during the existing position ticker.
-        OriginOsMediaIslandLyrics.update(currentSong.value, currentLyrics.getOrNull(compactIndex))
+        OriginOsMediaIslandLyrics.update(
+            currentSong.value,
+            currentLyrics.getOrNull(compactIndex)?.resolveForCompactVocalRole(compactVocalRole)
+        )
         lastLyricPositionSongKey = songKey
         lastLyricPositionMs = effectivePosition
     }
@@ -1373,10 +1396,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun resendTickerLyric(force: Boolean = false) {
         if (!tickerBridge.isEnabled() || !isPlaying.value) return
         if (force) lastTickerPayload = null
-        val index = _currentLyricIndex.value
         val currentLyrics = loadedLyricsForCurrentSong()
         if (currentLyrics.isEmpty()) return
-        sendTickerLyric(index, currentLyrics)
+        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric)
+        sendTickerLyric(target.index, currentLyrics, target.vocalRole)
     }
 
     private fun resendLiveUpdateLyric(force: Boolean = false) {
@@ -1384,10 +1407,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (force) lastLiveUpdateLyricPayload = null
         val currentLyrics = loadedLyricsForCurrentSong()
         if (currentLyrics.isEmpty()) return
+        val position = effectiveLyricPositionMs()
+        val target = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric)
         sendLiveUpdateLyric(
-            index = _currentLyricIndex.value,
+            index = target.index,
             lyrics = currentLyrics,
-            positionMs = effectiveLyricPositionMs()
+            positionMs = position,
+            vocalRole = target.vocalRole
         )
     }
 
@@ -1395,21 +1421,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!xiaomiSuperIslandLyricEnabled || !isPlaying.value) return
         val currentLyrics = loadedLyricsForCurrentSong()
         if (currentLyrics.isEmpty()) return
+        val position = effectiveLyricPositionMs()
+        val target = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric)
         sendXiaomiSuperIslandLyric(
-            index = _currentLyricIndex.value,
+            index = target.index,
             lyrics = currentLyrics,
-            positionMs = effectiveLyricPositionMs()
+            positionMs = position,
+            vocalRole = target.vocalRole
         )
     }
 
     private fun sendXiaomiSuperIslandLyric(
         index: Int,
         lyrics: List<LyricLine>,
-        positionMs: Long
+        positionMs: Long,
+        vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
     ) {
         if (!xiaomiSuperIslandLyricEnabled || !isPlaying.value) return
         val song = currentSong.value ?: return
-        val line = lyrics.getOrNull(index) ?: return
+        val line = lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole) ?: return
         xiaomiSuperIslandLyricBridge.sendLyric(
             song = song,
             line = line,
@@ -1419,10 +1449,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private fun sendLiveUpdateLyric(index: Int, lyrics: List<LyricLine>, positionMs: Long) {
+    private fun sendLiveUpdateLyric(
+        index: Int,
+        lyrics: List<LyricLine>,
+        positionMs: Long,
+        vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
+    ) {
         if (!liveUpdateLyricEnabled || !playerManager.isPlaying.value) return
         val song = currentSong.value ?: return
-        val line = lyrics.getOrNull(index) ?: return
+        val line = lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole) ?: return
         val display = buildLiveLyricNotificationText(
             line = line,
             mode = liveUpdateLyricMode,
@@ -1547,19 +1582,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun resendSuperLyric(force: Boolean = false) {
         if (!superLyricBridge.isEnabled() || !isPlaying.value) return
-        val index = _currentLyricIndex.value
-        val line = loadedLyricsForCurrentSong().getOrNull(index) ?: return
+        val currentLyrics = loadedLyricsForCurrentSong()
+        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric)
+        val line = currentLyrics.getOrNull(target.index)?.resolveForCompactVocalRole(target.vocalRole) ?: return
         superLyricBridge.sendLyric(line, currentPosition.value, _showLyricTranslation.value && superLyricTranslationEnabled, force)
     }
 
-    private fun sendLyricGetterAt(index: Int, lyrics: List<LyricLine>) {
+    private fun sendLyricGetterAt(
+        index: Int,
+        lyrics: List<LyricLine>,
+        vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
+    ) {
         if (!lyricGetterBridge.isEnabled() || !isPlaying.value) return
-        lyricGetterBridge.sendLyric(lyrics.getOrNull(index))
+        lyricGetterBridge.sendLyric(lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole))
     }
 
     private fun resendLyricGetter(force: Boolean = false) {
         if (!lyricGetterBridge.isEnabled() || !isPlaying.value) return
-        lyricGetterBridge.sendLyric(loadedLyricsForCurrentSong().getOrNull(_currentLyricIndex.value), force)
+        val currentLyrics = loadedLyricsForCurrentSong()
+        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric)
+        lyricGetterBridge.sendLyric(currentLyrics.getOrNull(target.index)?.resolveForCompactVocalRole(target.vocalRole), force)
     }
 
     private fun setLoadedLyrics(
@@ -1572,6 +1614,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _lyricsSongKey.value = null
         _currentLyricIndex.value = -1
         lastCompactLyricIndex = -1
+        lastCompactVocalRole = CompactVocalRole.PRIMARY
         OriginOsMediaIslandLyrics.clear()
         _loadedLyrics.value = loadedLyrics
         applyCurrentLyricOffset(song = song, notifyExternal = notifyExternal)
@@ -1601,6 +1644,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _lyrics.value = nextLyrics
                 _currentLyricIndex.value = -1
                 lastCompactLyricIndex = -1
+                lastCompactVocalRole = CompactVocalRole.PRIMARY
             }
             return
         }
@@ -1623,6 +1667,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _lyrics.value = nextLyrics
             _currentLyricIndex.value = -1
             lastCompactLyricIndex = -1
+            lastCompactVocalRole = CompactVocalRole.PRIMARY
             suppressLeadingZeroLyric = true
             updateCurrentLyricIndex()
             lastTickerPayload = null
@@ -2274,6 +2319,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _lyricsSongKey.value = null
         _currentLyricIndex.value = -1
         lastCompactLyricIndex = -1
+        lastCompactVocalRole = CompactVocalRole.PRIMARY
         _lyricsLoading.value = true
         lastTickerPayload = null
         lastLiveUpdateLyricPayload = null
@@ -2644,15 +2690,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun sendTickerLyric(index: Int, lyrics: List<LyricLine>) {
+    private fun sendTickerLyric(
+        index: Int,
+        lyrics: List<LyricLine>,
+        vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
+    ) {
         if (!tickerBridge.isEnabled() || !playerManager.isPlaying.value) return
 
-        val payload = lyrics.lyricPayloadAt(index, samsungFloatingLyricTranslationEnabled) ?: return
+        val payload = lyrics.lyricPayloadAt(
+            index = index,
+            includeTranslation = samsungFloatingLyricTranslationEnabled,
+            vocalRole = vocalRole
+        ) ?: return
         if (payload == lastTickerPayload) return
 
         lastTickerPayload = payload
         val pronunciation = if (statusBarAllowPhoneticEnabled) {
-            lyrics.getOrNull(index)?.pronunciation?.takeIf { it.isNotBlank() }
+            lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole)?.pronunciation?.takeIf { it.isNotBlank() }
         } else {
             null
         }

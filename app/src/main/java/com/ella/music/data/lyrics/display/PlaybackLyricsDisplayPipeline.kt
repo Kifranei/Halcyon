@@ -77,7 +77,7 @@ internal fun preparePlaybackLyrics(
     val document = loaded?.document ?: return PreparedPlaybackLyrics.EMPTY
     val projected = when (document.sourceFormat) {
         LyricFormat.TTML -> projectTtmlForPlayback(document, preferences)
-        else -> LegacyLyricsProjection.toLegacyResult(document, preferences.ignoreHeaderTags)?.lyrics.orEmpty()
+        else -> LegacyLyricsProjection.toPlaybackLines(document, preferences.ignoreHeaderTags)
     }
     return finalizePlaybackLyrics(
         rawLines = projected,

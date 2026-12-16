@@ -186,6 +186,10 @@ private fun LyricLine.preservesPrimaryOverlapWith(
     if (sungEndMs <= nextLineStartMs) return false
     // TTML explicitly times each vocal; different text and a missing/same agent are valid overlaps.
     if (isTtml) return true
+    // Independent background lines overlapping a primary vocal never truncate the primary end time.
+    if (nextLine.text.isBlank() && (!nextLine.backgroundText.isNullOrBlank() || nextLine.backgroundVocal != null)) {
+        return true
+    }
     // Word timings carry their own end, including overlapping ELRC vocals.
     if (!isTtml && words.isNotEmpty() && nextLine.words.isNotEmpty()) return true
     if (!isTtml && !nextLine.isTtml && timeMs == nextLineStartMs) return true

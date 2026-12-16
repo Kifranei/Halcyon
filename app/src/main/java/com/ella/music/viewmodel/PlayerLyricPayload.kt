@@ -1,32 +1,45 @@
 package com.ella.music.viewmodel
 
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.backgroundVocalEndMs
+import com.ella.music.data.model.backgroundVocalStartMs
 
 internal fun List<LyricLine>.bluetoothPayloadAt(
     index: Int,
     includeTranslation: Boolean,
-    includePronunciation: Boolean
+    includePronunciation: Boolean,
+    vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
 ): Pair<String, String?>? {
     return lyricPayloadAt(
         index = index,
         includeTranslation = includeTranslation,
-        includePronunciation = includePronunciation
+        includePronunciation = includePronunciation,
+        vocalRole = vocalRole
     )
 }
 
 internal fun List<LyricLine>.lyricPayloadAt(
     index: Int,
     includeTranslation: Boolean,
-    includePronunciation: Boolean = false
+    includePronunciation: Boolean = false,
+    vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
 ): Pair<String, String?>? {
     val line = getOrNull(index) ?: return null
-    val text = line.text.cleanBluetoothLyricText()
-        ?: line.backgroundVocal?.text?.cleanBluetoothLyricText()
-        ?: line.backgroundText?.cleanBluetoothLyricText()
-        ?: return null
+    val preferBackground = vocalRole == CompactVocalRole.BACKGROUND || line.text.cleanBluetoothLyricText() == null
+    val text = if (preferBackground) {
+        line.backgroundVocal?.text?.cleanBluetoothLyricText()
+            ?: line.backgroundText?.cleanBluetoothLyricText()
+            ?: line.text.cleanBluetoothLyricText()
+            ?: return null
+    } else {
+        line.text.cleanBluetoothLyricText()
+            ?: line.backgroundVocal?.text?.cleanBluetoothLyricText()
+            ?: line.backgroundText?.cleanBluetoothLyricText()
+            ?: return null
+    }
     val directTranslation = when {
-        includePronunciation -> (line.pronunciation ?: line.backgroundVocal?.pronunciation)?.cleanBluetoothLyricText()
-        else -> line.secondaryLyricText(includeTranslation)?.cleanBluetoothLyricText()
+        includePronunciation -> line.pronunciationTextForRole(preferBackground)?.cleanBluetoothLyricText()
+        else -> line.secondaryLyricText(includeTranslation, preferBackground)?.cleanBluetoothLyricText()
     }
 
     if (!includeTranslation && !includePronunciation) return text to null
@@ -45,11 +58,67 @@ internal fun List<LyricLine>.lyricPayloadAt(
     return text to null
 }
 
-private fun LyricLine?.secondaryLyricText(includeTranslation: Boolean): String? {
-    if (!includeTranslation) return null
-    return this?.translation
-        ?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-        ?: this?.backgroundTranslation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+/**
+ * Projects a [LyricLine] into a single-vocal line matching [vocalRole] for compact single-line
+ * bridges (status bar, SuperLyric, LyricGetter, Live Update, Xiaomi Super Island, OriginOS Island).
+ */
+internal fun LyricLine.resolveForCompactVocalRole(vocalRole: CompactVocalRole): LyricLine {
+    val useBackground = vocalRole == CompactVocalRole.BACKGROUND || text.isBlank()
+    if (!useBackground) return this
+    val bgText = (backgroundVocal?.text ?: backgroundText)?.takeIf { it.isNotBlank() } ?: return this
+    val bgWords = backgroundVocal?.words?.ifEmpty { backgroundWords } ?: backgroundWords
+    val bgStart = backgroundVocalStartMs() ?: timeMs
+    val bgEnd = backgroundVocalEndMs() ?: endMs
+    val bgTranslation = backgroundVocal?.translation
+        ?: backgroundTranslation
+        ?: translation.takeIf { text.isBlank() }
+    val bgPronunciation = backgroundVocal?.pronunciation
+        ?: pronunciation.takeIf { text.isBlank() }
+    val bgPronunciationWords = backgroundVocal?.pronunciationWords
+        ?.takeIf { it.isNotEmpty() }
+        ?: if (text.isBlank()) pronunciationWords else emptyList()
+    return copy(
+        timeMs = bgStart,
+        text = bgText,
+        words = bgWords,
+        translation = bgTranslation,
+        pronunciation = bgPronunciation,
+        pronunciationWords = bgPronunciationWords,
+        endMs = bgEnd,
+        hasExplicitWordTiming = bgWords.size > 1,
+        backgroundText = null,
+        backgroundWords = emptyList(),
+        backgroundTranslation = null,
+        backgroundStartMs = null,
+        backgroundEndMs = null,
+        backgroundBeforePrimary = false,
+        backgroundVocal = null
+    )
+}
+
+private fun LyricLine.pronunciationTextForRole(preferBackground: Boolean): String? =
+    if (preferBackground) {
+        backgroundVocal?.pronunciation?.takeIf { it.isNotBlank() }
+            ?: pronunciation?.takeIf { text.isBlank() && it.isNotBlank() }
+    } else {
+        pronunciation?.takeIf { it.isNotBlank() }
+            ?: backgroundVocal?.pronunciation?.takeIf { text.isBlank() && it.isNotBlank() }
+    }
+
+private fun LyricLine?.secondaryLyricText(
+    includeTranslation: Boolean,
+    preferBackground: Boolean
+): String? {
+    if (!includeTranslation || this == null) return null
+    return if (preferBackground) {
+        backgroundVocal?.translation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+            ?: backgroundTranslation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+            ?: translation?.takeIf { text.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
+    } else {
+        translation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+            ?: backgroundVocal?.translation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
+            ?: backgroundTranslation?.takeIf { it.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
+    }
 }
 
 private fun orderBluetoothLyricPair(
