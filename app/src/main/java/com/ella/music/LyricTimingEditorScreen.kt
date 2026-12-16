@@ -116,6 +116,7 @@ import com.ella.music.data.lyrics.export.ImpactSummary
 import com.ella.music.data.lyrics.export.PreparedOutput
 import com.ella.music.data.model.Song
 import com.ella.music.ui.components.ConfirmDangerDialog
+import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.EllaIcons
 import com.ella.music.ui.components.EllaMiuixAction
 import com.ella.music.ui.components.EllaMiuixActionRow
@@ -318,8 +319,8 @@ internal fun LyricTimingEditorScreen(
     val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val pageBackground = if (isDark) Color(0xFF101014) else Color(0xFFF4F4F7)
     val cardBackground = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.72f else 0.92f)
-    val hasEditableLines = !editState.isBlankDraftMode && lines.isNotEmpty()
-    val isInteractive = !uiState.isSaving
+    val hasEditableLines = !uiState.isLoading && !editState.isBlankDraftMode && lines.isNotEmpty()
+    val isInteractive = !uiState.isSaving && !uiState.isLoading
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -333,7 +334,7 @@ internal fun LyricTimingEditorScreen(
                 color = pageBackground,
                 titleEndPadding = 148.dp,
                 navigationIcon = {
-                    IconButton(onClick = { editorViewModel.requestBack() }, enabled = isInteractive) {
+                    IconButton(onClick = { editorViewModel.requestBack() }, enabled = !uiState.isSaving) {
                         Icon(
                             GlassChevronBackwardIcon,
                             stringResource(R.string.common_back),
@@ -427,20 +428,22 @@ internal fun LyricTimingEditorScreen(
 
                 Spacer(Modifier.weight(1f))
 
-                SourceTagBadge(
-                    source = editState.source,
-                    format = editState.document.sourceFormat,
-                    isCacheCopy = uiState.isCacheCopyReadOnly,
-                    isBlankDraft = editState.isBlankDraftMode,
-                    onClick = { if (isInteractive) editorViewModel.openSourceMenu() },
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        sourceTagBounds = coords.boundsInRoot()
-                    }
-                )
+                if (!uiState.isLoading) {
+                    SourceTagBadge(
+                        source = editState.source,
+                        format = editState.document.sourceFormat,
+                        isCacheCopy = uiState.isCacheCopyReadOnly,
+                        isBlankDraft = editState.isBlankDraftMode,
+                        onClick = { if (isInteractive) editorViewModel.openSourceMenu() },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            sourceTagBounds = coords.boundsInRoot()
+                        }
+                    )
+                }
             }
 
             // Row 3: Line counter on left + Undo / Redo icon buttons on right
-            if (!editState.isBlankDraftMode) {
+            if (!uiState.isLoading && !editState.isBlankDraftMode) {
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -522,23 +525,32 @@ internal fun LyricTimingEditorScreen(
             }
 
             // Main content area
-            if (editState.isBlankDraftMode) {
-                // Fixes B7 & review: top-aligned scrollable multiline input, full height without transport bar
-                BlankDraftInputArea(
-                    rawText = editState.draftRawText,
-                    enabled = isInteractive,
-                    cardBackground = cardBackground,
-                    onRawTextChange = { editorViewModel.updateDraftRawText(it) },
-                    onConfirm = { editorViewModel.confirmBlankDraft() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .imePadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            } else {
-                LazyColumn(
+            when {
+                uiState.isLoading -> {
+                    EllaCenteredLoadingIndicator(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+                editState.isBlankDraftMode -> {
+                    // Fixes B7 & review: top-aligned scrollable multiline input, full height without transport bar
+                    BlankDraftInputArea(
+                        rawText = editState.draftRawText,
+                        enabled = isInteractive,
+                        cardBackground = cardBackground,
+                        onRawTextChange = { editorViewModel.updateDraftRawText(it) },
+                        onConfirm = { editorViewModel.confirmBlankDraft() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+                else -> {
+                    LazyColumn(
                     state = lyricListState,
                     modifier = Modifier
                         .weight(1f)
@@ -635,10 +647,11 @@ internal fun LyricTimingEditorScreen(
                     }
                     item { Spacer(Modifier.height(12.dp)) }
                 }
+                }
             }
 
-            // Bottom transport & timing control panel (hidden in blank draft mode and collapsed while typing)
-            if (!editState.isBlankDraftMode && !isImeVisible) {
+            // Bottom transport & timing control panel (hidden while loading, in blank draft mode, or while typing)
+            if (!uiState.isLoading && !editState.isBlankDraftMode && !isImeVisible) {
                 EditorBottomControlPanel(
                     songDurationMs = song.duration.coerceAtLeast(1L),
                     currentPositionMs = if (isCurrentSong) currentPosition else 0L,
