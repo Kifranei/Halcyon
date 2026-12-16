@@ -244,6 +244,7 @@ internal fun AppleMusicLyricLine(
     interactive: Boolean = true,
     showBackgroundText: Boolean = true,
     onClick: () -> Unit,
+    onBackgroundClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)?,
     onLongClick: () -> Unit,
     onWordClick: ((Long) -> Unit)? = null,
@@ -457,6 +458,20 @@ internal fun AppleMusicLyricLine(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (interactive && onBackgroundClick != null && onTapFraction == null && onTapSeekFraction == null) {
+                            Modifier.appleMusicTouchRipple(
+                                key = "${line.timeMs}-bg-${line.backgroundVocal?.vocalId ?: backgroundBlockText}",
+                                color = contentColor,
+                                feedbackEnabled = touchFeedbackEnabled,
+                                onTap = { _, _ -> onBackgroundClick() },
+                                onDoubleTap = onDoubleClick,
+                                onLongPress = onLongClick
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(top = if (abovePrimary) 0.dp else 4.dp, bottom = if (abovePrimary) 4.dp else 0.dp)
             ) {
                 if (bgShowPronAbove) {
@@ -520,6 +535,34 @@ internal fun AppleMusicLyricLine(
             renderBackgroundBlock(true)
         }
 
+        val isBackgroundOnlyLine = line.text.isBlank() && !line.backgroundText.isNullOrBlank()
+        val effectivePrimaryStyle = if (isBackgroundOnlyLine) {
+            secondaryStyle.copy(
+                fontWeight = if (backgroundActive) fontWeight else FontWeight.SemiBold,
+                color = contentColor.copy(alpha = 0.72f)
+            )
+        } else {
+            primaryStyle
+        }
+        val effectiveSecondaryStyle = if (isBackgroundOnlyLine) {
+            val bgSubSize = (secondaryTextSizeSp * fontScale * secondaryFontScale * 0.90f).coerceAtLeast(10f)
+            secondaryStyle.copy(
+                fontSize = bgSubSize.sp,
+                lineHeight = (bgSubSize * 1.24f).sp,
+                color = contentColor.copy(alpha = 0.62f)
+            )
+        } else {
+            secondaryStyle
+        }
+        val effectiveRubyStyle = if (isBackgroundOnlyLine) {
+            val bgOnlyRubySize = (secondaryTextSizeSp * fontScale * secondaryFontScale * 0.56f).coerceIn(8.5f, 11.5f)
+            rubyStyle.copy(
+                fontSize = bgOnlyRubySize.sp,
+                lineHeight = (bgOnlyRubySize * 1.15f).sp
+            )
+        } else {
+            rubyStyle
+        }
         val pronunciation = line.pronunciation.orEmpty()
         val pronPlacement = resolvePronunciationPlacement(
             line = line,
@@ -531,7 +574,7 @@ internal fun AppleMusicLyricLine(
         if (showPronunciationAbove) {
             BasicText(
                 text = pronunciation,
-                style = secondaryStyle,
+                style = effectiveSecondaryStyle,
                 maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                 softWrap = !singleLine,
                 overflow = TextOverflow.Clip,
@@ -548,7 +591,6 @@ internal fun AppleMusicLyricLine(
             // text does not bounce up into it on lines without one (#727).
             ReservedSecondaryRow(secondaryStyle = secondaryStyle, aboveOriginal = true)
         }
-        val isBackgroundOnlyLine = line.text.isBlank() && !line.backgroundText.isNullOrBlank()
         val primaryText = line.text.ifBlank { line.backgroundText.orEmpty().ifBlank { "♪" } }
         val primaryWords = if (inlineRuby && line.pronunciationWords.size > 1 && line.words.isEmpty() && primaryText.isNotBlank()) {
             listOf(
@@ -606,7 +648,7 @@ internal fun AppleMusicLyricLine(
                 positionMs = currentPositionMs,
                 positionClock = currentPositionState,
                 active = effectivePrimaryActive,
-                style = primaryStyle,
+                style = effectivePrimaryStyle,
                 contentColor = contentColor,
                 wordLiftEnabled = wordLiftEnabled,
                 wordLiftScale = wordLiftScale,
@@ -624,7 +666,7 @@ internal fun AppleMusicLyricLine(
                     ?: (line.timeMs + 4_000L),
                 pronunciation = if (inlineRuby) pronunciation else "",
                 pronunciationWords = if (inlineRuby) line.pronunciationWords else emptyList(),
-                rubyStyle = if (inlineRuby || (line.hasExplicitRuby && showRuby)) rubyStyle else null,
+                rubyStyle = if (inlineRuby || (line.hasExplicitRuby && showRuby)) effectiveRubyStyle else null,
                 rubyBelow = if (line.hasExplicitRuby) false else (inlineRuby && pronunciationBelow),
                 splitRubyByCharacter = inlineRuby && !line.hasExplicitRuby && (line.words.isNotEmpty() || line.pronunciationWords.isNotEmpty()),
                 showRuby = showRuby,
@@ -641,7 +683,7 @@ internal fun AppleMusicLyricLine(
         if (showPronunciationBelow) {
             BasicText(
                 text = pronunciation,
-                style = secondaryStyle,
+                style = effectiveSecondaryStyle,
                 maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                 softWrap = !singleLine,
                 overflow = TextOverflow.Clip,
@@ -661,7 +703,7 @@ internal fun AppleMusicLyricLine(
         if (translationText != null) {
             BasicText(
                 text = translationText,
-                style = secondaryStyle,
+                style = effectiveSecondaryStyle,
                 maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                 softWrap = !singleLine,
                 overflow = TextOverflow.Clip,

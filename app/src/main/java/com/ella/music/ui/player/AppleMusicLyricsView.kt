@@ -45,7 +45,8 @@ import com.ella.music.data.model.isSingingAt
 import com.ella.music.data.lyrics.display.PronunciationPlacement
 import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
-import com.ella.music.viewmodel.activeVocalsAt
+import com.ella.music.data.model.backgroundVocalStartMs
+import com.ella.music.viewmodel.activeVocalWindowForLine
 import com.ella.music.data.parser.needsPhoneticAnnotation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -233,6 +234,10 @@ internal fun AppleMusicLyricsView(
                         showBackgroundText = presentation?.showBackgroundText ?: showBackgroundText,
                         showPrimaryText = presentation?.showPrimaryText ?: true,
                         onClick = { onLineClick(line) },
+                        onBackgroundClick = {
+                            val bgStart = line.backgroundVocalStartMs()
+                            onLineClick(if (bgStart != null) line.copy(timeMs = bgStart) else line)
+                        },
                         onDoubleClick = effectiveLineDoubleClick,
                         onLongClick = { onLineLongClick(line) },
                         onWordClick = if (wordSeekEnabled && !line.isOpeningMetadata) {
@@ -543,26 +548,19 @@ internal fun AppleMusicLyricsView(
                     val followingLine = remember(renderedLyrics, index) {
                         (index + 1 until renderedLyrics.size).firstOrNull { renderedLyrics[it].timeMs > line.timeMs }?.let(renderedLyrics::get)
                     }
-                    val simultaneous = !line.isTtml && (line.words.isNotEmpty() ||
-                        renderedLyrics.getOrNull(index - 1)?.timeMs == line.timeMs || renderedLyrics.getOrNull(index + 1)?.timeMs == line.timeMs)
-                    val duetActive by remember(line, followingLine, simultaneous) {
+                    val activeVocalWindow by remember(line, followingLine, index) {
                         derivedStateOf {
-                            (line.isTtml || line.isDuetLine() || simultaneous) &&
-                                line.isSingingAt(smoothPositionMs, nextLine = followingLine)
+                            activeVocalWindowForLine(
+                                index = index,
+                                line = line,
+                                nextLine = followingLine,
+                                positionMs = smoothPositionMs
+                            )
                         }
                     }
-                    val activeVocalWindow = if (activeInterlude == null) {
-                        activeVocalsAt(smoothPositionMs, renderedLyrics)[index]
-                    } else null
-                    val lineIsActive = activeInterlude == null && (
-                        index == activeIndex || duetActive || activeVocalWindow?.anyActive == true
-                    )
-                    val primaryLineActive = activeInterlude == null && (
-                        activeVocalWindow?.primaryActive ?: (index == activeIndex || duetActive)
-                    )
-                    val backgroundLineActive = activeInterlude == null && (
-                        activeVocalWindow?.backgroundActive ?: (index == activeIndex || duetActive)
-                    )
+                    val primaryLineActive = activeInterlude == null && (activeVocalWindow?.primaryActive == true)
+                    val backgroundLineActive = activeInterlude == null && (activeVocalWindow?.backgroundActive == true)
+                    val lineIsActive = primaryLineActive || backgroundLineActive
                     val presentation = linePresentation?.invoke(index, line)
                     // #815.5: the opening blank lyric is tap-to-seek only, like a word-timed row.
                     // It no longer reports scrub previews/commits and no drag gesture starts on it.
