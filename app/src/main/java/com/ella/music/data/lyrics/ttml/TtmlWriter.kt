@@ -152,6 +152,7 @@ internal object TtmlWriter {
                     divEntries.forEach { (lineIdx, line) ->
                         appendParagraph(
                             line = line,
+                            documentXmlSpacePreserve = document.xmlSpacePreserve,
                             resolvedKey = resolvedLineKeys[lineIdx],
                             lineIdx = lineIdx,
                             resolvedBgXmlIds = resolvedBgXmlIds,
@@ -365,6 +366,7 @@ internal object TtmlWriter {
 
     private fun StringBuilder.appendParagraph(
         line: DocumentLine,
+        documentXmlSpacePreserve: Boolean,
         resolvedKey: String?,
         lineIdx: Int,
         resolvedBgXmlIds: Map<Pair<Int, Int>, String>,
@@ -376,6 +378,9 @@ internal object TtmlWriter {
         append("      <p")
         resolvedKey?.let { append(""" itunes:key="${it.xmlEscapeAttr()}"""") }
         line.sourceXmlId?.let { append(""" xml:id="${it.xmlEscapeAttr()}"""") }
+        if (!documentXmlSpacePreserve && line.xmlSpacePreserve) {
+            append(""" xml:space="preserve"""")
+        }
         line.startMs?.let { append(""" begin="${formatTtmlMs(it)}"""") }
         line.endMs?.let { append(""" end="${formatTtmlMs(it)}"""") }
         val pAgents = line.primary?.agentIds?.takeIf { it.isNotEmpty() }

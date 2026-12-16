@@ -3208,4 +3208,23 @@
     <string name="lyric_timing_editor_guide_step_3_desc">بداية يلتقط البدء، التالي يتقدم بالسطر أو يضبط نهاية الكلمة الحالية وبداية التالية في وضع الكلمة، نهاية يلتقط الختام. -50/+50 للضبط الدقيق.</string>
     <string name="lyric_timing_editor_guide_step_4_title">الانتقال والمتابعة</string>
     <string name="lyric_timing_editor_guide_step_4_desc">النقر على سطر موقّت ينقل التشغيل إليه ويوقف المتابعة. أيقونة الموقع تستعيد المتابعة.</string>
+    <string name="custom_category_album_tab">إظهار تبويب الألبومات في صفحة التفاصيل</string>
+    <string name="custom_category_album_tab_summary">التبديل بين الأغاني والألبومات</string>
+    <string name="custom_category_count">%1$d</string>
+    <string name="custom_category_edit">تعديل التصنيف المخصص</string>
+    <string name="library_search_all_loaded">تم تحميل جميع النتائج</string>
+    <string name="originos_media_island_notification_channel">تشغيل جزيرة الوسائط</string>
+    <string name="player_canvas_auto_hide">إخفاء عناصر التحكم تلقائياً</string>
+    <string name="player_detail_language">اللغة</string>
+    <string name="player_detail_producer">المنتج</string>
+    <string name="settings_enable_vivo_media_island">جزيرة وسائط OriginOS</string>
+    <string name="settings_enable_vivo_media_island_summary">يتطلب إذن Shizuku لعرض غلاف الألبوم وموجات التشغيل وأزرار التحكم بالوسائط على الجزيرة</string>
+    <string name="settings_player_quality_chip_outline">إطار شارة الجودة</string>
+    <string name="settings_player_quality_chip_outline_summary">يمنح شارة الجودة أسفل شريط التقدم نفس الإطار شبه الشفاف لزر التشغيل. عند الإيقاف يظهر النص فقط</string>
+    <string name="settings_spotify_canvas_auto_hide">إخفاء عناصر التحكم أثناء تشغيل Canvas</string>
+    <string name="settings_spotify_canvas_auto_hide_summary">بعد أن يملأ Canvas صفحة المشغل، يتم إخفاء العنوان وعناصر التحكم. انقر على الفيديو لإظهارها مجدداً</string>
+    <string name="settings_vivo_media_island_failed">تعذر تحديث الإعداد. تأكد من تشغيل Shizuku ومنحه الإذن، ومن تفعيل الإشعارات الحية للنظام</string>
+    <string name="settings_vivo_media_island_only">العرض في الجزيرة فقط</string>
+    <string name="settings_vivo_media_island_only_summary">إخفاء بطاقة الإشعار الحي الإضافية في مركز الإشعارات مع إبقاء إشعار الموسيقى العادي والجزيرة</string>
+    <string name="song_info_custom_fields">حقول مخصصة</string>
 </resources>

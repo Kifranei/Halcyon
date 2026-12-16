@@ -3248,4 +3248,23 @@
     <string name="lyric_timing_editor_guide_step_3_desc">Start setzt Beginn; Weiter wechselt Zeilen oder setzt im Wort-Modus das Wortende und den nächsten Wortbeginn; Ende setzt Schlusszeit. -50/+50 verschiebt fein.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Springen &amp;amp; Folgen</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Getimte Zeile antippen springt dorthin und pausiert das Folgen. Das Standort-Symbol setzt das Folgen fort.</string>
+    <string name="custom_category_album_tab">Alben-Tab auf der Detailseite anzeigen</string>
+    <string name="custom_category_album_tab_summary">Zwischen Titeln und Alben wechseln</string>
+    <string name="custom_category_count">%1$d</string>
+    <string name="custom_category_edit">Benutzerdefinierte Kategorie bearbeiten</string>
+    <string name="library_search_all_loaded">Alle Ergebnisse geladen</string>
+    <string name="originos_media_island_notification_channel">Media-Island-Wiedergabe</string>
+    <string name="player_canvas_auto_hide">Steuerelemente automatisch ausblenden</string>
+    <string name="player_detail_language">Sprache</string>
+    <string name="player_detail_producer">Produzent</string>
+    <string name="settings_enable_vivo_media_island">OriginOS Media Island</string>
+    <string name="settings_enable_vivo_media_island_summary">Erfordert Shizuku-Berechtigung, um Albumcover, Wiedergabewellen und Mediensteuerelemente auf der Island anzuzeigen</string>
+    <string name="settings_player_quality_chip_outline">Umriss des Qualitätslabels</string>
+    <string name="settings_player_quality_chip_outline_summary">Dem Qualitätslabel unter der Fortschrittsleiste denselben halbtransparenten Umriss wie der Wiedergabetaste geben. Aus zeigt nur den Text</string>
+    <string name="settings_spotify_canvas_auto_hide">Steuerelemente bei Canvas-Wiedergabe ausblenden</string>
+    <string name="settings_spotify_canvas_auto_hide_summary">Nachdem Canvas den Player ausfüllt, Titel und Steuerelemente ausblenden. Auf das Video tippen, um sie wieder einzublenden</string>
+    <string name="settings_vivo_media_island_failed">Einstellung konnte nicht aktualisiert werden. Stellen Sie sicher, dass Shizuku ausgeführt wird und autorisiert ist und System-Live-Benachrichtigungen aktiviert sind</string>
+    <string name="settings_vivo_media_island_only">Nur auf der Island anzeigen</string>
+    <string name="settings_vivo_media_island_only_summary">Zusätzliche Live-Benachrichtigungskarte im Benachrichtigungsfeld ausblenden und nur Musikbenachrichtigung und Island behalten</string>
+    <string name="song_info_custom_fields">Benutzerdefinierte Felder</string>
 </resources>

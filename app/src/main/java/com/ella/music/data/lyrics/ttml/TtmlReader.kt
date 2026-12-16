@@ -103,7 +103,8 @@ internal object TtmlReader {
             val primaryInlineTransliterations = mutableListOf<CompanionTrack>()
             val backgrounds = mutableListOf<MutableVocal>()
 
-            val preserveSpace = xmlSpacePreserve || p.attr("xml:space").equals("preserve", ignoreCase = true)
+            val lineXmlSpacePreserve = p.attr("xml:space").equals("preserve", ignoreCase = true)
+            val preserveSpace = xmlSpacePreserve || lineXmlSpacePreserve
 
             collectVocalChildren(
                 parent = p,
@@ -172,6 +173,7 @@ internal object TtmlReader {
                 backgrounds = backgrounds,
                 divIndex = rawP.divIndex,
                 songPart = rawP.songPart,
+                xmlSpacePreserve = lineXmlSpacePreserve,
                 containerBaseMs = lineClock.baseMs
             )
             if (sourceKey != null) {
@@ -977,6 +979,7 @@ internal object TtmlReader {
         val backgrounds: MutableList<MutableVocal>,
         val divIndex: Int,
         val songPart: String?,
+        val xmlSpacePreserve: Boolean,
         val containerBaseMs: Long
     ) {
         fun toDocumentLine(): DocumentLine = DocumentLine(
@@ -988,7 +991,8 @@ internal object TtmlReader {
             primary = primary?.toVocal(),
             backgrounds = backgrounds.map { it.toVocal() },
             divIndex = divIndex,
-            songPart = songPart
+            songPart = songPart,
+            xmlSpacePreserve = xmlSpacePreserve
         )
     }
 }

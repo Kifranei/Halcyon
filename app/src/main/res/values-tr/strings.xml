@@ -3208,4 +3208,23 @@
     <string name="lyric_timing_editor_guide_step_3_desc">Başlat başı damgalar; Sonraki satır ilerletir veya kelime modunda geçerli kelimenin bitişini ve sonrakinin başlangıcını yazar; Bitir sonu damgalar. İnce ayar için -50/+50 kullanın.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Satıra Git ve Konumla</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Zamanlı satıra dokunmak oynatmayı oraya taşır ve takibi duraklatır. Takibe dönmek için Konumla simgesine dokunun.</string>
+    <string name="custom_category_album_tab">Ayrıntı sayfasında albüm sekmesini göster</string>
+    <string name="custom_category_album_tab_summary">Şarkılar ve albümler arasında geçiş yapın</string>
+    <string name="custom_category_count">%1$d</string>
+    <string name="custom_category_edit">Özel kategoriyi düzenle</string>
+    <string name="library_search_all_loaded">Tüm sonuçlar yüklendi</string>
+    <string name="originos_media_island_notification_channel">Medya adası oynatma</string>
+    <string name="player_canvas_auto_hide">Denetimleri otomatik gizle</string>
+    <string name="player_detail_language">Dil</string>
+    <string name="player_detail_producer">Prodüktör</string>
+    <string name="settings_enable_vivo_media_island">OriginOS medya adası</string>
+    <string name="settings_enable_vivo_media_island_summary">Adada albüm kapağını, oynatma dalga formunu ve medya denetimlerini göstermek için Shizuku izni gerekir</string>
+    <string name="settings_player_quality_chip_outline">Kalite etiketi dış çizgisi</string>
+    <string name="settings_player_quality_chip_outline_summary">İlerleme çubuğunun altındaki kalite etiketine oynat düğmesiyle aynı yarı saydam dış çizgiyi verir. Kapalıyken yalnızca metin gösterilir</string>
+    <string name="settings_spotify_canvas_auto_hide">Canvas oynatılırken denetimleri gizle</string>
+    <string name="settings_spotify_canvas_auto_hide_summary">Canvas oynatıcıyı doldurduktan birkaç saniye sonra başlık ve denetimleri gizler. Geri getirmek için videoya dokunun</string>
+    <string name="settings_vivo_media_island_failed">Ayar güncellenemedi. Shizuku\'nun çalıştığından ve yetkilendirildiğinden, ayrıca sistem canlı bildirimlerinin açık olduğundan emin olun</string>
+    <string name="settings_vivo_media_island_only">Yalnızca adada göster</string>
+    <string name="settings_vivo_media_island_only_summary">Bildirim panelindeki ek canlı bildirim kartını gizler, normal müzik bildirimini ve adayı korur</string>
+    <string name="song_info_custom_fields">Özel alanlar</string>
 </resources>

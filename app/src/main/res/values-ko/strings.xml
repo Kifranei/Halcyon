@@ -3248,4 +3248,23 @@
     <string name="lyric_timing_editor_guide_step_3_desc">시작은 시작 시간, 연속은 현재 끝과 다음 시작을 찍고 이동하며, 끝은 종료 시간을 기록합니다. -50/+50으로 미세 조정하세요.</string>
     <string name="lyric_timing_editor_guide_step_4_title">줄 이동 및 위치 복귀</string>
     <string name="lyric_timing_editor_guide_step_4_desc">시간이 있는 줄을 누르면 해당 위치로 이동하고 자동 따라가기를 멈춥니다. 오른쪽 아래 위치 아이콘으로 다시 따라가기를 켭니다.</string>
+    <string name="custom_category_album_tab">상세 페이지에 앨범 탭 표시</string>
+    <string name="custom_category_album_tab_summary">곡과 앨범 사이를 전환할 수 있습니다</string>
+    <string name="custom_category_count">%1$d곡</string>
+    <string name="custom_category_edit">사용자 지정 카테고리 편집</string>
+    <string name="library_search_all_loaded">모든 결과를 불러왔습니다</string>
+    <string name="originos_media_island_notification_channel">미디어 아일랜드 재생</string>
+    <string name="player_canvas_auto_hide">컨트롤 자동 숨기기</string>
+    <string name="player_detail_language">언어</string>
+    <string name="player_detail_producer">프로듀서</string>
+    <string name="settings_enable_vivo_media_island">OriginOS 미디어 아일랜드</string>
+    <string name="settings_enable_vivo_media_island_summary">Shizuku 권한이 필요하며, 아일랜드에 앨범 아트, 재생 파형 및 미디어 제어 버튼을 표시합니다</string>
+    <string name="settings_player_quality_chip_outline">음질 라벨 윤곽선</string>
+    <string name="settings_player_quality_chip_outline_summary">진행 막대 아래의 음질 라벨에 재생 버튼과 같은 반투명 윤곽선을 적용합니다. 끄면 텍스트만 표시됩니다</string>
+    <string name="settings_spotify_canvas_auto_hide">Canvas 재생 시 컨트롤 자동 숨기기</string>
+    <string name="settings_spotify_canvas_auto_hide_summary">Canvas가 재생 화면을 채운 뒤 몇 초 후 제목과 컨트롤을 숨깁니다. 영상을 탭하면 다시 표시됩니다</string>
+    <string name="settings_vivo_media_island_failed">설정을 변경하지 못했습니다. Shizuku가 실행 중이고 권한이 부여되었는지, 시스템 실시간 알림이 켜져 있는지 확인하세요</string>
+    <string name="settings_vivo_media_island_only">아일랜드에만 표시</string>
+    <string name="settings_vivo_media_island_only_summary">알림창의 추가 실시간 알림 카드를 숨기고 일반 음악 알림과 아일랜드만 유지합니다</string>
+    <string name="song_info_custom_fields">사용자 지정 필드</string>
 </resources>

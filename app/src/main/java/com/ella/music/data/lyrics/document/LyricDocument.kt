@@ -134,7 +134,8 @@ internal data class DocumentLine(
     val primary: Vocal? = null,
     val backgrounds: List<Vocal> = emptyList(),
     val divIndex: Int = 0,
-    val songPart: String? = null
+    val songPart: String? = null,
+    val xmlSpacePreserve: Boolean = false
 ) {
     fun effectiveStartMs(): Long? =
         startMs
