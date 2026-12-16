@@ -118,10 +118,15 @@ class LyricTimingEditorComposeTest {
         }
 
         compose.waitForIdle()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val placeholderText = context.getString(R.string.lyric_timing_editor_word_draft_placeholder)
+        compose.onNodeWithText(placeholderText).assertIsDisplayed()
+
         val input = compose.onNode(hasSetTextAction())
         input.performTextInput("777123")
         compose.waitForIdle()
         assertEquals("777123", draftText.value)
+        compose.onNodeWithText(placeholderText).assertDoesNotExist()
 
         // Simulate LazyColumn disposing item off-screen and re-mounting it back into view
         compose.runOnIdle { showField.value = false }

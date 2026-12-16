@@ -991,10 +991,11 @@ internal fun BlankDraftInputArea(
                             if (textFieldValue.text.isEmpty()) {
                                 Text(
                                     text = stringResource(R.string.lyric_timing_editor_blank_draft_hint),
+                                    fontFamily = FontFamily.Default,
                                     fontSize = 15.sp,
                                     lineHeight = 22.sp,
                                     fontWeight = FontWeight.Normal,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.55f)
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.42f)
                                 )
                             }
                             innerTextField()
@@ -1576,10 +1577,7 @@ private fun EditorLabeledTextField(
     label: String,
     enabled: Boolean,
     modifier: Modifier = Modifier,
-    containerModifier: Modifier = Modifier.fillMaxWidth(),
-    singleLine: Boolean = false,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default
+    singleLine: Boolean = false
 ) {
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
@@ -1588,7 +1586,7 @@ private fun EditorLabeledTextField(
         fontSize = 12.sp,
         fontWeight = FontWeight.Normal
     )
-    BoxWithConstraints(modifier = containerModifier) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val maxLabelWidthPx = with(density) { (maxWidth - 34.dp).coerceAtLeast(1.dp).toPx() }
         val fitsInside = remember(label, maxLabelWidthPx, density.density, density.fontScale, labelStyle.fontFamily) {
             textMeasurer.measure(
@@ -1606,8 +1604,6 @@ private fun EditorLabeledTextField(
                 label = label,
                 singleLine = singleLine,
                 enabled = enabled,
-                keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
                 modifier = modifier
             )
         } else {
@@ -1628,8 +1624,6 @@ private fun EditorLabeledTextField(
                     label = "",
                     singleLine = singleLine,
                     enabled = enabled,
-                    keyboardOptions = keyboardOptions,
-                    keyboardActions = keyboardActions,
                     modifier = modifier
                 )
             }
@@ -1661,17 +1655,17 @@ internal fun WordDraftLineField(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        EditorLabeledTextField(
+        TextField(
             value = draftText,
             onValueChange = onDraftTextChange,
             label = stringResource(R.string.lyric_timing_editor_word_draft_placeholder),
-            enabled = enabled,
-            containerModifier = Modifier.weight(1f),
+            useLabelAsPlaceholder = true,
             singleLine = true,
+            enabled = enabled,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onCommit() }),
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .bringIntoViewRequester(bringIntoView)
                 .focusRequester(focusRequester)
                 .onFocusChanged { fs ->
