@@ -122,6 +122,22 @@ class DesktopLyricBridge(private val context: Context) {
                 DesktopLyricService.EXTRA_BACKGROUND_WORD_RUBIES,
                 lyricLine.backgroundWords.map { w -> w.ruby.joinToString("") { it.text } }.toTypedArray()
             )
+            .putExtra(
+                DesktopLyricService.EXTRA_RUBY_SEGMENT_BASES,
+                lyricLine.rubySegments.map { it.baseText }.toTypedArray()
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_RUBY_SEGMENT_RUBIES,
+                lyricLine.rubySegments.map { it.rubyText }.toTypedArray()
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_BACKGROUND_RUBY_SEGMENT_BASES,
+                lyricLine.backgroundVocal?.rubySegments.orEmpty().map { it.baseText }.toTypedArray()
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_BACKGROUND_RUBY_SEGMENT_RUBIES,
+                lyricLine.backgroundVocal?.rubySegments.orEmpty().map { it.rubyText }.toTypedArray()
+            )
             .putExtra(DesktopLyricService.EXTRA_BACKGROUND_BEFORE_PRIMARY, lyricLine.backgroundBeforePrimary)
             .putExtra(
                 DesktopLyricService.EXTRA_BACKGROUND_PRONUNCIATION,

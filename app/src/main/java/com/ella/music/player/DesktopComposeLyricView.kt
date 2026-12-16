@@ -57,6 +57,7 @@ import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
+import com.ella.music.data.model.LyricRubySegment
 import com.ella.music.data.model.LyricWord
 import com.ella.music.ui.components.loadAndroidTypeface
 import com.ella.music.ui.player.AppleMusicLyricSecondaryRowSpacing
@@ -309,6 +310,10 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         hasExplicitRuby: Boolean = false,
         wordRubies: List<String> = emptyList(),
         backgroundWordRubies: List<String> = emptyList(),
+        rubySegmentBases: List<String> = emptyList(),
+        rubySegmentRubies: List<String> = emptyList(),
+        backgroundRubySegmentBases: List<String> = emptyList(),
+        backgroundRubySegmentRubies: List<String> = emptyList(),
         backgroundBeforePrimary: Boolean = false,
         backgroundPronunciation: String = "",
         backgroundHasExplicitRuby: Boolean = false,
@@ -397,12 +402,25 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         statusBarPronunciationText = inferredPronunciation.normalizeDesktopStatusBarSecondaryText()
         statusBarPronunciationWords = pronunciationWords
 
+        val rebuiltRubySegments = buildDesktopLyricRubySegments(rubySegmentBases, rubySegmentRubies)
+        val rebuiltBackgroundRubySegments = buildDesktopLyricRubySegments(
+            backgroundRubySegmentBases,
+            backgroundRubySegmentRubies
+        )
+        val resolvedHasExplicitRuby = hasExplicitRuby ||
+            words.any { it.ruby.isNotEmpty() } ||
+            rebuiltRubySegments.any { it.ruby.isNotEmpty() }
+        val resolvedBackgroundHasExplicitRuby = backgroundHasExplicitRuby ||
+            backgroundWords.any { it.ruby.isNotEmpty() } ||
+            rebuiltBackgroundRubySegments.any { it.ruby.isNotEmpty() }
+
         val mainText = text.ifBlank { backgroundText }.ifBlank { "♪" }
         val rebuilt = if (statusBarMode) {
+            val useBackgroundAsMain = text.isBlank() && backgroundText.isNotBlank()
             LyricLine(
                 timeMs = inferredStart,
                 text = mainText,
-                words = if (text.isBlank() && backgroundText.isNotBlank()) backgroundWords else words,
+                words = if (useBackgroundAsMain) backgroundWords else words,
                 // The status-bar renderer owns its selected secondary line.  Keeping it out of
                 // LyricLine prevents Compose from rendering it twice when the merge preference
                 // changes while this lyric is still active.
@@ -410,18 +428,21 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                 pronunciation = null,
                 pronunciationWords = emptyList(),
                 isTtml = isTtml,
-                endMs = inferredEnd
+                endMs = inferredEnd,
+                hasExplicitRuby = if (useBackgroundAsMain) resolvedBackgroundHasExplicitRuby else resolvedHasExplicitRuby,
+                rubySegments = if (useBackgroundAsMain) rebuiltBackgroundRubySegments else rebuiltRubySegments
             )
         } else {
             val bgVocal = if (backgroundText.isNotBlank()) {
                 LyricBackgroundVocal(
                     text = backgroundText,
                     words = backgroundWords,
+                    rubySegments = rebuiltBackgroundRubySegments,
                     translation = displayBackgroundTranslation.takeIf { it.isNotBlank() },
                     pronunciation = backgroundPronunciation.takeIf { it.isNotBlank() },
                     startMs = backgroundStartMs ?: inferredStart,
                     endMs = backgroundEndMs ?: inferredEnd,
-                    hasExplicitRuby = backgroundHasExplicitRuby || backgroundWords.any { it.ruby.isNotEmpty() }
+                    hasExplicitRuby = resolvedBackgroundHasExplicitRuby
                 )
             } else null
             LyricLine(
@@ -441,7 +462,8 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                 endMs = inferredEnd,
                 sourceLineId = sourceLineId,
                 vocalId = vocalId,
-                hasExplicitRuby = hasExplicitRuby || words.any { it.ruby.isNotEmpty() },
+                hasExplicitRuby = resolvedHasExplicitRuby,
+                rubySegments = rebuiltRubySegments,
                 backgroundBeforePrimary = backgroundBeforePrimary,
                 backgroundVocal = bgVocal
             )
@@ -767,3 +789,17 @@ private class DesktopComposeLifecycleOwner :
  */
 internal fun String.normalizeDesktopStatusBarSecondaryText(): String =
     trim().replace(Regex("\\s+"), " ")
+
+internal fun buildDesktopLyricRubySegments(
+    bases: List<String>,
+    rubies: List<String>
+): List<LyricRubySegment> {
+    if (bases.isEmpty()) return emptyList()
+    return bases.mapIndexed { index, base ->
+        val rubyText = rubies.getOrNull(index).orEmpty()
+        LyricRubySegment(
+            baseText = base,
+            ruby = if (rubyText.isNotBlank()) listOf(LyricRubyPart(rubyText)) else emptyList()
+        )
+    }
+}

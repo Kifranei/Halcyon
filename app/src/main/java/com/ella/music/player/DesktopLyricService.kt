@@ -276,6 +276,10 @@ class DesktopLyricService : Service() {
             hasExplicitRuby = intent.getBooleanExtra(EXTRA_HAS_EXPLICIT_RUBY, false),
             wordRubies = intent.getStringArrayExtra(EXTRA_WORD_RUBIES)?.toList().orEmpty(),
             backgroundWordRubies = intent.getStringArrayExtra(EXTRA_BACKGROUND_WORD_RUBIES)?.toList().orEmpty(),
+            rubySegmentBases = intent.getStringArrayExtra(EXTRA_RUBY_SEGMENT_BASES)?.toList().orEmpty(),
+            rubySegmentRubies = intent.getStringArrayExtra(EXTRA_RUBY_SEGMENT_RUBIES)?.toList().orEmpty(),
+            backgroundRubySegmentBases = intent.getStringArrayExtra(EXTRA_BACKGROUND_RUBY_SEGMENT_BASES)?.toList().orEmpty(),
+            backgroundRubySegmentRubies = intent.getStringArrayExtra(EXTRA_BACKGROUND_RUBY_SEGMENT_RUBIES)?.toList().orEmpty(),
             backgroundBeforePrimary = intent.getBooleanExtra(EXTRA_BACKGROUND_BEFORE_PRIMARY, false),
             backgroundPronunciation = intent.getStringExtra(EXTRA_BACKGROUND_PRONUNCIATION).orEmpty(),
             backgroundHasExplicitRuby = intent.getBooleanExtra(EXTRA_BACKGROUND_HAS_EXPLICIT_RUBY, false),
@@ -1210,6 +1214,10 @@ class DesktopLyricService : Service() {
         const val EXTRA_HAS_EXPLICIT_RUBY = "has_explicit_ruby"
         const val EXTRA_WORD_RUBIES = "word_rubies"
         const val EXTRA_BACKGROUND_WORD_RUBIES = "background_word_rubies"
+        const val EXTRA_RUBY_SEGMENT_BASES = "ruby_segment_bases"
+        const val EXTRA_RUBY_SEGMENT_RUBIES = "ruby_segment_rubies"
+        const val EXTRA_BACKGROUND_RUBY_SEGMENT_BASES = "background_ruby_segment_bases"
+        const val EXTRA_BACKGROUND_RUBY_SEGMENT_RUBIES = "background_ruby_segment_rubies"
         const val EXTRA_BACKGROUND_BEFORE_PRIMARY = "background_before_primary"
         const val EXTRA_BACKGROUND_PRONUNCIATION = "background_pronunciation"
         const val EXTRA_BACKGROUND_HAS_EXPLICIT_RUBY = "background_has_explicit_ruby"

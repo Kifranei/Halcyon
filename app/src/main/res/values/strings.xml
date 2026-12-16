@@ -1802,9 +1802,9 @@
     <string name="player_quick_edit">编辑</string>
     <string name="player_quick_more">更多</string>
     <string name="player_queue_title">当前播放列表</string>
-    <string name="player_show_pronunciation">显示注音</string>
-    <string name="player_show_ruby">显示字符注音</string>
-    <string name="player_pronunciation_below">注音显示在下方</string>
+    <string name="player_show_pronunciation">显示音译</string>
+    <string name="player_show_ruby">显示注音 (Ruby)</string>
+    <string name="player_pronunciation_below">音译显示在下方</string>
     <string name="player_show_translation">显示翻译</string>
     <string name="player_enable_keep_screen_on">开启歌词页常亮</string>
     <string name="player_enable_perspective_effect">开启立体歌词效果</string>
@@ -2810,7 +2810,7 @@
     <string name="recent_playback_count_arranger">%1$d 位编曲家</string>
     <string name="recent_playback_count_lyricist">%1$d 位作词家</string>
     <string name="recent_playback_count_producer">%1$d 位制作人</string>
-    <string name="settings_lyric_hdr_highlight">歌词 HDR 高亮（长音）</string>
+    <string name="settings_lyric_hdr_highlight">长音 HDR 高亮</string>
     <string name="settings_lyric_hdr_highlight_summary">开启后提亮卡拉 OK 高亮、长音发光与辉光进度条；支持 HDR 的屏幕（Android 14+）会真正超出普通白色亮度，其他设备为 SDR 提亮；默认关闭</string>
 
 

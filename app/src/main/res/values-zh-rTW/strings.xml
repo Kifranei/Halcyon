@@ -1168,9 +1168,9 @@
     <string name="player_quick_edit">編輯</string>
     <string name="player_quick_more">更多</string>
     <string name="player_queue_title">目前播放佇列</string>
-    <string name="player_show_pronunciation">顯示發音</string>
-    <string name="player_show_ruby">顯示字符注音</string>
-    <string name="player_pronunciation_below">發音顯示在下方</string>
+    <string name="player_show_pronunciation">顯示音譯</string>
+    <string name="player_show_ruby">顯示注音 (Ruby)</string>
+    <string name="player_pronunciation_below">音譯顯示在下方</string>
     <string name="player_show_translation">顯示翻譯</string>
     <string name="player_enable_keep_screen_on">開啟歌詞頁永不休眠</string>
     <string name="player_lyric_font_size">歌詞字號</string>
