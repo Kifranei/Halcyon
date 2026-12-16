@@ -3201,6 +3201,7 @@
     <string name="lyric_timing_editor_reload">Recharger</string>
     <string name="lyric_timing_editor_reload_failed">Impossible de recharger l’original ; brouillon conservé</string>
     <string name="lyric_timing_editor_readonly_title">Source en lecture seule</string>
+    <string name="lyric_timing_editor_new_save_title">Choisir la cible d’enregistrement</string>
     <string name="lyric_timing_editor_readonly_message">Exportez un nouveau fichier ou écrivez dans le tag audio.</string>
     <string name="lyric_timing_editor_write_audio_tag">Tag audio</string>
     <string name="lyric_timing_editor_export_as_file">Exporter</string>

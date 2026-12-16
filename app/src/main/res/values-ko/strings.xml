@@ -3201,6 +3201,7 @@
     <string name="lyric_timing_editor_reload">다시 불러오기</string>
     <string name="lyric_timing_editor_reload_failed">원본을 다시 불러오지 못해 현재 편집 내용을 유지했습니다</string>
     <string name="lyric_timing_editor_readonly_title">직접 덮어쓸 수 없는 원본입니다</string>
+    <string name="lyric_timing_editor_new_save_title">저장 위치 선택</string>
     <string name="lyric_timing_editor_readonly_message">새 파일로 내보내거나 오디오 태그에 기록할 수 있습니다.</string>
     <string name="lyric_timing_editor_write_audio_tag">오디오 태그 쓰기</string>
     <string name="lyric_timing_editor_export_as_file">파일로 내보내기</string>

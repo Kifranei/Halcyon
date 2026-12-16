@@ -3161,6 +3161,7 @@
     <string name="lyric_timing_editor_reload">إعادة تحميل</string>
     <string name="lyric_timing_editor_reload_failed">تعذر إعادة قراءة الأصل؛ تم الاحتفاظ بالمسودة</string>
     <string name="lyric_timing_editor_readonly_title">المصدر للقراءة فقط</string>
+    <string name="lyric_timing_editor_new_save_title">اختر وجهة الحفظ</string>
     <string name="lyric_timing_editor_readonly_message">اختر تصدير ملف جديد أو الكتابة في وسم الصوت.</string>
     <string name="lyric_timing_editor_write_audio_tag">كتابة الوسم</string>
     <string name="lyric_timing_editor_export_as_file">تصدير كملف</string>

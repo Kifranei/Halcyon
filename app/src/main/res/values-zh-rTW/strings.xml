@@ -3213,6 +3213,7 @@
     <string name="lyric_timing_editor_reload">重新載入</string>
     <string name="lyric_timing_editor_reload_failed">無法重讀原件，已保留目前編輯內容</string>
     <string name="lyric_timing_editor_readonly_title">目前來源不支援直接覆蓋</string>
+    <string name="lyric_timing_editor_new_save_title">選擇儲存方式</string>
     <string name="lyric_timing_editor_readonly_message">請選擇將修改後的歌詞匯出為新檔案，或寫入音訊標籤。</string>
     <string name="lyric_timing_editor_write_audio_tag">寫入音訊標籤</string>
     <string name="lyric_timing_editor_export_as_file">匯出為檔案</string>

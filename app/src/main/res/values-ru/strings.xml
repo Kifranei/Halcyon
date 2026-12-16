@@ -3188,6 +3188,7 @@
     <string name="lyric_timing_editor_reload">Обновить</string>
     <string name="lyric_timing_editor_reload_failed">Не удалось перечитать оригинал; черновик сохранён</string>
     <string name="lyric_timing_editor_readonly_title">Источник только для чтения</string>
+    <string name="lyric_timing_editor_new_save_title">Выберите способ сохранения</string>
     <string name="lyric_timing_editor_readonly_message">Экспортируйте новый файл или запишите в тег аудио.</string>
     <string name="lyric_timing_editor_write_audio_tag">В аудио-тег</string>
     <string name="lyric_timing_editor_export_as_file">Экспорт в файл</string>

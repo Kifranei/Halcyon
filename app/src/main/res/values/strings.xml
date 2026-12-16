@@ -3224,6 +3224,7 @@
     <string name="lyric_timing_editor_reload">重新加载</string>
     <string name="lyric_timing_editor_reload_failed">无法重读原件，已保留当前编辑内容</string>
     <string name="lyric_timing_editor_readonly_title">当前来源不支持直接覆盖</string>
+    <string name="lyric_timing_editor_new_save_title">选择保存方式</string>
     <string name="lyric_timing_editor_readonly_message">请选择将修改后的歌词导出为新文件，或写入音频标签。</string>
     <string name="lyric_timing_editor_write_audio_tag">写入音频标签</string>
     <string name="lyric_timing_editor_export_as_file">导出为文件</string>

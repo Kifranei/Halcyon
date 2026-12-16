@@ -3222,6 +3222,7 @@
     <string name="lyric_timing_editor_reload">Reload</string>
     <string name="lyric_timing_editor_reload_failed">Could not reload original source; current edits kept</string>
     <string name="lyric_timing_editor_readonly_title">Source is read-only</string>
+    <string name="lyric_timing_editor_new_save_title">Choose save target</string>
     <string name="lyric_timing_editor_readonly_message">Choose to export a new lyric file or write into the audio tag.</string>
     <string name="lyric_timing_editor_write_audio_tag">Write audio tag</string>
     <string name="lyric_timing_editor_export_as_file">Export as file</string>

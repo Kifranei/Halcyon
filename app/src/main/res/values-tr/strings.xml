@@ -3161,6 +3161,7 @@
     <string name="lyric_timing_editor_reload">Yeniden yükle</string>
     <string name="lyric_timing_editor_reload_failed">Orijinal yeniden yüklenemedi; taslak korundu</string>
     <string name="lyric_timing_editor_readonly_title">Kaynak salt okunur</string>
+    <string name="lyric_timing_editor_new_save_title">Kaydetme hedefini seçin</string>
     <string name="lyric_timing_editor_readonly_message">Yeni dosya olarak dışa aktarın veya ses etiketine yazın.</string>
     <string name="lyric_timing_editor_write_audio_tag">Etikete yaz</string>
     <string name="lyric_timing_editor_export_as_file">Dışa aktar</string>

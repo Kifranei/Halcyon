@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -34,6 +35,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -274,5 +276,60 @@ class LyricTimingEditorComposeTest {
         val readyOverwriteBounds = compose.onNodeWithText("Overwrite").getUnclippedBoundsInRoot()
         assertEquals(narrowOverwriteBounds.top, readyOverwriteBounds.top)
         assertEquals(narrowOverwriteBounds.bottom - narrowOverwriteBounds.top, readyOverwriteBounds.bottom - readyOverwriteBounds.top)
+    }
+
+    @Test
+    fun lossyOverwriteConfirmDialog_keepsBothButtonsVisibleAndScrollsLongRiskList() {
+        val countdown = mutableStateOf(3)
+        val losses = (1..6).map { "Loss detail item $it with enough descriptive text to wrap across multiple lines" }
+
+        compose.setContent {
+            MiuixTheme {
+                CompositionLocalProvider(LocalDensity provides Density(density = 2f, fontScale = 2.0f)) {
+                    Box(modifier = Modifier.size(320.dp, 520.dp)) {
+                        Scaffold(modifier = Modifier.fillMaxSize()) { _ ->
+                            LossyOverwriteConfirmDialog(
+                                lossLines = losses,
+                                countdown = countdown.value,
+                                onDismiss = {},
+                                onSaveAsCopy = {},
+                                onConfirmForceOverwrite = {}
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        compose.waitForIdle()
+        val saveCopyNode = compose.onNodeWithText("Save copy")
+        val overwriteCountdownNode = compose.onNodeWithText("Overwrite (3)")
+        saveCopyNode.assertIsDisplayed()
+        overwriteCountdownNode.assertIsDisplayed()
+        val initialSaveBounds = saveCopyNode.getUnclippedBoundsInRoot()
+        val initialOverwriteBounds = overwriteCountdownNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected overwrite button within dialog height (<= 520dp), got bottom=${initialOverwriteBounds.bottom}",
+            initialOverwriteBounds.bottom <= 520.dp
+        )
+        assertTrue(
+            "Expected vertical stack with Save copy above Overwrite, got save=$initialSaveBounds overwrite=$initialOverwriteBounds",
+            initialSaveBounds.bottom <= initialOverwriteBounds.top
+        )
+
+        // Scrolling the risk list makes the final item readable while keeping both action buttons visible
+        val lastItemNode = compose.onNodeWithText("• ${losses.last()}")
+        lastItemNode.performScrollTo()
+        compose.waitForIdle()
+        lastItemNode.assertIsDisplayed()
+        saveCopyNode.assertIsDisplayed()
+        overwriteCountdownNode.assertIsDisplayed()
+
+        // Countdown finishing preserves button placement
+        compose.runOnIdle { countdown.value = 0 }
+        compose.waitForIdle()
+        val readyOverwriteBounds = compose.onNodeWithText("Overwrite").getUnclippedBoundsInRoot()
+        assertEquals(initialOverwriteBounds.top, readyOverwriteBounds.top)
+        assertEquals(initialOverwriteBounds.bottom, readyOverwriteBounds.bottom)
     }
 }

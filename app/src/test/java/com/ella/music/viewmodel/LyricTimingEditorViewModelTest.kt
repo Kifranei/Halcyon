@@ -172,4 +172,58 @@ class LyricTimingEditorViewModelTest {
         assertEquals(EditorUiEvent.Finish, event)
         gate.cancel()
     }
+
+    @Test
+    fun saveTargetDialog_distinguishesNewLyricsFromReadOnlyCacheCopy() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+
+        // Case 1: New lyrics -> ReadOnlyTargetChoice(isNewLyrics = true)
+        val blankDir = tempFolder.newFolder("new_save")
+        val blankAudio = File(blankDir, "blank.flac").apply { writeBytes(byteArrayOf(0)) }
+        val blankSong = testSong(blankAudio.absolutePath)
+        val newVm = LyricTimingEditorViewModel(app)
+        newVm.initialize(
+            song = blankSong,
+            resolveReadTarget = { ExternalLyricsReadTarget(song = blankSong, copiedToCache = false) },
+            preferEmbeddedLyrics = false,
+            preferTtml = null,
+            musicRepository = MusicRepository(app),
+            audioTagRepository = MusicRepository(app).tagRepository,
+            writeSongTags = { _, _ -> Result.success(Unit) }
+        )
+        drainMainLooperUntil { !newVm.uiState.value.isLoading }
+        newVm.updateDraftRawText("New line")
+        newVm.confirmBlankDraft()
+        newVm.stampStartAt(1_000L)
+        newVm.requestSaveOriginal()
+        drainMainLooperUntil { newVm.uiState.value.dialog is EditorDialogState.ReadOnlyTargetChoice }
+        val newDialog = newVm.uiState.value.dialog as EditorDialogState.ReadOnlyTargetChoice
+        assertTrue(newDialog.isNewLyrics)
+
+        // Case 2: External cache copy -> ReadOnlyTargetChoice(isNewLyrics = false)
+        val cacheDir = tempFolder.newFolder("cache_save")
+        val cacheAudio = File(cacheDir, "cached.flac").apply { writeBytes(byteArrayOf(0)) }
+        File(cacheDir, "cached.lrc").writeText("[00:01.00]Cached line")
+        val cacheSong = testSong(cacheAudio.absolutePath)
+        val cacheVm = LyricTimingEditorViewModel(app)
+        cacheVm.initialize(
+            song = cacheSong,
+            resolveReadTarget = { ExternalLyricsReadTarget(song = cacheSong, copiedToCache = true) },
+            preferEmbeddedLyrics = false,
+            preferTtml = null,
+            musicRepository = MusicRepository(app),
+            audioTagRepository = MusicRepository(app).tagRepository,
+            writeSongTags = { _, _ -> Result.success(Unit) }
+        )
+        drainMainLooperUntil { !cacheVm.uiState.value.isLoading }
+        cacheVm.shiftSelected(100L)
+        cacheVm.requestSaveOriginal()
+        drainMainLooperUntil { cacheVm.uiState.value.dialog is EditorDialogState.ReadOnlyTargetChoice }
+        val cacheDialog = cacheVm.uiState.value.dialog as EditorDialogState.ReadOnlyTargetChoice
+        assertFalse(cacheDialog.isNewLyrics)
+    }
 }

@@ -3201,6 +3201,7 @@
     <string name="lyric_timing_editor_reload">再読込</string>
     <string name="lyric_timing_editor_reload_failed">元ソースを再読込できませんでした（編集内容は保持）</string>
     <string name="lyric_timing_editor_readonly_title">直接上書きできないソースです</string>
+    <string name="lyric_timing_editor_new_save_title">保存先を選択</string>
     <string name="lyric_timing_editor_readonly_message">新しいファイルへ書き出すか、音声タグへ書き込むかを選択してください。</string>
     <string name="lyric_timing_editor_write_audio_tag">音声タグに書込</string>
     <string name="lyric_timing_editor_export_as_file">ファイルに書出</string>

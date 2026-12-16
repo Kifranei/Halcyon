@@ -2382,48 +2382,13 @@ private fun EditorDialogsHost(
                 impact = dialog.decision.lossImpact,
                 overwriteRisks = dialog.decision.overwriteRisks
             )
-            EllaMiuixDialog(
-                show = true,
-                title = stringResource(R.string.lyric_timing_editor_lossy_title),
-                summary = stringResource(R.string.lyric_timing_editor_lossy_summary),
-                onDismissRequest = onDismiss
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    lossLines.forEach { line ->
-                        Text(
-                            text = "• $line",
-                            fontSize = 13.sp,
-                            color = MiuixTheme.colorScheme.onSurface
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    val countdownVariants = (3 downTo 1).map {
-                        stringResource(R.string.lyric_timing_editor_force_overwrite_countdown, it)
-                    } + stringResource(R.string.lyric_timing_editor_force_overwrite)
-                    val overwriteLabel = if (countdown > 0) {
-                        stringResource(R.string.lyric_timing_editor_force_overwrite_countdown, countdown)
-                    } else {
-                        stringResource(R.string.lyric_timing_editor_force_overwrite)
-                    }
-                    val saveCopyLabel = stringResource(R.string.lyric_timing_editor_save_as_copy)
-                    val overwriteAction = AdaptiveDialogAction(
-                        text = overwriteLabel,
-                        measureVariants = countdownVariants,
-                        onClick = { onConfirmForceOverwrite(dialog.decision) },
-                        dangerous = true,
-                        enabled = countdown == 0
-                    )
-                    val saveCopyAction = AdaptiveDialogAction(
-                        text = saveCopyLabel,
-                        onClick = { onSaveAsCopy(dialog.decision.recommendedCopy) },
-                        primary = true
-                    )
-                    AdaptiveDialogActionRow(
-                        horizontalActions = listOf(overwriteAction, saveCopyAction),
-                        verticalActions = listOf(saveCopyAction, overwriteAction)
-                    )
-                }
-            }
+            LossyOverwriteConfirmDialog(
+                lossLines = lossLines,
+                countdown = countdown,
+                onDismiss = onDismiss,
+                onSaveAsCopy = { onSaveAsCopy(dialog.decision.recommendedCopy) },
+                onConfirmForceOverwrite = { onConfirmForceOverwrite(dialog.decision) }
+            )
         }
 
         is EditorDialogState.ExternalConflict -> {
@@ -2453,7 +2418,10 @@ private fun EditorDialogsHost(
         is EditorDialogState.ReadOnlyTargetChoice -> {
             EllaMiuixDialog(
                 show = true,
-                title = stringResource(R.string.lyric_timing_editor_readonly_title),
+                title = stringResource(
+                    if (dialog.isNewLyrics) R.string.lyric_timing_editor_new_save_title
+                    else R.string.lyric_timing_editor_readonly_title
+                ),
                 summary = stringResource(
                     if (dialog.decision.canWriteAudioTag) R.string.lyric_timing_editor_readonly_message
                     else R.string.lyric_timing_editor_readonly_message_export_only
@@ -2580,6 +2548,72 @@ private fun EditorDialogsHost(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun LossyOverwriteConfirmDialog(
+    lossLines: List<String>,
+    countdown: Int,
+    onDismiss: () -> Unit,
+    onSaveAsCopy: () -> Unit,
+    onConfirmForceOverwrite: () -> Unit
+) {
+    EllaMiuixDialog(
+        show = true,
+        title = stringResource(R.string.lyric_timing_editor_lossy_title),
+        summary = null,
+        onDismissRequest = onDismiss
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.lyric_timing_editor_lossy_summary),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                lossLines.forEach { line ->
+                    Text(
+                        text = "• $line",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = MiuixTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            val countdownVariants = (3 downTo 1).map {
+                stringResource(R.string.lyric_timing_editor_force_overwrite_countdown, it)
+            } + stringResource(R.string.lyric_timing_editor_force_overwrite)
+            val overwriteLabel = if (countdown > 0) {
+                stringResource(R.string.lyric_timing_editor_force_overwrite_countdown, countdown)
+            } else {
+                stringResource(R.string.lyric_timing_editor_force_overwrite)
+            }
+            val saveCopyLabel = stringResource(R.string.lyric_timing_editor_save_as_copy)
+            val overwriteAction = AdaptiveDialogAction(
+                text = overwriteLabel,
+                measureVariants = countdownVariants,
+                onClick = onConfirmForceOverwrite,
+                dangerous = true,
+                enabled = countdown == 0
+            )
+            val saveCopyAction = AdaptiveDialogAction(
+                text = saveCopyLabel,
+                onClick = onSaveAsCopy,
+                primary = true
+            )
+            AdaptiveDialogActionRow(
+                horizontalActions = listOf(overwriteAction, saveCopyAction),
+                verticalActions = listOf(saveCopyAction, overwriteAction)
+            )
         }
     }
 }

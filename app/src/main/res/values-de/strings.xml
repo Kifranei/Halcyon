@@ -3201,6 +3201,7 @@
     <string name="lyric_timing_editor_reload">Neu laden</string>
     <string name="lyric_timing_editor_reload_failed">Original konnte nicht neu geladen werden; Entwurf behalten</string>
     <string name="lyric_timing_editor_readonly_title">Quelle ist schreibgeschützt</string>
+    <string name="lyric_timing_editor_new_save_title">Speicherziel wählen</string>
     <string name="lyric_timing_editor_readonly_message">Als neue Datei exportieren oder in den Audio-Tag schreiben.</string>
     <string name="lyric_timing_editor_write_audio_tag">In Audio-Tag</string>
     <string name="lyric_timing_editor_export_as_file">Exportieren</string>

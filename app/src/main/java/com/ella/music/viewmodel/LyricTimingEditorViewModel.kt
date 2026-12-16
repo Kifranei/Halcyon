@@ -61,7 +61,10 @@ internal sealed interface EditorDialogState {
     data object ExportFormatPicker : EditorDialogState
     data class LossyOverwriteConfirm(val decision: SaveDecision.ConfirmLossyOverwrite) : EditorDialogState
     data class ExternalConflict(val decision: SaveDecision.ConflictExternallyModified) : EditorDialogState
-    data class ReadOnlyTargetChoice(val decision: SaveDecision.ReadOnlyMustChooseTarget) : EditorDialogState
+    data class ReadOnlyTargetChoice(
+        val decision: SaveDecision.ReadOnlyMustChooseTarget,
+        val isNewLyrics: Boolean = false
+    ) : EditorDialogState
     data class UnsavedChanges(val pendingAction: UnsavedPendingAction) : EditorDialogState
     data class DeleteConfirm(val target: EditorDeleteTarget) : EditorDialogState
     data class Retokenize(val lineId: String, val initialText: String) : EditorDialogState
@@ -954,7 +957,12 @@ internal class LyricTimingEditorViewModel(
             is SaveDecision.ReadOnlyMustChooseTarget -> {
                 pendingSavedDocument = null
                 pendingSavedSessionToken = -1L
-                setDialog(EditorDialogState.ReadOnlyTargetChoice(decision))
+                setDialog(
+                    EditorDialogState.ReadOnlyTargetChoice(
+                        decision = decision,
+                        isNewLyrics = session.state.source is LyricSource.InMemory && !copiedToCache
+                    )
+                )
             }
             is SaveDecision.ExportReadyForPicker -> {
                 pendingSavedDocument = null
