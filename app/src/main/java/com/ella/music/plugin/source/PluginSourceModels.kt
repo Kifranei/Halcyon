@@ -68,9 +68,11 @@ data class PluginLyricsWord(
 data class PluginLyricsLine(
     val start: Long,
     val end: Long,
-    val words: List<PluginLyricsWord>
+    val words: List<PluginLyricsWord> = emptyList(),
+    val lineText: String? = null,
+    val hasExplicitWords: Boolean = words.isNotEmpty() && lineText == null
 ) {
-    val text: String get() = words.joinToString("") { it.text }
+    val text: String get() = lineText ?: words.joinToString("") { it.text }
 }
 
 data class PluginLyricsResult(
