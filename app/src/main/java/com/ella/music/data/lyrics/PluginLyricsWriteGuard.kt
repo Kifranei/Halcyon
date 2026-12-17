@@ -1,21 +1,21 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.document.LyricDocumentSemantics
+import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
 import com.ella.music.data.lyrics.export.DocumentFormatWriters
+import com.ella.music.data.lyrics.export.DocumentWriteOptions
+import com.ella.music.data.lyrics.export.EditProblem
 import com.ella.music.data.lyrics.export.ExportFormat
-import com.ella.music.data.lyrics.export.ExportIntent
-import com.ella.music.data.lyrics.export.ExportPlan
 import com.ella.music.data.lyrics.export.ExportPlanner
-import com.ella.music.data.lyrics.export.ExportRequest
 import com.ella.music.data.lyrics.export.ImpactSummary
-import com.ella.music.data.lyrics.export.TargetState
+import com.ella.music.data.lyrics.export.VerifiedFormatOutput
 import com.ella.music.plugin.source.PluginLyricsRenderFormat
 import com.ella.music.plugin.source.PluginLyricsRenderOptions
 import com.ella.music.plugin.source.PluginLyricsResult
 import com.ella.music.plugin.source.toExportFormat
-import com.ella.music.plugin.source.toLyricDocument
 
 internal sealed interface PluginWriteTarget {
     data object EmbeddedTtmlTag : PluginWriteTarget
@@ -23,35 +23,74 @@ internal sealed interface PluginWriteTarget {
     data class Sidecar(val format: LyricsSidecarFormat, val fileName: String) : PluginWriteTarget
 }
 
-internal data class PluginWriteInspection(
-    val targetHasExistingContent: Boolean,
-    val targetDigest: String
-)
+/**
+ * Immutable candidate document snapshot held by the match sheet session.
+ *
+ * Passthrough to raw plugin text is only allowed when [confirmedDocument] is semantically
+ * equal to [originalDocument] (verified via [LyricDocumentSemantics]) and no companion
+ * filtering or format conversion is required.
+ */
+internal data class PluginCandidateDocument(
+    val candidateKey: String,
+    val rawResult: PluginLyricsResult?,
+    val originalDocument: LyricDocument,
+    val confirmedDocument: LyricDocument = originalDocument,
+    val version: Long = 0L
+) {
+    val isSemanticallyEdited: Boolean
+        get() = !LyricDocumentSemantics.areSemanticallyEqual(originalDocument, confirmedDocument)
+}
 
 internal data class PluginWritePlan(
     val songId: Long,
     val songPath: String,
+    val candidateKey: String,
+    val documentVersion: Long,
     val target: PluginWriteTarget,
+    val actualFormat: ExportFormat,
     val content: String,
     val contentDigest: String,
-    val initialTargetDigest: String,
-    val targetHasExistingContent: Boolean,
-    val impactSummary: ImpactSummary
+    val reparsedDocument: LyricDocument?,
+    val initialTargetInspection: TargetInspectionResult,
+    val impactSummary: ImpactSummary,
+    val isCrossFormatPreview: Boolean
 ) {
+    val targetHasExistingContent: Boolean
+        get() = initialTargetInspection is TargetInspectionResult.Occupied
+
+    val targetMultiValueConflict: Boolean
+        get() = (initialTargetInspection as? TargetInspectionResult.Occupied)?.keyValueCount?.let { it > 1 } == true
+
     val requiresConfirmation: Boolean
-        get() = targetHasExistingContent || !impactSummary.isEmpty()
+        get() = targetHasExistingContent || !impactSummary.isEmpty() || isCrossFormatPreview
 }
 
 internal sealed interface PluginWritePrepareOutcome {
     data class Planned(val plan: PluginWritePlan) : PluginWritePrepareOutcome
+    data class TargetUnreadable(val reason: String? = null) : PluginWritePrepareOutcome
+    data class NeedsEdit(val problem: EditProblem) : PluginWritePrepareOutcome
     data object EmptyOrConvertFailed : PluginWritePrepareOutcome
 }
 
+internal sealed interface PluginTagApplyOutcome {
+    data class Ready(
+        val format: ExportFormat,
+        val text: String,
+        val isTtml: Boolean,
+        val reparsedDocument: LyricDocument?,
+        val impactSummary: ImpactSummary
+    ) : PluginTagApplyOutcome
+    data class NeedsEdit(val problem: EditProblem) : PluginTagApplyOutcome
+    data object EmptyOrConvertFailed : PluginTagApplyOutcome
+}
+
 /**
- * Pure-Kotlin write guard for [PluginLyricsMatchSheet].
+ * Pure-Kotlin single-step generation, round-trip verification, and write guard for
+ * [com.ella.music.ui.player.PluginLyricsMatchSheet].
  *
- * Separates content selection, conversion-loss analysis (via [ExportPlanner]), and
- * target-state binding/re-verification so every write protection rule is unit-testable.
+ * The exact same [ExportPlanner.generateAndVerify] result produces the preview document,
+ * loss summary, and written text — eliminating any divergence between what is previewed,
+ * what is confirmed, and what is written to disk/tags.
  */
 internal object PluginLyricsWriteGuard {
 
@@ -60,188 +99,193 @@ internal object PluginLyricsWriteGuard {
         return LyricDocumentLoader.sha256Hex(normalized)
     }
 
+    /**
+     * Generates and verifies the output for the currently selected preview options.
+     * Used both to render the readable preview (from `reparsedDocument`) and to check losses.
+     */
+    fun generatePreview(
+        candidate: PluginCandidateDocument,
+        options: PluginLyricsRenderOptions
+    ): VerifiedFormatOutput? {
+        val format = options.format.toExportFormat(candidate.confirmedDocument)
+        return generateSingleStep(candidate, format, options)
+    }
+
+    /**
+     * Validates and generates the final text to apply into the metadata tag editor form.
+     */
+    fun prepareApplyForTagEditor(
+        candidate: PluginCandidateDocument,
+        options: PluginLyricsRenderOptions
+    ): PluginTagApplyOutcome {
+        ExportPlanner.validateDocument(candidate.confirmedDocument)?.let { problem ->
+            return PluginTagApplyOutcome.NeedsEdit(problem)
+        }
+        val format = options.format.toExportFormat(candidate.confirmedDocument)
+        val verified = generateSingleStep(candidate, format, options)
+            ?: return PluginTagApplyOutcome.EmptyOrConvertFailed
+        return PluginTagApplyOutcome.Ready(
+            format = verified.format,
+            text = verified.text,
+            isTtml = verified.format == ExportFormat.TTML,
+            reparsedDocument = verified.reparsedDocument,
+            impactSummary = verified.impact
+        )
+    }
+
     fun prepareWritePlan(
         songId: Long,
         songPath: String,
+        candidate: PluginCandidateDocument,
         target: PluginWriteTarget,
-        previewText: String,
-        previewEdited: Boolean,
-        result: PluginLyricsResult?,
         options: PluginLyricsRenderOptions,
-        inspection: PluginWriteInspection
+        inspection: TargetInspectionResult
     ): PluginWritePrepareOutcome {
-        val content = resolveContentForTarget(
-            target = target,
-            previewText = previewText,
-            previewEdited = previewEdited,
-            result = result,
-            options = options
-        )
-        if (content.isBlank()) {
-            return PluginWritePrepareOutcome.EmptyOrConvertFailed
+        if (inspection is TargetInspectionResult.Unreadable) {
+            return PluginWritePrepareOutcome.TargetUnreadable(inspection.reason)
+        }
+        ExportPlanner.validateDocument(candidate.confirmedDocument)?.let { problem ->
+            return PluginWritePrepareOutcome.NeedsEdit(problem)
         }
 
-        val sourceDoc = resolveSourceDocument(
-            previewText = previewText,
-            previewEdited = previewEdited,
-            result = result
-        )
-        val targetExportFormat = resolveTargetExportFormat(
+        val previewFormat = options.format.toExportFormat(candidate.confirmedDocument)
+        val targetFormat = resolveTargetExportFormat(
             target = target,
-            content = content,
             options = options,
-            sourceDoc = sourceDoc
+            document = candidate.confirmedDocument
         )
-        val impact = if (sourceDoc != null) {
-            evaluateConversionImpact(sourceDoc, targetExportFormat, options)
-        } else {
-            ImpactSummary.EMPTY
-        }
+        val verified = generateSingleStep(candidate, targetFormat, options)
+            ?: return PluginWritePrepareOutcome.EmptyOrConvertFailed
 
         return PluginWritePrepareOutcome.Planned(
             PluginWritePlan(
                 songId = songId,
                 songPath = songPath,
+                candidateKey = candidate.candidateKey,
+                documentVersion = candidate.version,
                 target = target,
-                content = content,
-                contentDigest = LyricDocumentLoader.sha256Hex(content),
-                initialTargetDigest = inspection.targetDigest,
-                targetHasExistingContent = inspection.targetHasExistingContent,
-                impactSummary = impact
+                actualFormat = verified.format,
+                content = verified.text,
+                contentDigest = LyricDocumentLoader.sha256Hex(verified.text),
+                reparsedDocument = verified.reparsedDocument,
+                initialTargetInspection = inspection,
+                impactSummary = verified.impact,
+                isCrossFormatPreview = verified.format != previewFormat
             )
         )
     }
 
     /**
-     * Verifies that the active song and target content digest still match the confirmed [plan]
-     * right before committing (including after returning from a system write-permission prompt).
+     * Verifies right before committing (including after returning from a system write-permission
+     * prompt) that the active song, candidate, document version, and target state all still match.
+     * Unreadable targets are always rejected.
      */
     fun verifyBeforeCommit(
         plan: PluginWritePlan,
         currentSongId: Long,
         currentSongPath: String,
-        currentTargetDigest: String
+        currentCandidateKey: String,
+        currentDocumentVersion: Long,
+        currentInspection: TargetInspectionResult
     ): Boolean {
-        return plan.songId == currentSongId &&
-            plan.songPath == currentSongPath &&
-            plan.initialTargetDigest == currentTargetDigest
-    }
-
-    private fun resolveContentForTarget(
-        target: PluginWriteTarget,
-        previewText: String,
-        previewEdited: Boolean,
-        result: PluginLyricsResult?,
-        options: PluginLyricsRenderOptions
-    ): String {
-        return when (target) {
-            is PluginWriteTarget.Sidecar -> LyricsSidecarConverter.fromMatchedLyrics(
-                target = target.format,
-                previewText = previewText,
-                result = result,
-                options = options,
-                previewEdited = previewEdited
-            )
-            PluginWriteTarget.EmbeddedTtmlTag -> {
-                val trimmed = previewText.trim()
-                if (previewEdited) {
-                    if (trimmed.isEmpty()) ""
-                    else if (LyricsSidecarConverter.looksLikeTtml(trimmed)) trimmed
-                    else LyricsSidecarConverter.convert(trimmed, LyricsSidecarFormat.TTML, options)
-                } else {
-                    if (trimmed.isNotEmpty() && LyricsSidecarConverter.looksLikeTtml(trimmed)) trimmed
-                    else LyricsSidecarConverter.fromMatchedLyrics(
-                        target = LyricsSidecarFormat.TTML,
-                        previewText = previewText,
-                        result = result,
-                        options = options,
-                        previewEdited = false
-                    )
-                }
-            }
-            PluginWriteTarget.EmbeddedLyricsTag -> previewText.trim()
+        if (currentInspection is TargetInspectionResult.Unreadable) return false
+        if (plan.songId != currentSongId ||
+            plan.songPath != currentSongPath ||
+            plan.candidateKey != currentCandidateKey ||
+            plan.documentVersion != currentDocumentVersion
+        ) {
+            return false
         }
+        return inspectionsMatch(plan.initialTargetInspection, currentInspection)
     }
 
-    private fun resolveSourceDocument(
-        previewText: String,
-        previewEdited: Boolean,
-        result: PluginLyricsResult?
-    ): LyricDocument? {
-        val source = LyricSource.Online(provider = "plugin")
-        if (previewEdited) {
-            return previewText.trim().takeIf { it.isNotEmpty() }?.let {
-                LyricDocumentLoader.load(it, source)?.document
-            }
-        }
-        return result?.toLyricDocument()
-            ?: previewText.trim().takeIf { it.isNotEmpty() }?.let {
-                LyricDocumentLoader.load(it, source)?.document
-            }
+    private fun inspectionsMatch(
+        initial: TargetInspectionResult,
+        current: TargetInspectionResult
+    ): Boolean = when {
+        initial is TargetInspectionResult.Unreadable || current is TargetInspectionResult.Unreadable -> false
+        initial is TargetInspectionResult.Occupied && current is TargetInspectionResult.Occupied ->
+            initial.digest == current.digest && initial.keyValueCount == current.keyValueCount
+        (initial is TargetInspectionResult.NotFound || initial is TargetInspectionResult.Empty) &&
+            (current is TargetInspectionResult.NotFound || current is TargetInspectionResult.Empty) -> true
+        else -> false
     }
 
-    private fun resolveTargetExportFormat(
+    internal fun resolveTargetExportFormat(
         target: PluginWriteTarget,
-        content: String,
         options: PluginLyricsRenderOptions,
-        sourceDoc: LyricDocument?
-    ): ExportFormat {
-        return when (target) {
-            PluginWriteTarget.EmbeddedTtmlTag -> ExportFormat.TTML
-            is PluginWriteTarget.Sidecar -> when (target.format) {
-                LyricsSidecarFormat.TTML -> ExportFormat.TTML
-                LyricsSidecarFormat.LRC -> {
-                    val hasWordTiming = sourceDoc?.lines?.any { line ->
+        document: LyricDocument
+    ): ExportFormat = when (target) {
+        PluginWriteTarget.EmbeddedTtmlTag -> ExportFormat.TTML
+        is PluginWriteTarget.Sidecar -> when (target.format) {
+            LyricsSidecarFormat.TTML -> ExportFormat.TTML
+            LyricsSidecarFormat.LRC -> when (options.format) {
+                PluginLyricsRenderFormat.PLAIN_LRC -> ExportFormat.LRC
+                PluginLyricsRenderFormat.WORD_LRC -> ExportFormat.WORD_LRC
+                PluginLyricsRenderFormat.ENHANCED_LRC -> ExportFormat.ELRC
+                PluginLyricsRenderFormat.TTML,
+                PluginLyricsRenderFormat.AUTO -> {
+                    val hasWordTiming = document.lines.any { line ->
                         line.primary?.hasExplicitWordTiming() == true ||
                             line.backgrounds.any { it.hasExplicitWordTiming() }
-                    } == true
+                    }
                     if (hasWordTiming) ExportFormat.ELRC else ExportFormat.LRC
                 }
             }
-            PluginWriteTarget.EmbeddedLyricsTag -> {
-                if (LyricsSidecarConverter.looksLikeTtml(content)) {
-                    ExportFormat.TTML
-                } else if (sourceDoc != null) {
-                    options.format.toExportFormat(sourceDoc)
-                } else {
-                    when (options.format) {
-                        PluginLyricsRenderFormat.TTML -> ExportFormat.TTML
-                        PluginLyricsRenderFormat.WORD_LRC -> ExportFormat.WORD_LRC
-                        PluginLyricsRenderFormat.ENHANCED_LRC -> ExportFormat.ELRC
-                        PluginLyricsRenderFormat.PLAIN_LRC,
-                        PluginLyricsRenderFormat.AUTO -> ExportFormat.LRC
-                    }
+        }
+        PluginWriteTarget.EmbeddedLyricsTag -> options.format.toExportFormat(document)
+    }
+
+    private fun generateSingleStep(
+        candidate: PluginCandidateDocument,
+        targetFormat: ExportFormat,
+        options: PluginLyricsRenderOptions
+    ): VerifiedFormatOutput? {
+        // Passthrough is ONLY allowed when:
+        // 1. User has not made any semantic edit compared to originalDocument,
+        // 2. Target format matches the raw TTML source format (same format, no conversion), and
+        // 3. No companion filtering is requested (both translation & romanization included).
+        if (!candidate.isSemanticallyEdited &&
+            targetFormat == ExportFormat.TTML &&
+            options.includeTranslation &&
+            options.includeRomanization
+        ) {
+            val rawTtml = candidate.rawResult?.rawTtml?.trim().orEmpty()
+            if (rawTtml.isNotEmpty() && LyricsSidecarConverter.looksLikeTtml(rawTtml)) {
+                val reparsed = LyricDocumentLoader.load(
+                    rawContent = rawTtml,
+                    source = LyricSource.Online(provider = "plugin")
+                )?.document
+                if (reparsed != null && reparsed.lines.isNotEmpty()) {
+                    return VerifiedFormatOutput(
+                        format = ExportFormat.TTML,
+                        text = rawTtml,
+                        reparsedDocument = reparsed,
+                        impact = ImpactSummary.EMPTY,
+                        losses = emptyList(),
+                        emittedLineCount = reparsed.lines.size
+                    )
                 }
             }
         }
-    }
 
-    private fun evaluateConversionImpact(
-        sourceDoc: LyricDocument,
-        targetFormat: ExportFormat,
-        options: PluginLyricsRenderOptions
-    ): ImpactSummary {
-        if (targetFormat == ExportFormat.TTML && options.includeTranslation && options.includeRomanization) {
-            return ImpactSummary.EMPTY
+        val docForWrite = if (targetFormat == ExportFormat.TTML) {
+            candidate.confirmedDocument.copy(xmlSpacePreserve = true)
+        } else {
+            candidate.confirmedDocument
         }
-        val filteredDoc = DocumentFormatWriters.filterDocumentCompanions(
-            document = sourceDoc,
-            includeTranslation = options.includeTranslation,
-            includeRomanization = options.includeRomanization
-        )
-        val request = ExportRequest(
-            lyrics = LoadedLyrics(
-                document = filteredDoc,
-                source = LyricSource.Online(provider = "plugin")
-            ),
-            revision = 1L,
-            original = null,
-            intent = ExportIntent.ExportCopy(targetFormat),
-            destination = TargetState.NewCopyTarget
-        )
-        return when (val plan = ExportPlanner.planExport(request)) {
-            is ExportPlan.OfferCopy -> plan.impact
-            else -> ImpactSummary.EMPTY
+
+        return ExportPlanner.generateAndVerify(
+            document = docForWrite,
+            format = targetFormat,
+            options = DocumentWriteOptions(
+                includeTranslation = options.includeTranslation,
+                includeRomanization = options.includeRomanization,
+                stripCreditHeaders = true,
+                emitSameTimestampRomanization = options.includeRomanization
+            )
+        )?.let { verified ->
+            verified.copy(text = verified.text.trim())
         }
     }
 }

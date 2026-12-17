@@ -1,25 +1,11 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.document.CompanionKind
-import com.ella.music.data.lyrics.document.CompanionOrigin
-import com.ella.music.data.lyrics.document.CompanionTrack
-import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LyricDocument
-import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
-import com.ella.music.data.lyrics.document.TrackPart
-import com.ella.music.data.lyrics.export.DocumentFormatWriters
 import com.ella.music.data.lyrics.export.DocumentWriteOptions
 import com.ella.music.data.lyrics.export.ExportFormat
-import com.ella.music.data.parser.cleanLyricText
-import com.ella.music.data.parser.excludesPronunciationInference
-import com.ella.music.data.parser.hasCjk
-import com.ella.music.data.parser.isMusicSymbolOnly
-import com.ella.music.data.parser.looksLikeCjkReading
-import com.ella.music.data.parser.usesOnlyRomanizationLetters
+import com.ella.music.data.lyrics.export.ExportPlanner
 import com.ella.music.plugin.source.PluginLyricsRenderOptions
-import com.ella.music.plugin.source.PluginLyricsResult
-import com.ella.music.plugin.source.toLyricDocument
 
 /** External lyric file formats the online-lyrics match sheet can write next to a song. */
 enum class LyricsSidecarFormat(val extension: String) {
@@ -28,8 +14,11 @@ enum class LyricsSidecarFormat(val extension: String) {
 }
 
 /**
- * Pure conversions that produce the text of an external (sidecar) lyric file. All conversions
- * operate strictly on [LyricDocument] and [DocumentFormatWriters] (never via display `LyricLine`).
+ * Pure conversions that produce the text of an external (sidecar) lyric file.
+ *
+ * All conversions operate strictly on [LyricDocument] through [ExportPlanner.generateAndVerify].
+ * Display-time heuristics (such as same-timestamp LRC role guessing or synthetic line end times)
+ * are never applied when generating files.
  */
 object LyricsSidecarConverter {
 
@@ -74,7 +63,7 @@ object LyricsSidecarConverter {
                 line.backgrounds.any { it.hasExplicitWordTiming() }
         }
         val exportFormat = if (hasWordTiming) ExportFormat.ELRC else ExportFormat.LRC
-        return DocumentFormatWriters.write(
+        return ExportPlanner.generateAndVerify(
             document = document,
             format = exportFormat,
             options = DocumentWriteOptions(
@@ -83,185 +72,23 @@ object LyricsSidecarConverter {
                 stripCreditHeaders = true,
                 emitSameTimestampRomanization = options.includeRomanization
             )
-        ).text.trim()
+        )?.text?.trim().orEmpty()
     }
 
     internal fun documentToTtml(
         document: LyricDocument,
         options: PluginLyricsRenderOptions = PluginLyricsRenderOptions()
     ): String {
-        val grouped = if (document.sourceFormat == LyricFormat.LRC || document.sourceFormat == LyricFormat.ELRC) {
-            groupSameTimestampDocumentLinesForTtml(document)
-        } else {
-            document
-        }
-        val withEnds = fillImplicitLineEndsForTtml(grouped).copy(xmlSpacePreserve = true)
-        return DocumentFormatWriters.write(
-            document = withEnds,
+        val docWithSpace = document.copy(xmlSpacePreserve = true)
+        return ExportPlanner.generateAndVerify(
+            document = docWithSpace,
             format = ExportFormat.TTML,
             options = DocumentWriteOptions(
                 includeTranslation = options.includeTranslation,
                 includeRomanization = options.includeRomanization,
                 stripCreditHeaders = true
             )
-        ).text.trim()
-    }
-
-    /**
-     * Sidecar text for the online-lyrics match sheet.
-     *
-     * Rules:
-     * - Unmodified + same kind as preview -> keep preview verbatim.
-     * - Unmodified + cross-format -> render from [result]'s [LyricDocument] (raw TTML passes
-     *   through when no companion filtering is needed).
-     * - Edited (`previewEdited == true`):
-     *   - Blank -> returns `""` (never falls back to [result]).
-     *   - Same kind -> returns edited preview verbatim.
-     *   - Cross-format -> parses ONLY the edited preview; returns `""` on failure (never falls back).
-     */
-    fun fromMatchedLyrics(
-        target: LyricsSidecarFormat,
-        previewText: String,
-        result: PluginLyricsResult?,
-        options: PluginLyricsRenderOptions = PluginLyricsRenderOptions(),
-        previewEdited: Boolean = false
-    ): String {
-        val preview = previewText.trim()
-        if (previewEdited) {
-            if (preview.isEmpty()) return ""
-            val previewIsTtml = looksLikeTtml(preview)
-            if (target == LyricsSidecarFormat.TTML && previewIsTtml) return preview
-            if (target == LyricsSidecarFormat.LRC && !previewIsTtml) return preview
-            return convert(preview, target, options)
-        }
-
-        if (preview.isNotEmpty()) {
-            val previewIsTtml = looksLikeTtml(preview)
-            if (target == LyricsSidecarFormat.TTML && previewIsTtml) return preview
-            if (target == LyricsSidecarFormat.LRC && !previewIsTtml) return preview
-        }
-
-        if (result != null) {
-            val rendered = when (target) {
-                LyricsSidecarFormat.TTML -> {
-                    result.rawTtml.trim()
-                        .takeIf {
-                            it.isNotEmpty() && looksLikeTtml(it) &&
-                                options.includeTranslation && options.includeRomanization
-                        }
-                        ?: result.toLyricDocument()?.let { documentToTtml(it, options) }.orEmpty()
-                }
-                LyricsSidecarFormat.LRC -> {
-                    result.toLyricDocument()?.let { documentToLrc(it, options) }.orEmpty()
-                }
-            }
-            if (rendered.isNotBlank()) return rendered.trim()
-        }
-        return convert(preview, target, options)
-    }
-
-    /**
-     * Pure document-level same-timestamp grouping used solely when converting a single-file
-     * LRC/ELRC document to TTML so same-ms translation/pronunciation lines become proper
-     * TTML companion spans instead of separate `<p>` lines.
-     */
-    private fun groupSameTimestampDocumentLinesForTtml(document: LyricDocument): LyricDocument {
-        val groupedLines = mutableListOf<DocumentLine>()
-        val mainLines = document.lines.filter { it.primary != null && it.primary.fullText().isNotBlank() }
-        val standaloneBgLines = document.lines.filter { it.primary == null || it.primary.fullText().isBlank() }
-
-        val byTime = mainLines.groupBy { it.effectiveStartMs() }
-        byTime.forEach { (_, group) ->
-            if (group.size <= 1) {
-                groupedLines += group
-                return@forEach
-            }
-            val distinctAgents = group.mapNotNull { it.primary?.agentIds?.singleOrNull() }.distinct()
-            if (distinctAgents.size >= 2) {
-                groupedLines += group
-                return@forEach
-            }
-            if (group.count { it.primary?.hasExplicitWordTiming() == true && it.primary.fullText().cleanLyricText().isNotBlank() } >= 2) {
-                groupedLines += group
-                return@forEach
-            }
-
-            val primaryLine = group.singleOrNull { it.primary?.hasExplicitWordTiming() == true }
-                ?: group.firstOrNull { !it.primary?.fullText().orEmpty().cleanLyricText().isMusicSymbolOnly() }
-                ?: group.first()
-            val primaryVocal = primaryLine.primary ?: return@forEach
-            val primaryText = primaryVocal.fullText().cleanLyricText()
-            val remaining = group.filter { it !== primaryLine }
-
-            val pronLine = if (primaryText.hasCjk() && primaryVocal.transliterations.isEmpty()) {
-                remaining.firstOrNull { cand ->
-                    val text = cand.primary?.fullText().orEmpty().cleanLyricText()
-                    text.isNotBlank() &&
-                        !text.excludesPronunciationInference() &&
-                        (text.usesOnlyRomanizationLetters() || text.looksLikeCjkReading())
-                }
-            } else {
-                null
-            }
-            val transLine = if (primaryVocal.translations.isEmpty()) {
-                remaining.firstOrNull { it !== pronLine && it.primary?.fullText().orEmpty().cleanLyricText().isNotBlank() }
-            } else {
-                null
-            }
-
-            val newTransliterations = if (pronLine?.primary != null) {
-                val pVocal = pronLine.primary
-                val parts = if (pVocal.hasExplicitWordTiming()) {
-                    pVocal.units.map { TrackPart(it.text, it.startMs, it.endMs) }
-                } else emptyList()
-                primaryVocal.transliterations + CompanionTrack(
-                    kind = CompanionKind.TRANSLITERATION,
-                    origin = CompanionOrigin.INLINE,
-                    order = primaryVocal.transliterations.size,
-                    parts = parts,
-                    rawText = pVocal.fullText().trim()
-                )
-            } else primaryVocal.transliterations
-
-            val newTranslations = if (transLine?.primary != null) {
-                primaryVocal.translations + CompanionTrack(
-                    kind = CompanionKind.TRANSLATION,
-                    origin = CompanionOrigin.INLINE,
-                    order = primaryVocal.translations.size,
-                    rawText = transLine.primary.fullText().trim()
-                )
-            } else primaryVocal.translations
-
-            val mergedBackgrounds = group.flatMap { it.backgrounds }
-            groupedLines += primaryLine.copy(
-                primary = primaryVocal.copy(
-                    translations = newTranslations,
-                    transliterations = newTransliterations
-                ),
-                backgrounds = mergedBackgrounds
-            )
-        }
-
-        groupedLines += standaloneBgLines
-        val sorted = groupedLines.sortedBy { it.effectiveStartMs() ?: Long.MAX_VALUE }
-        return document.copy(lines = sorted)
-    }
-
-    private fun fillImplicitLineEndsForTtml(document: LyricDocument): LyricDocument {
-        val sorted = document.lines.sortedBy { it.effectiveStartMs() ?: Long.MAX_VALUE }
-        val updated = sorted.mapIndexed { idx, line ->
-            val primary = line.primary ?: return@mapIndexed line
-            val start = line.effectiveStartMs() ?: return@mapIndexed line
-            val hasExplicitEnd = (line.endMs ?: primary.endMs) != null
-            if (hasExplicitEnd || primary.hasExplicitWordTiming()) return@mapIndexed line
-            val nextStart = sorted.getOrNull(idx + 1)?.effectiveStartMs()?.takeIf { it > start }
-            if (nextStart != null) {
-                line.copy(endMs = nextStart, primary = primary.copy(endMs = nextStart))
-            } else {
-                line
-            }
-        }
-        return document.copy(lines = updated)
+        )?.text?.trim().orEmpty()
     }
 }
 
