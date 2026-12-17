@@ -75,14 +75,22 @@ class OriginOsMediaIslandLyricsTest {
             )
         )
 
-        // Scroll focus stays on the combined line, while OriginOS sends the active pre-lead background.
+        // Scroll focus stays on the combined line, while OriginOS/SuperLyric resolve the active pre-lead background.
         assertEquals(1, currentLyricIndexAt(129_000L, lyrics, suppressLeadingZero = false).index)
-        OriginOsMediaIslandLyrics.update(song, compactLyricLineAt(129_000L, lyrics))
+        val bgResolved = compactLyricLineAt(129_000L, lyrics)!!
+        assertEquals("君を", bgResolved.text)
+        assertEquals(128_603L, bgResolved.words.first().startMs)
+        assertEquals(129_400L, bgResolved.words.last().endMs)
+        OriginOsMediaIslandLyrics.update(song, bgResolved)
         assertEquals("君を", OriginOsMediaIslandLyrics.current.value!!.text)
 
-        // At lead vocal start, OriginOS switches to the lead vocal.
+        // At lead vocal start, OriginOS/SuperLyric switch to the lead vocal and its word timings.
         assertEquals(1, currentLyricIndexAt(129_880L, lyrics, suppressLeadingZero = false).index)
-        OriginOsMediaIslandLyrics.update(song, compactLyricLineAt(129_880L, lyrics))
+        val leadResolved = compactLyricLineAt(129_880L, lyrics)!!
+        assertEquals("誰が望んでた", leadResolved.text)
+        assertEquals(129_880L, leadResolved.words.first().startMs)
+        assertEquals(132_646L, leadResolved.words.last().endMs)
+        OriginOsMediaIslandLyrics.update(song, leadResolved)
         assertEquals("誰が望んでた", OriginOsMediaIslandLyrics.current.value!!.text)
     }
 
@@ -119,10 +127,16 @@ class OriginOsMediaIslandLyricsTest {
             )
         )
 
-        OriginOsMediaIslandLyrics.update(song, compactLyricLineAt(171_000L, lyrics))
+        val bgBResolved = compactLyricLineAt(171_000L, lyrics)!!
+        assertEquals("伴唱B", bgBResolved.text)
+        assertEquals(170_791L, bgBResolved.words.first().startMs)
+        OriginOsMediaIslandLyrics.update(song, bgBResolved)
         assertEquals("伴唱B", OriginOsMediaIslandLyrics.current.value!!.text)
 
-        OriginOsMediaIslandLyrics.update(song, compactLyricLineAt(172_000L, lyrics))
+        val leadResolved = compactLyricLineAt(172_000L, lyrics)!!
+        assertEquals("主唱旋律", leadResolved.text)
+        assertEquals(171_640L, leadResolved.words.first().startMs)
+        OriginOsMediaIslandLyrics.update(song, leadResolved)
         assertEquals("主唱旋律", OriginOsMediaIslandLyrics.current.value!!.text)
     }
 }

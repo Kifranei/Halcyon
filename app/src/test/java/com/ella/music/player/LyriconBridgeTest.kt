@@ -3,7 +3,9 @@ package com.ella.music.player
 import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.Song
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -138,5 +140,30 @@ class LyriconBridgeTest {
         assertEquals(128_603L, rich.secondaryWords?.first()?.begin)
         assertEquals(129_400L, rich.secondaryWords?.last()?.end)
         assertEquals("是谁曾期盼着", rich.translation)
+    }
+
+    @Test
+    fun signatureChangesWhenStandaloneBackgroundPronunciationOrTimingChanges() {
+        val song = Song(1L, "花火", "Artist", "Album", 1L, 300_000L, "/music/hanabi.m4a", "hanabi.m4a")
+        val base = hanabiStandaloneBackgroundLine()
+        val baseSig = buildLyriconSignature(song, listOf(base), LyriconBridge.SecondaryMode.Pronunciation)
+
+        val changedPron = base.copy(
+            backgroundVocal = base.backgroundVocal!!.copy(pronunciation = "ano hi mita hanabi updated")
+        )
+        assertNotEquals(
+            baseSig,
+            buildLyriconSignature(song, listOf(changedPron), LyriconBridge.SecondaryMode.Pronunciation)
+        )
+
+        val changedTiming = base.copy(
+            backgroundStartMs = 235_900L,
+            backgroundEndMs = 241_900L,
+            backgroundVocal = base.backgroundVocal!!.copy(startMs = 235_900L, endMs = 241_900L)
+        )
+        assertNotEquals(
+            baseSig,
+            buildLyriconSignature(song, listOf(changedTiming), LyriconBridge.SecondaryMode.Pronunciation)
+        )
     }
 }

@@ -249,5 +249,28 @@ class AppleMusicCombinedLineTest {
             128_603L,
             resolveLyricIndexChangePositionMs(combined, null, sampledMs = 128_500L, currentSmoothMs = 128_500L, playing = true)
         )
+
+        val trailingCombined = LyricLine(
+            timeMs = 129_880L,
+            endMs = 132_646L,
+            text = "誰が望んでた",
+            words = listOf(LyricWord("誰が望んでた", 129_880L, 132_646L)),
+            backgroundText = "君を",
+            backgroundWords = listOf(LyricWord("君を", 132_000L, 136_000L)),
+            backgroundStartMs = 132_000L,
+            backgroundEndMs = 136_000L,
+            backgroundBeforePrimary = false,
+            backgroundVocal = LyricBackgroundVocal(
+                text = "君を",
+                words = listOf(LyricWord("君を", 132_000L, 136_000L)),
+                startMs = 132_000L,
+                endMs = 136_000L
+            ),
+            isTtml = true
+        )
+        assertEquals(
+            134_500L,
+            resolveLyricIndexChangePositionMs(trailingCombined, null, sampledMs = 134_500L, currentSmoothMs = 129_000L, playing = true)
+        )
     }
 }

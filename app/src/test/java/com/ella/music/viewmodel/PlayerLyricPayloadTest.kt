@@ -133,4 +133,50 @@ class PlayerLyricPayloadTest {
         assertEquals(3_000L, projectedPrimary.timeMs)
         assertEquals(5_000L, projectedPrimary.endMs)
     }
+
+    @Test
+    fun primaryBranchDoesNotLeakBackgroundTranslationAndFallsBackOnlyForStandaloneBackground() {
+        val combinedWithoutLeadTranslation = LyricLine(
+            timeMs = 3_000L,
+            text = "Lead vocal",
+            translation = null,
+            backgroundText = "Bg vocal",
+            backgroundTranslation = "伴唱译文",
+            backgroundVocal = LyricBackgroundVocal(
+                text = "Bg vocal",
+                translation = "伴唱译文",
+                startMs = 2_000L,
+                endMs = 2_800L
+            ),
+            isTtml = true
+        )
+        assertEquals(
+            "Lead vocal" to null,
+            listOf(combinedWithoutLeadTranslation).lyricPayloadAt(
+                index = 0,
+                includeTranslation = true,
+                includePronunciation = false,
+                vocalRole = CompactVocalRole.PRIMARY
+            )
+        )
+
+        val standaloneBackgroundLegacyFieldOnly = LyricLine(
+            timeMs = 4_000L,
+            text = "",
+            translation = null,
+            backgroundText = "Solo bg",
+            backgroundTranslation = "独立伴唱译文",
+            backgroundVocal = null,
+            isTtml = true
+        )
+        assertEquals(
+            "Solo bg" to "独立伴唱译文",
+            listOf(standaloneBackgroundLegacyFieldOnly).lyricPayloadAt(
+                index = 0,
+                includeTranslation = true,
+                includePronunciation = false,
+                vocalRole = CompactVocalRole.PRIMARY
+            )
+        )
+    }
 }
