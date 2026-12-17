@@ -45,6 +45,7 @@ import com.ella.music.data.model.isSingingAt
 import com.ella.music.data.lyrics.display.PronunciationPlacement
 import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.backgroundVocalEndMs
 import com.ella.music.data.model.backgroundVocalStartMs
 import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.model.primaryEndMs
@@ -321,13 +322,10 @@ internal fun AppleMusicLyricsView(
     }
 
     LaunchedEffect(currentIndex) {
+        if (!pageVisible || !renderIsPlaying) return@LaunchedEffect
         val line = renderedLyrics.getOrNull(currentIndex) ?: return@LaunchedEffect
         val nextLine = renderedLyrics.getOrNull(currentIndex + 1)
-        val sampled = if (latestPlaying) {
-            latestLivePositionProvider?.invoke() ?: latestCurrentPositionMs
-        } else {
-            latestCurrentPositionMs
-        }
+        val sampled = latestLivePositionProvider?.invoke() ?: latestCurrentPositionMs
         smoothPositionMs = resolveLyricIndexChangePositionMs(
             line = line,
             nextLine = nextLine,
@@ -879,7 +877,10 @@ internal fun resolveLyricIndexChangePositionMs(
 ): Long {
     if (!playing) return sampledMs
     val startMs = line.earliestStartMs()
-    val endMs = line.primaryEndMs(nextLine = nextLine, fallbackDurationMs = 4_000L)
+    val endMs = maxOf(
+        line.primaryEndMs(nextLine = nextLine, fallbackDurationMs = 4_000L),
+        line.backgroundVocalEndMs(nextLine = nextLine, fallbackDurationMs = 4_000L) ?: Long.MIN_VALUE
+    )
     return when {
         sampledMs in startMs until endMs.coerceAtLeast(startMs + 1L) -> sampledMs
         currentSmoothMs < startMs -> startMs

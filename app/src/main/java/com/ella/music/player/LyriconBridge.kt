@@ -169,44 +169,57 @@ class LyriconBridge(private val context: Context) {
         sendSong(song, lastLyrics, force = true)
     }
 
-    private fun Song.lyriconSignature(lyrics: List<LyricLine>): String {
-        var lyricHash = 17
-        lyrics.forEach { line ->
-            lyricHash = 31 * lyricHash + line.timeMs.hashCode()
-            lyricHash = 31 * lyricHash + line.endMs.hashCode()
-            lyricHash = 31 * lyricHash + line.text.hashCode()
-            lyricHash = 31 * lyricHash + line.translation.hashCode()
-            lyricHash = 31 * lyricHash + line.pronunciation.hashCode()
-            lyricHash = 31 * lyricHash + line.backgroundText.hashCode()
-            lyricHash = 31 * lyricHash + line.backgroundTranslation.hashCode()
-            line.words.forEach { word ->
-                lyricHash = 31 * lyricHash + word.text.hashCode()
-                lyricHash = 31 * lyricHash + word.startMs.hashCode()
-                lyricHash = 31 * lyricHash + word.endMs.hashCode()
-            }
-            line.backgroundWords.forEach { word ->
-                lyricHash = 31 * lyricHash + word.text.hashCode()
-                lyricHash = 31 * lyricHash + word.startMs.hashCode()
-                lyricHash = 31 * lyricHash + word.endMs.hashCode()
-            }
-        }
-        return listOf(
-            id,
-            title,
-            artist,
-            duration,
-            path,
-            lyrics.size,
-            lyricHash,
-            secondaryMode
-        ).joinToString("|")
-    }
+    private fun Song.lyriconSignature(lyrics: List<LyricLine>): String =
+        buildLyriconSignature(this, lyrics, secondaryMode)
 
     enum class SecondaryMode(val displayTranslation: Boolean) {
         Off(false),
         Translation(true),
         Pronunciation(true)
     }
+}
+
+internal fun buildLyriconSignature(
+    song: Song,
+    lyrics: List<LyricLine>,
+    secondaryMode: LyriconBridge.SecondaryMode
+): String {
+    var lyricHash = 17
+    lyrics.forEach { line ->
+        lyricHash = 31 * lyricHash + line.timeMs.hashCode()
+        lyricHash = 31 * lyricHash + line.endMs.hashCode()
+        lyricHash = 31 * lyricHash + line.text.hashCode()
+        lyricHash = 31 * lyricHash + line.translation.hashCode()
+        lyricHash = 31 * lyricHash + line.pronunciation.hashCode()
+        lyricHash = 31 * lyricHash + line.backgroundText.hashCode()
+        lyricHash = 31 * lyricHash + line.backgroundTranslation.hashCode()
+        lyricHash = 31 * lyricHash + line.backgroundStartMs.hashCode()
+        lyricHash = 31 * lyricHash + line.backgroundEndMs.hashCode()
+        lyricHash = 31 * lyricHash + line.backgroundVocal?.startMs.hashCode()
+        lyricHash = 31 * lyricHash + line.backgroundVocal?.endMs.hashCode()
+        lyricHash = 31 * lyricHash + line.backgroundVocal?.pronunciation.hashCode()
+        lyricHash = 31 * lyricHash + line.backgroundVocal?.translation.hashCode()
+        line.words.forEach { word ->
+            lyricHash = 31 * lyricHash + word.text.hashCode()
+            lyricHash = 31 * lyricHash + word.startMs.hashCode()
+            lyricHash = 31 * lyricHash + word.endMs.hashCode()
+        }
+        line.backgroundWords.forEach { word ->
+            lyricHash = 31 * lyricHash + word.text.hashCode()
+            lyricHash = 31 * lyricHash + word.startMs.hashCode()
+            lyricHash = 31 * lyricHash + word.endMs.hashCode()
+        }
+    }
+    return listOf(
+        song.id,
+        song.title,
+        song.artist,
+        song.duration,
+        song.path,
+        lyrics.size,
+        lyricHash,
+        secondaryMode
+    ).joinToString("|")
 }
 
 internal fun buildLyriconRichLines(

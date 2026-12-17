@@ -1945,7 +1945,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             delay(SEEK_EXTERNAL_LYRIC_SYNC_DEBOUNCE_MS)
             lyriconBridge.seekTo(positionMs)
             if (!isPlaying.value || !superLyricBridge.isEnabled()) return@launch
-            val line = loadedLyricsForCurrentSong().getOrNull(_currentLyricIndex.value) ?: return@launch
+            val suppressLeadingZero = positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
+            val line = compactLyricLineAt(
+                positionMs = positionMs,
+                lyrics = loadedLyricsForCurrentSong(),
+                suppressLeadingZero = suppressLeadingZero
+            ) ?: return@launch
             superLyricBridge.sendLyric(
                 line = line,
                 positionMs = positionMs,

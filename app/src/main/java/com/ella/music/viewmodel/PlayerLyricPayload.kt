@@ -134,8 +134,8 @@ private fun LyricLine?.secondaryLyricText(
             ?: translation?.takeIf { text.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
     } else {
         translation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-            ?: backgroundVocal?.translation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-            ?: backgroundTranslation?.takeIf { it.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
+            ?: backgroundVocal?.translation?.takeIf { text.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
+            ?: backgroundTranslation?.takeIf { text.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
     }
 }
 
