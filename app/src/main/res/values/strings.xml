@@ -3281,4 +3281,23 @@
     <string name="lyric_match_edited_draft_badge">已手动编辑草稿</string>
     <string name="lyric_match_embedded_ttml_target">内嵌 TTMLLYRIC 标签</string>
     <string name="lyric_match_embedded_lyrics_target">内嵌 LYRICS 标签</string>
+    <string name="lyric_loss_item_ruby">注音（Ruby）</string>
+    <string name="lyric_loss_item_transliteration">罗马音或音译轨</string>
+    <string name="lyric_loss_item_extra_translations">多语言翻译轨</string>
+    <string name="lyric_loss_item_background">背景人声</string>
+    <string name="lyric_loss_item_background_role">背景人声角色标记</string>
+    <string name="lyric_loss_item_word_timing">逐字时间</string>
+    <string name="lyric_loss_item_agent_role">歌手角色标记</string>
+    <string name="lyric_loss_item_language_or_track">语言或轨道标记</string>
+    <string name="lyric_loss_item_precision">毫秒级时间精度</string>
+    <string name="lyric_loss_item_source_info">扩展元信息或段落标记</string>
+    <string name="lyric_loss_item_separator">、</string>
+    <string name="lyric_loss_will_lose_summary">将丢失：%1$s</string>
+    <string name="lyric_match_open_editor">编辑歌词</string>
+    <string name="lyric_match_target_unreadable">无法读取目标位置的现有歌词，已取消覆盖写入</string>
+    <string name="lyric_match_show_target_preview">查看目标格式预览</string>
+    <string name="lyric_match_hide_target_preview">收起目标格式预览</string>
+    <string name="lyric_match_discard_edits_title">有未应用的歌词修改</string>
+    <string name="lyric_match_discard_edits_summary">关闭后将放弃刚才编辑但尚未写入的歌词修改，是否继续？</string>
+    <string name="lyric_match_discard_edits_confirm">放弃并关闭</string>
 </resources>

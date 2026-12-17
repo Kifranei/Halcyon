@@ -3237,4 +3237,23 @@
     <string name="lyric_match_edited_draft_badge">Düzenlenmiş taslak</string>
     <string name="lyric_match_embedded_ttml_target">Gömülü TTMLLYRIC etiketi</string>
     <string name="lyric_match_embedded_lyrics_target">Gömülü LYRICS etiketi</string>
+    <string name="lyric_loss_item_ruby">Ruby ek açıklamaları</string>
+    <string name="lyric_loss_item_transliteration">romanizasyon veya transliterasyon izleri</string>
+    <string name="lyric_loss_item_extra_translations">ek çeviri izleri</string>
+    <string name="lyric_loss_item_background">arka plan vokalleri</string>
+    <string name="lyric_loss_item_background_role">arka plan vokal rolleri</string>
+    <string name="lyric_loss_item_word_timing">kelime düzeyinde zamanlama</string>
+    <string name="lyric_loss_item_agent_role">şarkıcı rolleri</string>
+    <string name="lyric_loss_item_language_or_track">dil veya iz etiketleri</string>
+    <string name="lyric_loss_item_precision">milisaniye zaman hassasiyeti</string>
+    <string name="lyric_loss_item_source_info">genişletilmiş meta veriler veya bölümler</string>
+    <string name="lyric_loss_item_separator">, </string>
+    <string name="lyric_loss_will_lose_summary">Kaybedilecek: %1$s</string>
+    <string name="lyric_match_open_editor">Sözleri düzenle</string>
+    <string name="lyric_match_target_unreadable">Hedefteki mevcut şarkı sözleri okunamadı; yazma iptal edildi</string>
+    <string name="lyric_match_show_target_preview">Hedef biçimi önizle</string>
+    <string name="lyric_match_hide_target_preview">Hedef önizlemeyi gizle</string>
+    <string name="lyric_match_discard_edits_title">Uygulanmamış düzenlemeler var</string>
+    <string name="lyric_match_discard_edits_summary">Şimdi kapatırsanız henüz kaydedilmemiş şarkı sözü düzenlemeleri silinecek. Devam edilsin mi?</string>
+    <string name="lyric_match_discard_edits_confirm">Vazgeç ve kapat</string>
 </resources>

@@ -3277,4 +3277,23 @@
     <string name="lyric_match_edited_draft_badge">Brouillon modifié</string>
     <string name="lyric_match_embedded_ttml_target">Balise TTMLLYRIC intégrée</string>
     <string name="lyric_match_embedded_lyrics_target">Balise LYRICS intégrée</string>
+    <string name="lyric_loss_item_ruby">annotations Ruby</string>
+    <string name="lyric_loss_item_transliteration">pistes de romanisation ou translittération</string>
+    <string name="lyric_loss_item_extra_translations">pistes de traduction supplémentaires</string>
+    <string name="lyric_loss_item_background">chœurs en arrière-plan</string>
+    <string name="lyric_loss_item_background_role">rôles des chœurs</string>
+    <string name="lyric_loss_item_word_timing">synchronisation mot à mot</string>
+    <string name="lyric_loss_item_agent_role">rôles des chanteurs</string>
+    <string name="lyric_loss_item_language_or_track">balises de langue ou de piste</string>
+    <string name="lyric_loss_item_precision">précision à la milliseconde</string>
+    <string name="lyric_loss_item_source_info">métadonnées étendues ou sections</string>
+    <string name="lyric_loss_item_separator">, </string>
+    <string name="lyric_loss_will_lose_summary">Sera perdu : %1$s</string>
+    <string name="lyric_match_open_editor">Modifier les paroles</string>
+    <string name="lyric_match_target_unreadable">Impossible de lire les paroles existantes à la destination ; écriture annulée</string>
+    <string name="lyric_match_show_target_preview">Aperçu du format cible</string>
+    <string name="lyric_match_hide_target_preview">Masquer l\'aperçu cible</string>
+    <string name="lyric_match_discard_edits_title">Modifications non appliquées</string>
+    <string name="lyric_match_discard_edits_summary">Fermer maintenant annulera vos modifications de paroles non enregistrées. Continuer ?</string>
+    <string name="lyric_match_discard_edits_confirm">Ignorer et fermer</string>
 </resources>

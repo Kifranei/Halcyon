@@ -3237,4 +3237,23 @@
     <string name="lyric_match_edited_draft_badge">مسودة معدّلة</string>
     <string name="lyric_match_embedded_ttml_target">وسم TTMLLYRIC المضمّن</string>
     <string name="lyric_match_embedded_lyrics_target">وسم LYRICS المضمّن</string>
+    <string name="lyric_loss_item_ruby">تعليقات Ruby</string>
+    <string name="lyric_loss_item_transliteration">مسارات النطق أو النقحرة</string>
+    <string name="lyric_loss_item_extra_translations">مسارات الترجمة الإضافية</string>
+    <string name="lyric_loss_item_background">الغناء الخلفي</string>
+    <string name="lyric_loss_item_background_role">أدوار الغناء الخلفي</string>
+    <string name="lyric_loss_item_word_timing">توقيت الكلمات</string>
+    <string name="lyric_loss_item_agent_role">أدوار المغنين</string>
+    <string name="lyric_loss_item_language_or_track">وسوم اللغة أو المسار</string>
+    <string name="lyric_loss_item_precision">دقة التوقيت بالميلي ثانية</string>
+    <string name="lyric_loss_item_source_info">البيانات الوصفية الموسعة أو الأقسام</string>
+    <string name="lyric_loss_item_separator">، </string>
+    <string name="lyric_loss_will_lose_summary">سيُفقد: %1$s</string>
+    <string name="lyric_match_open_editor">تعديل الكلمات</string>
+    <string name="lyric_match_target_unreadable">تعذّرت قراءة الكلمات الحالية في الوجهة؛ تم إلغاء الكتابة</string>
+    <string name="lyric_match_show_target_preview">معاينة التنسيق النهائي</string>
+    <string name="lyric_match_hide_target_preview">إخفاء المعاينة النهائية</string>
+    <string name="lyric_match_discard_edits_title">تعديلات غير مطبّقة</string>
+    <string name="lyric_match_discard_edits_summary">سيؤدي الإغلاق الآن إلى تجاهل تعديلات الكلمات غير المحفوظة. هل تريد المتابعة؟</string>
+    <string name="lyric_match_discard_edits_confirm">تجاهل وإغلاق</string>
 </resources>

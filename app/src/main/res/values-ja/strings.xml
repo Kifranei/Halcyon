@@ -3277,4 +3277,23 @@
     <string name="lyric_match_edited_draft_badge">編集済みの下書き</string>
     <string name="lyric_match_embedded_ttml_target">埋め込み TTMLLYRIC タグ</string>
     <string name="lyric_match_embedded_lyrics_target">埋め込み LYRICS タグ</string>
+    <string name="lyric_loss_item_ruby">ルビ（Ruby）</string>
+    <string name="lyric_loss_item_transliteration">ローマ字・発音トラック</string>
+    <string name="lyric_loss_item_extra_translations">追加の翻訳トラック</string>
+    <string name="lyric_loss_item_background">バックボーカル</string>
+    <string name="lyric_loss_item_background_role">バックボーカルの役割</string>
+    <string name="lyric_loss_item_word_timing">単語単位のタイミング</string>
+    <string name="lyric_loss_item_agent_role">歌手の役割</string>
+    <string name="lyric_loss_item_language_or_track">言語またはトラック情報</string>
+    <string name="lyric_loss_item_precision">ミリ秒精度のタイミング</string>
+    <string name="lyric_loss_item_source_info">拡張メタデータ・セクション情報</string>
+    <string name="lyric_loss_item_separator">、</string>
+    <string name="lyric_loss_will_lose_summary">失われる情報：%1$s</string>
+    <string name="lyric_match_open_editor">歌詞を編集</string>
+    <string name="lyric_match_target_unreadable">保存先の既存歌詞を読み取れなかったため、上書きを中止しました</string>
+    <string name="lyric_match_show_target_preview">出力形式をプレビュー</string>
+    <string name="lyric_match_hide_target_preview">出力プレビューを閉じる</string>
+    <string name="lyric_match_discard_edits_title">未適用の編集があります</string>
+    <string name="lyric_match_discard_edits_summary">閉じると未保存の歌詞編集が破棄されます。続行しますか？</string>
+    <string name="lyric_match_discard_edits_confirm">破棄して閉じる</string>
 </resources>

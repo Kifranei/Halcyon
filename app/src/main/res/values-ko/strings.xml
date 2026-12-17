@@ -3277,4 +3277,23 @@
     <string name="lyric_match_edited_draft_badge">편집된 초안</string>
     <string name="lyric_match_embedded_ttml_target">내장 TTMLLYRIC 태그</string>
     <string name="lyric_match_embedded_lyrics_target">내장 LYRICS 태그</string>
+    <string name="lyric_loss_item_ruby">루비(Ruby)</string>
+    <string name="lyric_loss_item_transliteration">로마자 또는 발음 트랙</string>
+    <string name="lyric_loss_item_extra_translations">추가 번역 트랙</string>
+    <string name="lyric_loss_item_background">백그라운드 보컬</string>
+    <string name="lyric_loss_item_background_role">백그라운드 보컬 역할</string>
+    <string name="lyric_loss_item_word_timing">단어별 타이밍</string>
+    <string name="lyric_loss_item_agent_role">가수 역할 표시</string>
+    <string name="lyric_loss_item_language_or_track">언어 또는 트랙 태그</string>
+    <string name="lyric_loss_item_precision">밀리초 단위 시간 정밀도</string>
+    <string name="lyric_loss_item_source_info">확장 메타데이터 또는 구간 정보</string>
+    <string name="lyric_loss_item_separator">, </string>
+    <string name="lyric_loss_will_lose_summary">손실되는 항목: %1$s</string>
+    <string name="lyric_match_open_editor">가사 편집</string>
+    <string name="lyric_match_target_unreadable">대상의 기존 가사를 읽을 수 없어 덮어쓰기를 취소했습니다</string>
+    <string name="lyric_match_show_target_preview">대상 형식 미리보기</string>
+    <string name="lyric_match_hide_target_preview">미리보기 접기</string>
+    <string name="lyric_match_discard_edits_title">적용되지 않은 가사 편집</string>
+    <string name="lyric_match_discard_edits_summary">닫으면 아직 저장하지 않은 가사 편집 내용이 삭제됩니다. 계속할까요?</string>
+    <string name="lyric_match_discard_edits_confirm">버리고 닫기</string>
 </resources>
