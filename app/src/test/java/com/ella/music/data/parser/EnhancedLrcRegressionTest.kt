@@ -1,4 +1,5 @@
 package com.ella.music.data.parser
+import com.ella.music.data.lyrics.loadAndProjectLyrics
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,7 +8,7 @@ import org.junit.Test
 class EnhancedLrcRegressionTest {
     @Test
     fun enhancedLrcPreservesExplicitCjkLatinSpaces() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:12.829]<00:12.829>二<00:13.538>人を<00:14.198>近<00:15.009>付<00:15.306>け<00:15.720>る<00:16.024>よ<00:16.431> Day<00:17.144> by<00:17.857> day<00:18.591>
             """.trimIndent()
@@ -22,7 +23,7 @@ class EnhancedLrcRegressionTest {
 
     @Test
     fun squareBracketWordTimingKeepsFirstWordAndPairsTranslationAsPlainLyrics() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:37.133]I'm [00:37.397]walking [00:37.845]fast[00:38.333]
             [00:37.133]快步穿梭
@@ -40,7 +41,7 @@ class EnhancedLrcRegressionTest {
 
     @Test
     fun leadingTextKeepsRelativeInlineWordTimingRelativeToLineStart() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             "[00:10.000]Lead <00:00.500>word<00:01.000>end"
         )
 

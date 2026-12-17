@@ -1,7 +1,10 @@
 package com.ella.music.data.netease
 
 import com.ella.music.data.decodeNeteaseKey
-import com.ella.music.data.parser.EllaLyricsParser
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
+import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.document.LyricSource
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -27,8 +30,15 @@ class NeteaseOfflineMetadataTest {
         assertEquals(4, tags.trackNumber)
         assertEquals("2021", tags.year)
         assertEquals(lyrics.original, tags.lyrics)
+        assertEquals(listOf("[00:01.00]翻译"), tags.customTags["LYRICS_TRANSLATION"])
+        assertEquals(listOf("[00:01.00]roman"), tags.customTags["LYRICS_ROMANIZATION"])
         assertTrue(tags.customTags.getValue("NETEASE_METADATA").single().contains("publishTime"))
-        val parsed = EllaLyricsParser.parse(tags.ttmlLyrics!!).lyrics.single()
+        val ttml = tags.ttmlLyrics!!
+        assertTrue(ttml.contains("""xml:space="preserve""""))
+        val parsed = projectDocumentToLines(
+            LyricDocumentLoader.load(ttml, LyricSource.EmbeddedTag(songPath = "song.flac", tagKey = "TTMLLYRIC", isDedicatedTtmlKey = true))!!.document,
+            PlaybackDisplayPreferences()
+        ).single()
         assertEquals("A&B", parsed.text)
         assertEquals(1000L, parsed.words.first().startMs)
         assertEquals(2000L, parsed.words.last().endMs)
