@@ -846,8 +846,6 @@ class MusicRepository(private val context: Context) {
         sourceMode: Int
     ): com.ella.music.data.lyrics.document.LoadedLyrics? = lyricsManager.reloadLoadedLyrics(neteaseLyricsSong(song), sourceMode)
 
-    suspend fun reloadLyrics(song: Song, sourceMode: Int): List<LyricLine> = lyricsManager.reloadLyrics(neteaseLyricsSong(song), sourceMode)
-
     suspend fun getLyricFormatAvailability(song: Song): LyricFormatAvailability = lyricsManager.getLyricFormatAvailability(song)
 
     internal suspend fun reloadLoadedLyricsByFormat(
@@ -858,8 +856,6 @@ class MusicRepository(private val context: Context) {
     internal suspend fun listAvailableLocalLoadedLyrics(
         song: Song
     ): List<com.ella.music.data.lyrics.document.LoadedLyrics> = lyricsManager.listAvailableLocalLoadedLyrics(neteaseLyricsSong(song))
-
-    suspend fun reloadLyricsByFormat(song: Song, preferTtml: Boolean): List<LyricLine> = lyricsManager.reloadLyricsByFormat(song, preferTtml)
 
     fun getReplayGain(song: Song, mode: Int = SettingsManager.REPLAY_GAIN_AUTO): Float? =
         audioInfoProvider.getReplayGain(song, mode)
