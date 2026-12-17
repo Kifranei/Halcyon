@@ -3,13 +3,14 @@ package com.ella.music.data.lyrics
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.projectDocumentToLines
 import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
 import com.ella.music.plugin.source.PluginLyricsLine
 import com.ella.music.plugin.source.PluginLyricsPayloadType
 import com.ella.music.plugin.source.PluginLyricsRenderFormat
 import com.ella.music.plugin.source.PluginLyricsRenderOptions
 import com.ella.music.plugin.source.PluginLyricsResult
 import com.ella.music.plugin.source.PluginLyricsWord
-import com.ella.music.plugin.source.toEmbeddedLyricsText
+import com.ella.music.plugin.source.toLyricDocument
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -26,7 +27,7 @@ class LyricsSidecarConverterTest {
             PlaybackDisplayPreferences()
         )
 
-    private val enhancedLrcWithTranslation = """
+    private val enhancedLrcWithSameTimestampLines = """
         [00:01.00]<00:01.00>Hello <00:01.50>to the <00:02.00>world<00:02.50>
         [00:01.00]你好世界
         [00:03.00]Walk with me
@@ -42,30 +43,23 @@ class LyricsSidecarConverterTest {
     """.trimIndent()
 
     @Test
-    fun lrcConvertsToTtmlThatTheAppParsesBack() {
-        val ttml = LyricsSidecarConverter.convert(enhancedLrcWithTranslation, LyricsSidecarFormat.TTML)
+    fun lrcConvertsToTtmlPreservingSameTimestampLinesAsIndependentParagraphs() {
+        val ttml = LyricsSidecarConverter.convert(enhancedLrcWithSameTimestampLines, LyricsSidecarFormat.TTML)
 
         assertTrue(LyricsSidecarConverter.looksLikeTtml(ttml))
-        val lines = parseProjected(ttml)
-        assertEquals(3, lines.size)
-        assertTrue(lines.all { it.isTtml })
-
-        val first = lines[0]
-        assertEquals(1_000L, first.timeMs)
-        assertEquals("Hello to the world", first.text)
-        assertEquals("你好世界", first.translation)
-        assertTrue(first.words.size >= 3)
-        assertTrue(first.words.any { it.startMs == 1_500L })
-
-        val second = lines[1]
-        assertEquals(3_000L, second.timeMs)
-        assertEquals("Walk with me", second.text)
-        assertEquals("和我一起走", second.translation)
-        // Line-timed LRC lines end where the next line starts.
-        assertEquals(6_000L, second.endMs)
-
-        assertEquals("Last line here", lines[2].text)
-        assertNull(lines[2].translation)
+        val rereadDoc = LyricDocumentLoader.load(ttml, testSource)!!.document
+        assertEquals(5, rereadDoc.lines.size)
+        assertEquals(
+            listOf("Hello to the world", "你好世界", "Walk with me", "和我一起走", "Last line here"),
+            rereadDoc.lines.map { it.primary!!.fullText() }
+        )
+        assertTrue(rereadDoc.lines.all { it.primary!!.translations.isEmpty() })
+        assertEquals(1_000L, rereadDoc.lines[0].startMs)
+        assertEquals(1_000L, rereadDoc.lines[1].startMs)
+        assertTrue(rereadDoc.lines[0].primary!!.units.size >= 3)
+        assertEquals(3_000L, rereadDoc.lines[2].startMs)
+        assertEquals(3_000L, rereadDoc.lines[3].startMs)
+        assertEquals(6_000L, rereadDoc.lines[4].startMs)
     }
 
     @Test
@@ -100,8 +94,8 @@ class LyricsSidecarConverterTest {
     @Test
     fun sameKindInputIsWrittenVerbatim() {
         assertEquals(
-            enhancedLrcWithTranslation,
-            LyricsSidecarConverter.convert("\n$enhancedLrcWithTranslation\n", LyricsSidecarFormat.LRC)
+            enhancedLrcWithSameTimestampLines,
+            LyricsSidecarConverter.convert("\n$enhancedLrcWithSameTimestampLines\n", LyricsSidecarFormat.LRC)
         )
         assertEquals(wordTtml, LyricsSidecarConverter.convert(wordTtml, LyricsSidecarFormat.TTML))
         assertEquals("", LyricsSidecarConverter.convert("  ", LyricsSidecarFormat.TTML))
@@ -126,27 +120,38 @@ class LyricsSidecarConverterTest {
             ),
             romanization = null
         )
-        val options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC)
-        val preview = result.toEmbeddedLyricsText(options)
-
-        val ttml = LyricsSidecarConverter.fromMatchedLyrics(
-            target = LyricsSidecarFormat.TTML,
-            previewText = preview,
-            result = result,
-            options = options
+        val candidate = PluginCandidateDocument(
+            candidateKey = "cand-1",
+            rawResult = result,
+            originalDocument = result.toLyricDocument()!!
         )
+        val options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC)
 
-        val line = parseProjected(ttml).single()
+        val ttmlPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            songId = 1L,
+            songPath = "/music/a.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
+            candidate = candidate,
+            options = options,
+            inspection = TargetInspectionResult.NotFound
+        ) as PluginWritePrepareOutcome.Planned).plan
+
+        val line = parseProjected(ttmlPlan.content).single()
         assertTrue(line.isTtml)
         assertEquals("Hello world", line.text)
         assertTrue(line.words.size >= 2)
         assertEquals("你好世界", line.translation)
 
-        // Same kind as the preview: the previewed LRC is saved unchanged.
-        assertEquals(
-            preview,
-            LyricsSidecarConverter.fromMatchedLyrics(LyricsSidecarFormat.LRC, preview, result, options)
-        )
+        val lrcPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            songId = 1L,
+            songPath = "/music/a.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.LRC, "a.lrc"),
+            candidate = candidate,
+            options = options,
+            inspection = TargetInspectionResult.NotFound
+        ) as PluginWritePrepareOutcome.Planned).plan
+        assertFalse(lrcPlan.content.contains("<00:01."))
+        assertTrue(lrcPlan.content.contains("[00:01.00]Hello world"))
     }
 
     @Test
@@ -159,24 +164,39 @@ class LyricsSidecarConverterTest {
             payloadType = PluginLyricsPayloadType.RAW_TTML,
             rawTtml = wordTtml
         )
-        val lrcPreviewOptions = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC)
-        val lrcPreview = result.toEmbeddedLyricsText(lrcPreviewOptions)
-        assertEquals(
-            wordTtml,
-            LyricsSidecarConverter.fromMatchedLyrics(LyricsSidecarFormat.TTML, lrcPreview, result, lrcPreviewOptions)
+        val candidate = PluginCandidateDocument(
+            candidateKey = "cand-ttml",
+            rawResult = result,
+            originalDocument = result.toLyricDocument()!!
         )
+        val lrcPreviewOptions = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC)
+        val ttmlPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            songId = 1L,
+            songPath = "/music/a.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
+            candidate = candidate,
+            options = lrcPreviewOptions,
+            inspection = TargetInspectionResult.NotFound
+        ) as PluginWritePrepareOutcome.Planned).plan
+        assertEquals(wordTtml, ttmlPlan.content)
 
         val ttmlOptions = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.TTML)
-        val ttmlPreview = result.toEmbeddedLyricsText(ttmlOptions)
-        val lrc = LyricsSidecarConverter.fromMatchedLyrics(LyricsSidecarFormat.LRC, ttmlPreview, result, ttmlOptions)
-        val lines = parseProjected(lrc)
-        assertFalse(LyricsSidecarConverter.looksLikeTtml(lrc))
+        val lrcPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            songId = 1L,
+            songPath = "/music/a.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.LRC, "a.lrc"),
+            candidate = candidate,
+            options = ttmlOptions,
+            inspection = TargetInspectionResult.NotFound
+        ) as PluginWritePrepareOutcome.Planned).plan
+        val lines = parseProjected(lrcPlan.content)
+        assertFalse(LyricsSidecarConverter.looksLikeTtml(lrcPlan.content))
         assertTrue(lines[0].words.size >= 2)
         assertEquals("你好世界", lines[0].translation)
     }
 
     @Test
-    fun editedPreviewIsConvertedInsteadOfReRenderingTheResult() {
+    fun editedCandidateDocumentIsWrittenInsteadOfRawTtmlPassthrough() {
         val result = PluginLyricsResult(
             tags = emptyMap(),
             original = emptyList(),
@@ -185,16 +205,28 @@ class LyricsSidecarConverterTest {
             payloadType = PluginLyricsPayloadType.RAW_TTML,
             rawTtml = wordTtml
         )
-        val edited = "[00:03.00]Walk with me\n[00:03.00]和我一起走"
-
-        val ttml = LyricsSidecarConverter.fromMatchedLyrics(
-            target = LyricsSidecarFormat.TTML,
-            previewText = edited,
-            result = result,
-            previewEdited = true
+        val initial = PluginCandidateDocument(
+            candidateKey = "cand-edited",
+            rawResult = result,
+            originalDocument = result.toLyricDocument()!!
         )
+        val editedDoc = LyricDocumentLoader.load(
+            """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div><p begin="00:00:03.000" end="00:00:05.000">Walk with me<span ttm:role="x-translation">和我一起走</span></p></div></body></tt>""",
+            testSource
+        )!!.document
+        val editedCandidate = initial.copy(confirmedDocument = editedDoc, version = 1L)
+        assertTrue(editedCandidate.isSemanticallyEdited)
 
-        val line = parseProjected(ttml).single()
+        val ttmlPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            songId = 1L,
+            songPath = "/music/a.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
+            candidate = editedCandidate,
+            options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.TTML),
+            inspection = TargetInspectionResult.NotFound
+        ) as PluginWritePrepareOutcome.Planned).plan
+
+        val line = parseProjected(ttmlPlan.content).single()
         assertEquals("Walk with me", line.text)
         assertEquals("和我一起走", line.translation)
     }

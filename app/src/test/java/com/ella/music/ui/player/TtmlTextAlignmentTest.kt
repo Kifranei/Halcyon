@@ -4,6 +4,14 @@ import com.ella.music.data.lyrics.loadAndProjectLyrics
 import androidx.compose.ui.text.style.TextAlign
 import com.ella.music.data.lyrics.LyricsSidecarConverter
 import com.ella.music.data.lyrics.LyricsSidecarFormat
+import com.ella.music.data.lyrics.PluginCandidateDocument
+import com.ella.music.data.lyrics.PluginLyricsWriteGuard
+import com.ella.music.data.lyrics.PluginWritePrepareOutcome
+import com.ella.music.data.lyrics.PluginWriteTarget
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.plugin.source.PluginLyricsRenderFormat
+import com.ella.music.plugin.source.PluginLyricsRenderOptions
+import com.ella.music.plugin.source.toLyricDocument
 import com.ella.music.plugin.source.PluginLyricsPayloadType
 import com.ella.music.plugin.source.PluginLyricsResult
 import org.junit.Assert.assertEquals
@@ -22,13 +30,17 @@ class TtmlTextAlignmentTest {
         val saved = LyricsSidecarConverter.convert(source, LyricsSidecarFormat.TTML)
         val after = loadAndProjectLyrics(saved).lyrics
 
-        assertEquals(before.map { it.text }, after.map { it.text })
-        assertEquals(before.map { it.translation }, after.map { it.translation })
+        assertEquals(listOf("Hello world", "你好世界", "Next line"), after.map { it.text })
+        assertTrue(after.all { it.translation == null })
         assertTrue(after.all { it.isTtml })
         for (alignment in listOf(TextAlign.Center, TextAlign.Start, TextAlign.End)) {
             assertEquals(
-                before.map { it.duetTextAlign(alignment) },
+                List(after.size) { alignment },
                 after.map { it.duetTextAlign(alignment) }
+            )
+            assertEquals(
+                List(before.size) { alignment },
+                before.map { it.duetTextAlign(alignment) }
             )
         }
     }
@@ -68,9 +80,19 @@ class TtmlTextAlignmentTest {
             tags = emptyMap(), original = emptyList(), translated = null, romanization = null,
             payloadType = PluginLyricsPayloadType.RAW_TTML, rawTtml = original
         )
-        val saved = LyricsSidecarConverter.fromMatchedLyrics(
-            LyricsSidecarFormat.TTML, "[00:01.00]Unassigned opening", result
+        val candidate = PluginCandidateDocument(
+            candidateKey = "duet-cand",
+            rawResult = result,
+            originalDocument = result.toLyricDocument()!!
         )
+        val saved = (PluginLyricsWriteGuard.prepareWritePlan(
+            songId = 1L,
+            songPath = "/music/duet.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "duet.ttml"),
+            candidate = candidate,
+            options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC),
+            inspection = TargetInspectionResult.NotFound
+        ) as PluginWritePrepareOutcome.Planned).plan.content
         val lines = loadAndProjectLyrics(saved).lyrics
 
         assertEquals(original, saved)

@@ -2,7 +2,10 @@ package com.ella.music.data.lyrics
 
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
 import com.ella.music.data.lyrics.export.DocumentFormatWriters
 import com.ella.music.plugin.source.PluginJsonParser
 import com.ella.music.plugin.source.PluginLyricsPayloadType
@@ -14,7 +17,6 @@ import com.ella.music.plugin.source.toEmbeddedLyricsText
 import com.ella.music.plugin.source.toLyricDocument
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,7 +48,6 @@ class PluginFormatAndWriteGuardTest {
         assertFalse(doc.lines[0].primary!!.hasExplicitWordTiming())
         assertTrue(doc.lines[1].primary!!.hasExplicitWordTiming())
         assertEquals("整行翻译", doc.lines[0].primary!!.translations.single().fullText())
-        // 1400ms delta is within 1500ms structured plugin tolerance
         assertEquals("1400ms内匹配", doc.lines[1].primary!!.translations.single().fullText())
     }
 
@@ -131,7 +132,7 @@ class PluginFormatAndWriteGuardTest {
     }
 
     @Test
-    fun writeGuardDetectsConversionLossExistingContentEditedErrorAndExternalConflict() {
+    fun writeGuardDetectsConversionLossExistingContentUnreadableTargetAndExternalConflict() {
         val rubyTtml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body><div>
@@ -149,69 +150,94 @@ class PluginFormatAndWriteGuardTest {
             payloadType = PluginLyricsPayloadType.RAW_TTML,
             rawTtml = rubyTtml
         )
+        val candidate = PluginCandidateDocument(
+            candidateKey = "hanabi",
+            rawResult = result,
+            originalDocument = result.toLyricDocument()!!
+        )
 
         // 1. Converting Ruby TTML to LRC sidecar triggers conversion loss confirmation even on empty target
         val lossOutcome = PluginLyricsWriteGuard.prepareWritePlan(
             songId = 42L,
             songPath = "/music/hanabi.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.LRC, "hanabi.lrc"),
-            previewText = rubyTtml,
-            previewEdited = false,
-            result = result,
+            candidate = candidate,
             options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.TTML),
-            inspection = PluginWriteInspection(targetHasExistingContent = false, targetDigest = "")
+            inspection = TargetInspectionResult.NotFound
         ) as PluginWritePrepareOutcome.Planned
         assertTrue(lossOutcome.plan.requiresConfirmation)
         assertFalse(lossOutcome.plan.impactSummary.isEmpty())
 
-        // 2. Writing TTML to existing TTMLLYRIC tag triggers overwrite confirmation & binds target digest
+        // 2. Unreadable target blocks overwrite immediately
+        val unreadableOutcome = PluginLyricsWriteGuard.prepareWritePlan(
+            songId = 42L,
+            songPath = "/music/hanabi.flac",
+            target = PluginWriteTarget.EmbeddedTtmlTag,
+            candidate = candidate,
+            options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.TTML),
+            inspection = TargetInspectionResult.Unreadable("read failed")
+        )
+        assertTrue(unreadableOutcome is PluginWritePrepareOutcome.TargetUnreadable)
+
+        // 3. Writing TTML to existing TTMLLYRIC tag triggers overwrite confirmation & binds target digest
         val existingDigest = PluginLyricsWriteGuard.digestOf("old-ttml")
+        val existingInspection = TargetInspectionResult.Occupied(existingDigest)
         val overwriteOutcome = PluginLyricsWriteGuard.prepareWritePlan(
             songId = 42L,
             songPath = "/music/hanabi.flac",
             target = PluginWriteTarget.EmbeddedTtmlTag,
-            previewText = rubyTtml,
-            previewEdited = false,
-            result = result,
+            candidate = candidate,
             options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.TTML),
-            inspection = PluginWriteInspection(targetHasExistingContent = true, targetDigest = existingDigest)
+            inspection = existingInspection
         ) as PluginWritePrepareOutcome.Planned
         assertTrue(overwriteOutcome.plan.requiresConfirmation)
         assertTrue(overwriteOutcome.plan.targetHasExistingContent)
-        assertTrue(PluginLyricsWriteGuard.verifyBeforeCommit(overwriteOutcome.plan, 42L, "/music/hanabi.flac", existingDigest))
-        // External modification conflict blocks commit!
+        assertTrue(
+            PluginLyricsWriteGuard.verifyBeforeCommit(
+                plan = overwriteOutcome.plan,
+                currentSongId = 42L,
+                currentSongPath = "/music/hanabi.flac",
+                currentCandidateKey = candidate.candidateKey,
+                currentDocumentVersion = candidate.version,
+                currentInspection = existingInspection
+            )
+        )
+        // External modification conflict blocks commit
         assertFalse(
             PluginLyricsWriteGuard.verifyBeforeCommit(
-                overwriteOutcome.plan,
-                42L,
-                "/music/hanabi.flac",
-                PluginLyricsWriteGuard.digestOf("changed-externally")
+                plan = overwriteOutcome.plan,
+                currentSongId = 42L,
+                currentSongPath = "/music/hanabi.flac",
+                currentCandidateKey = candidate.candidateKey,
+                currentDocumentVersion = candidate.version,
+                currentInspection = TargetInspectionResult.Occupied(PluginLyricsWriteGuard.digestOf("changed-externally"))
+            )
+        )
+        // Candidate version drift blocks commit
+        assertFalse(
+            PluginLyricsWriteGuard.verifyBeforeCommit(
+                plan = overwriteOutcome.plan,
+                currentSongId = 42L,
+                currentSongPath = "/music/hanabi.flac",
+                currentCandidateKey = candidate.candidateKey,
+                currentDocumentVersion = candidate.version + 1,
+                currentInspection = existingInspection
             )
         )
 
-        // 3. Edited blank draft or unparseable cross-format draft stops without falling back to result
-        val emptyEdited = PluginLyricsWriteGuard.prepareWritePlan(
+        // 4. Empty edited document triggers NeedsEdit validation failure
+        val emptyEdited = candidate.copy(
+            confirmedDocument = LyricDocument(sourceFormat = LyricFormat.TTML),
+            version = 1L
+        )
+        val emptyOutcome = PluginLyricsWriteGuard.prepareWritePlan(
             songId = 42L,
             songPath = "/music/hanabi.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "hanabi.ttml"),
-            previewText = "   ",
-            previewEdited = true,
-            result = result,
+            candidate = emptyEdited,
             options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC),
-            inspection = PluginWriteInspection(false, "")
+            inspection = TargetInspectionResult.NotFound
         )
-        assertEquals(PluginWritePrepareOutcome.EmptyOrConvertFailed, emptyEdited)
-
-        val brokenCrossFormatEdited = PluginLyricsWriteGuard.prepareWritePlan(
-            songId = 42L,
-            songPath = "/music/hanabi.flac",
-            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "hanabi.ttml"),
-            previewText = "not valid timed lyrics at all",
-            previewEdited = true,
-            result = result,
-            options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC),
-            inspection = PluginWriteInspection(false, "")
-        )
-        assertEquals(PluginWritePrepareOutcome.EmptyOrConvertFailed, brokenCrossFormatEdited)
+        assertTrue(emptyOutcome is PluginWritePrepareOutcome.NeedsEdit)
     }
 }
