@@ -998,16 +998,16 @@
     <string name="settings_desktop_lyric_opacity_summary">Verringern, damit der Liedtext dezenter wirkt; der Wert bleibt auch im gesperrten Zustand erhalten</string>
     <string name="settings_lyric_unsung_opacity">Deckkraft ungesungener Wörter %1$d%%</string>
     <string name="settings_lyric_unsung_opacity_summary">Deckkraft noch nicht gesungener Wörter in der Karaoke-Zeile anpassen</string>
-    <string name="settings_player_lyric_focus_position">Position der aktuellen Liedzeile %1$.2f%%</string>
+    <string name="settings_player_lyric_focus_position">Position der aktuellen Liedzeile</string>
     <string name="settings_player_lyric_focus_position_summary">Legt fest, wo die aktuelle Liedzeile vertikal im Liedtextbereich verankert wird</string>
     <string name="settings_player_lyric_block_align">Vertikale Position der Liedzeile</string>
     <string name="settings_player_lyric_block_align_summary">Wählen Sie, welcher Ankerpunkt der aktuellen Liedzeile auf der Fokusposition liegt</string>
     <string name="settings_player_lyric_block_align_top">Oben ausgerichtet</string>
     <string name="settings_player_lyric_block_align_bottom">Unten ausgerichtet</string>
     <string name="settings_player_lyric_block_align_primary">An Hauptzeile ausgerichtet</string>
-    <string name="settings_player_lyric_unsung_opacity">Deckkraft der aktuellen Zeile ohne Worttiming %1$.1f%%</string>
+    <string name="settings_player_lyric_unsung_opacity">Deckkraft der aktuellen Zeile ohne Worttiming</string>
     <string name="settings_player_lyric_unsung_opacity_summary">Deckkraft der gesamten aktuellen Zeile ohne Wort-Timing</string>
-    <string name="settings_player_lyric_dimmed_opacity">Deckkraft nicht aktueller Zeilen %1$.1f%%</string>
+    <string name="settings_player_lyric_dimmed_opacity">Deckkraft nicht aktueller Zeilen</string>
     <string name="settings_player_lyric_dimmed_opacity_summary">Basisdeckkraft nicht aktueller Zeilen; weiter entfernte Zeilen werden weiterhin proportional abgeschwächt</string>
     <string name="settings_player_lyric_faux_word_timing">Zeilengetimte Lyrics karaokeisieren</string>
     <string name="settings_player_lyric_faux_word_timing_summary">Verteilt die Dauer zeilengetimter Liedzeilen auf synthetische Wörter, damit sie wie Karaoke mitlaufen</string>
@@ -1113,6 +1113,7 @@
     <string name="player_quick_more">Mehr</string>
     <string name="player_queue_title">Aktuelle Warteschlange</string>
     <string name="player_show_pronunciation">Aussprache anzeigen</string>
+    <string name="player_show_ruby">Ruby anzeigen</string>
     <string name="player_pronunciation_below">Aussprache unten anzeigen</string>
     <string name="player_show_translation">Übersetzung anzeigen</string>
     <string name="player_enable_keep_screen_on">Dauerhaft aktiven Liedtextbildschirm aktivieren</string>

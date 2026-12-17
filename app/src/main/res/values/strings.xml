@@ -1675,16 +1675,16 @@
     <string name="settings_desktop_lyric_opacity_summary">调低后歌词会更淡，锁定状态也会保留</string>
     <string name="settings_lyric_unsung_opacity">未唱词透明度 %1$d%%</string>
     <string name="settings_lyric_unsung_opacity_summary">调节卡拉OK歌词中尚未唱到的文字的透明度</string>
-    <string name="settings_player_lyric_focus_position">当前行歌词位置 %1$.2f%%</string>
+    <string name="settings_player_lyric_focus_position">当前行歌词位置</string>
     <string name="settings_player_lyric_focus_position_summary">调整当前歌词行在歌词区域中的垂直焦点位置</string>
     <string name="settings_player_lyric_block_align">歌词行垂直位置</string>
     <string name="settings_player_lyric_block_align_summary">选择当前歌词行的哪个锚点对齐到焦点位置</string>
     <string name="settings_player_lyric_block_align_top">上对齐</string>
     <string name="settings_player_lyric_block_align_bottom">下对齐</string>
     <string name="settings_player_lyric_block_align_primary">主歌词对齐</string>
-    <string name="settings_player_lyric_unsung_opacity">当前行未逐字歌词透明度 %1$.1f%%</string>
+    <string name="settings_player_lyric_unsung_opacity">当前行未逐字歌词透明度</string>
     <string name="settings_player_lyric_unsung_opacity_summary">调节当前行在没有逐字歌词时的整行透明度</string>
-    <string name="settings_player_lyric_dimmed_opacity">非当前行歌词透明度 %1$.1f%%</string>
+    <string name="settings_player_lyric_dimmed_opacity">非当前行歌词透明度</string>
     <string name="settings_player_lyric_dimmed_opacity_summary">调节歌词页中非当前行的基础透明度，距离越远仍会按比例变淡</string>
     <string name="settings_player_lyric_faux_word_timing">逐行歌词逐字化</string>
     <string name="settings_player_lyric_faux_word_timing_summary">为只有行时间轴的歌词按时长合成逐字时间，模拟卡拉OK扫字效果</string>
@@ -1802,8 +1802,9 @@
     <string name="player_quick_edit">编辑</string>
     <string name="player_quick_more">更多</string>
     <string name="player_queue_title">当前播放列表</string>
-    <string name="player_show_pronunciation">显示注音</string>
-    <string name="player_pronunciation_below">注音显示在下方</string>
+    <string name="player_show_pronunciation">显示音译</string>
+    <string name="player_show_ruby">显示注音 (Ruby)</string>
+    <string name="player_pronunciation_below">音译显示在下方</string>
     <string name="player_show_translation">显示翻译</string>
     <string name="player_enable_keep_screen_on">开启歌词页常亮</string>
     <string name="player_enable_perspective_effect">开启立体歌词效果</string>
@@ -2809,7 +2810,7 @@
     <string name="recent_playback_count_arranger">%1$d 位编曲家</string>
     <string name="recent_playback_count_lyricist">%1$d 位作词家</string>
     <string name="recent_playback_count_producer">%1$d 位制作人</string>
-    <string name="settings_lyric_hdr_highlight">歌词 HDR 高亮（长音）</string>
+    <string name="settings_lyric_hdr_highlight">长音 HDR 高亮</string>
     <string name="settings_lyric_hdr_highlight_summary">开启后提亮卡拉 OK 高亮、长音发光与辉光进度条；支持 HDR 的屏幕（Android 14+）会真正超出普通白色亮度，其他设备为 SDR 提亮；默认关闭</string>
 
 

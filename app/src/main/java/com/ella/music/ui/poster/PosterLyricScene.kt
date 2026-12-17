@@ -54,6 +54,7 @@ internal fun PosterLyricScene(
     fontFamily: FontFamily? = null, translationFontFamily: FontFamily? = fontFamily,
     fontWeight: FontWeight = FontWeight.ExtraBold,
     fontScale: Float = 1f, wordLiftEnabled: Boolean = true,
+    showRuby: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val safeIndex = currentIndex.takeIf { it in lyrics.indices }
@@ -66,7 +67,7 @@ internal fun PosterLyricScene(
                     fontWeight, fontScale, Modifier.fillMaxSize())
                 PosterLyricStyle.Flow -> PosterFlowLyrics(lyrics, safeIndex, position, time, fallbackTitle,
                     showTranslation, showPronunciation, fontFamily, translationFontFamily,
-                    fontWeight, fontScale, wordLiftEnabled, Modifier.fillMaxSize())
+                    fontWeight, fontScale, wordLiftEnabled, showRuby = showRuby, modifier = Modifier.fillMaxSize())
                 else -> PosterCinematicScene(style, lyrics, safeIndex, position, time, fallbackTitle,
                     showTranslation, showPronunciation, fontFamily, translationFontFamily, fontWeight, fontScale)
             }

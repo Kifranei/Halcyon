@@ -1622,16 +1622,16 @@
     <string name="settings_desktop_lyric_opacity_summary">قم بتقليل هذا لجعل الكلمات أكثر شفافية؛ يتم الاحتفاظ بالقيمة حتى عند القفل</string>
     <string name="settings_lyric_unsung_opacity">تعتيم الكلمات غير المغناة %1$d%%</string>
     <string name="settings_lyric_unsung_opacity_summary">يضبط تعتيم الكلمات غير المغناة في سطر الكاريوكي</string>
-    <string name="settings_player_lyric_focus_position">موضع سطر الكلمات الحالي %1$.2f%%</string>
+    <string name="settings_player_lyric_focus_position">موضع سطر الكلمات الحالي</string>
     <string name="settings_player_lyric_focus_position_summary">يضبط أين يثبت سطر الكلمات الحالي عمودياً داخل منطقة الكلمات</string>
     <string name="settings_player_lyric_block_align">الموضع العمودي لسطر الكلمات</string>
     <string name="settings_player_lyric_block_align_summary">اختر أي نقطة من سطر الكلمات الحالي تستقر على موضع التركيز</string>
     <string name="settings_player_lyric_block_align_top">محاذاة للأعلى</string>
     <string name="settings_player_lyric_block_align_bottom">محاذاة للأسفل</string>
     <string name="settings_player_lyric_block_align_primary">محاذاة على السطر الرئيسي</string>
-    <string name="settings_player_lyric_unsung_opacity">عتامة السطر الحالي بدون توقيت %1$.1f%%</string>
+    <string name="settings_player_lyric_unsung_opacity">عتامة السطر الحالي بدون توقيت</string>
     <string name="settings_player_lyric_unsung_opacity_summary">عتامة السطر الحالي كاملاً عندما لا توجد توقيتات للكلمات</string>
-    <string name="settings_player_lyric_dimmed_opacity">عتامة الأسطر غير النشطة %1$.1f%%</string>
+    <string name="settings_player_lyric_dimmed_opacity">عتامة الأسطر غير النشطة</string>
     <string name="settings_player_lyric_dimmed_opacity_summary">العتامة الأساسية للأسطر غير النشطة؛ الأسطر الأبعد تبقى أخف تناسبياً</string>
     <string name="settings_player_lyric_faux_word_timing">تحويل الكلمات المتزامنة بالسطر إلى كاريوكي</string>
     <string name="settings_player_lyric_faux_word_timing_summary">يوزع مدة كل سطر على كلمات اصطناعية ليُعرض كالكاريوكي</string>
@@ -1739,6 +1739,7 @@
     <string name="player_quick_more">المزيد</string>
     <string name="player_queue_title">قائمة الانتظار الحالية</string>
     <string name="player_show_pronunciation">إظهار النطق</string>
+    <string name="player_show_ruby">إظهار الروبي</string>
     <string name="player_pronunciation_below">يظهر النطق في الأسفل</string>
     <string name="player_show_translation">إظهار الترجمة</string>
     <string name="player_enable_keep_screen_on">تفعيل إبقاء شاشة كلمات الأغاني قيد التشغيل دائماً</string>

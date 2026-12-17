@@ -125,14 +125,21 @@ internal class MusicLyricsManager(
         projected
     }
 
-    suspend fun reloadLyrics(song: Song, sourceMode: Int): List<LyricLine> = withContext(Dispatchers.IO) {
+    suspend fun reloadLoadedLyrics(song: Song, sourceMode: Int): LoadedLyrics? = withContext(Dispatchers.IO) {
         val safeMode = sourceMode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
         val metadataPrefix = "${song.metadataCachePrefix()}:"
         loadedLyricsCache.removeKeysMatching { it.startsWith(metadataPrefix) }
         loadedLyricsEmptyKeys.removeIf { it.startsWith(metadataPrefix) }
         lyricsCache.removeKeysMatching { it.startsWith(metadataPrefix) }
         lyricFormatAvailabilityCache.removeKeysMatching { it.startsWith(metadataPrefix) }
-        getLyrics(song, safeMode)
+        getLoadedLyrics(song, safeMode)
+    }
+
+    suspend fun reloadLyrics(song: Song, sourceMode: Int): List<LyricLine> = withContext(Dispatchers.IO) {
+        val safeMode = sourceMode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val loaded = reloadLoadedLyrics(song, safeMode)
+        loaded?.let { LegacyLyricsProjection.toLegacyResult(it.document, ignoreHeaderTags)?.lyrics }.orEmpty()
     }
 
     suspend fun getLyricFormatAvailability(song: Song): MusicRepository.LyricFormatAvailability = withContext(Dispatchers.IO) {

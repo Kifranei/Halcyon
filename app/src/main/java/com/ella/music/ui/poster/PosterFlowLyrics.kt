@@ -64,6 +64,7 @@ internal fun PosterFlowLyrics(
     fallbackTitle: String, showTranslation: Boolean, showPronunciation: Boolean,
     fontFamily: FontFamily?, translationFontFamily: FontFamily?, fontWeight: FontWeight,
     fontScale: Float, wordLiftEnabled: Boolean,
+    showRuby: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val safeIndex = currentIndex.takeIf { it in lyrics.indices }
@@ -120,7 +121,7 @@ internal fun PosterFlowLyrics(
 
             val first = (safeIndex - 7).coerceAtLeast(0)
             val last = (safeIndex + 12).coerceAtMost(lyrics.lastIndex)
-            val indices = (first..last).filter { lyrics.getOrNull(it)?.text?.isNotBlank() == true }
+            val indices = (first..last).filter { lyrics.getOrNull(it)?.hasMiniLyric() == true }
             Box(Modifier.align(Alignment.TopStart).width(columnWidth).padding(start = viewportWidth * 0.11f)) {
                 indices.forEach { index ->
                     val line = lyrics[index]
@@ -154,6 +155,7 @@ internal fun PosterFlowLyrics(
                                 currentPositionState = position,
                                 showTranslation = showTranslation,
                                 showPronunciation = showPronunciation,
+                                showRuby = showRuby,
                                 fontFamily = fontFamily,
                                 translationFontFamily = translationFontFamily,
                                 fontWeight = fontWeight,
@@ -172,7 +174,7 @@ internal fun PosterFlowLyrics(
                             )
                         } else {
                             Text(
-                                line.text,
+                                line.text.ifBlank { line.backgroundVocal?.text ?: line.backgroundText.orEmpty() },
                                 color = Color.White,
                                 fontSize = neighbourSp.sp,
                                 fontFamily = fontFamily,

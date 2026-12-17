@@ -24,7 +24,7 @@ import top.yukonga.miuix.kmp.basic.Text
 internal fun ClassicSplitLandscapePlayer(
     song: Song?, embeddedCover: Bitmap?, paletteBitmap: Bitmap?, beautifulLyricsBackground: Boolean, dynamicCoverSource: DynamicCoverSource?,
     isPlaying: Boolean, currentPosition: Long, palette: PlayerPalette, lyrics: List<LyricLine>, currentLyricIndex: Int,
-    showTranslation: Boolean, showPronunciation: Boolean, fontFamily: FontFamily?, translationFontFamily: FontFamily?,
+    showTranslation: Boolean, showPronunciation: Boolean, showRuby: Boolean = true, fontFamily: FontFamily?, translationFontFamily: FontFamily?,
     fontWeight: FontWeight, fontScale: Float, secondaryFontScale: Float, primaryTextSizeSp: Float, secondaryTextSizeSp: Float,
     isFavorite: Boolean, onToggleFavorite: () -> Unit,
     onLyricLineClick: (LyricLine) -> Unit, onLyricLineLongClick: (LyricLine) -> Unit,
@@ -111,7 +111,7 @@ internal fun ClassicSplitLandscapePlayer(
             }
             Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                 AppleMusicLyricsView(lyrics, currentLyricIndex, currentPosition, isPlaying,
-                    showTranslation = showTranslation, showPronunciation = showPronunciation,
+                    showTranslation = showTranslation, showPronunciation = showPronunciation, showRuby = showRuby,
                     fontFamily = fontFamily, translationFontFamily = translationFontFamily, fontWeight = fontWeight,
                     fontScale = fontScale, secondaryFontScale = secondaryFontScale,
                     primaryTextSizeSp = primaryTextSizeSp, secondaryTextSizeSp = secondaryTextSizeSp,

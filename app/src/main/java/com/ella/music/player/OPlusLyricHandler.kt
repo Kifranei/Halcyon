@@ -272,9 +272,17 @@ internal class OPlusLyricHandler(
     private suspend fun loadOplusLyricInfoJson(song: Song, mode: Int): String? {
         val sourceMode = settingsManager.lyricSourceMode.first()
         val offsetMs = settingsManager.lyricOffsetOverrides.first()[song.lyricIdentityKey()] ?: 0L
-        return musicRepository.getLyrics(song, sourceMode)
-            .shiftedBy(offsetMs)
-            .let { lyrics -> OPlusLyricPayload.build(song, lyrics, mode) }
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val loaded = musicRepository.getLoadedLyrics(song, sourceMode)
+        val prepared = com.ella.music.data.lyrics.display.preparePlaybackLyrics(
+            loaded = loaded,
+            song = song,
+            userOffsetMs = offsetMs,
+            preferences = com.ella.music.data.lyrics.display.PlaybackDisplayPreferences(
+                ignoreHeaderTags = ignoreHeaderTags
+            )
+        )
+        return OPlusLyricPayload.build(song, prepared.lines, mode)
     }
 
     private fun Song.oplusLyricCacheKey(mode: Int): String = "$mode:${playbackStackKey()}"

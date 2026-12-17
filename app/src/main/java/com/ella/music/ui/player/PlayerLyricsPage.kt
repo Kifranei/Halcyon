@@ -50,6 +50,8 @@ internal fun LyricsPlayerPage(
     currentPosition: Long,
     showTranslation: Boolean,
     showPronunciation: Boolean,
+    showRuby: Boolean = true,
+    songHasRuby: Boolean = false,
     keepScreenOn: Boolean,
     appleMusicWordLiftEnabled: Boolean,
     lyricFormatAvailability: MusicRepository.LyricFormatAvailability,
@@ -92,6 +94,7 @@ internal fun LyricsPlayerPage(
     onDismissLyrics: () -> Unit,
     onTogglePronunciation: () -> Unit,
     onToggleTranslation: () -> Unit,
+    onToggleRuby: (() -> Unit)? = null,
     onToggleKeepScreenOn: () -> Unit,
     onTogglePerspectiveEffect: () -> Unit,
     onPerspectiveYAngle: (Int) -> Unit,
@@ -223,6 +226,7 @@ internal fun LyricsPlayerPage(
                             pageVisible = pageVisible,
                             showTranslation = showTranslation,
                             showPronunciation = showPronunciation,
+                            showRuby = showRuby,
                             fontFamily = fontFamily,
                             translationFontFamily = translationFontFamily,
                             fontWeight = fontWeight,
@@ -256,6 +260,8 @@ internal fun LyricsPlayerPage(
             show = lyricMenuExpanded,
             showPronunciation = showPronunciation,
             showTranslation = showTranslation,
+            showRuby = showRuby,
+            songHasRuby = songHasRuby,
             keepScreenOn = keepScreenOn,
             perspectiveEffect = perspectiveEffect,
             perspectiveYAngle = perspectiveYAngle,
@@ -269,11 +275,10 @@ internal fun LyricsPlayerPage(
             secondaryTextSizeSp = secondaryTextSizeSp,
             onDismiss = { lyricMenuExpanded = false },
             onTogglePronunciation = {
-                lyricMenuExpanded = false
                 onTogglePronunciation()
             },
+            onToggleRuby = onToggleRuby,
             onToggleTranslation = {
-                lyricMenuExpanded = false
                 onToggleTranslation()
             },
             onToggleKeepScreenOn = {

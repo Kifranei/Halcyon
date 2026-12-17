@@ -996,16 +996,16 @@
     <string name="settings_desktop_lyric_opacity_summary">Уменьшите это значение, чтобы текст стал светлее; значение сохраняется даже при блокировке</string>
     <string name="settings_lyric_unsung_opacity">Непрозрачность неиспетых слов %1$d%%</string>
     <string name="settings_lyric_unsung_opacity_summary">Регулирует непрозрачность ещё не испетых слов в строке караоке</string>
-    <string name="settings_player_lyric_focus_position">Позиция текущей строки текста %1$.2f%%</string>
+    <string name="settings_player_lyric_focus_position">Позиция текущей строки текста</string>
     <string name="settings_player_lyric_focus_position_summary">Определяет вертикальную привязку текущей строки текста в области слов</string>
     <string name="settings_player_lyric_block_align">Вертикальное положение строки текста</string>
     <string name="settings_player_lyric_block_align_summary">Выберите, какая точка текущей строки окажется на позиции фокуса</string>
     <string name="settings_player_lyric_block_align_top">По верхнему краю</string>
     <string name="settings_player_lyric_block_align_bottom">По нижнему краю</string>
     <string name="settings_player_lyric_block_align_primary">По основной строке</string>
-    <string name="settings_player_lyric_unsung_opacity">Непрозрачность текущей строки без пословной разметки %1$.1f%%</string>
+    <string name="settings_player_lyric_unsung_opacity">Непрозрачность текущей строки без пословной разметки</string>
     <string name="settings_player_lyric_unsung_opacity_summary">Непрозрачность всей текущей строки, когда у неё нет пословной разметки</string>
-    <string name="settings_player_lyric_dimmed_opacity">Непрозрачность неактивных строк %1$.1f%%</string>
+    <string name="settings_player_lyric_dimmed_opacity">Непрозрачность неактивных строк</string>
     <string name="settings_player_lyric_dimmed_opacity_summary">Базовая непрозрачность неактивных строк; более далёкие строки по-прежнему затухают пропорционально</string>
     <string name="settings_player_lyric_faux_word_timing">Караоке-режим для построчных текстов</string>
     <string name="settings_player_lyric_faux_word_timing_summary">Распределяет длительность строки по синтезированным словам, чтобы текст подсвечивался как в караоке</string>
@@ -1111,6 +1111,7 @@
     <string name="player_quick_more">Подробнее</string>
     <string name="player_queue_title">Сейчас играю в очереди</string>
     <string name="player_show_pronunciation">Показать произношение</string>
+    <string name="player_show_ruby">Показать руби</string>
     <string name="player_pronunciation_below">Произношение снизу</string>
     <string name="player_show_translation">Показать перевод</string>
     <string name="player_enable_keep_screen_on">Включить экран текстов песен всегда включенным</string>

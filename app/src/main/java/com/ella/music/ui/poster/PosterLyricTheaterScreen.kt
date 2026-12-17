@@ -58,6 +58,7 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
     val playing by playerViewModel.isPlaying.collectAsState()
     val translation by playerViewModel.showLyricTranslation.collectAsState()
     val pronunciation by playerViewModel.showLyricPronunciation.collectAsState()
+    val ruby by playerViewModel.showLyricRuby.collectAsState()
     val position = rememberLyricFramePosition(sampled, playing)
     val time = rememberPosterSceneTime(playing)
     val scope = rememberCoroutineScope()
@@ -94,6 +95,7 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
         PosterLyricScene(style, lyrics, index, position, time, song?.title.orEmpty(), translation, pronunciation,
             fontFamily = fonts.originalFontFamily, translationFontFamily = fonts.translationFontFamily,
             fontWeight = fonts.fontWeight, fontScale = fonts.fontScale, wordLiftEnabled = wordLift,
+            showRuby = ruby,
             modifier = Modifier.fillMaxSize())
         if (controlsVisible) {
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()

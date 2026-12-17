@@ -1,10 +1,12 @@
 package com.ella.music.player
 
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -227,5 +229,58 @@ class LiveLyricNotificationTextTest {
         )
         assertEquals("你好", fallback?.lyric)
         assertEquals(-1, fallback?.wordIndex)
+    }
+
+    @Test
+    fun combinedLineDoesNotLeakBackgroundTranslationAndStandaloneBackgroundUsesItsOwnTranslation() {
+        val combined = LyricLine(
+            timeMs = 129_880L,
+            endMs = 132_646L,
+            text = "誰が望んでた",
+            words = listOf(LyricWord("誰が望んでた", 129_880L, 132_646L)),
+            translation = null,
+            backgroundText = "君を",
+            backgroundWords = listOf(LyricWord("君を", 128_603L, 129_400L)),
+            backgroundTranslation = "((对你))",
+            backgroundStartMs = 128_603L,
+            backgroundEndMs = 129_400L,
+            backgroundVocal = LyricBackgroundVocal(
+                text = "君を",
+                words = listOf(LyricWord("君を", 128_603L, 129_400L)),
+                translation = "((对你))",
+                startMs = 128_603L,
+                endMs = 129_400L
+            ),
+            isTtml = true
+        )
+
+        assertNull(
+            buildLiveLyricSecondaryText(
+                combined,
+                SettingsManager.LIVE_UPDATE_LYRIC_SECONDARY_MODE_TRANSLATION
+            )
+        )
+        val combinedTranslationMode = buildLiveLyricNotificationText(
+            line = combined,
+            mode = SettingsManager.LIVE_UPDATE_LYRIC_MODE_TRANSLATION,
+            positionMs = 130_000L
+        )
+        assertEquals("誰が望んでた", combinedTranslationMode?.lyric)
+        assertEquals("誰が望んでた", combinedTranslationMode?.fullLyric)
+
+        val standaloneBg = combined.copy(text = "", words = emptyList())
+        assertEquals(
+            "((对你))",
+            buildLiveLyricSecondaryText(
+                standaloneBg,
+                SettingsManager.LIVE_UPDATE_LYRIC_SECONDARY_MODE_TRANSLATION
+            )
+        )
+        val standaloneTranslationMode = buildLiveLyricNotificationText(
+            line = standaloneBg,
+            mode = SettingsManager.LIVE_UPDATE_LYRIC_MODE_TRANSLATION,
+            positionMs = 129_000L
+        )
+        assertEquals("((对你))", standaloneTranslationMode?.lyric)
     }
 }

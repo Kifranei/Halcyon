@@ -52,7 +52,12 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.display.PronunciationPlacement
+import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
+import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.LyricRubyPart
+import com.ella.music.data.model.LyricRubySegment
 import com.ella.music.data.model.LyricWord
 import com.ella.music.ui.components.loadAndroidTypeface
 import com.ella.music.ui.player.AppleMusicLyricSecondaryRowSpacing
@@ -104,6 +109,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
     /** Whether any line of the current lyric set carries pronunciation/translation (#727). */
     private var songHasPronunciation by mutableStateOf(false)
     private var songHasTranslation by mutableStateOf(false)
+    private var showRuby by mutableStateOf(true)
     private var lyricFontPath by mutableStateOf("")
     private var lyricFontWeight by mutableIntStateOf(800)
     private var lyricFontItalic by mutableStateOf(false)
@@ -299,14 +305,35 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         interludeStartMs: Long = -1L,
         interludeEndMs: Long = -1L,
         songHasPronunciation: Boolean = false,
-        songHasTranslation: Boolean = false
+        songHasTranslation: Boolean = false,
+        showRuby: Boolean = true,
+        hasExplicitRuby: Boolean = false,
+        wordRubies: List<String> = emptyList(),
+        backgroundWordRubies: List<String> = emptyList(),
+        rubySegmentBases: List<String> = emptyList(),
+        rubySegmentRubies: List<String> = emptyList(),
+        backgroundRubySegmentBases: List<String> = emptyList(),
+        backgroundRubySegmentRubies: List<String> = emptyList(),
+        backgroundBeforePrimary: Boolean = false,
+        backgroundPronunciation: String = "",
+        backgroundHasExplicitRuby: Boolean = false,
+        sourceLineId: String? = null,
+        vocalId: String? = null
     ) {
         this.songHasPronunciation = songHasPronunciation
         this.songHasTranslation = songHasTranslation
+        this.showRuby = showRuby
         currentPositionMs = positionMs
         currentInterlude = if (interludeStartMs >= 0L && interludeEndMs > interludeStartMs)
             com.ella.music.ui.player.AppleMusicInterlude(interludeStartMs, interludeEndMs, 0) else null
-        val rawWords = buildLyricWords(wordTexts, wordStarts, wordEnds)
+        val rawWords = buildLyricWords(wordTexts, wordStarts, wordEnds).mapIndexed { index, word ->
+            val rubyText = wordRubies.getOrNull(index).orEmpty()
+            if (rubyText.isNotBlank()) {
+                word.copy(ruby = listOf(LyricRubyPart(rubyText, word.startMs, word.endMs)))
+            } else {
+                word
+            }
+        }
         val pronunciationWords = buildLyricWords(
             pronunciationWordTexts,
             pronunciationWordStarts,
@@ -316,7 +343,14 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
             backgroundWordTexts,
             backgroundWordStarts,
             backgroundWordEnds
-        )
+        ).mapIndexed { index, word ->
+            val rubyText = backgroundWordRubies.getOrNull(index).orEmpty()
+            if (rubyText.isNotBlank()) {
+                word.copy(ruby = listOf(LyricRubyPart(rubyText, word.startMs, word.endMs)))
+            } else {
+                word
+            }
+        }
         val inferredStart = sequenceOf(
             lineStartMs.takeIf { it >= 0L },
             rawWords.minOfOrNull { it.startMs },
@@ -368,12 +402,25 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         statusBarPronunciationText = inferredPronunciation.normalizeDesktopStatusBarSecondaryText()
         statusBarPronunciationWords = pronunciationWords
 
+        val rebuiltRubySegments = buildDesktopLyricRubySegments(rubySegmentBases, rubySegmentRubies)
+        val rebuiltBackgroundRubySegments = buildDesktopLyricRubySegments(
+            backgroundRubySegmentBases,
+            backgroundRubySegmentRubies
+        )
+        val resolvedHasExplicitRuby = hasExplicitRuby ||
+            words.any { it.ruby.isNotEmpty() } ||
+            rebuiltRubySegments.any { it.ruby.isNotEmpty() }
+        val resolvedBackgroundHasExplicitRuby = backgroundHasExplicitRuby ||
+            backgroundWords.any { it.ruby.isNotEmpty() } ||
+            rebuiltBackgroundRubySegments.any { it.ruby.isNotEmpty() }
+
         val mainText = text.ifBlank { backgroundText }.ifBlank { "♪" }
         val rebuilt = if (statusBarMode) {
+            val useBackgroundAsMain = text.isBlank() && backgroundText.isNotBlank()
             LyricLine(
                 timeMs = inferredStart,
                 text = mainText,
-                words = if (text.isBlank() && backgroundText.isNotBlank()) backgroundWords else words,
+                words = if (useBackgroundAsMain) backgroundWords else words,
                 // The status-bar renderer owns its selected secondary line.  Keeping it out of
                 // LyricLine prevents Compose from rendering it twice when the merge preference
                 // changes while this lyric is still active.
@@ -381,9 +428,23 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                 pronunciation = null,
                 pronunciationWords = emptyList(),
                 isTtml = isTtml,
-                endMs = inferredEnd
+                endMs = inferredEnd,
+                hasExplicitRuby = if (useBackgroundAsMain) resolvedBackgroundHasExplicitRuby else resolvedHasExplicitRuby,
+                rubySegments = if (useBackgroundAsMain) rebuiltBackgroundRubySegments else rebuiltRubySegments
             )
         } else {
+            val bgVocal = if (backgroundText.isNotBlank()) {
+                LyricBackgroundVocal(
+                    text = backgroundText,
+                    words = backgroundWords,
+                    rubySegments = rebuiltBackgroundRubySegments,
+                    translation = displayBackgroundTranslation.takeIf { it.isNotBlank() },
+                    pronunciation = backgroundPronunciation.takeIf { it.isNotBlank() },
+                    startMs = backgroundStartMs ?: inferredStart,
+                    endMs = backgroundEndMs ?: inferredEnd,
+                    hasExplicitRuby = resolvedBackgroundHasExplicitRuby
+                )
+            } else null
             LyricLine(
                 timeMs = inferredStart,
                 text = text,
@@ -398,7 +459,13 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                 backgroundStartMs = backgroundStartMs,
                 backgroundEndMs = backgroundEndMs,
                 isTtml = isTtml,
-                endMs = inferredEnd
+                endMs = inferredEnd,
+                sourceLineId = sourceLineId,
+                vocalId = vocalId,
+                hasExplicitRuby = resolvedHasExplicitRuby,
+                rubySegments = rebuiltRubySegments,
+                backgroundBeforePrimary = backgroundBeforePrimary,
+                backgroundVocal = bgVocal
             )
         }
         // #815 ⑥-①: the bridge re-sends the same line every ~250 ms as a position anchor. Only
@@ -490,30 +557,21 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                 (14f * fontScale * translationScale * 1.28f).sp.toPx()
             }
             val rowGapPx = with(density) { AppleMusicLyricSecondaryRowSpacing.toPx() }
-            val pronunciation = line.pronunciation.orEmpty()
-            val annotatableBase = line.text.ifBlank { line.backgroundText.orEmpty() }
-                .needsPhoneticAnnotation()
-            val timedKanaReading = line.pronunciationWords.any { it.endMs > it.startMs } &&
-                line.pronunciationWords.all { isInlineRubyPronunciation(it.text) }
-            val inlineRuby = pronunciation.isNotBlank() && (annotatableBase || timedKanaReading) &&
-                (line.pronunciationWords.isNotEmpty() || isInlineRubyPronunciation(pronunciation))
-            // Above the primary row: a visible pronunciation row, or the song-wide reserved
-            // slot (#727). An inline ruby annotation lives inside the word boxes and takes no
-            // stacked row of its own.
-            val aboveSlotPx = if (!inlineRuby &&
-                (pronunciation.isNotBlank() || songHasPronunciation)) {
+            val placement = resolvePronunciationPlacement(line = line, showPronunciation = true)
+            val inlineRuby = placement == PronunciationPlacement.INLINE_RUBY
+            var aboveSlotPx = if (!inlineRuby &&
+                (placement == PronunciationPlacement.SEPARATE_ROW || songHasPronunciation)) {
                 secondaryRowPx + rowGapPx
             } else 0f
-            // Below: the translation row (shown or reserved) plus an optional
-            // background-vocal stack.
             var belowSlotPx = if (!line.translation.isNullOrBlank() || songHasTranslation) {
                 secondaryRowPx + rowGapPx
             } else 0f
             if (!line.backgroundText.isNullOrBlank() && line.text.isNotBlank()) {
-                belowSlotPx += secondaryRowPx + with(density) { 4.dp.toPx() }
-                if (!line.backgroundTranslation.isNullOrBlank()) {
-                    belowSlotPx += secondaryRowPx + with(density) { 2.dp.toPx() }
+                var bgPx = secondaryRowPx + with(density) { 4.dp.toPx() }
+                if (!(line.backgroundVocal?.translation ?: line.backgroundTranslation).isNullOrBlank()) {
+                    bgPx += secondaryRowPx + with(density) { 2.dp.toPx() }
                 }
+                if (line.backgroundBeforePrimary) aboveSlotPx += bgPx else belowSlotPx += bgPx
             }
             (belowSlotPx - aboveSlotPx) / 2f
         } else 0f
@@ -580,6 +638,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                     // for the desktop floating-window renderer.
                     showTranslation = !statusBarMode,
                     showPronunciation = !statusBarMode,
+                    showRuby = showRuby && !statusBarMode,
                     fontFamily = fontFamily,
                     fontWeight = FontWeight(lyricFontWeight),
                     fontScale = fontScale,
@@ -730,3 +789,17 @@ private class DesktopComposeLifecycleOwner :
  */
 internal fun String.normalizeDesktopStatusBarSecondaryText(): String =
     trim().replace(Regex("\\s+"), " ")
+
+internal fun buildDesktopLyricRubySegments(
+    bases: List<String>,
+    rubies: List<String>
+): List<LyricRubySegment> {
+    if (bases.isEmpty()) return emptyList()
+    return bases.mapIndexed { index, base ->
+        val rubyText = rubies.getOrNull(index).orEmpty()
+        LyricRubySegment(
+            baseText = base,
+            ruby = if (rubyText.isNotBlank()) listOf(LyricRubyPart(rubyText)) else emptyList()
+        )
+    }
+}
