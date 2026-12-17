@@ -17,7 +17,7 @@ class SuperLyricBridge {
     private var enabled = false
     private var registered = false
     private var secondaryMode = SecondaryMode.Translation
-    private var lastKey: String? = null
+    private var lastKey: SuperLyricDedupKey? = null
     private var lastSongKey: String? = null
     private var lastSong: Song? = null
     private var consecutiveFailures = 0
@@ -59,19 +59,7 @@ class SuperLyricBridge {
         if (!enabled || line == null) return
         val projected = line.toExternalLyricLine(fallbackDurationMs = 3_000L) ?: return
         val song = lastSong
-        val secondaryText = projected.secondaryTextForSuperLyric(showTranslation)
-        val key = listOf(
-            song?.id,
-            projected.primary.text,
-            projected.primary.startMs,
-            projected.primary.endMs,
-            projected.secondary?.text.orEmpty(),
-            projected.secondary?.startMs ?: -1L,
-            projected.secondary?.endMs ?: -1L,
-            secondaryMode,
-            showTranslation,
-            secondaryText.orEmpty()
-        ).joinToString("|")
+        val key = buildDedupKey(song, projected, showTranslation)
         if (!force && key == lastKey) return
         if (!register()) return
         runCatching {
@@ -115,6 +103,35 @@ class SuperLyricBridge {
             SecondaryMode.Pronunciation -> primary.pronunciation
         }
     }
+
+    internal data class SuperLyricDedupKey(
+        val songId: Long?,
+        val projected: ExternalLyricLine,
+        val secondaryMode: SecondaryMode,
+        val showTranslation: Boolean,
+        val secondaryText: String?
+    )
+
+    internal fun dedupKeyFor(
+        song: Song?,
+        line: LyricLine,
+        showTranslation: Boolean
+    ): SuperLyricDedupKey? {
+        val projected = line.toExternalLyricLine(fallbackDurationMs = 3_000L) ?: return null
+        return buildDedupKey(song, projected, showTranslation)
+    }
+
+    private fun buildDedupKey(
+        song: Song?,
+        projected: ExternalLyricLine,
+        showTranslation: Boolean
+    ): SuperLyricDedupKey = SuperLyricDedupKey(
+        songId = song?.id,
+        projected = projected,
+        secondaryMode = secondaryMode,
+        showTranslation = showTranslation,
+        secondaryText = projected.secondaryTextForSuperLyric(showTranslation)
+    )
 
     internal fun dataForLine(
         song: Song?,

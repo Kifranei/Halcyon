@@ -2,8 +2,6 @@ package com.ella.music.viewmodel
 
 import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.backgroundVocalEndMs
-import com.ella.music.data.model.backgroundVocalStartMs
 
 internal fun List<LyricLine>.bluetoothPayloadAt(
     index: Int,
@@ -90,27 +88,22 @@ internal fun compactLyricLineAt(
 internal fun LyricLine.resolveForCompactVocalRole(vocalRole: CompactVocalRole): LyricLine {
     val useBackground = vocalRole == CompactVocalRole.BACKGROUND || text.isBlank()
     if (!useBackground) return this
-    val bgText = (backgroundVocal?.text ?: backgroundText)?.takeIf { it.isNotBlank() } ?: return this
-    val bgWords = backgroundVocal?.words?.ifEmpty { backgroundWords } ?: backgroundWords
-    val bgStart = backgroundVocalStartMs() ?: timeMs
-    val bgEnd = backgroundVocalEndMs() ?: endMs
-    val bgTranslation = backgroundVocal?.translation
-        ?: backgroundTranslation
-        ?: translation.takeIf { text.isBlank() }
-    val bgPronunciation = backgroundVocal?.pronunciation
-        ?: pronunciation.takeIf { text.isBlank() }
-    val bgPronunciationWords = backgroundVocal?.pronunciationWords
-        ?.takeIf { it.isNotEmpty() }
-        ?: if (text.isBlank()) pronunciationWords else emptyList()
+    if (backgroundText.isNullOrBlank() && backgroundVocal?.text.isNullOrBlank()) return this
+    val bg = toExternalVocalTrack(CompactVocalRole.BACKGROUND) ?: return this
+    val hasExplicitBgEnd = backgroundEndMs != null ||
+        backgroundVocal?.endMs != null ||
+        backgroundWords.isNotEmpty() ||
+        backgroundVocal?.words?.isNotEmpty() == true ||
+        (text.isBlank() && endMs != null)
     return copy(
-        timeMs = bgStart,
-        text = bgText,
-        words = bgWords,
-        translation = bgTranslation,
-        pronunciation = bgPronunciation,
-        pronunciationWords = bgPronunciationWords,
-        endMs = bgEnd,
-        hasExplicitWordTiming = bgWords.size > 1,
+        timeMs = bg.startMs,
+        text = bg.text,
+        words = bg.words,
+        translation = bg.translation,
+        pronunciation = bg.pronunciation,
+        pronunciationWords = bg.pronunciationWords,
+        endMs = if (hasExplicitBgEnd) bg.endMs else null,
+        hasExplicitWordTiming = bg.words.size > 1,
         backgroundText = null,
         backgroundWords = emptyList(),
         backgroundTranslation = null,

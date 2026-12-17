@@ -998,13 +998,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     playerManager.updatePosition()
                     enforceAbRepeat()
                     updateCurrentLyricIndex()
-                    PlaybackWidgetUpdater.updateLyrics(
-                        context = getApplication<Application>(),
-                        song = currentSong.value,
-                        line = loadedLyricsForCurrentSong().getOrNull(_currentLyricIndex.value),
-                        positionMs = playerManager.currentPosition.value,
-                        isPlaying = isPlaying.value
-                    )
                     updatePlaybackStats()
                     updateSleepTimer()
 
@@ -1265,6 +1258,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             // The backing list may still contain the previous song while the replacement is being
             // fetched. Never advance/send that list against the new song's position.
             if (_currentLyricIndex.value != -1) _currentLyricIndex.value = -1
+            PlaybackWidgetUpdater.updateLyrics(
+                context = getApplication<Application>(),
+                song = currentSong.value,
+                line = null,
+                positionMs = playerManager.currentPosition.value,
+                isPlaying = isPlaying.value
+            )
             OriginOsMediaIslandLyrics.clear()
             liveLyricNotificationBridge.clear()
             lastLiveUpdateLyricPayload = null
@@ -1274,6 +1274,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         val currentLyrics = _lyrics.value
         if (currentLyrics.isEmpty()) {
+            PlaybackWidgetUpdater.updateLyrics(
+                context = getApplication<Application>(),
+                song = currentSong.value,
+                line = null,
+                positionMs = playerManager.currentPosition.value,
+                isPlaying = isPlaying.value
+            )
             OriginOsMediaIslandLyrics.clear()
             liveLyricNotificationBridge.clear()
             lastLiveUpdateLyricPayload = null
@@ -1341,11 +1348,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             sendLiveUpdateLyric(compactIndex, currentLyrics, effectivePosition, compactVocalRole)
             sendXiaomiSuperIslandLyric(compactIndex, currentLyrics, effectivePosition, compactVocalRole)
         }
+        val compactLine = currentLyrics.getOrNull(compactIndex)?.resolveForCompactVocalRole(compactVocalRole)
+        PlaybackWidgetUpdater.updateLyrics(
+            context = getApplication<Application>(),
+            song = currentSong.value,
+            line = compactLine,
+            positionMs = effectivePosition,
+            isPlaying = isPlaying.value
+        )
         // Whole-line island text is independent of notification/translation lyric settings.
         // StateFlow suppresses the unchanged line during the existing position ticker.
         OriginOsMediaIslandLyrics.update(
             currentSong.value,
-            currentLyrics.getOrNull(compactIndex)?.resolveForCompactVocalRole(compactVocalRole)
+            compactLine
         )
         lastLyricPositionSongKey = songKey
         lastLyricPositionMs = effectivePosition
@@ -1922,13 +1937,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             suppressLeadingZero = suppressLeadingZero
         ).index
         _currentLyricIndex.value = index
+        val compactLine = compactLyricLineAt(
+            positionMs = positionMs,
+            lyrics = lyrics,
+            suppressLeadingZero = suppressLeadingZero
+        )
+        PlaybackWidgetUpdater.updateLyrics(
+            context = getApplication<Application>(),
+            song = currentSong.value,
+            line = compactLine,
+            positionMs = positionMs,
+            isPlaying = isPlaying.value
+        )
         OriginOsMediaIslandLyrics.update(
             currentSong.value,
-            compactLyricLineAt(
-                positionMs = positionMs,
-                lyrics = lyrics,
-                suppressLeadingZero = suppressLeadingZero
-            )
+            compactLine
         )
         scheduleSeekExternalLyricSync(positionMs)
     }
@@ -1954,7 +1977,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             superLyricBridge.sendLyric(
                 line = line,
                 positionMs = positionMs,
-                showTranslation = _showLyricTranslation.value && superLyricTranslationEnabled
+                showTranslation = _showLyricTranslation.value && superLyricTranslationEnabled,
+                force = true
             )
         }
     }

@@ -164,6 +164,37 @@ internal object PlaybackWidgetUpdater {
         updateProgressLoop(appContext, player)
     }
 
+    internal data class WidgetLyricSnapshot(
+        val text: String,
+        val translation: String,
+        val wordIndex: Int
+    )
+
+    private data class ResolvedWidgetLyric(
+        val snapshot: WidgetLyricSnapshot,
+        val startMs: Long,
+        val words: List<LyricWord>
+    )
+
+    internal fun resolveWidgetLyricSnapshot(line: LyricLine?, positionMs: Long): WidgetLyricSnapshot? =
+        resolveWidgetLyricData(line, positionMs)?.snapshot
+
+    private fun resolveWidgetLyricData(line: LyricLine?, positionMs: Long): ResolvedWidgetLyric? {
+        val track = line?.toExternalVocalTrack() ?: return null
+        val primaryText = track.text.takeIf(String::isNotBlank) ?: return null
+        val translation = track.translation?.takeIf(String::isNotBlank).orEmpty()
+        val wordIndex = activeLyricWordIndex(track.words, positionMs)
+        return ResolvedWidgetLyric(
+            snapshot = WidgetLyricSnapshot(
+                text = primaryText,
+                translation = translation,
+                wordIndex = wordIndex
+            ),
+            startMs = track.startMs,
+            words = track.words
+        )
+    }
+
     /**
      * Updates the line shown by the widget.  Word-timed lyrics are rendered with the currently
      * sung word highlighted; line-only lyrics remain readable as a normal single line.
@@ -177,9 +208,8 @@ internal object PlaybackWidgetUpdater {
         isPlaying: Boolean
     ) {
         val appContext = context.applicationContext
-        val track = line?.toExternalVocalTrack()
-        val primaryText = track?.text?.takeIf(String::isNotBlank)
-        if (song == null || track == null || primaryText == null) {
+        val resolved = if (song != null) resolveWidgetLyricData(line, positionMs) else null
+        if (song == null || resolved == null) {
             if (prefs(appContext).getString(KEY_LYRIC_TEXT, null).isNullOrBlank()) {
                 lastLyricSignature = null
                 lastLyricUpdateElapsedMs = 0L
@@ -190,12 +220,14 @@ internal object PlaybackWidgetUpdater {
         }
 
         val songKey = widgetSongKey(song)
-        val wordIndex = activeLyricWordIndex(track.words, positionMs)
-        val translation = track.translation?.takeIf(String::isNotBlank).orEmpty()
+        val snapshot = resolved.snapshot
+        val primaryText = snapshot.text
+        val translation = snapshot.translation
+        val wordIndex = snapshot.wordIndex
         val preferences = prefs(appContext)
         val signature = listOf(
             songKey,
-            track.startMs,
+            resolved.startMs,
             primaryText,
             translation,
             wordIndex,
@@ -222,7 +254,7 @@ internal object PlaybackWidgetUpdater {
         lastLyricSignature = signature
         lastLyricUpdateElapsedMs = nowElapsedMs
 
-        val rendered = renderLyric(primaryText, translation, track.words, wordIndex)
+        val rendered = renderLyric(primaryText, translation, resolved.words, wordIndex)
         scope.launch(widgetLane) {
             if (hasWidgets(appContext)) {
                 updateLyricViews(appContext, rendered, visible = true)
