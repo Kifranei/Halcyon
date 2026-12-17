@@ -3,11 +3,9 @@ package com.ella.music.player
 import android.content.Context
 import android.util.Log
 import com.ella.music.R
+import com.ella.music.data.lyrics.display.toExternalLyricLine
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
-import com.ella.music.data.model.primaryEndMs
-import com.ella.music.viewmodel.CompactVocalRole
-import com.ella.music.viewmodel.resolveForCompactVocalRole
 import io.github.proify.lyricon.lyric.model.LyricWord
 import io.github.proify.lyricon.lyric.model.RichLyricLine
 import io.github.proify.lyricon.provider.LyriconFactory
@@ -184,31 +182,15 @@ internal fun buildLyriconSignature(
     lyrics: List<LyricLine>,
     secondaryMode: LyriconBridge.SecondaryMode
 ): String {
+    val projectedLines = lyrics.mapIndexedNotNull { index, rawLine ->
+        rawLine.toExternalLyricLine(
+            nextLine = lyrics.getOrNull(index + 1),
+            fallbackDurationMs = 3_000L
+        )
+    }
     var lyricHash = 17
-    lyrics.forEach { line ->
-        lyricHash = 31 * lyricHash + line.timeMs.hashCode()
-        lyricHash = 31 * lyricHash + line.endMs.hashCode()
-        lyricHash = 31 * lyricHash + line.text.hashCode()
-        lyricHash = 31 * lyricHash + line.translation.hashCode()
-        lyricHash = 31 * lyricHash + line.pronunciation.hashCode()
-        lyricHash = 31 * lyricHash + line.backgroundText.hashCode()
-        lyricHash = 31 * lyricHash + line.backgroundTranslation.hashCode()
-        lyricHash = 31 * lyricHash + line.backgroundStartMs.hashCode()
-        lyricHash = 31 * lyricHash + line.backgroundEndMs.hashCode()
-        lyricHash = 31 * lyricHash + line.backgroundVocal?.startMs.hashCode()
-        lyricHash = 31 * lyricHash + line.backgroundVocal?.endMs.hashCode()
-        lyricHash = 31 * lyricHash + line.backgroundVocal?.pronunciation.hashCode()
-        lyricHash = 31 * lyricHash + line.backgroundVocal?.translation.hashCode()
-        line.words.forEach { word ->
-            lyricHash = 31 * lyricHash + word.text.hashCode()
-            lyricHash = 31 * lyricHash + word.startMs.hashCode()
-            lyricHash = 31 * lyricHash + word.endMs.hashCode()
-        }
-        line.backgroundWords.forEach { word ->
-            lyricHash = 31 * lyricHash + word.text.hashCode()
-            lyricHash = 31 * lyricHash + word.startMs.hashCode()
-            lyricHash = 31 * lyricHash + word.endMs.hashCode()
-        }
+    projectedLines.forEach { line ->
+        lyricHash = 31 * lyricHash + line.hashCode()
     }
     return listOf(
         song.id,
@@ -216,7 +198,7 @@ internal fun buildLyriconSignature(
         song.artist,
         song.duration,
         song.path,
-        lyrics.size,
+        projectedLines.size,
         lyricHash,
         secondaryMode
     ).joinToString("|")
@@ -226,94 +208,50 @@ internal fun buildLyriconRichLines(
     lyrics: List<LyricLine>,
     secondaryMode: LyriconBridge.SecondaryMode
 ): List<RichLyricLine> {
-    return lyrics.mapIndexed { index, rawLine ->
-        // Only standalone background vocals (blank primary text) are promoted to primary fields;
-        // combined lead + background lines keep both tracks and their original begin/word timings.
-        val line = if (rawLine.text.isBlank()) {
-            rawLine.resolveForCompactVocalRole(CompactVocalRole.BACKGROUND)
-        } else {
-            rawLine
-        }
-        val words = line.words.withLineSpacing(line.text).map { word ->
-            LyricWord(
-                text = word.text,
-                begin = word.startMs,
-                end = word.endMs
-            )
-        }
-        val bgText = line.backgroundText ?: line.backgroundVocal?.text
-        val bgWordsSource = line.backgroundWords.ifEmpty { line.backgroundVocal?.words.orEmpty() }
-        val backgroundWords = bgWordsSource.withLineSpacing(bgText.orEmpty()).map { word ->
-            LyricWord(
-                text = word.text,
-                begin = word.startMs,
-                end = word.endMs
-            )
-        }
-
-        val nextLineTime = line.primaryEndMs(
+    return lyrics.mapIndexedNotNull { index, rawLine ->
+        val projected = rawLine.toExternalLyricLine(
             nextLine = lyrics.getOrNull(index + 1),
             fallbackDurationMs = 3_000L
-        )
+        ) ?: return@mapIndexedNotNull null
+        val primary = projected.primary
+        val words = primary.wordsWithLineSpacing().map { word ->
+            LyricWord(
+                text = word.text,
+                begin = word.startMs,
+                end = word.endMs
+            )
+        }
+        val secondaryTrack = projected.secondary
+        val secondaryWords = secondaryTrack?.wordsWithLineSpacing()?.map { word ->
+            LyricWord(
+                text = word.text,
+                begin = word.startMs,
+                end = word.endMs
+            )
+        }.orEmpty()
+
+        val translation = when (secondaryMode) {
+            LyriconBridge.SecondaryMode.Off -> null
+            LyriconBridge.SecondaryMode.Translation -> primary.translation
+            LyriconBridge.SecondaryMode.Pronunciation -> primary.pronunciation
+        }
+        val roma = when (secondaryMode) {
+            LyriconBridge.SecondaryMode.Pronunciation -> primary.pronunciation
+            else -> null
+        }
+
+        val lineEnd = maxOf(primary.endMs, secondaryTrack?.endMs ?: primary.endMs)
 
         RichLyricLine(
-            begin = line.timeMs,
-            end = nextLineTime,
-            isAlignedRight = line.agent.equals("v2", ignoreCase = true),
-            text = line.text,
+            begin = primary.startMs,
+            end = lineEnd,
+            isAlignedRight = projected.agent.equals("v2", ignoreCase = true),
+            text = primary.text,
             words = words.ifEmpty { null },
-            secondary = bgText,
-            secondaryWords = backgroundWords.ifEmpty { null },
-            translation = line.secondaryTranslationForLyricon(secondaryMode),
-            roma = line.romaForLyricon(secondaryMode)
+            secondary = secondaryTrack?.text,
+            secondaryWords = secondaryWords.ifEmpty { null },
+            translation = translation,
+            roma = roma
         )
     }
-}
-
-private fun LyricLine.secondaryTranslationForLyricon(
-    secondaryMode: LyriconBridge.SecondaryMode,
-    overrideTranslation: String? = null
-): String? {
-    return when (secondaryMode) {
-        LyriconBridge.SecondaryMode.Off -> null
-        LyriconBridge.SecondaryMode.Translation -> overrideTranslation ?: translation ?: backgroundTranslation
-        LyriconBridge.SecondaryMode.Pronunciation -> pronunciation?.takeIf { it.isNotBlank() }
-    }
-}
-
-private fun LyricLine.romaForLyricon(secondaryMode: LyriconBridge.SecondaryMode): String? {
-    return when (secondaryMode) {
-        LyriconBridge.SecondaryMode.Pronunciation -> pronunciation?.takeIf { it.isNotBlank() }
-        else -> null
-    }
-}
-
-private fun List<com.ella.music.data.model.LyricWord>.withLineSpacing(
-    lineText: String
-): List<com.ella.music.data.model.LyricWord> {
-    if (isEmpty() || lineText.isBlank() || !lineText.any { it.isWhitespace() }) return this
-
-    val result = mutableListOf<com.ella.music.data.model.LyricWord>()
-    var cursor = 0
-
-    forEachIndexed { index, word ->
-        val start = lineText.indexOf(word.text, startIndex = cursor)
-        if (start < 0) {
-            result += word
-            return@forEachIndexed
-        }
-
-        val end = start + word.text.length
-        val nextText = getOrNull(index + 1)?.text
-        val nextStart = if (nextText != null) lineText.indexOf(nextText, startIndex = end) else -1
-        val suffix = when {
-            nextStart > end -> lineText.substring(end, nextStart)
-            nextText == null && end < lineText.length -> lineText.substring(end)
-            else -> ""
-        }
-        result += word.copy(text = word.text + suffix)
-        cursor = end + suffix.length
-    }
-
-    return result.takeIf { it.size == size } ?: this
 }

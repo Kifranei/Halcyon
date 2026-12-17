@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import cn.lyric.getter.api.API
 import cn.lyric.getter.api.data.ExtraData
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 
 class LyricGetterBridge(context: Context) {
@@ -22,10 +23,25 @@ class LyricGetterBridge(context: Context) {
 
     fun sendLyric(line: LyricLine?, force: Boolean = false) {
         if (!enabled) return
-        val text = line.originalTextForLyricGetter() ?: return
-        val payload = "${line?.timeMs}:$text"
+        val track = line?.toExternalVocalTrack() ?: return
+        val text = track.text.trim().takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() } ?: return
+        val payload = "${track.startMs}:$text"
         if (!force && payload == lastPayload) return
         lastPayload = payload
+
+        val hasExplicitTiming = if (line.text.isBlank()) {
+            line.backgroundEndMs != null ||
+                line.backgroundVocal?.endMs != null ||
+                line.endMs != null ||
+                track.words.isNotEmpty()
+        } else {
+            line.endMs != null || track.words.isNotEmpty()
+        }
+        val delayMs = if (hasExplicitTiming) {
+            track.durationMs.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+        } else {
+            0
+        }
 
         runCatching {
             api.sendLyric(
@@ -34,7 +50,7 @@ class LyricGetterBridge(context: Context) {
                     this.packageName = this@LyricGetterBridge.packageName
                     base64Icon = ""
                     useOwnMusicController = false
-                    delay = line?.displayDurationMs()?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: 0
+                    delay = delayMs
                 }
             )
         }.onFailure {
@@ -47,16 +63,6 @@ class LyricGetterBridge(context: Context) {
         lastPayload = null
         runCatching { api.clearLyric() }
             .onFailure { Log.w(TAG, "Failed to clear Lyric Getter lyric", it) }
-    }
-
-    private fun LyricLine?.originalTextForLyricGetter(): String? {
-        val text = this?.text?.trim().orEmpty().ifBlank { this?.backgroundText?.trim().orEmpty() }
-        return text.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-    }
-
-    private fun LyricLine.displayDurationMs(): Long? {
-        val end = endMs ?: words.maxOfOrNull { it.endMs }
-        return end?.minus(timeMs)?.takeIf { it > 0 }
     }
 
     private fun String.isMusicSymbolOnly(): Boolean =

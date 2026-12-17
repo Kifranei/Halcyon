@@ -1,5 +1,6 @@
 package com.ella.music.player
 
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,11 +15,12 @@ internal object OriginOsMediaIslandLyrics {
     val current = latest.asStateFlow()
 
     fun update(song: Song?, line: LyricLine?) {
-        val text = line?.takeUnless { it.isOpeningMetadata }?.let {
-            sequenceOf(it.text, it.backgroundText)
-                .mapNotNull { text -> text?.replace(whitespace, " ")?.trim() }
-                .firstOrNull { text -> text.isNotEmpty() }
-        }
+        val text = line?.takeUnless { it.isOpeningMetadata }
+            ?.toExternalVocalTrack()
+            ?.text
+            ?.replace(whitespace, " ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
         latest.value = if (song != null && text != null) {
             OriginOsMediaIslandLyric(song.playbackStackKey(), text)
         } else null

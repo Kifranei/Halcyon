@@ -1,5 +1,6 @@
 package com.ella.music.viewmodel
 
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.backgroundVocalEndMs
 import com.ella.music.data.model.backgroundVocalStartMs
@@ -25,21 +26,27 @@ internal fun List<LyricLine>.lyricPayloadAt(
     vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
 ): Pair<String, String?>? {
     val line = getOrNull(index) ?: return null
-    val preferBackground = vocalRole == CompactVocalRole.BACKGROUND || line.text.cleanBluetoothLyricText() == null
-    val text = if (preferBackground) {
-        line.backgroundVocal?.text?.cleanBluetoothLyricText()
-            ?: line.backgroundText?.cleanBluetoothLyricText()
-            ?: line.text.cleanBluetoothLyricText()
-            ?: return null
+    val primaryClean = line.text.cleanBluetoothLyricText()
+    val effectiveRole = if (vocalRole == CompactVocalRole.BACKGROUND || primaryClean == null) {
+        CompactVocalRole.BACKGROUND
     } else {
-        line.text.cleanBluetoothLyricText()
-            ?: line.backgroundVocal?.text?.cleanBluetoothLyricText()
-            ?: line.backgroundText?.cleanBluetoothLyricText()
-            ?: return null
+        CompactVocalRole.PRIMARY
+    }
+    val initialTrack = line.toExternalVocalTrack(effectiveRole) ?: return null
+    val initialText = initialTrack.text.cleanBluetoothLyricText()
+    val (text, track) = if (initialText != null) {
+        initialText to initialTrack
+    } else if (effectiveRole == CompactVocalRole.BACKGROUND) {
+        val fallbackTrack = line.toExternalVocalTrack(CompactVocalRole.PRIMARY) ?: return null
+        val fallbackText = fallbackTrack.text.cleanBluetoothLyricText() ?: return null
+        fallbackText to fallbackTrack
+    } else {
+        return null
     }
     val directTranslation = when {
-        includePronunciation -> line.pronunciationTextForRole(preferBackground)?.cleanBluetoothLyricText()
-        else -> line.secondaryLyricText(includeTranslation, preferBackground)?.cleanBluetoothLyricText()
+        includePronunciation -> track.pronunciation?.cleanBluetoothLyricText()
+        includeTranslation -> track.translation?.cleanBluetoothLyricText()
+        else -> null
     }
 
     if (!includeTranslation && !includePronunciation) return text to null
@@ -112,31 +119,6 @@ internal fun LyricLine.resolveForCompactVocalRole(vocalRole: CompactVocalRole): 
         backgroundBeforePrimary = false,
         backgroundVocal = null
     )
-}
-
-private fun LyricLine.pronunciationTextForRole(preferBackground: Boolean): String? =
-    if (preferBackground) {
-        backgroundVocal?.pronunciation?.takeIf { it.isNotBlank() }
-            ?: pronunciation?.takeIf { text.isBlank() && it.isNotBlank() }
-    } else {
-        pronunciation?.takeIf { it.isNotBlank() }
-            ?: backgroundVocal?.pronunciation?.takeIf { text.isBlank() && it.isNotBlank() }
-    }
-
-private fun LyricLine?.secondaryLyricText(
-    includeTranslation: Boolean,
-    preferBackground: Boolean
-): String? {
-    if (!includeTranslation || this == null) return null
-    return if (preferBackground) {
-        backgroundVocal?.translation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-            ?: backgroundTranslation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-            ?: translation?.takeIf { text.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
-    } else {
-        translation?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() }
-            ?: backgroundVocal?.translation?.takeIf { text.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
-            ?: backgroundTranslation?.takeIf { text.isBlank() && it.isNotBlank() && !it.isMusicSymbolOnly() }
-    }
 }
 
 private fun orderBluetoothLyricPair(

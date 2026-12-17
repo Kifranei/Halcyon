@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.media3.common.Player
 import com.ella.music.MainActivity
 import com.ella.music.R
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.Song
@@ -176,10 +177,9 @@ internal object PlaybackWidgetUpdater {
         isPlaying: Boolean
     ) {
         val appContext = context.applicationContext
-        val lyricLine = line
-        val primaryText = lyricLine?.text?.takeIf(String::isNotBlank)
-            ?: lyricLine?.backgroundText?.takeIf(String::isNotBlank)
-        if (song == null || lyricLine == null || primaryText == null) {
+        val track = line?.toExternalVocalTrack()
+        val primaryText = track?.text?.takeIf(String::isNotBlank)
+        if (song == null || track == null || primaryText == null) {
             if (prefs(appContext).getString(KEY_LYRIC_TEXT, null).isNullOrBlank()) {
                 lastLyricSignature = null
                 lastLyricUpdateElapsedMs = 0L
@@ -190,12 +190,12 @@ internal object PlaybackWidgetUpdater {
         }
 
         val songKey = widgetSongKey(song)
-        val wordIndex = activeLyricWordIndex(lyricLine, positionMs)
-        val translation = lyricLine.translation?.takeIf(String::isNotBlank).orEmpty()
+        val wordIndex = activeLyricWordIndex(track.words, positionMs)
+        val translation = track.translation?.takeIf(String::isNotBlank).orEmpty()
         val preferences = prefs(appContext)
         val signature = listOf(
             songKey,
-            lyricLine.timeMs,
+            track.startMs,
             primaryText,
             translation,
             wordIndex,
@@ -222,7 +222,7 @@ internal object PlaybackWidgetUpdater {
         lastLyricSignature = signature
         lastLyricUpdateElapsedMs = nowElapsedMs
 
-        val rendered = renderLyric(primaryText, translation, lyricLine.words, wordIndex)
+        val rendered = renderLyric(primaryText, translation, track.words, wordIndex)
         scope.launch(widgetLane) {
             if (hasWidgets(appContext)) {
                 updateLyricViews(appContext, rendered, visible = true)
@@ -669,10 +669,13 @@ internal object PlaybackWidgetUpdater {
     }
 
     /** Returns the word being sung at [positionMs], or -1 while between timed words. */
-    internal fun activeLyricWordIndex(line: LyricLine, positionMs: Long): Int {
-        val index = line.words.indexOfLast { positionMs >= it.startMs }
+    internal fun activeLyricWordIndex(line: LyricLine, positionMs: Long): Int =
+        activeLyricWordIndex(line.toExternalVocalTrack()?.words ?: line.words, positionMs)
+
+    internal fun activeLyricWordIndex(words: List<LyricWord>, positionMs: Long): Int {
+        val index = words.indexOfLast { positionMs >= it.startMs }
         if (index < 0) return -1
-        return index.takeIf { positionMs < line.words[it].endMs } ?: -1
+        return index.takeIf { positionMs < words[it].endMs } ?: -1
     }
 
     private fun renderLyric(
