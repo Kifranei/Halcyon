@@ -9,6 +9,7 @@ import com.ella.music.viewmodel.compactLyricIndexAt
 import com.ella.music.viewmodel.resolveForCompactVocalRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -149,5 +150,34 @@ class SuperLyricBridgeTest {
         assertEquals("((对你))", standaloneData.translation?.text)
         assertFalse(standaloneData.hasSecondary())
         assertNull(standaloneData.secondary)
+    }
+
+    @Test
+    fun dedupKeyReflectsIntermediateWordTimingChangesOnPrimaryAndSecondaryTracks() {
+        val bridge = SuperLyricBridge()
+        val currentSong = song()
+        val base = worldsPainCombinedLine()
+        val baseKey = bridge.dedupKeyFor(currentSong, base, showTranslation = true)
+        val identicalKey = bridge.dedupKeyFor(currentSong, worldsPainCombinedLine(), showTranslation = true)
+        assertEquals(baseKey, identicalKey)
+
+        // Modify only the intermediate split between primary words while keeping line text and line start/end identical.
+        val shiftedLeadWords = listOf(
+            LyricWord("誰が", 129_880L, 131_200L),
+            LyricWord("望んでた", 131_200L, 132_646L)
+        )
+        val modifiedLeadLine = base.copy(words = shiftedLeadWords)
+        assertNotEquals(baseKey, bridge.dedupKeyFor(currentSong, modifiedLeadLine, showTranslation = true))
+
+        // Modify only the intermediate split between secondary background words while keeping line start/end identical.
+        val shiftedBgWords = listOf(
+            LyricWord("君", 128_603L, 129_150L),
+            LyricWord("を", 129_150L, 129_400L)
+        )
+        val modifiedBgLine = base.copy(
+            backgroundWords = shiftedBgWords,
+            backgroundVocal = base.backgroundVocal?.copy(words = shiftedBgWords)
+        )
+        assertNotEquals(baseKey, bridge.dedupKeyFor(currentSong, modifiedBgLine, showTranslation = true))
     }
 }

@@ -6,6 +6,7 @@ import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.LyricWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlayerLyricPayloadTest {
@@ -178,5 +179,21 @@ class PlayerLyricPayloadTest {
                 vocalRole = CompactVocalRole.PRIMARY
             )
         )
+    }
+
+    @Test
+    fun resolveForCompactVocalRolePreservesNullEndMsWhenBackgroundHasNoExplicitEnd() {
+        val noExplicitEnd = LyricLine(
+            timeMs = 4_000L,
+            text = "",
+            backgroundText = "Solo bg",
+            backgroundTranslation = "独立伴唱译文",
+            endMs = null,
+            isTtml = true
+        )
+        val resolved = noExplicitEnd.resolveForCompactVocalRole(CompactVocalRole.BACKGROUND)
+        assertEquals("Solo bg", resolved.text)
+        assertEquals("独立伴唱译文", resolved.translation)
+        assertNull(resolved.endMs)
     }
 }
