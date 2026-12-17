@@ -1,4 +1,6 @@
 package com.ella.music.data.parser
+import com.ella.music.data.lyrics.ttml.parseTtmlTimeExpressionMs
+import com.ella.music.data.lyrics.loadAndProjectLyrics
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -8,36 +10,36 @@ class TtmlTimingTest {
 
     @Test
     fun timeExpressionsSupportOffsetClockAndSmpteForms() {
-        assertEquals(12_500L, parseTtmlTimeExpression("12.5s"))
-        assertEquals(500L, parseTtmlTimeExpression("500ms"))
-        assertEquals(90_000L, parseTtmlTimeExpression("1.5m"))
-        assertEquals(3_600_000L, parseTtmlTimeExpression("1h"))
-        assertEquals(500L, parseTtmlTimeExpression("15f", frameRate = 30.0))
-        assertEquals(2_000L, parseTtmlTimeExpression("20t", tickRate = 10.0))
-        assertEquals(62_500L, parseTtmlTimeExpression("00:01:02.500"))
-        assertEquals(1_500L, parseTtmlTimeExpression("00:00:01:15", frameRate = 30.0))
+        assertEquals(12_500L, parseTtmlTimeExpressionMs("12.5s"))
+        assertEquals(500L, parseTtmlTimeExpressionMs("500ms"))
+        assertEquals(90_000L, parseTtmlTimeExpressionMs("1.5m"))
+        assertEquals(3_600_000L, parseTtmlTimeExpressionMs("1h"))
+        assertEquals(500L, parseTtmlTimeExpressionMs("15f", frameRate = 30.0))
+        assertEquals(2_000L, parseTtmlTimeExpressionMs("20t", tickRate = 10.0))
+        assertEquals(62_500L, parseTtmlTimeExpressionMs("00:01:02.500"))
+        assertEquals(1_500L, parseTtmlTimeExpressionMs("00:00:01:15", frameRate = 30.0))
         // Lenient forms used by Apple Music / AMLL exports keep their historic values.
-        assertEquals(83_456L, parseTtmlTimeExpression("1:23.456"))
-        assertEquals(12_345L, parseTtmlTimeExpression("12.345"))
-        assertEquals(12_000L, parseTtmlTimeExpression("12"))
-        assertEquals(4_100L, parseTtmlTimeExpression("0:04.1"))
-        assertEquals(4_123L, parseTtmlTimeExpression("4.12345"))
+        assertEquals(83_456L, parseTtmlTimeExpressionMs("1:23.456"))
+        assertEquals(12_345L, parseTtmlTimeExpressionMs("12.345"))
+        assertEquals(12_000L, parseTtmlTimeExpressionMs("12"))
+        assertEquals(4_100L, parseTtmlTimeExpressionMs("0:04.1"))
+        assertEquals(4_123L, parseTtmlTimeExpressionMs("4.12345"))
     }
 
     @Test
     fun invalidTimeExpressionsReturnNull() {
-        assertNull(parseTtmlTimeExpression(""))
-        assertNull(parseTtmlTimeExpression("abc"))
-        assertNull(parseTtmlTimeExpression("12.5x"))
-        assertNull(parseTtmlTimeExpression("1:2:3:4:5"))
-        assertNull(parseTtmlTimeExpression("-1s"))
-        assertNull(parseTtmlTimeExpression("."))
+        assertNull(parseTtmlTimeExpressionMs(""))
+        assertNull(parseTtmlTimeExpressionMs("abc"))
+        assertNull(parseTtmlTimeExpressionMs("12.5x"))
+        assertNull(parseTtmlTimeExpressionMs("1:2:3:4:5"))
+        assertNull(parseTtmlTimeExpressionMs("-1s"))
+        assertNull(parseTtmlTimeExpressionMs("."))
     }
 
     @Test
     fun metaOffsetShiftsLinesEarlierLikeLrcOffset() {
-        val plain = EllaLyricsParser.parse(ttmlWithHead(""))
-        val shifted = EllaLyricsParser.parse(ttmlWithHead("""<amll:meta key="offset" value="500"/>"""))
+        val plain = loadAndProjectLyrics(ttmlWithHead(""))
+        val shifted = loadAndProjectLyrics(ttmlWithHead("""<amll:meta key="offset" value="500"/>"""))
 
         assertEquals(listOf(2_000L, 5_000L), plain.lyrics.map { it.timeMs })
         assertEquals(listOf(1_500L, 4_500L), shifted.lyrics.map { it.timeMs })
@@ -45,13 +47,13 @@ class TtmlTimingTest {
         assertEquals(500L, shifted.offset)
 
         // Same sign convention as LRC: [offset:500] makes lyrics appear 500 ms earlier.
-        val lrc = EllaLyricsParser.parse("[offset:500]\n[00:02.000]Hello world\n[00:05.000]Second line")
+        val lrc = loadAndProjectLyrics("[offset:500]\n[00:02.000]Hello world\n[00:05.000]Second line")
         assertEquals(shifted.lyrics.map { it.timeMs }, lrc.lyrics.map { it.timeMs })
     }
 
     @Test
     fun rootOffsetAttributeAcceptsTimeExpression() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" offset="0.25s">
               <body><div>
@@ -65,7 +67,7 @@ class TtmlTimingTest {
 
     @Test
     fun divBeginIsAddedToRelativeChildTimes() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -90,7 +92,7 @@ class TtmlTimingTest {
 
     @Test
     fun appleStyleDivWithAbsoluteChildTimesIsNotShifted() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
               <body dur="30.000">
@@ -108,7 +110,7 @@ class TtmlTimingTest {
 
     @Test
     fun paragraphWithoutValidBeginInheritsFirstTimedSpan() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml">
               <body><div>
@@ -125,7 +127,7 @@ class TtmlTimingTest {
 
     @Test
     fun smpteTimesUseDocumentFrameRate() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ttp:frameRate="25">
               <body><div>
@@ -141,7 +143,7 @@ class TtmlTimingTest {
 
     @Test
     fun plainAppleTtmlKeepsHistoricTimes() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word">
               <head><metadata><ttm:agent type="person" xml:id="v1"/></metadata></head>

@@ -1,4 +1,5 @@
 package com.ella.music.data.parser
+import com.ella.music.data.lyrics.loadAndProjectLyrics
 
 import com.ella.music.data.model.*
 import org.junit.Assert.*
@@ -6,7 +7,7 @@ import org.junit.Test
 
 class TtmlOverlappingVocalsTest {
     @Test fun againAndOhAreBothSingingWithoutSpeakerLabels() {
-        val lyrics = EllaLyricsParser.parse("""
+        val lyrics = loadAndProjectLyrics("""
             <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
               <p begin="6s" end="8s"><span begin="6s" end="8s">See you again</span></p>
               <p begin="7s" end="9s"><span begin="7s" end="9s">Oh, oh</span></p>

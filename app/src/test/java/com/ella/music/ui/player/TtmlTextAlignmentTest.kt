@@ -1,9 +1,9 @@
 package com.ella.music.ui.player
+import com.ella.music.data.lyrics.loadAndProjectLyrics
 
 import androidx.compose.ui.text.style.TextAlign
 import com.ella.music.data.lyrics.LyricsSidecarConverter
 import com.ella.music.data.lyrics.LyricsSidecarFormat
-import com.ella.music.data.parser.LrcParser
 import com.ella.music.plugin.source.PluginLyricsPayloadType
 import com.ella.music.plugin.source.PluginLyricsResult
 import org.junit.Assert.assertEquals
@@ -18,9 +18,9 @@ class TtmlTextAlignmentTest {
             [00:01.00]你好世界
             [00:03.00]Next line
         """.trimIndent()
-        val before = LrcParser.parse(source).lyrics
+        val before = loadAndProjectLyrics(source).lyrics
         val saved = LyricsSidecarConverter.convert(source, LyricsSidecarFormat.TTML)
-        val after = LrcParser.parse(saved).lyrics
+        val after = loadAndProjectLyrics(saved).lyrics
 
         assertEquals(before.map { it.text }, after.map { it.text })
         assertEquals(before.map { it.translation }, after.map { it.translation })
@@ -36,7 +36,7 @@ class TtmlTextAlignmentTest {
     @Test
     fun existingExternalTtmlWithoutSingersUsesTheSelectedAlignment() {
         // This is also the shape of sidecars written before the parser fix; no re-export needed.
-        val lines = LrcParser.parse(ttml("""
+        val lines = loadAndProjectLyrics(ttml("""
             <p begin="1s" end="2s">First line</p>
             <p begin="3s" end="4s" ttm:agent="  ">Second line</p>
         """.trimIndent())).lyrics
@@ -71,7 +71,7 @@ class TtmlTextAlignmentTest {
         val saved = LyricsSidecarConverter.fromMatchedLyrics(
             LyricsSidecarFormat.TTML, "[00:01.00]Unassigned opening", result
         )
-        val lines = LrcParser.parse(saved).lyrics
+        val lines = loadAndProjectLyrics(saved).lyrics
 
         assertEquals(original, saved)
         assertEquals(listOf(null, "v1", null, "v1", "v2", "v1", "v2", "v2", "v1"), lines.map { it.agent })
