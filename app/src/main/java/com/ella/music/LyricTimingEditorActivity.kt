@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.MatchCandidateEditBridge
 import com.ella.music.ui.components.LyricTimingEditorLauncher
 import com.ella.music.ui.theme.EllaTheme
 import com.ella.music.ui.theme.MONET_COVER
@@ -31,13 +32,38 @@ class LyricTimingEditorActivity : ComponentActivity() {
     private val playerViewModel: PlayerViewModel by viewModels()
     private val editorViewModel: LyricTimingEditorViewModel by viewModels()
 
+    private var activeMatchEditToken: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val sourceIntent = intent
-        val preferEmbeddedLyrics = LyricTimingEditorLauncher.isExternalLaunch(intent)
-        val preferTtmlOverride = LyricTimingEditorLauncher.preferTtmlOverrideFrom(intent)
-        val song = LyricTimingEditorLauncher.songFrom(this, intent)
+        val matchEditToken = LyricTimingEditorLauncher.matchEditTokenFrom(sourceIntent)
+        val matchEditRequest = if (matchEditToken != null) {
+            activeMatchEditToken = matchEditToken
+            val req = MatchCandidateEditBridge.getRequest(matchEditToken)
+            if (req == null) {
+                // Process was recreated in background and in-memory match session is gone.
+                // Safely finish without falling back to reading local song lyrics.
+                finish()
+                return
+            }
+            req
+        } else {
+            null
+        }
+
+        val preferEmbeddedLyrics = if (matchEditRequest != null) {
+            false
+        } else {
+            LyricTimingEditorLauncher.isExternalLaunch(sourceIntent)
+        }
+        val preferTtmlOverride = if (matchEditRequest != null) {
+            null
+        } else {
+            LyricTimingEditorLauncher.preferTtmlOverrideFrom(sourceIntent)
+        }
+        val song = matchEditRequest?.song ?: LyricTimingEditorLauncher.songFrom(this, sourceIntent)
         if (song == null) {
             finish()
             return
@@ -86,6 +112,7 @@ class LyricTimingEditorActivity : ComponentActivity() {
                             resolveReadTarget = resolveReadTarget,
                             preferEmbeddedLyrics = preferEmbeddedLyrics,
                             preferTtmlOverride = preferTtmlOverride,
+                            matchEditRequest = matchEditRequest,
                             mainViewModel = mainViewModel,
                             playerViewModel = playerViewModel,
                             editorViewModel = editorViewModel,
@@ -95,5 +122,13 @@ class LyricTimingEditorActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            playerViewModel.setPlaybackSpeed(1.0f)
+            activeMatchEditToken?.let(MatchCandidateEditBridge::removeRequest)
+        }
+        super.onDestroy()
     }
 }

@@ -139,6 +139,15 @@ internal sealed interface ExportPlan {
     data object GenerationFailed : ExportPlan
 }
 
+internal data class VerifiedFormatOutput(
+    val format: ExportFormat,
+    val text: String,
+    val reparsedDocument: LyricDocument?,
+    val impact: ImpactSummary,
+    val losses: List<ExportLossEvent>,
+    val emittedLineCount: Int
+)
+
 internal object ExportPlanner {
 
     private const val MAX_SAMPLE_POSITIONS = 2
@@ -176,6 +185,54 @@ internal object ExportPlanner {
             ExportIntent.SaveOriginal -> planSaveOriginal(request, blockingFindings, writer)
             is ExportIntent.ExportCopy -> planExportCopy(request, intent.format, blockingFindings, writer)
         }
+    }
+
+    /**
+     * Single-step pure generation, round-trip verification, and loss summary.
+     *
+     * Filters companion tracks according to [options] before writing so user-disabled tracks
+     * are not misreported as format capability losses. Returns `null` if generation fails,
+     * produces no playable lines when the filtered document is playable, or fails round-trip
+     * verification.
+     */
+    fun generateAndVerify(
+        document: LyricDocument,
+        format: ExportFormat,
+        options: DocumentWriteOptions = DocumentWriteOptions(),
+        blockingFindings: List<ReadFinding> = emptyList(),
+        writer: (LyricDocument, ExportFormat, DocumentWriteOptions) -> FormatWriteResult = { doc, fmt, opts ->
+            DocumentFormatWriters.write(doc, fmt, opts)
+        }
+    ): VerifiedFormatOutput? {
+        val filteredDoc = DocumentFormatWriters.filterDocumentCompanions(
+            document = document,
+            includeTranslation = options.includeTranslation,
+            includeRomanization = options.includeRomanization
+        )
+        val verified = safeWriteAndVerifyWithOptions(
+            document = filteredDoc,
+            format = format,
+            options = options,
+            writer = writer
+        ) ?: return null
+        val result = verified.result
+        val lostAllPlayable = filteredDoc.isPlayable() && verified.reparsed?.isPlayable() != true
+        if (result.emittedLineCount <= 0 || result.text.isBlank() || lostAllPlayable) {
+            return null
+        }
+        val impact = buildImpactSummary(
+            losses = result.losses,
+            blockingFindings = blockingFindings,
+            hasSourceRisk = blockingFindings.isNotEmpty()
+        )
+        return VerifiedFormatOutput(
+            format = result.format,
+            text = result.text,
+            reparsedDocument = verified.reparsed,
+            impact = impact,
+            losses = result.losses,
+            emittedLineCount = result.emittedLineCount
+        )
     }
 
     private fun planSaveOriginal(
@@ -396,7 +453,7 @@ internal object ExportPlanner {
         )
     }
 
-    private fun validateDocument(document: LyricDocument): EditProblem? {
+    fun validateDocument(document: LyricDocument): EditProblem? {
         document.lines.forEachIndexed { index, line ->
             if (hasInvalidTimeRange(line)) {
                 return EditProblem(
@@ -536,9 +593,21 @@ internal object ExportPlanner {
         format: ExportFormat,
         preferredTranslationLanguage: String?,
         writer: (LyricDocument, ExportFormat, String?) -> FormatWriteResult
+    ): VerifiedWrite? = safeWriteAndVerifyWithOptions(
+        document = document,
+        format = format,
+        options = DocumentWriteOptions(preferredTranslationLanguage = preferredTranslationLanguage),
+        writer = { doc, fmt, opts -> writer(doc, fmt, opts.preferredTranslationLanguage) }
+    )
+
+    private fun safeWriteAndVerifyWithOptions(
+        document: LyricDocument,
+        format: ExportFormat,
+        options: DocumentWriteOptions,
+        writer: (LyricDocument, ExportFormat, DocumentWriteOptions) -> FormatWriteResult
     ): VerifiedWrite? {
         val result = runCatching {
-            writer(document, format, preferredTranslationLanguage)
+            writer(document, format, options)
         }.getOrNull() ?: return null
 
         return when (format) {
@@ -547,7 +616,7 @@ internal object ExportPlanner {
                 document = document,
                 result = result,
                 format = format,
-                preferredTranslationLanguage = preferredTranslationLanguage
+                options = options
             )
         }
     }
@@ -767,8 +836,9 @@ internal object ExportPlanner {
         document: LyricDocument,
         result: FormatWriteResult,
         format: ExportFormat,
-        preferredTranslationLanguage: String?
+        options: DocumentWriteOptions
     ): VerifiedWrite? {
+        val preferredTranslationLanguage = options.preferredTranslationLanguage
         val useMillis = result.losses.none {
             it.detail == ExportLossDetail.CENTISECOND_ROUNDING || it.detail == ExportLossDetail.ROUNDING_COLLISION
         }
@@ -809,6 +879,19 @@ internal object ExportPlanner {
                         agent = singleAgent,
                         untimedTranslations = untimedTrs
                     )
+                    if (options.emitSameTimestampRomanization) {
+                        val romanText = primary.transliterations.firstOrNull()?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+                        if (romanText != null) {
+                            seeds += ExpectedLrcSeed(
+                                rank = ExpectedLrcRank.TRANSLATION,
+                                startMs = qStart,
+                                rawEndMs = null,
+                                text = romanText,
+                                agent = null,
+                                untimedTranslations = emptyList()
+                            )
+                        }
+                    }
                     if (trText != null && selectedTr.origin != CompanionOrigin.MERGED_LINE) {
                         seeds += ExpectedLrcSeed(
                             rank = ExpectedLrcRank.TRANSLATION,
@@ -984,6 +1067,20 @@ internal object ExportPlanner {
                         backgrounds = attachedBgs
                     )
 
+                    if (options.emitSameTimestampRomanization) {
+                        val romanText = primary.transliterations.firstOrNull()?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+                        if (romanText != null) {
+                            records += VerifiedLrcRecord(
+                                text = romanText,
+                                agent = null,
+                                startMs = qStart,
+                                endMs = null,
+                                wordTimings = emptyList(),
+                                untimedTranslations = emptyList(),
+                                backgrounds = emptyList()
+                            )
+                        }
+                    }
                     if (trText != null && selectedTr.origin != CompanionOrigin.MERGED_LINE) {
                         records += VerifiedLrcRecord(
                             text = trText,
@@ -1076,9 +1173,11 @@ internal object ExportPlanner {
 
         // Verify metadata preservation
         if (document.fileOffsetMs != reparsed.fileOffsetMs) return null
-        if (document.metadata.title?.trim().orEmpty() != reparsed.metadata.title?.trim().orEmpty()) return null
-        if (document.metadata.artist?.trim().orEmpty() != reparsed.metadata.artist?.trim().orEmpty()) return null
-        if (document.metadata.album?.trim().orEmpty() != reparsed.metadata.album?.trim().orEmpty()) return null
+        if (!options.stripCreditHeaders) {
+            if (document.metadata.title?.trim().orEmpty() != reparsed.metadata.title?.trim().orEmpty()) return null
+            if (document.metadata.artist?.trim().orEmpty() != reparsed.metadata.artist?.trim().orEmpty()) return null
+            if (document.metadata.album?.trim().orEmpty() != reparsed.metadata.album?.trim().orEmpty()) return null
+        }
 
         return VerifiedWrite(result, reparsed)
     }

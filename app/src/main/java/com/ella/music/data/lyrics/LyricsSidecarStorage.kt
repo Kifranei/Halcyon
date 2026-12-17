@@ -9,12 +9,16 @@ import com.ella.music.data.AllFilesAccess
 import com.ella.music.data.isContentAudioSource
 import com.ella.music.data.isFileUriAudioSource
 import com.ella.music.data.isHttpAudioSource
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
 import com.ella.music.data.model.Song
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.security.MessageDigest
 
 internal sealed interface LyricsSidecarSaveResult {
     /** [fileName] is the sidecar's display name, [location] a path or document uri for logs. */
@@ -41,7 +45,7 @@ internal object LyricsSidecarStorage {
     // Generic binary type: ExternalStorageProvider keeps the display name verbatim instead of
     // appending a MIME-derived extension (e.g. "song.lrc.txt").
     private const val SIDECAR_MIME_TYPE = "application/octet-stream"
-    private const val MAX_SIDECAR_BYTES = 8L * 1024L * 1024L
+    internal const val MAX_SIDECAR_BYTES = 8L * 1024L * 1024L
 
     private const val PREFERRED_PREFS = "lyrics_sidecar_preferred"
 
@@ -60,9 +64,97 @@ internal object LyricsSidecarStorage {
 
     internal data class ExistingSidecarInspection(
         val fileName: String,
-        val existsAndNonEmpty: Boolean,
-        val contentDigest: String
+        val state: TargetInspectionResult
     )
+
+    /**
+     * Pure JVM-testable file inspection honoring [TargetInspectionResult].
+     *
+     * Checks existence and readability first. Files larger than [maxInlineBytes] are hashed via
+     * streaming SHA-256 rather than skipped, so oversized or unreadable files are never treated
+     * as empty.
+     */
+    internal fun inspectFileTarget(
+        target: File,
+        maxInlineBytes: Long = MAX_SIDECAR_BYTES
+    ): TargetInspectionResult {
+        if (!target.exists()) return TargetInspectionResult.NotFound
+        if (!target.isFile || !target.canRead()) {
+            return TargetInspectionResult.Unreadable("Sidecar file is not readable")
+        }
+        return runCatching {
+            val length = target.length()
+            if (length == 0L) return@runCatching TargetInspectionResult.Empty
+            target.inputStream().use { input ->
+                inspectInputStream(input, maxInlineBytes)
+            }
+        }.getOrElse { err ->
+            TargetInspectionResult.Unreadable(err.message)
+        }
+    }
+
+    internal fun inspectInputStream(
+        input: InputStream,
+        maxInlineBytes: Long = MAX_SIDECAR_BYTES
+    ): TargetInspectionResult {
+        val buffer = ByteArrayOutputStream()
+        val chunk = ByteArray(16 * 1024)
+        var total = 0L
+        var streamingDigest: MessageDigest? = null
+        var hasNonWhitespaceByte = false
+
+        while (true) {
+            val read = input.read(chunk)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (streamingDigest == null && total <= maxInlineBytes) {
+                buffer.write(chunk, 0, read)
+            } else {
+                if (streamingDigest == null) {
+                    val md = MessageDigest.getInstance("SHA-256")
+                    val buffered = buffer.toByteArray()
+                    if (buffered.isNotEmpty()) {
+                        md.update(buffered)
+                        if (!hasNonWhitespaceByte) {
+                            hasNonWhitespaceByte = containsNonWhitespaceByte(buffered, buffered.size)
+                        }
+                    }
+                    buffer.reset()
+                    streamingDigest = md
+                }
+                streamingDigest.update(chunk, 0, read)
+                if (!hasNonWhitespaceByte) {
+                    hasNonWhitespaceByte = containsNonWhitespaceByte(chunk, read)
+                }
+            }
+        }
+
+        if (total == 0L) return TargetInspectionResult.Empty
+        if (streamingDigest != null) {
+            if (!hasNonWhitespaceByte) return TargetInspectionResult.Empty
+            val hex = streamingDigest.digest().joinToString("") { "%02x".format(it) }
+            return TargetInspectionResult.Occupied(digest = "stream-sha256:$hex")
+        }
+
+        val bytes = buffer.toByteArray()
+        val decoded = decodeLyricBytes(bytes)
+        return if (decoded.isBlank()) {
+            TargetInspectionResult.Empty
+        } else {
+            TargetInspectionResult.Occupied(digest = LyricDocumentLoader.sha256Hex(decoded))
+        }
+    }
+
+    private fun containsNonWhitespaceByte(bytes: ByteArray, length: Int): Boolean {
+        for (i in 0 until length) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b != 0x20 && b != 0x09 && b != 0x0D && b != 0x0A) {
+                return true
+            }
+        }
+        return false
+    }
 
     fun inspectExisting(
         context: Context,
@@ -80,12 +172,9 @@ internal object LyricsSidecarStorage {
                         location.treeUri,
                         LyricsSidecarPaths.childDocumentId(location.parentDocumentId, name)
                     )
-                    val content = readDocument(context, docUri)
-                    val nonEmpty = !content.isNullOrBlank()
                     return ExistingSidecarInspection(
                         fileName = name,
-                        existsAndNonEmpty = nonEmpty,
-                        contentDigest = PluginLyricsWriteGuard.digestOf(content)
+                        state = inspectDocumentTarget(context, docUri)
                     )
                 }
                 mediaStoreDataPath(context, uri) ?: return null
@@ -97,18 +186,15 @@ internal object LyricsSidecarStorage {
         val parent = audioFile.parentFile ?: return null
         val name = LyricsSidecarPaths.sidecarFileName(audioFile.name, format) ?: return null
         val target = File(parent, name)
-        val directContent = runCatching {
-            if (target.isFile && target.canRead() && target.length() <= MAX_SIDECAR_BYTES) {
-                target.readText(Charsets.UTF_8)
-            } else null
-        }.getOrNull()
-        if (directContent != null) {
-            return ExistingSidecarInspection(
-                fileName = name,
-                existsAndNonEmpty = directContent.isNotBlank(),
-                contentDigest = PluginLyricsWriteGuard.digestOf(directContent)
-            )
+
+        // Check direct filesystem first. If the file exists (even if unreadable or >8 MiB),
+        // never silently treat it as missing.
+        val directState = inspectFileTarget(target)
+        if (directState !is TargetInspectionResult.NotFound) {
+            return ExistingSidecarInspection(fileName = name, state = directState)
         }
+
+        // Fall back to persisted SAF tree grants covering the parent directory.
         val parentDocumentId = LyricsSidecarPaths.storagePathToDocumentId(parent.absolutePath)
         if (parentDocumentId != null) {
             grantedTreesCovering(context, parentDocumentId, requireWrite = false).forEach { treeUri ->
@@ -116,21 +202,28 @@ internal object LyricsSidecarStorage {
                     treeUri,
                     LyricsSidecarPaths.childDocumentId(parentDocumentId, name)
                 )
-                val content = readDocument(context, docUri)
-                if (content != null) {
-                    return ExistingSidecarInspection(
-                        fileName = name,
-                        existsAndNonEmpty = content.isNotBlank(),
-                        contentDigest = PluginLyricsWriteGuard.digestOf(content)
-                    )
+                val docState = inspectDocumentTarget(context, docUri)
+                if (docState !is TargetInspectionResult.NotFound) {
+                    return ExistingSidecarInspection(fileName = name, state = docState)
                 }
             }
         }
+
         return ExistingSidecarInspection(
             fileName = name,
-            existsAndNonEmpty = false,
-            contentDigest = ""
+            state = TargetInspectionResult.NotFound
         )
+    }
+
+    private fun inspectDocumentTarget(context: Context, docUri: Uri): TargetInspectionResult {
+        if (!documentExists(context, docUri)) return TargetInspectionResult.NotFound
+        return runCatching {
+            val stream = context.contentResolver.openInputStream(docUri)
+                ?: return@runCatching TargetInspectionResult.Unreadable("Unable to open SAF document")
+            stream.use { inspectInputStream(it) }
+        }.getOrElse { err ->
+            TargetInspectionResult.Unreadable(err.message)
+        }
     }
 
     fun save(context: Context, song: Song, format: LyricsSidecarFormat, content: String): LyricsSidecarSaveResult =
@@ -347,7 +440,7 @@ internal object LyricsSidecarStorage {
 
     private fun readDocument(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver.openInputStream(uri)?.use { input ->
-            val buffer = java.io.ByteArrayOutputStream()
+            val buffer = ByteArrayOutputStream()
             val chunk = ByteArray(16 * 1024)
             var total = 0L
             while (true) {

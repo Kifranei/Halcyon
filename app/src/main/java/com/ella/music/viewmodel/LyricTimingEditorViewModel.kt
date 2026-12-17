@@ -7,6 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.MatchCandidateEditBridge
+import com.ella.music.data.lyrics.MatchCandidateEditRequest
+import com.ella.music.data.lyrics.MatchCandidateEditResult
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
@@ -102,6 +105,7 @@ internal data class EditorUiState(
     ),
     val availableSources: List<LoadedLyrics> = emptyList(),
     val isCacheCopyReadOnly: Boolean = false,
+    val isMatchCandidateMode: Boolean = false,
     val dialog: EditorDialogState = EditorDialogState.None
 )
 
@@ -110,6 +114,8 @@ internal class LyricTimingEditorViewModel(
 ) : AndroidViewModel(application) {
 
     private var initializedKey: String? = null
+    private var matchCandidateRequest: MatchCandidateEditRequest? = null
+    private var hasAutoSelectedPlayback: Boolean = false
     private var currentSong: Song? = null
     private var currentReadSong: Song? = null
     private var preferEmbedded: Boolean = false
@@ -143,6 +149,34 @@ internal class LyricTimingEditorViewModel(
     private val _scrollEvents = Channel<Int>(Channel.BUFFERED)
     val scrollEvents = _scrollEvents.receiveAsFlow()
 
+    fun consumeInitialAutoSelect(): Boolean {
+        if (hasAutoSelectedPlayback) return false
+        hasAutoSelectedPlayback = true
+        return true
+    }
+
+    fun initializeForMatchCandidate(request: MatchCandidateEditRequest) {
+        val key = "match:${request.matchSessionId}:${request.songIdentity}:${request.candidateKey}:${request.documentVersion}:${request.token}"
+        if (initializedKey == key) return
+        initializedKey = key
+        matchCandidateRequest = request
+        hasAutoSelectedPlayback = false
+
+        currentSong = request.song
+        currentReadSong = request.song
+        preferEmbedded = false
+        preferTtmlOverride = null
+        copiedToCache = false
+        storage = null
+        coordinator = null
+
+        openLoadedLyrics(
+            rawLoaded = request.loadedLyrics,
+            availableSources = emptyList(),
+            isMatchCandidateMode = true
+        )
+    }
+
     fun initialize(
         song: Song,
         resolveReadTarget: suspend () -> ExternalLyricsReadTarget,
@@ -155,6 +189,8 @@ internal class LyricTimingEditorViewModel(
         val key = "${song.id}:${song.path}:$preferEmbeddedLyrics:$preferTtml"
         if (initializedKey == key) return
         initializedKey = key
+        matchCandidateRequest = null
+        hasAutoSelectedPlayback = false
 
         currentSong = song
         preferEmbedded = preferEmbeddedLyrics
@@ -211,7 +247,8 @@ internal class LyricTimingEditorViewModel(
 
     private fun openLoadedLyrics(
         rawLoaded: LoadedLyrics?,
-        availableSources: List<LoadedLyrics> = _uiState.value.availableSources
+        availableSources: List<LoadedLyrics> = _uiState.value.availableSources,
+        isMatchCandidateMode: Boolean = matchCandidateRequest != null
     ) {
         val effectiveLoaded = when {
             rawLoaded == null -> LoadedLyrics(
@@ -235,6 +272,7 @@ internal class LyricTimingEditorViewModel(
             editState = session.state,
             availableSources = availableSources,
             isCacheCopyReadOnly = copiedToCache,
+            isMatchCandidateMode = isMatchCandidateMode,
             dialog = EditorDialogState.None
         )
     }
@@ -535,12 +573,12 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun openSourceMenu() {
-        if (isBusy) return
+        if (isBusy || matchCandidateRequest != null) return
         setDialog(EditorDialogState.SourceMenu)
     }
 
     fun openExportFormatPicker() {
-        if (isBusy) return
+        if (isBusy || matchCandidateRequest != null) return
         setDialog(EditorDialogState.ExportFormatPicker)
     }
 
@@ -595,7 +633,7 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun requestSwitchToSource(loaded: LoadedLyrics) {
-        if (isBusy) return
+        if (isBusy || matchCandidateRequest != null) return
         setDialog(EditorDialogState.None)
         resolvePendingWordDraftIfNeeded()
         if (session.state.hasUnsavedChanges) {
@@ -606,7 +644,7 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun requestImportLocalFile() {
-        if (isBusy) return
+        if (isBusy || matchCandidateRequest != null) return
         setDialog(EditorDialogState.None)
         resolvePendingWordDraftIfNeeded()
         if (session.state.hasUnsavedChanges) {
@@ -617,7 +655,7 @@ internal class LyricTimingEditorViewModel(
     }
 
     fun requestCreateBlank() {
-        if (isBusy) return
+        if (isBusy || matchCandidateRequest != null) return
         setDialog(EditorDialogState.None)
         resolvePendingWordDraftIfNeeded()
         if (session.state.hasUnsavedChanges) {
@@ -672,6 +710,37 @@ internal class LyricTimingEditorViewModel(
 
     fun requestSaveOriginal() {
         if (isBusy) return
+        val matchRequest = matchCandidateRequest
+        if (matchRequest != null) {
+            resolvePendingWordDraftIfNeeded()
+            if (session.state.isBlankDraftMode) {
+                if (session.confirmBlankDraft() is EditResult.Rejected) {
+                    emitToast(R.string.lyric_timing_editor_no_lines)
+                    pendingAfterSaveAction = null
+                    return
+                }
+                publishSession()
+            }
+            val updatedDoc = session.state.document
+            MatchCandidateEditBridge.publishResult(
+                MatchCandidateEditResult(
+                    token = matchRequest.token,
+                    matchSessionId = matchRequest.matchSessionId,
+                    songIdentity = matchRequest.songIdentity,
+                    candidateKey = matchRequest.candidateKey,
+                    baseDocumentVersion = matchRequest.documentVersion,
+                    updatedDocument = updatedDoc
+                )
+            )
+            session.markSaved(
+                updatedLoaded = session.state.loaded.copy(document = updatedDoc),
+                savedBaselineDocument = updatedDoc
+            )
+            publishSession()
+            pendingAfterSaveAction = null
+            _events.trySend(EditorUiEvent.Finish)
+            return
+        }
         val activeCoordinator = coordinator ?: return
         resolvePendingWordDraftIfNeeded()
         if (session.state.isBlankDraftMode) {
