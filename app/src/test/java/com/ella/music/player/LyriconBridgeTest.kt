@@ -143,6 +143,23 @@ class LyriconBridgeTest {
     }
 
     @Test
+    fun combinedLineWithNullLeadTranslationDoesNotLeakBackgroundTranslation() {
+        val combined = worldsPainCombinedLine().copy(
+            translation = null,
+            backgroundTranslation = "((对你))",
+            backgroundVocal = worldsPainCombinedLine().backgroundVocal?.copy(translation = "((对你))")
+        )
+        val rich = buildLyriconRichLines(
+            lyrics = listOf(combined),
+            secondaryMode = LyriconBridge.SecondaryMode.Translation
+        ).single()
+
+        assertEquals("誰が望んでた", rich.text)
+        assertEquals("君を", rich.secondary)
+        assertNull(rich.translation)
+    }
+
+    @Test
     fun signatureChangesWhenStandaloneBackgroundPronunciationOrTimingChanges() {
         val song = Song(1L, "花火", "Artist", "Album", 1L, 300_000L, "/music/hanabi.m4a", "hanabi.m4a")
         val base = hanabiStandaloneBackgroundLine()
