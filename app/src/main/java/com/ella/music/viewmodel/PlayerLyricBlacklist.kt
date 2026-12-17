@@ -1,7 +1,7 @@
 package com.ella.music.viewmodel
 
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.parser.EllaLyricsParser
+import com.ella.music.data.parser.LyricTextFilters
 
 internal class LyricBlacklistRule(rawRule: String) {
     private val raw = rawRule.trim()
@@ -14,7 +14,7 @@ internal class LyricBlacklistRule(rawRule: String) {
 }
 
 private fun String.isUsefulLyricText(): Boolean =
-    isNotBlank() && !EllaLyricsParser.isPlaceholderOnlyLine(this)
+    isNotBlank() && !LyricTextFilters.isPlaceholderOnlyLine(this)
 
 private fun String?.mergeDisplayText(extra: String?): String? =
     listOfNotNull(this?.takeIf { it.isNotBlank() }, extra?.takeIf { it.isNotBlank() })
@@ -34,12 +34,12 @@ internal fun LyricLine.withoutBlacklistedParts(
     rules: List<LyricBlacklistRule>,
     hideExtraInfo: Boolean = true
 ): LyricLine? {
-    if (hideExtraInfo && EllaLyricsParser.isLyricExtraInfoLine(text)) return null
+    if (hideExtraInfo && LyricTextFilters.isLyricExtraInfoLine(text)) return null
     fun blocked(text: String?): Boolean =
         text?.let {
-            EllaLyricsParser.isIgnorableRawLyricLine(it) || EllaLyricsParser.isPlaceholderOnlyLine(it)
+            LyricTextFilters.isIgnorableRawLyricLine(it) || LyricTextFilters.isPlaceholderOnlyLine(it)
         } == true ||
-            (hideExtraInfo && text?.let(EllaLyricsParser::isLyricExtraInfoLine) == true) ||
+            (hideExtraInfo && text?.let(LyricTextFilters::isLyricExtraInfoLine) == true) ||
             rules.any { it.matches(text) }
 
     val backgroundOnlyLine = text.isBlank() &&

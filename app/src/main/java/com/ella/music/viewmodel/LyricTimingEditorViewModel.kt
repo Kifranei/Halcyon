@@ -1034,12 +1034,12 @@ internal class LyricTimingEditorViewModel(
         ).sanitizeExportFileName()
         val ext = when (format) {
             ExportFormat.LRC -> "lrc"
-            ExportFormat.ELRC -> "lrc"
+            ExportFormat.ELRC, ExportFormat.WORD_LRC -> "lrc"
             ExportFormat.TTML -> "ttml"
         }
         val mime = when (format) {
             ExportFormat.TTML -> "application/ttml+xml"
-            ExportFormat.LRC, ExportFormat.ELRC -> "text/plain"
+            ExportFormat.LRC, ExportFormat.ELRC, ExportFormat.WORD_LRC -> "text/plain"
         }
         _events.trySend(EditorUiEvent.LaunchCreateDocument("$baseName.$ext", mime))
     }

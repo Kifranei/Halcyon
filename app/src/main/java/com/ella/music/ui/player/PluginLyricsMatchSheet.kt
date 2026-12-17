@@ -44,9 +44,18 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.lyrics.LyricsSidecarConverter
 import com.ella.music.data.lyrics.LyricsSidecarFormat
 import com.ella.music.data.lyrics.LyricsSidecarSaveResult
+import com.ella.music.data.lyrics.LyricsSidecarPaths
 import com.ella.music.data.lyrics.LyricsSidecarStorage
+import com.ella.music.data.lyrics.PluginLyricsWriteGuard
+import com.ella.music.data.lyrics.PluginWriteInspection
+import com.ella.music.data.lyrics.PluginWritePlan
+import com.ella.music.data.lyrics.PluginWritePrepareOutcome
+import com.ella.music.data.lyrics.PluginWriteTarget
+import com.ella.music.data.lyrics.export.ExportLossCategory
+import com.ella.music.data.lyrics.export.ImpactSummary
 import com.ella.music.data.exception.WritePermissionRequiredException
 import com.ella.music.data.metadata.AudioTagInfo
+import com.ella.music.data.metadata.LyricoAudioTagReaderWriter
 import com.ella.music.data.model.Song
 import com.ella.music.plugin.source.LyricoPluginManager
 import com.ella.music.plugin.source.PluginLyricsResult
@@ -58,6 +67,8 @@ import com.ella.music.plugin.source.toAudioTagInfo
 import com.ella.music.plugin.source.toEmbeddedLyricsText
 import com.ella.music.ui.components.EllaLoadingIndicator
 import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.components.EllaMiuixDialog
+import com.ella.music.ui.components.EllaMiuixDialogActions
 import com.ella.music.ui.components.EllaSearchBar
 import top.yukonga.miuix.kmp.basic.TextField
 import com.ella.music.ui.components.SafeCoverImage
@@ -127,7 +138,8 @@ internal fun PluginLyricsMatchSheet(
         .collectAsState(initial = SettingsManager.LYRIC_MATCH_SAVE_EMBEDDED)
     var pendingSaveDestination by remember { mutableStateOf<Int?>(null) }
     val saveDestination = pendingSaveDestination ?: persistedSaveDestination
-    var savingSidecar by remember { mutableStateOf(false) }
+    var savingWrite by remember { mutableStateOf(false) }
+    var pendingWritePlan by remember { mutableStateOf<PluginWritePlan?>(null) }
 
     val lyricsOptions = remember(renderFormat, includeTranslation, includeRomanization) {
         PluginLyricsRenderOptions(
@@ -136,74 +148,144 @@ internal fun PluginLyricsMatchSheet(
             includeRomanization = includeRomanization
         )
     }
-    LaunchedEffect(lyricsResult, lyricsOptions) {
+    LaunchedEffect(lyricsResult) {
         customLyricsText = null
     }
     val lyricsText = remember(lyricsResult, lyricsOptions) {
         lyricsResult?.toEmbeddedLyricsText(lyricsOptions).orEmpty()
     }
+    val isPreviewEdited = customLyricsText != null
     val effectiveLyricsText = customLyricsText ?: lyricsText
-    val isTtmlLyrics = renderFormat == PluginLyricsRenderFormat.TTML && effectiveLyricsText.trimStart().startsWith("<")
-
-    fun writeLyrics(tags: AudioTagInfo) {
-        if (song.path.startsWith("http://", true) || song.path.startsWith("https://", true)) {
-            context.toast(R.string.lyric_match_remote_not_supported)
-            return
-        }
-        suspend fun write() {
-            val result = onWriteMetadata?.invoke(song, tags)
-                ?: mainViewModel.writeSongMetadata(song, tags)
-            val error = result.exceptionOrNull()
-            if (error is WritePermissionRequiredException) {
-                onWritePermissionRequired(error) { write() }
-                return
-            }
-            if (result.isSuccess) {
-                onSongUpdated(result.getOrNull())
-                context.toast(R.string.lyric_match_write_success)
-                onDismiss()
-            } else {
-                context.toast(context.getString(R.string.lyric_match_write_failed, error?.message.orEmpty()))
-            }
-        }
-        scope.launch { write() }
+    val isTtmlLyrics = if (isPreviewEdited) {
+        LyricsSidecarConverter.looksLikeTtml(effectiveLyricsText)
+    } else {
+        renderFormat == PluginLyricsRenderFormat.TTML && effectiveLyricsText.trimStart().startsWith("<")
     }
 
-    fun saveSidecar(format: LyricsSidecarFormat) {
+    suspend fun inspectWriteTarget(target: PluginWriteTarget): PluginWriteInspection =
+        withContext(Dispatchers.IO) {
+            when (target) {
+                PluginWriteTarget.EmbeddedTtmlTag -> {
+                    val tags = runCatching { LyricoAudioTagReaderWriter(context).readTags(song.path) }.getOrNull()
+                    val existing = tags?.ttmlLyrics?.takeIf { it.isNotBlank() }
+                        ?: tags?.customTags?.entries
+                            ?.firstOrNull { it.key.equals("TTMLLYRIC", ignoreCase = true) }
+                            ?.value
+                            ?.firstOrNull { it.isNotBlank() }
+                    PluginWriteInspection(
+                        targetHasExistingContent = !existing.isNullOrBlank(),
+                        targetDigest = PluginLyricsWriteGuard.digestOf(existing)
+                    )
+                }
+                PluginWriteTarget.EmbeddedLyricsTag -> {
+                    val tags = runCatching { LyricoAudioTagReaderWriter(context).readTags(song.path) }.getOrNull()
+                    val existing = tags?.lyrics?.takeIf { it.isNotBlank() }
+                    PluginWriteInspection(
+                        targetHasExistingContent = !existing.isNullOrBlank(),
+                        targetDigest = PluginLyricsWriteGuard.digestOf(existing)
+                    )
+                }
+                is PluginWriteTarget.Sidecar -> {
+                    val existing = LyricsSidecarStorage.inspectExisting(context, song, target.format)
+                    PluginWriteInspection(
+                        targetHasExistingContent = existing?.existsAndNonEmpty == true,
+                        targetDigest = existing?.contentDigest.orEmpty()
+                    )
+                }
+            }
+        }
+
+    suspend fun commitVerifiedPlan(plan: PluginWritePlan) {
+        val currentInspection = inspectWriteTarget(plan.target)
+        if (!PluginLyricsWriteGuard.verifyBeforeCommit(
+                plan = plan,
+                currentSongId = song.id,
+                currentSongPath = song.path,
+                currentTargetDigest = currentInspection.targetDigest
+            )
+        ) {
+            context.toast(R.string.lyric_match_target_conflict, Toast.LENGTH_LONG)
+            return
+        }
+        when (val target = plan.target) {
+            PluginWriteTarget.EmbeddedTtmlTag,
+            PluginWriteTarget.EmbeddedLyricsTag -> {
+                val tags = if (target == PluginWriteTarget.EmbeddedTtmlTag) {
+                    AudioTagInfo(customTags = mapOf("TTMLLYRIC" to listOf(plan.content)))
+                } else {
+                    AudioTagInfo(lyrics = plan.content)
+                }
+                val result = onWriteMetadata?.invoke(song, tags)
+                    ?: mainViewModel.writeSongMetadata(song, tags)
+                val error = result.exceptionOrNull()
+                if (error is WritePermissionRequiredException) {
+                    onWritePermissionRequired(error) { commitVerifiedPlan(plan) }
+                    return
+                }
+                if (result.isSuccess) {
+                    mainViewModel.repository.clearLyricsCache(song)
+                    onSongUpdated(result.getOrNull())
+                    context.toast(R.string.lyric_match_write_success)
+                    onDismiss()
+                } else {
+                    context.toast(context.getString(R.string.lyric_match_write_failed, error?.message.orEmpty()))
+                }
+            }
+            is PluginWriteTarget.Sidecar -> {
+                val result = withContext(Dispatchers.IO) {
+                    LyricsSidecarStorage.save(context, song, target.format, plan.content)
+                }
+                when (result) {
+                    is LyricsSidecarSaveResult.Saved -> {
+                        mainViewModel.repository.clearLyricsCache(song)
+                        onSidecarSaved(song)
+                        context.toast(context.getString(R.string.lyric_sidecar_saved, result.fileName))
+                        onDismiss()
+                    }
+                    LyricsSidecarSaveResult.RemoteUnsupported ->
+                        context.toast(R.string.lyric_match_remote_not_supported)
+                    LyricsSidecarSaveResult.NoWriteAccess ->
+                        context.toast(R.string.lyric_sidecar_no_write_access, Toast.LENGTH_LONG)
+                }
+            }
+        }
+    }
+
+    fun requestProtectedWrite(target: PluginWriteTarget) {
         if (song.path.isBlank() || song.path.startsWith("http://", true) || song.path.startsWith("https://", true)) {
             context.toast(R.string.lyric_match_remote_not_supported)
             return
         }
-        val content = LyricsSidecarConverter.fromMatchedLyrics(
-            target = format,
-            previewText = effectiveLyricsText,
-            result = lyricsResult,
-            options = lyricsOptions,
-            previewEdited = customLyricsText != null
-        )
-        if (content.isBlank()) {
-            context.toast(R.string.lyric_sidecar_convert_failed)
-            return
-        }
-        if (savingSidecar) return
-        savingSidecar = true
+        if (savingWrite) return
+        savingWrite = true
         scope.launch {
-            val result = try {
-                withContext(Dispatchers.IO) { LyricsSidecarStorage.save(context, song, format, content) }
-            } finally {
-                savingSidecar = false
-            }
-            when (result) {
-                is LyricsSidecarSaveResult.Saved -> {
-                    mainViewModel.repository.clearLyricsCache(song)
-                    onSidecarSaved(song)
-                    context.toast(context.getString(R.string.lyric_sidecar_saved, result.fileName))
-                    onDismiss()
+            try {
+                val inspection = inspectWriteTarget(target)
+                when (
+                    val outcome = PluginLyricsWriteGuard.prepareWritePlan(
+                        songId = song.id,
+                        songPath = song.path,
+                        target = target,
+                        previewText = effectiveLyricsText,
+                        previewEdited = isPreviewEdited,
+                        result = lyricsResult,
+                        options = lyricsOptions,
+                        inspection = inspection
+                    )
+                ) {
+                    PluginWritePrepareOutcome.EmptyOrConvertFailed -> {
+                        context.toast(R.string.lyric_sidecar_convert_failed)
+                    }
+                    is PluginWritePrepareOutcome.Planned -> {
+                        if (outcome.plan.requiresConfirmation) {
+                            pendingWritePlan = outcome.plan
+                        } else {
+                            commitVerifiedPlan(outcome.plan)
+                        }
+                    }
                 }
-                LyricsSidecarSaveResult.RemoteUnsupported ->
-                    context.toast(R.string.lyric_match_remote_not_supported)
-                LyricsSidecarSaveResult.NoWriteAccess ->
-                    context.toast(R.string.lyric_sidecar_no_write_access, Toast.LENGTH_LONG)
+            } finally {
+                savingWrite = false
             }
         }
     }
@@ -359,9 +441,13 @@ internal fun PluginLyricsMatchSheet(
                     color = MiuixTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = stringResource(R.string.lyric_match_preview_double_tap_hint),
+                    text = if (isPreviewEdited) {
+                        stringResource(R.string.lyric_match_edited_draft_badge)
+                    } else {
+                        stringResource(R.string.lyric_match_preview_double_tap_hint)
+                    },
                     fontSize = 11.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    color = if (isPreviewEdited) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
             }
             Text(
@@ -428,9 +514,15 @@ internal fun PluginLyricsMatchSheet(
                         fontSize = 13.sp,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
+                    val sidecarFileName = LyricsSidecarPaths.sidecarFileName(
+                        song.fileName.ifBlank { song.path.substringAfterLast('/') },
+                        sidecarFormat
+                    ) ?: "lyrics.${sidecarFormat.extension}"
                     Button(
-                        onClick = { saveSidecar(sidecarFormat) },
-                        enabled = effectiveLyricsText.isNotBlank() && !savingSidecar,
+                        onClick = {
+                            requestProtectedWrite(PluginWriteTarget.Sidecar(sidecarFormat, sidecarFileName))
+                        },
+                        enabled = effectiveLyricsText.isNotBlank() && !savingWrite,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -451,26 +543,24 @@ internal fun PluginLyricsMatchSheet(
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
                     Button(
-                        onClick = {
-                            writeLyrics(AudioTagInfo(customTags = mapOf("TTMLLYRIC" to listOf(effectiveLyricsText))))
-                        },
-                        enabled = effectiveLyricsText.isNotBlank(),
+                        onClick = { requestProtectedWrite(PluginWriteTarget.EmbeddedTtmlTag) },
+                        enabled = effectiveLyricsText.isNotBlank() && !savingWrite,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(text = stringResource(R.string.lyric_match_write_ttml_tag))
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
-                        onClick = { writeLyrics(AudioTagInfo(lyrics = effectiveLyricsText)) },
-                        enabled = effectiveLyricsText.isNotBlank(),
+                        onClick = { requestProtectedWrite(PluginWriteTarget.EmbeddedLyricsTag) },
+                        enabled = effectiveLyricsText.isNotBlank() && !savingWrite,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(text = stringResource(R.string.lyric_match_write_lyrics_tag))
                     }
                 } else {
                     Button(
-                        onClick = { writeLyrics(AudioTagInfo(lyrics = effectiveLyricsText)) },
-                        enabled = effectiveLyricsText.isNotBlank(),
+                        onClick = { requestProtectedWrite(PluginWriteTarget.EmbeddedLyricsTag) },
+                        enabled = effectiveLyricsText.isNotBlank() && !savingWrite,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(text = stringResource(R.string.lyric_match_write_embedded))
@@ -525,6 +615,68 @@ internal fun PluginLyricsMatchSheet(
             )
         }
     }
+
+    pendingWritePlan?.let { plan ->
+        val targetLabel = when (val target = plan.target) {
+            PluginWriteTarget.EmbeddedTtmlTag -> stringResource(R.string.lyric_match_embedded_ttml_target)
+            PluginWriteTarget.EmbeddedLyricsTag -> stringResource(R.string.lyric_match_embedded_lyrics_target)
+            is PluginWriteTarget.Sidecar -> target.fileName
+        }
+        val summaryLines = buildPluginWriteWarningLines(
+            targetLabel = targetLabel,
+            targetHasExistingContent = plan.targetHasExistingContent,
+            impact = plan.impactSummary
+        )
+        EllaMiuixDialog(
+            show = true,
+            title = stringResource(R.string.lyric_match_confirm_write_title),
+            summary = summaryLines.joinToString("\n"),
+            onDismissRequest = { pendingWritePlan = null }
+        ) {
+            EllaMiuixDialogActions(
+                cancelText = stringResource(R.string.common_cancel),
+                confirmText = stringResource(R.string.lyric_match_confirm_write_action),
+                onCancel = { pendingWritePlan = null },
+                onConfirm = {
+                    val confirmed = plan
+                    pendingWritePlan = null
+                    scope.launch {
+                        if (savingWrite) return@launch
+                        savingWrite = true
+                        try {
+                            commitVerifiedPlan(confirmed)
+                        } finally {
+                            savingWrite = false
+                        }
+                    }
+                },
+                confirmDangerous = plan.targetHasExistingContent || !plan.impactSummary.isEmpty()
+            )
+        }
+    }
+}
+
+@Composable
+private fun buildPluginWriteWarningLines(
+    targetLabel: String,
+    targetHasExistingContent: Boolean,
+    impact: ImpactSummary
+): List<String> {
+    val lines = mutableListOf<String>()
+    lines += stringResource(R.string.lyric_match_confirm_write_target, targetLabel)
+    if (targetHasExistingContent) {
+        lines += stringResource(R.string.lyric_match_confirm_overwrite_existing)
+    }
+    impact.items.map { it.category }.distinct().forEach { category ->
+        lines += when (category) {
+            ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_background)
+            ExportLossCategory.TIMING_STRUCTURE_CHANGED -> stringResource(R.string.lyric_timing_editor_loss_word_timing)
+            ExportLossCategory.TRANSLATION_OR_READING_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_companion)
+            ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_agent)
+            ExportLossCategory.TIMING_PRECISION_ROUNDED -> stringResource(R.string.lyric_timing_editor_loss_precision)
+        }
+    }
+    return lines
 }
 
 @Composable
