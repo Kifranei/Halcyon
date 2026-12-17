@@ -27,7 +27,6 @@ import com.ella.music.data.lyrics.export.TargetState
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.parser.LrcParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -57,7 +56,7 @@ class Phase3AcceptanceTest {
         assertEquals("Hello", loaded.document.lines[1].primary?.fullText())
 
         // Playback only shows Hello
-        val playback = LegacyLyricsProjection.toLegacyResult(loaded.document)!!
+        val playback = projectDocumentForTest(loaded.document)!!
         assertEquals(listOf("Hello"), playback.lyrics.map { it.text })
 
         // Same-format write-back has both lines and is Ready
@@ -156,7 +155,7 @@ class Phase3AcceptanceTest {
         assertTrue(loaded.document.isPlayable())
 
         // Playback displays background Hello
-        val playback = LegacyLyricsProjection.toLegacyResult(loaded.document)!!
+        val playback = projectDocumentForTest(loaded.document)!!
         assertEquals(1, playback.lyrics.size)
         assertEquals("Hello", playback.lyrics.single().backgroundText)
 
@@ -179,7 +178,7 @@ class Phase3AcceptanceTest {
         assertTrue(lrcOffer.impact.notices.contains("背景人声将作为普通歌词保留，同一时间的歌词可能合并显示"))
         val rereadLrc = (LrcDocumentReader.read(lrcOffer.output.text) as LrcReadOutcome.Parsed).loaded.document
         assertTrue(rereadLrc.isPlayable())
-        assertEquals("Hello", LegacyLyricsProjection.toLegacyResult(rereadLrc)!!.lyrics.single().text)
+        assertEquals("Hello", projectDocumentForTest(rereadLrc)!!.lyrics.single().text)
 
         // Exporting to ELRC preserves background own start/end and ownership via bare [bg:<start>...<end>]
         val elrcPlan = ExportPlanner.planExport(
@@ -201,7 +200,7 @@ class Phase3AcceptanceTest {
         assertEquals("Hello", elrcBg.fullText())
         assertEquals(1000L, elrcBg.startMs)
         assertEquals(2000L, elrcBg.endMs)
-        val elrcPlayback = LegacyLyricsProjection.toLegacyResult(rereadElrc)!!
+        val elrcPlayback = projectDocumentForTest(rereadElrc)!!
         assertEquals("Hello", elrcPlayback.lyrics.single().backgroundText)
 
         // Unanchored untimed background with ♪ primary still cannot produce playable LRC -> offers TTML copy
@@ -345,7 +344,7 @@ class Phase3AcceptanceTest {
         val posLrc = "[offset:200]\n[00:00.10]Hello"
         val posLoaded = LyricDocumentLoader.load(posLrc, LyricSource.ExternalFile("/music/o.lrc", "o.lrc"))!!
         assertEquals(100L, posLoaded.document.lines.single().startMs)
-        assertEquals(0L, LegacyLyricsProjection.toLegacyResult(posLoaded.document)!!.lyrics.single().timeMs)
+        assertEquals(0L, projectDocumentForTest(posLoaded.document)!!.lyrics.single().timeMs)
         val posWritten = DocumentFormatWriters.write(posLoaded.document, ExportFormat.LRC).text
         assertTrue(posWritten.contains("[offset:200]"))
         assertTrue(posWritten.contains("[00:00.10]Hello"))
@@ -375,7 +374,7 @@ class Phase3AcceptanceTest {
         val parts = loadedNeg.document.lines.single().primary!!.transliterations.single().parts
         assertEquals(listOf(1000L, 1500L, 2000L), parts.map { it.startMs })
         // Playback timeline = file - (-500) = 1500, 2000, 2500 (applied once!)
-        val projected = LegacyLyricsProjection.toLegacyResult(loadedNeg.document)!!
+        val projected = projectDocumentForTest(loadedNeg.document)!!
         assertEquals(listOf(1500L, 2000L, 2500L), projected.lyrics.single().pronunciationWords.map { it.startMs })
     }
 
@@ -434,8 +433,8 @@ class Phase3AcceptanceTest {
         assertTrue(outDefault.contains("[bg:<00:01.20>Echo<00:01.80>]"))
 
         // Playback respects ignoreHeaderTags without mutating document
-        val pbAll = LegacyLyricsProjection.toLegacyResult(loadedDefault.document, ignoreHeaderTags = false)!!
-        val pbIgnored = LegacyLyricsProjection.toLegacyResult(loadedDefault.document, ignoreHeaderTags = true)!!
+        val pbAll = projectDocumentForTest(loadedDefault.document, ignoreHeaderTags = false)!!
+        val pbIgnored = projectDocumentForTest(loadedDefault.document, ignoreHeaderTags = true)!!
         assertEquals(2, pbAll.lyrics.size)
         assertEquals(1, pbIgnored.lyrics.size)
     }
@@ -450,7 +449,7 @@ class Phase3AcceptanceTest {
               </div></body>
             </tt>
         """.trimIndent()
-        val onlineRomaji = "[00:01.00]<00:01.00>ha<00:02.00>na<00:02.50>bi<00:03.00>"
+        val onlineRomaji = "[00:01.00]<00:01.00>ha <00:02.00>na <00:02.50>bi<00:03.00>"
 
         val loaded = LyricDocumentLoader.loadOnlineWithCompanions(
             rawLyrics = ttmlKana,
@@ -460,10 +459,10 @@ class Phase3AcceptanceTest {
         )!!
         assertEquals(2, loaded.document.lines.single().primary!!.transliterations.size)
 
-        // Playback uses ONE track: pronunciation is "はなび", pronunciationWords MUST NOT borrow [ha, na, bi]
-        val playback = LegacyLyricsProjection.toLegacyResult(loaded.document)!!
-        assertEquals("はなび", playback.lyrics.single().pronunciation)
-        assertTrue("Must not mix kana text with romaji timed words", playback.lyrics.single().pronunciationWords.isEmpty())
+        // Playback uses ONE coherent track (word-timed romaji preferred within same language, never mixed with kana text)
+        val playback = projectDocumentForTest(loaded.document)!!
+        assertEquals("ha na bi", playback.lyrics.single().pronunciation)
+        assertEquals(listOf("ha", "na", "bi"), playback.lyrics.single().pronunciationWords.map { it.text.trim() })
 
         // Exporting to TTML preserves BOTH distinct transliteration tracks on round-trip!
         val ttmlPlan = ExportPlanner.planExport(
@@ -502,7 +501,7 @@ class Phase3AcceptanceTest {
         assertEquals(1, sameTracks.size)
         assertEquals(CompanionOrigin.INLINE, sameTracks.single().origin)
         assertEquals(listOf(1000L, 2000L, 2500L), sameTracks.single().parts.mapNotNull { it.startMs })
-        val samePlayback = LegacyLyricsProjection.toLegacyResult(loadedSame.document)!!
+        val samePlayback = projectDocumentForTest(loadedSame.document)!!
         assertEquals("ha na bi", samePlayback.lyrics.single().pronunciation)
         assertEquals(listOf("ha", "na", "bi"), samePlayback.lyrics.single().pronunciationWords.map { it.text.trim() })
     }
@@ -559,18 +558,18 @@ class Phase3AcceptanceTest {
     fun row12_legacyFormatsPreserveExistingDetectionAndPlayback() {
         val qrc = "[1000,2000]Hello (1000,1000)world(2000,1000)"
         assertEquals(LyricFormat.QRC, LyricFormatDispatcher.detect(qrc))
-        assertEquals("Hello world", LrcParser.parse(qrc).lyrics.single().text)
+        assertEquals("Hello world", loadAndProjectLyrics(qrc).lyrics.single().text)
 
         val krc = "[1000,2000]<0,1000,0>Hel<1000,1000,0>lo"
         assertEquals(LyricFormat.KRC, LyricFormatDispatcher.detect(krc))
-        assertEquals("Hello", LrcParser.parse(krc).lyrics.single().text)
+        assertEquals("Hello", loadAndProjectLyrics(krc).lyrics.single().text)
 
         val yrc = "[1000,2000](1000,1000,0)Hel(2000,1000,0)lo"
         assertEquals(LyricFormat.YRC, LyricFormatDispatcher.detect(yrc))
-        assertEquals("Hello", LrcParser.parse(yrc).lyrics.single().text)
+        assertEquals("Hello", loadAndProjectLyrics(yrc).lyrics.single().text)
 
         val lyricify = "[1]Hel(1000,500)lo(1500,500)"
         assertEquals(LyricFormat.LYRICIFY, LyricFormatDispatcher.detect(lyricify))
-        assertNotNull(LrcParser.parse(lyricify).lyrics.singleOrNull())
+        assertNotNull(loadAndProjectLyrics(lyricify).lyrics.singleOrNull())
     }
 }

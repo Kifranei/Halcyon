@@ -211,7 +211,7 @@ class Phase5CrossLayerAcceptanceTest {
         )!!
 
         // Display pipeline applies ignoreHeaderTags, blacklist/hideExtraInfo, and user offset
-        val projectedElrc = LegacyLyricsProjection.toLegacyResult(loadedElrc.document, ignoreHeaderTags = true)!!
+        val projectedElrc = projectDocumentForTest(loadedElrc.document, ignoreHeaderTags = true)!!
         val displayedElrc = projectedElrc.lyrics
             .filterBlacklistedLyricLines(listOf(LyricBlacklistRule("Alice")), hideExtraInfo = true)
             .shiftedBy(500L)
@@ -252,7 +252,7 @@ class Phase5CrossLayerAcceptanceTest {
             rawTtml,
             LyricSource.ExternalFile("/music/display_iso.ttml", "display_iso.ttml")
         )!!
-        val displayedTtml = LegacyLyricsProjection.toLegacyResult(loadedTtml.document, ignoreHeaderTags = true)!!
+        val displayedTtml = projectDocumentForTest(loadedTtml.document, ignoreHeaderTags = true)!!
             .lyrics
             .filterBlacklistedLyricLines(listOf(LyricBlacklistRule("Alice")), hideExtraInfo = true)
             .shiftedBy(500L)
@@ -305,7 +305,7 @@ class Phase5CrossLayerAcceptanceTest {
             LyricDocumentLoader.loadOnlineWithCompanions(playableTtml, null, null, LyricSource.Online("am", "2"))!!
         ).forEach { loaded ->
             assertTrue(loaded.document.isPlayable())
-            val legacy = LegacyLyricsProjection.toLegacyResult(loaded.document)
+            val legacy = projectDocumentForTest(loaded.document)
             assertNotNull(legacy)
             assertEquals("Echo", legacy!!.lyrics.single().backgroundText)
         }
@@ -326,9 +326,9 @@ class Phase5CrossLayerAcceptanceTest {
 
         assertFalse(TtmlContentValidator.isValidTtmlLyrics(unplayableTtml))
         assertFalse(LyricDocumentLoader.load(unplayableLrc, LyricSource.InMemory)!!.document.isPlayable())
-        assertNull(LegacyLyricsProjection.toLegacyResult(LyricDocumentLoader.load(unplayableLrc, LyricSource.InMemory)!!.document))
+        assertNull(projectDocumentForTest(LyricDocumentLoader.load(unplayableLrc, LyricSource.InMemory)!!.document))
         assertFalse(LyricDocumentLoader.load(unplayableTtml, LyricSource.InMemory)!!.document.isPlayable())
-        assertNull(LegacyLyricsProjection.toLegacyResult(LyricDocumentLoader.load(unplayableTtml, LyricSource.InMemory)!!.document))
+        assertNull(projectDocumentForTest(LyricDocumentLoader.load(unplayableTtml, LyricSource.InMemory)!!.document))
 
         // Embedded fallback: unplayable dedicated TTML falls back to valid standard TTML;
         // when all embedded TTML candidates are unplayable, resolveEmbeddedLyrics yields null.
@@ -487,7 +487,7 @@ class Phase5CrossLayerAcceptanceTest {
             val externalSource = selected!!.source as LyricSource.ExternalFile
             assertEquals(elrcFile.absolutePath, externalSource.path)
             assertEquals("a.elrc", externalSource.displayName)
-            val projected = LegacyLyricsProjection.toLegacyResult(selected.document)!!
+            val projected = projectDocumentForTest(selected.document)!!
             assertEquals("Hello", projected.lyrics.single().text)
 
             lrcFile.writeText("[00:01]First")

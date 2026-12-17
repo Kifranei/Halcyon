@@ -335,7 +335,7 @@ class Phase1ReviewRegressionTest {
         val loadedClamped = LyricDocumentLoader.load(clampedLrc, LyricSource.ExternalFile("/music/c.lrc", "c.lrc"))!!
         assertEquals(100L, loadedClamped.document.lines.single().startMs)
         assertEquals(200L, loadedClamped.document.fileOffsetMs)
-        assertEquals(0L, LegacyLyricsProjection.toLegacyResult(loadedClamped.document)!!.lyrics.single().timeMs)
+        assertEquals(0L, projectDocumentForTest(loadedClamped.document)!!.lyrics.single().timeMs)
         assertTrue(loadedClamped.findings.none { it.blocksInPlaceOverwrite })
         val clampedPlan = ExportPlanner.planExport(
             ExportRequest(
@@ -438,7 +438,7 @@ class Phase1ReviewRegressionTest {
         val pronTrack = loaded!!.document.lines.single().primary!!.transliterations.single()
         assertTrue("Expected timed parts on ONLINE transliteration", pronTrack.parts.isNotEmpty())
 
-        val projected = LegacyLyricsProjection.toLegacyResult(loaded.document)
+        val projected = projectDocumentForTest(loaded.document)
         assertNotNull(projected)
         val line = projected!!.lyrics.single()
         assertEquals("烟花", line.translation)

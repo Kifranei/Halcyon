@@ -5,7 +5,6 @@ import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.ttml.TtmlReader
 import com.ella.music.data.lyrics.ttml.TtmlWriter
 import com.ella.music.data.metadata.TtmlContentValidator
-import com.ella.music.data.parser.parseTtml
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -90,16 +89,18 @@ class LoadedLyricsCrossSourceTest {
             assertTrue(LyricDocumentSemantics.areSemanticallyEqual(reference, other.document))
         }
 
-        // Legacy projection applies offset (-200ms) and single-bg slot WITHOUT mutating the document
+        // Unified projection applies offset (-200ms) and splits multi-background vocals WITHOUT mutating the document
         val xmlBeforeProjection = TtmlWriter.write(reference)
-        val legacyResult = LegacyLyricsProjection.toLegacyResult(reference)
-        assertNotNull(legacyResult)
-        val legacyLine = legacyResult!!.lyrics.single()
-        assertEquals(800L, legacyLine.timeMs) // 1000ms - 200ms offset
-        assertEquals("在夏日夜空绽放的花火", legacyLine.translation)
-        assertEquals("la la", legacyLine.backgroundText)
-        assertEquals("（第一和声译文）", legacyLine.backgroundTranslation)
-        assertTrue(legacyLine.isTtml)
+        val projectedResult = projectDocumentForTest(reference)
+        assertNotNull(projectedResult)
+        val projectedLines = projectedResult!!.lyrics
+        assertEquals(3, projectedLines.size)
+        val primaryLine = projectedLines.first { it.text.isNotBlank() }
+        val firstBgLine = projectedLines.first { it.backgroundText == "la la" }
+        assertEquals(800L, primaryLine.timeMs) // 1000ms - 200ms offset
+        assertEquals("在夏日夜空绽放的花火", primaryLine.translation)
+        assertEquals("（第一和声译文）", firstBgLine.backgroundTranslation)
+        assertTrue(primaryLine.isTtml)
 
         // Document remains completely unmutated on file timeline with both backgrounds preserved
         assertEquals(1000L, reference.lines.single().startMs)
@@ -120,7 +121,7 @@ class LoadedLyricsCrossSourceTest {
         """.trimIndent()
 
         assertTrue(TtmlContentValidator.isValidTtmlLyrics(standaloneBgTtml))
-        val parsed = parseTtml(standaloneBgTtml)
+        val parsed = loadAndProjectTtml(standaloneBgTtml)
         assertNotNull(parsed)
         assertEquals("ooh", parsed!!.lyrics.single().backgroundText)
 
@@ -128,6 +129,6 @@ class LoadedLyricsCrossSourceTest {
         assertFalse(TtmlContentValidator.isValidTtmlLyrics(brokenXml))
         assertNull(LyricDocumentLoader.load(brokenXml, LyricSource.InMemory))
         assertNull(LyricDocumentLoader.loadPlainTextFallback(brokenXml, LyricSource.InMemory))
-        assertNotEquals(true, parseTtml(brokenXml)?.lyrics?.isNotEmpty())
+        assertNotEquals(true, loadAndProjectTtml(brokenXml)?.lyrics?.isNotEmpty())
     }
 }

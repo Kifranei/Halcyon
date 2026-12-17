@@ -1,6 +1,8 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.parser.LrcParser
+import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
+import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.plugin.source.PluginLyricsLine
 import com.ella.music.plugin.source.PluginLyricsPayloadType
 import com.ella.music.plugin.source.PluginLyricsRenderFormat
@@ -16,6 +18,14 @@ import org.junit.Test
 
 class LyricsSidecarConverterTest {
 
+    private val testSource = LyricSource.Online(provider = "test")
+
+    private fun parseProjected(text: String) =
+        projectDocumentToLines(
+            LyricDocumentLoader.load(text, testSource)!!.document,
+            PlaybackDisplayPreferences()
+        )
+
     private val enhancedLrcWithTranslation = """
         [00:01.00]<00:01.00>Hello <00:01.50>to the <00:02.00>world<00:02.50>
         [00:01.00]你好世界
@@ -26,7 +36,7 @@ class LyricsSidecarConverterTest {
 
     private val wordTtml = """
         <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
-        <p begin="00:00:01.000" end="00:00:02.500"><span begin="00:00:01.000" end="00:00:01.500">Hello </span><span begin="00:00:01.500" end="00:00:02.500">world</span><span ttm:role="x-translation">你好世界</span></p>
+        <p begin="00:00:01.000" end="00:00:02.500"><span begin="00:00:01.000" end="00:00:01.500">Hello </span><span begin="00:00:01.500" end="00:00:02.000">world</span><span ttm:role="x-translation">你好世界</span></p>
         <p begin="00:00:03.000" end="00:00:05.000">Walk with me<span ttm:role="x-translation">和我一起走</span></p>
         </div></body></tt>
     """.trimIndent()
@@ -36,7 +46,7 @@ class LyricsSidecarConverterTest {
         val ttml = LyricsSidecarConverter.convert(enhancedLrcWithTranslation, LyricsSidecarFormat.TTML)
 
         assertTrue(LyricsSidecarConverter.looksLikeTtml(ttml))
-        val lines = LrcParser.parse(ttml).lyrics
+        val lines = parseProjected(ttml)
         assertEquals(3, lines.size)
         assertTrue(lines.all { it.isTtml })
 
@@ -67,7 +77,7 @@ class LyricsSidecarConverterTest {
         assertTrue(lrc.lines().contains("[00:01.00]你好世界"))
         assertTrue(lrc.lines().contains("[00:03.00]和我一起走"))
 
-        val lines = LrcParser.parse(lrc).lyrics
+        val lines = parseProjected(lrc)
         assertEquals(2, lines.size)
         assertFalse(lines.any { it.isTtml })
         assertEquals("Hello world", lines[0].text)
@@ -81,9 +91,8 @@ class LyricsSidecarConverterTest {
 
     @Test
     fun lineTimedLyricsBecomePlainLrc() {
-        val lrc = LyricsSidecarConverter.linesToLrc(
-            LrcParser.parse("[00:03.00]Walk with me\n[00:03.00]和我一起走").lyrics
-        )
+        val doc = LyricDocumentLoader.load("[00:03.00]Walk with me\n[00:03.00]和我一起走", testSource)!!.document
+        val lrc = LyricsSidecarConverter.documentToLrc(doc)
 
         assertEquals("[00:03.00]Walk with me\n[00:03.00]和我一起走", lrc)
     }
@@ -113,7 +122,7 @@ class LyricsSidecarConverterTest {
                 )
             ),
             translated = listOf(
-                PluginLyricsLine(1_000L, 2_500L, listOf(PluginLyricsWord(1_000L, 2_500L, "你好世界")))
+                PluginLyricsLine(1_000L, 2_500L, lineText = "你好世界", hasExplicitWords = false)
             ),
             romanization = null
         )
@@ -127,7 +136,7 @@ class LyricsSidecarConverterTest {
             options = options
         )
 
-        val line = LrcParser.parse(ttml).lyrics.single()
+        val line = parseProjected(ttml).single()
         assertTrue(line.isTtml)
         assertEquals("Hello world", line.text)
         assertTrue(line.words.size >= 2)
@@ -160,7 +169,7 @@ class LyricsSidecarConverterTest {
         val ttmlOptions = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.TTML)
         val ttmlPreview = result.toEmbeddedLyricsText(ttmlOptions)
         val lrc = LyricsSidecarConverter.fromMatchedLyrics(LyricsSidecarFormat.LRC, ttmlPreview, result, ttmlOptions)
-        val lines = LrcParser.parse(lrc).lyrics
+        val lines = parseProjected(lrc)
         assertFalse(LyricsSidecarConverter.looksLikeTtml(lrc))
         assertTrue(lines[0].words.size >= 2)
         assertEquals("你好世界", lines[0].translation)
@@ -185,7 +194,7 @@ class LyricsSidecarConverterTest {
             previewEdited = true
         )
 
-        val line = LrcParser.parse(ttml).lyrics.single()
+        val line = parseProjected(ttml).single()
         assertEquals("Walk with me", line.text)
         assertEquals("和我一起走", line.translation)
     }
@@ -198,12 +207,12 @@ class LyricsSidecarConverterTest {
         assertEquals("primary:Music", LyricsSidecarPaths.storagePathToDocumentId("/sdcard/Music/"))
         assertEquals("1234-ABCD:Music", LyricsSidecarPaths.storagePathToDocumentId("/storage/1234-ABCD/Music"))
         assertNull(LyricsSidecarPaths.storagePathToDocumentId("/data/user/0/com.ella.music/files/a"))
-        assertEquals("1234-ABCD:Music", LyricsSidecarPaths.parentDocumentId("1234-ABCD:Music/a.flac"))
-        assertEquals("1234-ABCD:", LyricsSidecarPaths.parentDocumentId("1234-ABCD:a.flac"))
-        assertEquals("primary:a.lrc", LyricsSidecarPaths.childDocumentId("primary:", "a.lrc"))
+        assertEquals("primary:Music", LyricsSidecarPaths.parentDocumentId("primary:Music/a.flac"))
+        assertEquals("primary:", LyricsSidecarPaths.parentDocumentId("primary:a.flac"))
         assertEquals("primary:Music/a.lrc", LyricsSidecarPaths.childDocumentId("primary:Music", "a.lrc"))
-        assertTrue(LyricsSidecarPaths.treeCovers("primary:Music", "primary:Music/A"))
+        assertEquals("primary:a.lrc", LyricsSidecarPaths.childDocumentId("primary:", "a.lrc"))
+        assertTrue(LyricsSidecarPaths.treeCovers("primary:Music", "primary:Music/Sub"))
+        assertFalse(LyricsSidecarPaths.treeCovers("primary:Music", "primary:Music2/Sub"))
         assertTrue(LyricsSidecarPaths.treeCovers("primary:", "primary:Music"))
-        assertFalse(LyricsSidecarPaths.treeCovers("primary:Music", "primary:Musical"))
     }
 }

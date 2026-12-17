@@ -125,7 +125,7 @@ class Phase5ExportAndVerificationTest {
         assertTrue(reread.lines[1].backgrounds.isEmpty())
         assertEquals("前进", reread.lines[1].primary?.fullText())
 
-        val projected = LegacyLyricsProjection.toLegacyResult(reread)!!
+        val projected = projectDocumentForTest(reread)!!
         assertEquals(2, projected.lyrics.size)
         assertEquals("Ride on", projected.lyrics[0].text)
         assertEquals("前进", projected.lyrics[0].translation)
@@ -298,7 +298,7 @@ class Phase5ExportAndVerificationTest {
 
         val reread = (LrcDocumentReader.read(lrcPlan.output.text) as LrcReadOutcome.Parsed).loaded.document
         assertTrue(reread.isPlayable())
-        assertEquals("(Ooh yeah)", LegacyLyricsProjection.toLegacyResult(reread)!!.lyrics.single().text)
+        assertEquals("(Ooh yeah)", projectDocumentForTest(reread)!!.lyrics.single().text)
     }
 
     @Test
