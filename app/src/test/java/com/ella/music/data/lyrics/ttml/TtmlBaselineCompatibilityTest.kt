@@ -1,8 +1,8 @@
 package com.ella.music.data.lyrics.ttml
+import com.ella.music.data.lyrics.loadAndProjectTtml
+import com.ella.music.data.lyrics.loadAndProjectLyrics
 
 import com.ella.music.data.metadata.TtmlContentValidator
-import com.ella.music.data.parser.LrcParser
-import com.ella.music.data.parser.parseTtml
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -40,7 +40,7 @@ class TtmlBaselineCompatibilityTest {
         """.trimIndent()
 
         assertTrue(TtmlContentValidator.isValidTtmlLyrics(xml))
-        val parsed = parseTtml(xml)
+        val parsed = loadAndProjectTtml(xml)
         assertNotNull(parsed)
         val line = parsed!!.lyrics.single()
         assertEquals("", line.text)
@@ -51,7 +51,7 @@ class TtmlBaselineCompatibilityTest {
 
     @Test
     fun legacyProjectionKeepsSinglePronunciationSlotForIssue850Sample() {
-        val parsed = parseTtml(ISSUE_850_SAMPLE)
+        val parsed = loadAndProjectTtml(ISSUE_850_SAMPLE)
         assertNotNull(parsed)
         val line = parsed!!.lyrics.single()
         assertTrue(line.text.replace(" ", "") == "運命なら")
@@ -68,8 +68,8 @@ class TtmlBaselineCompatibilityTest {
         """.trimIndent()
 
         assertFalse(TtmlContentValidator.isValidTtmlLyrics(unplayable))
-        assertNull(parseTtml(unplayable))
-        assertTrue(LrcParser.parse(unplayable).lyrics.isEmpty())
+        assertNull(loadAndProjectTtml(unplayable))
+        assertTrue(loadAndProjectLyrics(unplayable).lyrics.isEmpty())
     }
 
     companion object {

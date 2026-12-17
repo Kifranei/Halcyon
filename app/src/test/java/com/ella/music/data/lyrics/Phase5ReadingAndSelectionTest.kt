@@ -11,7 +11,6 @@ import com.ella.music.data.lyrics.export.TargetState
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.parser.EllaLyricsParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -49,7 +48,7 @@ class Phase5ReadingAndSelectionTest {
             assertEquals(68_580L, bg.endMs)
             assertTrue(doc.lines[1].backgrounds.isEmpty())
 
-            val projected = LegacyLyricsProjection.toLegacyResult(doc)!!
+            val projected = projectDocumentForTest(doc)!!
             val line = projected.lyrics.single()
             assertEquals("Ride on", line.text)
             assertEquals("前进", line.translation)
@@ -82,7 +81,7 @@ class Phase5ReadingAndSelectionTest {
             assertEquals(58_632L, bg.units.first().startMs)
             assertEquals(60_751L, bg.endMs)
 
-            val projected = LegacyLyricsProjection.toLegacyResult(doc)!!.lyrics.single()
+            val projected = projectDocumentForTest(doc)!!.lyrics.single()
             assertEquals(58_632L, projected.backgroundStartMs)
             assertEquals(60_751L, projected.backgroundEndMs)
             assertEquals(58_632L, projected.backgroundWords.first().startMs)
@@ -103,10 +102,11 @@ class Phase5ReadingAndSelectionTest {
         assertNull("Primary endMs must not be extended by backgrounds", docMulti.lines[0].endMs)
         assertTrue(docMulti.lines[1].backgrounds.isEmpty())
 
-        val projMulti = LegacyLyricsProjection.toLegacyResult(docMulti)!!.lyrics.single()
-        assertEquals("Main", projMulti.text)
+        val projMultiLines = projectDocumentForTest(docMulti)!!.lyrics
+        assertEquals(3, projMultiLines.size)
+        val projMulti = projMultiLines.first { it.text == "Main" }
         assertEquals("主唱译文", projMulti.translation)
-        assertEquals("First", projMulti.backgroundText)
+        assertEquals(listOf("First", "Second"), projMultiLines.mapNotNull { it.backgroundText })
         assertNull("Projected primary endMs must not be extended by background end", projMulti.endMs)
 
         // Same-timestamp translation before [bg:...] shifts target to the translation line
@@ -129,7 +129,7 @@ class Phase5ReadingAndSelectionTest {
         val bgUntimed = docUntimed.lines.single().backgrounds.single()
         assertNull(bgUntimed.startMs)
         assertNull(bgUntimed.endMs)
-        val projUntimed = LegacyLyricsProjection.toLegacyResult(docUntimed)!!.lyrics.single()
+        val projUntimed = projectDocumentForTest(docUntimed)!!.lyrics.single()
         assertEquals(10_000L, projUntimed.backgroundStartMs)
         assertEquals(15_000L, projUntimed.backgroundEndMs)
         assertNull(docUntimed.lines.single().backgrounds.single().startMs)
@@ -145,7 +145,7 @@ class Phase5ReadingAndSelectionTest {
         assertNull(legacyBgVocal.endMs)
 
         // Standalone backgrounds at start and after blank line stay separate standalone lines
-        // and are NOT re-attached by proximity in LegacyLyricsProjection
+        // and are NOT re-attached by proximity in playback projection
         val standalone = """
             [bg:<00:01.000>StartA<00:01.500>]
             [bg:<00:01.600>StartB<00:02.000>]
@@ -164,7 +164,7 @@ class Phase5ReadingAndSelectionTest {
         assertNull(docStandalone.lines[3].primary)
         assertEquals("AfterBlank", docStandalone.lines[3].backgrounds.single().fullText())
 
-        val projStandalone = LegacyLyricsProjection.toLegacyResult(docStandalone)!!.lyrics
+        val projStandalone = projectDocumentForTest(docStandalone)!!.lyrics
         assertEquals(4, projStandalone.size)
         val mainProjected = projStandalone.single { it.text == "Main" }
         assertNull(mainProjected.backgroundText)
@@ -276,7 +276,7 @@ class Phase5ReadingAndSelectionTest {
         val closedLine = closedByStandalone.lines.single()
         assertEquals(4000L, closedLine.endMs)
         assertEquals(4000L, closedLine.primary?.endMs)
-        assertEquals(4000L, LegacyLyricsProjection.toLegacyResult(closedByStandalone)!!.lyrics.single().endMs)
+        assertEquals(4000L, projectDocumentForTest(closedByStandalone)!!.lyrics.single().endMs)
 
         val closedWordFollowedByLaterStandaloneEnd = """
             [00:01.00]<00:01.00>One<00:02.00>
@@ -297,7 +297,7 @@ class Phase5ReadingAndSelectionTest {
         """.trimIndent()
         val loadedLrc = LyricDocumentLoader.load(lrcWithSecondValidBg, LyricSource.InMemory)!!
         assertTrue(loadedLrc.document.isPlayable())
-        val projectedLrc = LegacyLyricsProjection.toLegacyResult(loadedLrc.document)!!
+        val projectedLrc = projectDocumentForTest(loadedLrc.document)!!
         assertEquals("Echo", projectedLrc.lyrics.single().backgroundText)
 
         val ttmlWithSecondValidBg = """
@@ -309,7 +309,7 @@ class Phase5ReadingAndSelectionTest {
         """.trimIndent()
         val loadedTtml = TtmlReader.read(ttmlWithSecondValidBg, LyricSource.InMemory)!!
         assertTrue(loadedTtml.document.isPlayable())
-        assertEquals("Echo", LegacyLyricsProjection.toLegacyResult(loadedTtml.document)!!.lyrics.single().backgroundText)
+        assertEquals("Echo", projectDocumentForTest(loadedTtml.document)!!.lyrics.single().backgroundText)
 
         val allUnplayableLrc = """
             [00:01.00]♪
@@ -318,14 +318,14 @@ class Phase5ReadingAndSelectionTest {
         """.trimIndent()
         val loadedUnplayable = LyricDocumentLoader.load(allUnplayableLrc, LyricSource.InMemory)!!
         assertFalse(loadedUnplayable.document.isPlayable())
-        assertNull(LegacyLyricsProjection.toLegacyResult(loadedUnplayable.document))
+        assertNull(projectDocumentForTest(loadedUnplayable.document))
 
         val headerTagOnly = "[00:01.00][kana:foo] bar"
         val loadedHeader = LyricDocumentLoader.load(headerTagOnly, LyricSource.InMemory)!!
         assertTrue(loadedHeader.document.isPlayable(ignoreHeaderTags = false))
-        assertNotNull(LegacyLyricsProjection.toLegacyResult(loadedHeader.document, ignoreHeaderTags = false))
+        assertNotNull(projectDocumentForTest(loadedHeader.document, ignoreHeaderTags = false))
         assertFalse(loadedHeader.document.isPlayable(ignoreHeaderTags = true))
-        assertNull(LegacyLyricsProjection.toLegacyResult(loadedHeader.document, ignoreHeaderTags = true))
+        assertNull(projectDocumentForTest(loadedHeader.document, ignoreHeaderTags = true))
         assertNull(
             LyricDocumentLoader.loadOnlineWithCompanions(
                 rawLyrics = headerTagOnly,
@@ -366,7 +366,7 @@ class Phase5ReadingAndSelectionTest {
             )!!
             assertEquals(listOf("A", "B"), onlineLoaded.document.lines.map { it.primary?.fullText() })
 
-            val legacyParsed = EllaLyricsParser.parse(input)
+            val legacyParsed = loadAndProjectLyrics(input)
             assertEquals(listOf("A", "B"), legacyParsed.lyrics.map { it.text })
 
             val savePlan = ExportPlanner.planExport(
