@@ -46,6 +46,8 @@ import com.ella.music.data.lyrics.display.PronunciationPlacement
 import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.backgroundVocalStartMs
+import com.ella.music.data.model.earliestStartMs
+import com.ella.music.data.model.primaryEndMs
 import com.ella.music.viewmodel.activeVocalWindowForLine
 import com.ella.music.data.parser.needsPhoneticAnnotation
 import kotlinx.coroutines.flow.Flow
@@ -320,17 +322,19 @@ internal fun AppleMusicLyricsView(
 
     LaunchedEffect(currentIndex) {
         val line = renderedLyrics.getOrNull(currentIndex) ?: return@LaunchedEffect
-        val startMs = line.timeMs
-        val endMs = line.endMs
-            ?: line.words.maxOfOrNull { it.endMs }
-            ?: line.backgroundEndMs
-            ?: (startMs + 4_000L)
-        val sampled = latestLivePositionProvider?.invoke() ?: latestCurrentPositionMs
-        smoothPositionMs = when {
-            sampled in startMs until endMs.coerceAtLeast(startMs + 1L) -> sampled
-            smoothPositionMs < startMs -> startMs
-            else -> smoothPositionMs
+        val nextLine = renderedLyrics.getOrNull(currentIndex + 1)
+        val sampled = if (latestPlaying) {
+            latestLivePositionProvider?.invoke() ?: latestCurrentPositionMs
+        } else {
+            latestCurrentPositionMs
         }
+        smoothPositionMs = resolveLyricIndexChangePositionMs(
+            line = line,
+            nextLine = nextLine,
+            sampledMs = sampled,
+            currentSmoothMs = smoothPositionMs,
+            playing = latestPlaying
+        )
     }
     // Keep one frame-clock loop for the lifetime of this lyric list. Keying it on the 10 Hz
     // player sample (or word-lift) cancelled interpolation every tick and made the karaoke
@@ -858,6 +862,29 @@ internal fun resolveAppleMusicLyricsScrollTargetIndex(
     }
     val sourceIndex = backgroundFocusLineIndex ?: activeLyricIndex
     return sourceIndex + interludes.count { it.nextLineIndex <= sourceIndex }
+}
+
+/**
+ * Computes the render clock position when [currentIndex] transitions to [line].
+ * While paused (or invisible), always trust the exact sampled position so seeking into a
+ * pre-lead background vocal or the gap before the lead vocal does not snap forward to [line.timeMs].
+ * While playing, allow the full [earliestStartMs, primaryEndMs) window including pre-lead backgrounds.
+ */
+internal fun resolveLyricIndexChangePositionMs(
+    line: LyricLine,
+    nextLine: LyricLine?,
+    sampledMs: Long,
+    currentSmoothMs: Long,
+    playing: Boolean
+): Long {
+    if (!playing) return sampledMs
+    val startMs = line.earliestStartMs()
+    val endMs = line.primaryEndMs(nextLine = nextLine, fallbackDurationMs = 4_000L)
+    return when {
+        sampledMs in startMs until endMs.coerceAtLeast(startMs + 1L) -> sampledMs
+        currentSmoothMs < startMs -> startMs
+        else -> currentSmoothMs
+    }
 }
 
 /** Use the live controller clock when available; retained/non-player views keep safe interpolation. */

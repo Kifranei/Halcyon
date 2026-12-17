@@ -59,6 +59,24 @@ internal fun List<LyricLine>.lyricPayloadAt(
 }
 
 /**
+ * Resolves the single-vocal [LyricLine] for compact outputs (including OriginOS Media Island)
+ * at [positionMs], sharing [compactLyricIndexAt] and [resolveForCompactVocalRole] across normal
+ * playback ticks and manual seeks.
+ */
+internal fun compactLyricLineAt(
+    positionMs: Long,
+    lyrics: List<LyricLine>,
+    suppressLeadingZero: Boolean = false
+): LyricLine? {
+    val target = compactLyricIndexAt(
+        positionMs = positionMs,
+        lyrics = lyrics,
+        suppressLeadingZero = suppressLeadingZero
+    )
+    return lyrics.getOrNull(target.index)?.resolveForCompactVocalRole(target.vocalRole)
+}
+
+/**
  * Projects a [LyricLine] into a single-vocal line matching [vocalRole] for compact single-line
  * bridges (status bar, SuperLyric, LyricGetter, Live Update, Xiaomi Super Island, OriginOS Island).
  */

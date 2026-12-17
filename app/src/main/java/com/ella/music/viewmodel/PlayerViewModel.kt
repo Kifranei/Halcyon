@@ -1915,13 +1915,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         lastLyricPositionMs = positionMs
 
         val lyrics = loadedLyricsForCurrentSong()
+        val suppressLeadingZero = positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
         val index = currentLyricIndexAt(
             positionMs = positionMs,
             lyrics = lyrics,
-            suppressLeadingZero = positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
+            suppressLeadingZero = suppressLeadingZero
         ).index
         _currentLyricIndex.value = index
-        OriginOsMediaIslandLyrics.update(currentSong.value, lyrics.getOrNull(index))
+        OriginOsMediaIslandLyrics.update(
+            currentSong.value,
+            compactLyricLineAt(
+                positionMs = positionMs,
+                lyrics = lyrics,
+                suppressLeadingZero = suppressLeadingZero
+            )
+        )
         scheduleSeekExternalLyricSync(positionMs)
     }
 

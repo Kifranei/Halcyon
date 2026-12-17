@@ -6,6 +6,8 @@ import com.ella.music.R
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.primaryEndMs
+import com.ella.music.viewmodel.CompactVocalRole
+import com.ella.music.viewmodel.resolveForCompactVocalRole
 import io.github.proify.lyricon.lyric.model.LyricWord
 import io.github.proify.lyricon.lyric.model.RichLyricLine
 import io.github.proify.lyricon.provider.LyriconFactory
@@ -104,39 +106,7 @@ class LyriconBridge(private val context: Context) {
         }
 
         try {
-            val richLyrics = lyrics.mapIndexed { index, line ->
-                val words = line.words.withLineSpacing(line.text).map { word ->
-                    LyricWord(
-                        text = word.text,
-                        begin = word.startMs,
-                        end = word.endMs
-                    )
-                }
-                val backgroundWords = line.backgroundWords.withLineSpacing(line.backgroundText.orEmpty()).map { word ->
-                    LyricWord(
-                        text = word.text,
-                        begin = word.startMs,
-                        end = word.endMs
-                    )
-                }
-
-                val nextLineTime = line.primaryEndMs(
-                    nextLine = lyrics.getOrNull(index + 1),
-                    fallbackDurationMs = 3_000L
-                )
-
-                RichLyricLine(
-                    begin = line.timeMs,
-                    end = nextLineTime,
-                    isAlignedRight = line.agent.equals("v2", ignoreCase = true),
-                    text = line.text,
-                    words = words.ifEmpty { null },
-                    secondary = line.backgroundText,
-                    secondaryWords = backgroundWords.ifEmpty { null },
-                    translation = line.secondaryTranslationForLyricon(),
-                    roma = line.romaForLyricon()
-                )
-            }
+            val richLyrics = buildLyriconRichLines(lyrics, secondaryMode)
 
             val lyriconSong = io.github.proify.lyricon.lyric.model.Song(
                 id = song.id.toString(),
@@ -232,54 +202,105 @@ class LyriconBridge(private val context: Context) {
         ).joinToString("|")
     }
 
-    private fun LyricLine.secondaryTranslationForLyricon(overrideTranslation: String? = null): String? {
-        return when (secondaryMode) {
-            SecondaryMode.Off -> null
-            SecondaryMode.Translation -> overrideTranslation ?: translation ?: backgroundTranslation
-            SecondaryMode.Pronunciation -> pronunciation?.takeIf { it.isNotBlank() }
-        }
-    }
-
-    private fun LyricLine.romaForLyricon(): String? {
-        return when (secondaryMode) {
-            SecondaryMode.Pronunciation -> pronunciation?.takeIf { it.isNotBlank() }
-            else -> null
-        }
-    }
-
     enum class SecondaryMode(val displayTranslation: Boolean) {
         Off(false),
         Translation(true),
         Pronunciation(true)
     }
+}
 
-    private fun List<com.ella.music.data.model.LyricWord>.withLineSpacing(
-        lineText: String
-    ): List<com.ella.music.data.model.LyricWord> {
-        if (isEmpty() || lineText.isBlank() || !lineText.any { it.isWhitespace() }) return this
-
-        val result = mutableListOf<com.ella.music.data.model.LyricWord>()
-        var cursor = 0
-
-        forEachIndexed { index, word ->
-            val start = lineText.indexOf(word.text, startIndex = cursor)
-            if (start < 0) {
-                result += word
-                return@forEachIndexed
-            }
-
-            val end = start + word.text.length
-            val nextText = getOrNull(index + 1)?.text
-            val nextStart = if (nextText != null) lineText.indexOf(nextText, startIndex = end) else -1
-            val suffix = when {
-                nextStart > end -> lineText.substring(end, nextStart)
-                nextText == null && end < lineText.length -> lineText.substring(end)
-                else -> ""
-            }
-            result += word.copy(text = word.text + suffix)
-            cursor = end + suffix.length
+internal fun buildLyriconRichLines(
+    lyrics: List<LyricLine>,
+    secondaryMode: LyriconBridge.SecondaryMode
+): List<RichLyricLine> {
+    return lyrics.mapIndexed { index, rawLine ->
+        // Only standalone background vocals (blank primary text) are promoted to primary fields;
+        // combined lead + background lines keep both tracks and their original begin/word timings.
+        val line = if (rawLine.text.isBlank()) {
+            rawLine.resolveForCompactVocalRole(CompactVocalRole.BACKGROUND)
+        } else {
+            rawLine
+        }
+        val words = line.words.withLineSpacing(line.text).map { word ->
+            LyricWord(
+                text = word.text,
+                begin = word.startMs,
+                end = word.endMs
+            )
+        }
+        val bgText = line.backgroundText ?: line.backgroundVocal?.text
+        val bgWordsSource = line.backgroundWords.ifEmpty { line.backgroundVocal?.words.orEmpty() }
+        val backgroundWords = bgWordsSource.withLineSpacing(bgText.orEmpty()).map { word ->
+            LyricWord(
+                text = word.text,
+                begin = word.startMs,
+                end = word.endMs
+            )
         }
 
-        return result.takeIf { it.size == size } ?: this
+        val nextLineTime = line.primaryEndMs(
+            nextLine = lyrics.getOrNull(index + 1),
+            fallbackDurationMs = 3_000L
+        )
+
+        RichLyricLine(
+            begin = line.timeMs,
+            end = nextLineTime,
+            isAlignedRight = line.agent.equals("v2", ignoreCase = true),
+            text = line.text,
+            words = words.ifEmpty { null },
+            secondary = bgText,
+            secondaryWords = backgroundWords.ifEmpty { null },
+            translation = line.secondaryTranslationForLyricon(secondaryMode),
+            roma = line.romaForLyricon(secondaryMode)
+        )
     }
+}
+
+private fun LyricLine.secondaryTranslationForLyricon(
+    secondaryMode: LyriconBridge.SecondaryMode,
+    overrideTranslation: String? = null
+): String? {
+    return when (secondaryMode) {
+        LyriconBridge.SecondaryMode.Off -> null
+        LyriconBridge.SecondaryMode.Translation -> overrideTranslation ?: translation ?: backgroundTranslation
+        LyriconBridge.SecondaryMode.Pronunciation -> pronunciation?.takeIf { it.isNotBlank() }
+    }
+}
+
+private fun LyricLine.romaForLyricon(secondaryMode: LyriconBridge.SecondaryMode): String? {
+    return when (secondaryMode) {
+        LyriconBridge.SecondaryMode.Pronunciation -> pronunciation?.takeIf { it.isNotBlank() }
+        else -> null
+    }
+}
+
+private fun List<com.ella.music.data.model.LyricWord>.withLineSpacing(
+    lineText: String
+): List<com.ella.music.data.model.LyricWord> {
+    if (isEmpty() || lineText.isBlank() || !lineText.any { it.isWhitespace() }) return this
+
+    val result = mutableListOf<com.ella.music.data.model.LyricWord>()
+    var cursor = 0
+
+    forEachIndexed { index, word ->
+        val start = lineText.indexOf(word.text, startIndex = cursor)
+        if (start < 0) {
+            result += word
+            return@forEachIndexed
+        }
+
+        val end = start + word.text.length
+        val nextText = getOrNull(index + 1)?.text
+        val nextStart = if (nextText != null) lineText.indexOf(nextText, startIndex = end) else -1
+        val suffix = when {
+            nextStart > end -> lineText.substring(end, nextStart)
+            nextText == null && end < lineText.length -> lineText.substring(end)
+            else -> ""
+        }
+        result += word.copy(text = word.text + suffix)
+        cursor = end + suffix.length
+    }
+
+    return result.takeIf { it.size == size } ?: this
 }
