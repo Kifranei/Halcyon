@@ -1371,6 +1371,48 @@ class ExoPlayerManager(private val context: Context) {
         }
     }
 
+    /**
+     * Plays [song] without clearing the existing playback queue.
+     *
+     * - If [song] already matches the current song's playback identity, keeps the current
+     *   queue occurrence (and if already current, leaves its queue slot intact).
+     * - If [song] is already present elsewhere in [playlist], switches to that queue index.
+     * - If [song] is outside the current non-empty queue, inserts it immediately after the
+     *   current playing item and switches to it so the original queue stays intact.
+     */
+    fun playSongPreservingQueue(song: Song) {
+        val controller = mediaController
+        val index = if (song.isSamePlaybackIdentity(_currentSong.value)) {
+            currentQueueIndex(controller)
+        } else {
+            playlist.indexOfFirst { it.isSamePlaybackIdentity(song) }
+        }
+        if (index >= 0) {
+            playQueueIndex(index)
+            return
+        }
+        if (playlist.isEmpty()) {
+            setPlaylist(listOf(song), 0)
+            return
+        }
+        val insertIndex = (currentQueueIndex(controller) + 1).coerceIn(0, playlist.size)
+        if (playlist.size + 1 > LARGE_LIBRARY_SAFE_MODE_THRESHOLD) {
+            val combined = playlist.toMutableList().apply { add(insertIndex, song) }
+            setPlaylist(combined, insertIndex, honorShuffle = false, resetQueueLock = false)
+            return
+        }
+        virtualPlaylistCurrentIndex = null
+        clearPendingShuffleReorder(disableNativeShuffle = true, clearOriginalOrder = true)
+        clearShuffleReuseCache()
+        playlist.add(insertIndex, song)
+        _playlist.value = playlist.toList()
+        controller?.addMediaItem(insertIndex, songToMediaItem(song))
+        if ((controller?.mediaItemCount ?: 0) == 1) {
+            controller?.prepare()
+        }
+        playQueueIndex(insertIndex, startPlayback = true)
+    }
+
     fun togglePlayPause() {
         flushPendingSeekCommand()
         val controller = activeController()

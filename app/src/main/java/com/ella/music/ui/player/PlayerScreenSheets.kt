@@ -174,7 +174,11 @@ internal fun PlayerScreenSheetHost(
             show = true,
             enableNestedScroll = false,
             title = stringResource(R.string.player_match_online_lyrics),
-            onDismissRequest = { onLyricMatchSongChange(null) }
+            onDismissRequest = {
+                mainViewModel.lyricMatchSessionStore.requestDismiss {
+                    onLyricMatchSongChange(null)
+                }
+            }
         ) {
             PluginLyricsMatchSheet(
                 song = currentSong,
@@ -186,7 +190,12 @@ internal fun PlayerScreenSheetHost(
                 },
                 onDismiss = { onLyricMatchSongChange(null) },
                 onWritePermissionRequired = onWritePermissionRequired,
-                onSongUpdated = {},
+                onSongUpdated = {
+                    val current = playerViewModel.currentSong.value
+                    if (current != null && current.path == currentSong.path) {
+                        playerViewModel.reloadCurrentLyrics()
+                    }
+                },
                 onSidecarSaved = { savedSong ->
                     val current = playerViewModel.currentSong.value
                     if (current != null && current.path == savedSong.path) {

@@ -69,10 +69,10 @@ internal fun formatLxLyricsForDownload(payload: LxLyricPayload?): String? {
         source = com.ella.music.data.lyrics.document.LyricSource.Online(provider = "lx"),
         toleranceMs = com.ella.music.data.lyrics.OnlineCompanionMatcher.DEFAULT_ONLINE_TOLERANCE_MS
     ) ?: return original
-    return com.ella.music.data.lyrics.export.DocumentFormatWriters.write(
+    return com.ella.music.data.lyrics.export.ExportPlanner.generateAndVerify(
         document = loaded.document,
         format = com.ella.music.data.lyrics.export.ExportFormat.LRC
-    ).text.takeIf { it.isNotBlank() } ?: original
+    )?.text?.takeIf { it.isNotBlank() } ?: original
 }
 
 internal const val MAX_LX_SOURCE_BYTES = 9_000_000L

@@ -19,6 +19,7 @@ internal data class ExternalLyricsReadTarget(
 internal object LyricTimingEditorLauncher {
     private const val EXTRA_SONG = "lyric_timing_song"
     private const val EXTRA_PREFER_TTML = "lyric_timing_prefer_ttml"
+    private const val EXTRA_MATCH_EDIT_TOKEN = "lyric_timing_match_edit_token"
 
     fun createIntent(
         context: Context,
@@ -32,6 +33,15 @@ internal object LyricTimingEditorLauncher {
             }
         }
 
+    fun createMatchCandidateIntent(
+        context: Context,
+        token: String
+    ): Intent = Intent(context, LyricTimingEditorActivity::class.java)
+        .putExtra(EXTRA_MATCH_EDIT_TOKEN, token)
+
+    fun matchEditTokenFrom(intent: Intent): String? =
+        intent.getStringExtra(EXTRA_MATCH_EDIT_TOKEN)?.takeIf { it.isNotBlank() }
+
     fun songFrom(context: Context, intent: Intent): Song? = runCatching {
         intent.getStringExtra(EXTRA_SONG)?.let(::JSONObject)?.toSong()
     }.getOrNull() ?: context.songFromExternalAudioToolIntent(intent)
@@ -39,7 +49,8 @@ internal object LyricTimingEditorLauncher {
     fun preferTtmlOverrideFrom(intent: Intent): Boolean? =
         if (intent.hasExtra(EXTRA_PREFER_TTML)) intent.getBooleanExtra(EXTRA_PREFER_TTML, false) else null
 
-    fun isExternalLaunch(intent: Intent): Boolean = !intent.hasExtra(EXTRA_SONG)
+    fun isExternalLaunch(intent: Intent): Boolean =
+        !intent.hasExtra(EXTRA_SONG) && !intent.hasExtra(EXTRA_MATCH_EDIT_TOKEN)
 
     suspend fun lyricsReadTargetFromExternal(
         context: Context,

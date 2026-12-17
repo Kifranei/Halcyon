@@ -4,6 +4,24 @@ import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.PreparedOutput
 
+/**
+ * Unified target-inspection contract shared by [AndroidLyricEditStorage],
+ * [com.ella.music.data.lyrics.LyricsSidecarStorage], and
+ * [com.ella.music.data.lyrics.PluginLyricsWriteGuard].
+ *
+ * Explicitly distinguishes missing/empty targets from unreadable or unverifiable targets
+ * so I/O failures, oversized files, or tag-read exceptions are never treated as empty.
+ */
+internal sealed interface TargetInspectionResult {
+    data object NotFound : TargetInspectionResult
+    data object Empty : TargetInspectionResult
+    data class Occupied(
+        val digest: String,
+        val keyValueCount: Int = 1
+    ) : TargetInspectionResult
+    data class Unreadable(val reason: String? = null) : TargetInspectionResult
+}
+
 internal data class OriginalSnapshot(
     val source: LyricSource,
     val contentDigest: String?
@@ -26,6 +44,15 @@ internal sealed interface NewAudioTagInspection {
         val keyValueCount: Int = 1
     ) : NewAudioTagInspection
     data object Unreadable : NewAudioTagInspection
+}
+
+internal fun NewAudioTagInspection.toTargetInspectionResult(): TargetInspectionResult = when (this) {
+    NewAudioTagInspection.Empty -> TargetInspectionResult.Empty
+    is NewAudioTagInspection.Occupied -> TargetInspectionResult.Occupied(
+        digest = existingDigest,
+        keyValueCount = keyValueCount
+    )
+    NewAudioTagInspection.Unreadable -> TargetInspectionResult.Unreadable()
 }
 
 internal sealed interface WriteTargetResult {

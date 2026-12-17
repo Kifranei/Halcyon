@@ -630,7 +630,11 @@ internal fun SongMetadataEditorSheet(
             show = true,
             enableNestedScroll = false,
             title = stringResource(R.string.song_more_metadata_lyrico_title),
-            onDismissRequest = { showLyricoMatch = false }
+            onDismissRequest = {
+                mainViewModel.lyricMatchSessionStore.requestDismiss {
+                    showLyricoMatch = false
+                }
+            }
         ) {
             PluginLyricsMatchSheet(
                 song = song,

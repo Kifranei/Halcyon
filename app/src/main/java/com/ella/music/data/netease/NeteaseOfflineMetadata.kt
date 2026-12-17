@@ -2,10 +2,10 @@ package com.ella.music.data.netease
 
 import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.OnlineCompanionMatcher
-import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricSource
-import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.lyrics.ttml.TtmlWriter
+import com.ella.music.data.lyrics.export.DocumentWriteOptions
+import com.ella.music.data.lyrics.export.ExportFormat
+import com.ella.music.data.lyrics.export.ExportPlanner
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.model.Song
 import org.json.JSONArray
@@ -71,46 +71,9 @@ internal fun offlineNeteaseTtml(lyrics: NeteaseLyrics): String? {
     ) ?: return null
     val doc = loaded.document.copy(xmlSpacePreserve = true)
     if (doc.lines.isEmpty()) return null
-    val ttml = TtmlWriter.write(doc)
-    val reread = TtmlReader.read(ttml, source)?.document ?: return null
-    if (!verifyOfflineNeteaseTtmlRoundTrip(doc, reread)) return null
-    return ttml
-}
-
-/**
- * Verifies that synthesized offline TTML preserves primary text and explicit word timing
- * when re-read by [TtmlReader]. Returns false if any primary text or real word timing diverges.
- */
-internal fun verifyOfflineNeteaseTtmlRoundTrip(
-    expected: LyricDocument,
-    actual: LyricDocument
-): Boolean {
-    val expectedPrimaries = expected.lines.mapNotNull { line ->
-        val primary = line.primary ?: return@mapNotNull null
-        if (primary.fullText().isBlank() || line.effectiveStartMs() == null) return@mapNotNull null
-        primary
-    }
-    val actualPrimaries = actual.lines.mapNotNull { line ->
-        val primary = line.primary ?: return@mapNotNull null
-        if (primary.fullText().isBlank() || line.effectiveStartMs() == null) return@mapNotNull null
-        primary
-    }
-    if (expectedPrimaries.size != actualPrimaries.size) return false
-    for (i in expectedPrimaries.indices) {
-        val exp = expectedPrimaries[i]
-        val act = actualPrimaries[i]
-        if (exp.fullText() != act.fullText()) return false
-        if (exp.hasExplicitWordTiming()) {
-            if (!act.hasExplicitWordTiming()) return false
-            val expTimed = exp.units.filter { it.hasExplicitTiming }
-            val actTimed = act.units.filter { it.hasExplicitTiming }
-            if (expTimed.size != actTimed.size) return false
-            for (w in expTimed.indices) {
-                if (expTimed[w].text != actTimed[w].text) return false
-                if (expTimed[w].startMs != actTimed[w].startMs) return false
-                if (expTimed[w].endMs != actTimed[w].endMs) return false
-            }
-        }
-    }
-    return true
+    return ExportPlanner.generateAndVerify(
+        document = doc,
+        format = ExportFormat.TTML,
+        options = DocumentWriteOptions()
+    )?.text?.takeIf { it.isNotBlank() }
 }
