@@ -3221,6 +3221,7 @@
     <string name="lyric_timing_editor_loss_structure">Structure avancée non prise en charge</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">Les autres valeurs de paroles sous la même clé seront écrasées</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">Le tag cible contient déjà des paroles qui seront remplacées</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">L\'extension du fichier ne correspond pas au format converti ; il risque de ne plus être associé automatiquement. Enregistrer une copie est recommandé</string>
     <string name="lyric_timing_editor_readonly_message_export_only">Cette source est en lecture seule. Exportez un nouveau fichier.</string>
     <string name="lyric_timing_editor_write_failed_title">Écriture impossible</string>
     <string name="lyric_timing_editor_write_failed_default">Échec d’écriture. Essayez d’enregistrer une copie.</string>
@@ -3268,4 +3269,12 @@
     <string name="settings_vivo_media_island_only">Afficher uniquement sur l\'île</string>
     <string name="settings_vivo_media_island_only_summary">Masquer la carte de notification en direct supplémentaire dans le volet tout en conservant la notification musicale et l\'île</string>
     <string name="song_info_custom_fields">Champs personnalisés</string>
+    <string name="lyric_match_confirm_write_title">Confirmer l\'écriture des paroles</string>
+    <string name="lyric_match_confirm_write_target">Cible : %1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">La cible contient déjà des paroles et sera remplacée.</string>
+    <string name="lyric_match_confirm_write_action">Écrire quand même</string>
+    <string name="lyric_match_target_conflict">Les paroles cibles ont été modifiées en externe ; écriture annulée et brouillon conservé</string>
+    <string name="lyric_match_edited_draft_badge">Brouillon modifié</string>
+    <string name="lyric_match_embedded_ttml_target">Balise TTMLLYRIC intégrée</string>
+    <string name="lyric_match_embedded_lyrics_target">Balise LYRICS intégrée</string>
 </resources>

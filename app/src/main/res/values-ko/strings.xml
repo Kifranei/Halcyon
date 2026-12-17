@@ -3221,6 +3221,7 @@
     <string name="lyric_timing_editor_loss_structure">원본 파일의 미지원 고급 구조</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">같은 태그 키 아래의 다른 가사 값이 덮어써집니다</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">대상 오디오 태그에 이미 가사가 있어 덮어써집니다</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">파일 확장자가 변환된 형식과 일치하지 않아 다시 열 때 자동 매칭되지 않을 수 있습니다. 사본으로 저장하는 것을 권장합니다</string>
     <string name="lyric_timing_editor_readonly_message_export_only">이 원본은 읽기 전용입니다. 새 파일로 내보내 저장하세요.</string>
     <string name="lyric_timing_editor_write_failed_title">원본 파일에 쓸 수 없습니다</string>
     <string name="lyric_timing_editor_write_failed_default">쓰기에 실패했습니다. 사본으로 저장해 보세요.</string>
@@ -3268,4 +3269,12 @@
     <string name="settings_vivo_media_island_only">아일랜드에만 표시</string>
     <string name="settings_vivo_media_island_only_summary">알림창의 추가 실시간 알림 카드를 숨기고 일반 음악 알림과 아일랜드만 유지합니다</string>
     <string name="song_info_custom_fields">사용자 지정 필드</string>
+    <string name="lyric_match_confirm_write_title">가사 쓰기 확인</string>
+    <string name="lyric_match_confirm_write_target">대상: %1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">대상에 이미 가사가 있어 계속하면 덮어씁니다.</string>
+    <string name="lyric_match_confirm_write_action">덮어쓰기</string>
+    <string name="lyric_match_target_conflict">대상 가사가 외부에서 변경되어 쓰기를 취소하고 초안을 유지했습니다</string>
+    <string name="lyric_match_edited_draft_badge">편집된 초안</string>
+    <string name="lyric_match_embedded_ttml_target">내장 TTMLLYRIC 태그</string>
+    <string name="lyric_match_embedded_lyrics_target">내장 LYRICS 태그</string>
 </resources>

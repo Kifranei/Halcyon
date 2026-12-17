@@ -3208,6 +3208,7 @@
     <string name="lyric_timing_editor_loss_structure">Неподдерживаемая структура оригинала</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">Остальные значения текста под этим ключом будут перезаписаны</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">В целевом теге уже есть текст, он будет заменён</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">Расширение файла не соответствует формату после конвертации; при повторном открытии файл может не определиться автоматически. Рекомендуется сохранить копию</string>
     <string name="lyric_timing_editor_readonly_message_export_only">Источник только для чтения. Экспортируйте новый файл.</string>
     <string name="lyric_timing_editor_write_failed_title">Ошибка записи оригинала</string>
     <string name="lyric_timing_editor_write_failed_default">Сбой записи. Попробуйте сохранить копию.</string>
@@ -3255,4 +3256,12 @@
     <string name="settings_vivo_media_island_only">Показывать только на острове</string>
     <string name="settings_vivo_media_island_only_summary">Скрыть дополнительную карточку живого уведомления в шторке, сохранив обычное музыкальное уведомление и остров</string>
     <string name="song_info_custom_fields">Пользовательские поля</string>
+    <string name="lyric_match_confirm_write_title">Подтвердить запись текста</string>
+    <string name="lyric_match_confirm_write_target">Цель: %1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">В целевом месте уже есть текст песни, он будет перезаписан.</string>
+    <string name="lyric_match_confirm_write_action">Записать</string>
+    <string name="lyric_match_target_conflict">Целевой текст был изменён извне; запись отменена, черновик сохранён</string>
+    <string name="lyric_match_edited_draft_badge">Изменённый черновик</string>
+    <string name="lyric_match_embedded_ttml_target">Встроенный тег TTMLLYRIC</string>
+    <string name="lyric_match_embedded_lyrics_target">Встроенный тег LYRICS</string>
 </resources>

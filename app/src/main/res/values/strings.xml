@@ -3244,6 +3244,7 @@
     <string name="lyric_timing_editor_loss_structure">原文件中的未识别高级结构</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">同键下的其余歌词值将被覆盖</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">目标音频标签中已有歌词，覆盖将替换原有内容</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">目标文件扩展名与转写格式不符，重开可能无法自动匹配该文件，建议另存为副本</string>
     <string name="lyric_timing_editor_readonly_message_export_only">当前来源不支持直接覆盖，请导出为新文件保存。</string>
     <string name="lyric_timing_editor_write_failed_title">无法写入原文件</string>
     <string name="lyric_timing_editor_write_failed_default">写入失败，请尝试另存为副本。</string>
@@ -3272,4 +3273,12 @@
     <string name="lyric_timing_editor_guide_step_3_desc">「开始」打起点；「连续」在逐行时打起点并跳下一句，在逐词时同时写当前词尾和下词起点；「结束」打完当前句/词终点；-50/+50 可微调时间。</string>
     <string name="lyric_timing_editor_guide_step_4_title">点行跳转与定位</string>
     <string name="lyric_timing_editor_guide_step_4_desc">点击已打轴的歌词行会暂停跟随并跳到该行起点播放；随时点右下角定位图标回到当前播放行并恢复跟随。</string>
+    <string name="lyric_match_confirm_write_title">确认写入歌词</string>
+    <string name="lyric_match_confirm_write_target">写入目标：%1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">目标位置已有歌词内容，继续写入将覆盖原内容。</string>
+    <string name="lyric_match_confirm_write_action">确认写入</string>
+    <string name="lyric_match_target_conflict">目标歌词已被外部修改，已取消写入并保留当前草稿</string>
+    <string name="lyric_match_edited_draft_badge">已手动编辑草稿</string>
+    <string name="lyric_match_embedded_ttml_target">内嵌 TTMLLYRIC 标签</string>
+    <string name="lyric_match_embedded_lyrics_target">内嵌 LYRICS 标签</string>
 </resources>

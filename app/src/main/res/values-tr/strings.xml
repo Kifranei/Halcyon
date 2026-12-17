@@ -3181,6 +3181,7 @@
     <string name="lyric_timing_editor_loss_structure">Orijinal dosyadaki desteklenmeyen gelişmiş yapı</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">Aynı etiket anahtarındaki diğer söz değerlerinin üzerine yazılacak</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">Hedef ses etiketinde zaten söz var ve üzerine yazılacak</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">Dosya uzantısı dönüştürülen biçimle eşleşmiyor; yeniden açıldığında dosya otomatik eşleşmeyebilir. Kopya olarak kaydetmeniz önerilir</string>
     <string name="lyric_timing_editor_readonly_message_export_only">Bu kaynak salt okunur. Yeni dosya olarak dışa aktarın.</string>
     <string name="lyric_timing_editor_write_failed_title">Orijinal dosyaya yazılamadı</string>
     <string name="lyric_timing_editor_write_failed_default">Yazma başarısız. Kopya olarak kaydetmeyi deneyin.</string>
@@ -3228,4 +3229,12 @@
     <string name="settings_vivo_media_island_only">Yalnızca adada göster</string>
     <string name="settings_vivo_media_island_only_summary">Bildirim panelindeki ek canlı bildirim kartını gizler, normal müzik bildirimini ve adayı korur</string>
     <string name="song_info_custom_fields">Özel alanlar</string>
+    <string name="lyric_match_confirm_write_title">Şarkı Sözü Yazmayı Onayla</string>
+    <string name="lyric_match_confirm_write_target">Hedef: %1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">Hedefte zaten şarkı sözü var ve üzerine yazılacak.</string>
+    <string name="lyric_match_confirm_write_action">Yine de Yaz</string>
+    <string name="lyric_match_target_conflict">Hedef şarkı sözleri dışarıdan değiştirildi; yazma iptal edildi ve taslak korundu</string>
+    <string name="lyric_match_edited_draft_badge">Düzenlenmiş taslak</string>
+    <string name="lyric_match_embedded_ttml_target">Gömülü TTMLLYRIC etiketi</string>
+    <string name="lyric_match_embedded_lyrics_target">Gömülü LYRICS etiketi</string>
 </resources>

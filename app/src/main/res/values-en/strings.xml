@@ -3242,6 +3242,7 @@
     <string name="lyric_timing_editor_loss_structure">Unrecognized advanced structure from original file</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">Other lyric values under the same tag key will be overwritten</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">Target audio tag already contains lyrics and will be overwritten</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">File extension does not match the converted format; reopening may not auto-match this file. Saving a copy is recommended</string>
     <string name="lyric_timing_editor_readonly_message_export_only">This source is read-only. Export it as a new file to save.</string>
     <string name="lyric_timing_editor_write_failed_title">Could not write original file</string>
     <string name="lyric_timing_editor_write_failed_default">Write failed. Try saving as a copy.</string>
@@ -3270,4 +3271,12 @@
     <string name="lyric_timing_editor_guide_step_3_desc">Start stamps begin time; Next advances lines or, in Word mode, sets current word end and next word start; End stamps finish time. Use -50/+50 to nudge.</string>
     <string name="lyric_timing_editor_guide_step_4_title">Seek &amp; Locate</string>
     <string name="lyric_timing_editor_guide_step_4_desc">Tap a timed line to jump playback there and pause auto-follow. Tap Locate anytime to jump back and resume following.</string>
+    <string name="lyric_match_confirm_write_title">Confirm Lyrics Write</string>
+    <string name="lyric_match_confirm_write_target">Target: %1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">The target already contains lyrics and will be overwritten.</string>
+    <string name="lyric_match_confirm_write_action">Write Anyway</string>
+    <string name="lyric_match_target_conflict">Target lyrics changed externally; write cancelled and your draft was kept</string>
+    <string name="lyric_match_edited_draft_badge">Edited draft</string>
+    <string name="lyric_match_embedded_ttml_target">Embedded TTMLLYRIC tag</string>
+    <string name="lyric_match_embedded_lyrics_target">Embedded LYRICS tag</string>
 </resources>

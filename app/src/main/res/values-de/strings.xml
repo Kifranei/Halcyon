@@ -3221,6 +3221,7 @@
     <string name="lyric_timing_editor_loss_structure">Unerkannte erweiterte Struktur im Original</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">Andere Liedtextwerte unter demselben Tag-Schlüssel werden überschrieben</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">Ziel-Audio-Tag enthält bereits Liedtext und wird überschrieben</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">Die Dateiendung passt nicht zum konvertierten Format; beim erneuten Öffnen wird die Datei eventuell nicht automatisch erkannt. Als Kopie speichern wird empfohlen</string>
     <string name="lyric_timing_editor_readonly_message_export_only">Diese Quelle ist schreibgeschützt. Als neue Datei exportieren.</string>
     <string name="lyric_timing_editor_write_failed_title">Originaldatei nicht beschreibbar</string>
     <string name="lyric_timing_editor_write_failed_default">Schreiben fehlgeschlagen. Als Kopie speichern.</string>
@@ -3268,4 +3269,12 @@
     <string name="settings_vivo_media_island_only">Nur auf der Island anzeigen</string>
     <string name="settings_vivo_media_island_only_summary">Zusätzliche Live-Benachrichtigungskarte im Benachrichtigungsfeld ausblenden und nur Musikbenachrichtigung und Island behalten</string>
     <string name="song_info_custom_fields">Benutzerdefinierte Felder</string>
+    <string name="lyric_match_confirm_write_title">Liedtext-Schreibvorgang bestätigen</string>
+    <string name="lyric_match_confirm_write_target">Ziel: %1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">Das Ziel enthält bereits einen Liedtext und wird überschrieben.</string>
+    <string name="lyric_match_confirm_write_action">Trotzdem schreiben</string>
+    <string name="lyric_match_target_conflict">Der Ziel-Liedtext wurde extern geändert; Schreiben abgebrochen und Entwurf behalten</string>
+    <string name="lyric_match_edited_draft_badge">Bearbeiteter Entwurf</string>
+    <string name="lyric_match_embedded_ttml_target">Eingebettetes TTMLLYRIC-Tag</string>
+    <string name="lyric_match_embedded_lyrics_target">Eingebettetes LYRICS-Tag</string>
 </resources>

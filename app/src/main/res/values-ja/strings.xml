@@ -3221,6 +3221,7 @@
     <string name="lyric_timing_editor_loss_structure">元ファイルの未対応詳細構造</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">同じタグキー内の他の歌詞値が上書きされます</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">保存先の音声タグには既に歌詞があり、上書きされます</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">ファイルの拡張子が変換後の形式と一致しません。再度開いた際に自動認識されない可能性があるため、コピーとして保存することをおすすめします</string>
     <string name="lyric_timing_editor_readonly_message_export_only">このソースは読取専用です。新しいファイルとして書き出してください。</string>
     <string name="lyric_timing_editor_write_failed_title">元ファイルに書き込めません</string>
     <string name="lyric_timing_editor_write_failed_default">書き込みに失敗しました。コピーとして保存してください。</string>
@@ -3268,4 +3269,12 @@
     <string name="settings_vivo_media_island_only">アイランドのみに表示</string>
     <string name="settings_vivo_media_island_only_summary">通知シェードの追加のライブ通知カードを非表示にし、通常の音楽通知とアイランドを残します</string>
     <string name="song_info_custom_fields">カスタムフィールド</string>
+    <string name="lyric_match_confirm_write_title">歌詞の書き込みを確認</string>
+    <string name="lyric_match_confirm_write_target">書き込み先：%1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">書き込み先にはすでに歌詞があり、続行すると上書きされます。</string>
+    <string name="lyric_match_confirm_write_action">上書きして保存</string>
+    <string name="lyric_match_target_conflict">書き込み先の歌詞が外部で変更されたため中止しました（下書きは保持されています）</string>
+    <string name="lyric_match_edited_draft_badge">編集済みの下書き</string>
+    <string name="lyric_match_embedded_ttml_target">埋め込み TTMLLYRIC タグ</string>
+    <string name="lyric_match_embedded_lyrics_target">埋め込み LYRICS タグ</string>
 </resources>

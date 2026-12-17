@@ -3181,6 +3181,7 @@
     <string name="lyric_timing_editor_loss_structure">بنية متقدمة غير مدعومة من الملف الأصلي</string>
     <string name="lyric_timing_editor_loss_multi_value_tag">سيتم استبدال قيم الكلمات الأخرى تحت نفس مفتاح الوسم</string>
     <string name="lyric_timing_editor_loss_target_tag_occupied">وسم الصوت المستهدف يحتوي بالفعل على كلمات وسيتم استبدالها</string>
+    <string name="lyric_timing_editor_loss_external_extension_mismatch">لا يتطابق امتداد الملف مع التنسيق المحوّل؛ قد لا تتم مطابقة الملف تلقائياً عند إعادة الفتح، ويُنصح بحفظ نسخة</string>
     <string name="lyric_timing_editor_readonly_message_export_only">هذا المصدر للقراءة فقط. قم بتصديره كملف جديد للحفظ.</string>
     <string name="lyric_timing_editor_write_failed_title">تعذرت الكتابة إلى الملف الأصلي</string>
     <string name="lyric_timing_editor_write_failed_default">فشلت الكتابة. جرّب الحفظ كنسخة.</string>
@@ -3228,4 +3229,12 @@
     <string name="settings_vivo_media_island_only">العرض في الجزيرة فقط</string>
     <string name="settings_vivo_media_island_only_summary">إخفاء بطاقة الإشعار الحي الإضافية في مركز الإشعارات مع إبقاء إشعار الموسيقى العادي والجزيرة</string>
     <string name="song_info_custom_fields">حقول مخصصة</string>
+    <string name="lyric_match_confirm_write_title">تأكيد كتابة الكلمات</string>
+    <string name="lyric_match_confirm_write_target">الهدف: %1$s</string>
+    <string name="lyric_match_confirm_overwrite_existing">الهدف يحتوي بالفعل على كلمات وسيتم استبدالها.</string>
+    <string name="lyric_match_confirm_write_action">تأكيد الكتابة</string>
+    <string name="lyric_match_target_conflict">تم تعديل الكلمات المستهدفة خارجياً؛ تم إلغاء الكتابة والاحتفاظ بالمسودة</string>
+    <string name="lyric_match_edited_draft_badge">مسودة معدّلة</string>
+    <string name="lyric_match_embedded_ttml_target">وسم TTMLLYRIC المضمّن</string>
+    <string name="lyric_match_embedded_lyrics_target">وسم LYRICS المضمّن</string>
 </resources>
