@@ -367,13 +367,14 @@ internal class AndroidLyricEditStorage(
 
     private fun ExportFormat.toLyricFormat(): LyricFormat = when (this) {
         ExportFormat.LRC -> LyricFormat.LRC
-        ExportFormat.ELRC -> LyricFormat.ELRC
+        ExportFormat.ELRC, ExportFormat.WORD_LRC -> LyricFormat.ELRC
         ExportFormat.TTML -> LyricFormat.TTML
     }
 
     private fun ExportFormat.extension(): String = when (this) {
         ExportFormat.LRC -> "lrc"
         ExportFormat.ELRC -> "elrc"
+        ExportFormat.WORD_LRC -> "lrc"
         ExportFormat.TTML -> "ttml"
     }
 }

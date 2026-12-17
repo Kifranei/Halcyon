@@ -1,6 +1,6 @@
 package com.ella.music.data.lyrics.document
 
-import com.ella.music.data.parser.EllaLyricsParser
+import com.ella.music.data.parser.LyricTextFilters
 import com.ella.music.data.parser.cleanLyricText
 import com.ella.music.data.parser.isIgnorableLyricText
 
@@ -111,7 +111,7 @@ internal data class Vocal(
     fun hasPlayablePrimaryText(ignoreHeaderTags: Boolean = false): Boolean {
         val cleaned = fullText().cleanLyricText()
         if (cleaned.isBlank() || cleaned.isIgnorableLyricText()) return false
-        if (ignoreHeaderTags && EllaLyricsParser.isHeaderTagLine(cleaned)) return false
+        if (ignoreHeaderTags && LyricTextFilters.isHeaderTagLine(cleaned)) return false
         return true
     }
 

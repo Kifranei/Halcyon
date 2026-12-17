@@ -16,7 +16,8 @@ import com.ella.music.data.lyrics.export.TargetState
 
 internal enum class OverwriteRisk {
     MULTI_VALUE_SAME_KEY,
-    TARGET_TAG_OCCUPIED
+    TARGET_TAG_OCCUPIED,
+    EXTERNAL_EXTENSION_MISMATCH
 }
 
 internal sealed interface PendingWriteDestination {
@@ -174,10 +175,11 @@ internal class LyricEditCoordinator(
                 ) {
                     SaveDecision.ConflictExternallyModified(recommendedCopy = plan.output)
                 } else if (plan.canForceOverwriteOriginal && plan.forceOverwriteOutput != null) {
-                    val risks = if (isMultiValueTag) {
-                        setOf(OverwriteRisk.MULTI_VALUE_SAME_KEY)
-                    } else {
-                        emptySet()
+                    val risks = buildSet {
+                        if (isMultiValueTag) add(OverwriteRisk.MULTI_VALUE_SAME_KEY)
+                        if (hasExternalExtensionMismatch(state.source, plan.forceOverwriteOutput.format)) {
+                            add(OverwriteRisk.EXTERNAL_EXTENSION_MISMATCH)
+                        }
                     }
                     SaveDecision.ConfirmLossyOverwrite(
                         recommendedCopy = plan.output,
@@ -472,5 +474,19 @@ internal class LyricEditCoordinator(
             OriginalReadResult.Missing -> TargetState.OriginalModifiedExternally to 1
             OriginalReadResult.Unreadable -> TargetState.OriginalAmbiguous to 1
         }
+    }
+}
+
+internal fun hasExternalExtensionMismatch(source: LyricSource, targetFormat: ExportFormat): Boolean {
+    val name = when (source) {
+        is LyricSource.ExternalFile -> source.displayName.ifBlank { source.path.substringAfterLast('/') }
+        is LyricSource.ExternalDocumentUri -> source.displayName
+        else -> return false
+    }
+    val ext = name.substringAfterLast('.', "").lowercase()
+    if (ext.isBlank()) return false
+    return when (targetFormat) {
+        ExportFormat.TTML -> ext != "ttml" && ext != "xml"
+        ExportFormat.LRC, ExportFormat.ELRC, ExportFormat.WORD_LRC -> ext == "ttml" || ext == "xml"
     }
 }

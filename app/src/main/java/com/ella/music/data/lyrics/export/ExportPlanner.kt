@@ -528,7 +528,7 @@ internal object ExportPlanner {
      * Writes [document] to [format] and verifies structural integrity by re-reading the generated
      * string with the target format's structured reader ([TtmlReader] or [LrcDocumentReader]).
      *
-     * Never relies on playback heuristics (`LrcParser.parse`), never skips `♪` placeholders,
+     * Never relies on playback heuristics, never skips `♪` placeholders,
      * never collapses meaningful spaces, and never recovers dropped primary lines from translations.
      */
     private fun safeWriteAndVerify(
@@ -543,7 +543,7 @@ internal object ExportPlanner {
 
         return when (format) {
             ExportFormat.TTML -> verifyTtmlWrite(document, result)
-            ExportFormat.LRC, ExportFormat.ELRC -> verifyLrcOrElrcWrite(
+            ExportFormat.LRC, ExportFormat.ELRC, ExportFormat.WORD_LRC -> verifyLrcOrElrcWrite(
                 document = document,
                 result = result,
                 format = format,
@@ -1021,7 +1021,7 @@ internal object ExportPlanner {
 
         if (result.emittedLineCount <= 0 || result.text.isBlank()) return null
 
-        val formatHint = if (format == ExportFormat.ELRC) LyricFormat.ELRC else LyricFormat.LRC
+        val formatHint = if (format == ExportFormat.ELRC || format == ExportFormat.WORD_LRC) LyricFormat.ELRC else LyricFormat.LRC
         val outcome = LrcDocumentReader.read(result.text, formatHint = formatHint)
         val reparsed = (outcome as? LrcReadOutcome.Parsed)?.loaded?.document ?: return null
 

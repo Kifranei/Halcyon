@@ -13,8 +13,18 @@ import java.util.Locale
 internal enum class ExportFormat {
     TTML,
     LRC,
-    ELRC
+    ELRC,
+    WORD_LRC
 }
+
+internal data class DocumentWriteOptions(
+    val preferredTranslationLanguage: String? = null,
+    val timestampPrecision: LrcTimestampPrecision = LrcTimestampPrecision.AUTO,
+    val includeTranslation: Boolean = true,
+    val includeRomanization: Boolean = true,
+    val stripCreditHeaders: Boolean = false,
+    val emitSameTimestampRomanization: Boolean = false
+)
 
 internal enum class LrcTimestampPrecision {
     /** Automatically uses millisecond precision `[mm:ss.SSS]` whenever any timestamp has non-zero ms % 10. */
@@ -81,15 +91,80 @@ internal data class FormatWriteResult(
  */
 internal object DocumentFormatWriters {
 
+    private val CREDIT_HEADER_TAG_REGEX = Regex("""^\[([A-Za-z][A-Za-z0-9 _\-]*)\s*:[^\]]*\]$""")
+    private val SEMANTIC_HEADER_KEYS = setOf("offset", "language", "lang", "bg")
+
+    /**
+     * Strips non-semantic LRC credit/metadata headers (e.g. `[ti:]`, `[ar:]`, `[al:]`, `[by:]`)
+     * while preserving semantic headers (`[offset:]`, `[language:]`) and all timed/background lines.
+     */
+    fun stripCreditMetadataHeaders(rawLrc: String): String =
+        rawLrc.lineSequence()
+            .filterNot { line ->
+                val trimmed = line.trim()
+                val match = CREDIT_HEADER_TAG_REGEX.matchEntire(trimmed) ?: return@filterNot false
+                val key = match.groupValues[1].trim().lowercase(Locale.ROOT)
+                key !in SEMANTIC_HEADER_KEYS
+            }
+            .joinToString("\n")
+            .trim()
+
+    fun filterDocumentCompanions(
+        document: LyricDocument,
+        includeTranslation: Boolean,
+        includeRomanization: Boolean
+    ): LyricDocument {
+        if (includeTranslation && includeRomanization) return document
+        fun filterVocal(vocal: Vocal): Vocal {
+            val tr = if (includeTranslation) vocal.translations else emptyList()
+            val tl = if (includeRomanization) vocal.transliterations else emptyList()
+            return if (tr === vocal.translations && tl === vocal.transliterations) {
+                vocal
+            } else {
+                // Never touches vocal.units (preserving Ruby annotations intact).
+                vocal.copy(translations = tr, transliterations = tl)
+            }
+        }
+        return document.copy(
+            lines = document.lines.map { line ->
+                line.copy(
+                    primary = line.primary?.let(::filterVocal),
+                    backgrounds = line.backgrounds.map(::filterVocal)
+                )
+            }
+        )
+    }
+
     fun write(
         document: LyricDocument,
         format: ExportFormat,
         preferredTranslationLanguage: String? = null,
         timestampPrecision: LrcTimestampPrecision = LrcTimestampPrecision.AUTO
-    ): FormatWriteResult = when (format) {
-        ExportFormat.TTML -> writeTtml(document)
-        ExportFormat.LRC -> writeLrc(document, preferredTranslationLanguage, timestampPrecision)
-        ExportFormat.ELRC -> writeElrc(document, preferredTranslationLanguage, timestampPrecision)
+    ): FormatWriteResult = write(
+        document = document,
+        format = format,
+        options = DocumentWriteOptions(
+            preferredTranslationLanguage = preferredTranslationLanguage,
+            timestampPrecision = timestampPrecision
+        )
+    )
+
+    fun write(
+        document: LyricDocument,
+        format: ExportFormat,
+        options: DocumentWriteOptions
+    ): FormatWriteResult {
+        val filtered = filterDocumentCompanions(
+            document = document,
+            includeTranslation = options.includeTranslation,
+            includeRomanization = options.includeRomanization
+        )
+        return when (format) {
+            ExportFormat.TTML -> writeTtml(filtered)
+            ExportFormat.LRC -> writeLrc(filtered, options)
+            ExportFormat.ELRC -> writeElrc(filtered, options, bracketWords = false)
+            ExportFormat.WORD_LRC -> writeElrc(filtered, options, bracketWords = true)
+        }
     }
 
     private fun writeTtml(document: LyricDocument): FormatWriteResult {
@@ -156,12 +231,13 @@ internal object DocumentFormatWriters {
 
     private fun writeLrc(
         document: LyricDocument,
-        preferredTranslationLanguage: String?,
-        timestampPrecision: LrcTimestampPrecision
+        options: DocumentWriteOptions
     ): FormatWriteResult {
+        val preferredTranslationLanguage = options.preferredTranslationLanguage
+        val timestampPrecision = options.timestampPrecision
         val losses = mutableListOf<ExportLossEvent>()
         val outputLines = mutableListOf<String>()
-        appendLrcMetadataHeaders(document, outputLines)
+        appendLrcMetadataHeaders(document, outputLines, stripCreditHeaders = options.stripCreditHeaders)
 
         val useMillis = shouldUseMillis(document, timestampPrecision)
         val planned = mutableListOf<PlannedLrcRecord>()
@@ -186,7 +262,14 @@ internal object DocumentFormatWriters {
                         timeMs = primaryStart
                     )
                 }
-                recordVocalReadingLosses(primary, line.id, origIdx, primaryStart, losses)
+                recordVocalReadingLosses(
+                    vocal = primary,
+                    lineId = line.id,
+                    lineIndex = origIdx,
+                    timeMs = primaryStart,
+                    losses = losses,
+                    suppressTransliterationLoss = options.emitSameTimestampRomanization
+                )
 
                 val agentPrefix = resolveLrcAgentPrefix(primary, line.id, origIdx, primaryStart, losses)
                 val selectedTranslation = selectDefaultTranslation(primary.translations, preferredTranslationLanguage)
@@ -227,6 +310,22 @@ internal object DocumentFormatWriters {
                     text = primaryText,
                     untimedTranslation = untimedTr
                 )
+
+                if (options.emitSameTimestampRomanization) {
+                    val romanText = primary.transliterations.firstOrNull()?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+                    if (romanText != null) {
+                        planned += PlannedLrcRecord(
+                            origLineIndex = origIdx,
+                            lineId = line.id,
+                            rank = LrcRecordRank.TRANSLATION,
+                            startMs = primaryStart,
+                            explicitEndMs = null,
+                            agentPrefix = "",
+                            text = romanText,
+                            untimedTranslation = null
+                        )
+                    }
+                }
 
                 if (trText != null && selectedTranslation.origin != CompanionOrigin.MERGED_LINE) {
                     losses += ExportLossEvent(
@@ -363,12 +462,14 @@ internal object DocumentFormatWriters {
 
     private fun writeElrc(
         document: LyricDocument,
-        preferredTranslationLanguage: String?,
-        timestampPrecision: LrcTimestampPrecision
+        options: DocumentWriteOptions,
+        bracketWords: Boolean = false
     ): FormatWriteResult {
+        val preferredTranslationLanguage = options.preferredTranslationLanguage
+        val timestampPrecision = options.timestampPrecision
         val losses = mutableListOf<ExportLossEvent>()
         val outputLines = mutableListOf<String>()
-        appendLrcMetadataHeaders(document, outputLines)
+        appendLrcMetadataHeaders(document, outputLines, stripCreditHeaders = options.stripCreditHeaders)
 
         val useMillis = shouldUseMillis(document, timestampPrecision)
         val plannedLines = mutableListOf<PlannedElrcLine>()
@@ -457,7 +558,7 @@ internal object DocumentFormatWriters {
 
                     val agentPrefix = resolveLrcAgentPrefix(primary, entry.lineId, entry.origLineIndex, startMs, losses)
                     val formattedPrimary = if (primary.hasExplicitWordTiming()) {
-                        formatElrcTokens(primary, startMs, entry.lineId, entry.origLineIndex, useMillis, losses)
+                        formatElrcTokens(primary, startMs, entry.lineId, entry.origLineIndex, useMillis, losses, bracketWords = bracketWords)
                     } else {
                         FormattedElrcResult(
                             text = primary.fullText().normalizeKeepingSpaces(),
@@ -465,11 +566,22 @@ internal object DocumentFormatWriters {
                             lastClosedEndMs = null
                         )
                     }
-                    outputLines += "$tag$agentPrefix${formattedPrimary.text}"
+                    outputLines += if (bracketWords && primary.hasExplicitWordTiming() && agentPrefix.isEmpty()) {
+                        formattedPrimary.text
+                    } else {
+                        "$tag$agentPrefix${formattedPrimary.text}"
+                    }
                     mayHaveActiveTarget = true
                     emittedCount++
 
-                    recordVocalReadingLosses(primary, entry.lineId, entry.origLineIndex, startMs, losses)
+                    recordVocalReadingLosses(
+                        vocal = primary,
+                        lineId = entry.lineId,
+                        lineIndex = entry.origLineIndex,
+                        timeMs = startMs,
+                        losses = losses,
+                        suppressTransliterationLoss = options.emitSameTimestampRomanization
+                    )
                     val selectedTr = entry.selectedTranslation
                     if (primary.translations.size > 1) {
                         losses += ExportLossEvent(
@@ -544,6 +656,14 @@ internal object DocumentFormatWriters {
                         }
                     }
 
+                    if (options.emitSameTimestampRomanization) {
+                        val romanText = primary.transliterations.firstOrNull()?.fullText()?.normalizeKeepingSpaces()?.takeIf { it.isNotEmpty() }
+                        if (romanText != null) {
+                            outputLines += "$tag$romanText"
+                            mayHaveActiveTarget = true
+                        }
+                    }
+
                     if (trText != null && selectedTr.origin != CompanionOrigin.MERGED_LINE) {
                         outputLines += "$tag$trText"
                         losses += ExportLossEvent(
@@ -591,7 +711,7 @@ internal object DocumentFormatWriters {
         }
 
         return FormatWriteResult(
-            format = ExportFormat.ELRC,
+            format = if (bracketWords) ExportFormat.WORD_LRC else ExportFormat.ELRC,
             text = if (emittedCount == 0) "" else outputLines.joinToString("\n"),
             losses = losses,
             emittedLineCount = emittedCount
@@ -700,7 +820,8 @@ internal object DocumentFormatWriters {
         lineId: String,
         lineIndex: Int,
         timeMs: Long,
-        losses: MutableList<ExportLossEvent>
+        losses: MutableList<ExportLossEvent>,
+        suppressTransliterationLoss: Boolean = false
     ) {
         if (vocal.hasRuby()) {
             losses += ExportLossEvent(
@@ -711,7 +832,7 @@ internal object DocumentFormatWriters {
                 timeMs = timeMs
             )
         }
-        if (vocal.transliterations.isNotEmpty()) {
+        if (!suppressTransliterationLoss && vocal.transliterations.isNotEmpty()) {
             losses += ExportLossEvent(
                 category = ExportLossCategory.TRANSLATION_OR_READING_OMITTED,
                 detail = ExportLossDetail.TRANSLITERATION,
@@ -823,8 +944,11 @@ internal object DocumentFormatWriters {
         lineId: String,
         lineIndex: Int,
         useMillis: Boolean,
-        losses: MutableList<ExportLossEvent>
+        losses: MutableList<ExportLossEvent>,
+        bracketWords: Boolean = false
     ): FormattedElrcResult {
+        val openTok = if (bracketWords) "[" else "<"
+        val closeTok = if (bracketWords) "]" else ">"
         val rawUnits = vocal.units.mapNotNull { unit ->
             when {
                 unit.isLineBreak -> TextUnit(text = " ", hasExplicitTiming = false)
@@ -868,15 +992,15 @@ internal object DocumentFormatWriters {
                     }
                 }
                 if (pendingCloseMs != null && uStart > pendingCloseMs!!) {
-                    sb.append("<${formatElrcTimestamp(pendingCloseMs!!, useMillis)}>")
+                    sb.append("$openTok${formatElrcTimestamp(pendingCloseMs!!, useMillis)}$closeTok")
                 }
-                sb.append("<${formatElrcTimestamp(uStart, useMillis)}>${unit.text}")
+                sb.append("$openTok${formatElrcTimestamp(uStart, useMillis)}$closeTok${unit.text}")
                 pendingCloseMs = uEnd
                 lastKnownEndMs = uEnd ?: uStart
             } else {
                 // Untimed separator or untimed text (preserves significant whitespace)
                 if (pendingCloseMs != null) {
-                    sb.append("<${formatElrcTimestamp(pendingCloseMs!!, useMillis)}>")
+                    sb.append("$openTok${formatElrcTimestamp(pendingCloseMs!!, useMillis)}$closeTok")
                     pendingCloseMs = null
                 }
                 sb.append(unit.text)
@@ -884,7 +1008,7 @@ internal object DocumentFormatWriters {
         }
 
         if (pendingCloseMs != null) {
-            sb.append("<${formatElrcTimestamp(pendingCloseMs!!, useMillis)}>")
+            sb.append("$openTok${formatElrcTimestamp(pendingCloseMs!!, useMillis)}$closeTok")
         }
 
         if (hasOverlapOrZeroCollapse) {
@@ -952,17 +1076,26 @@ internal object DocumentFormatWriters {
         return tracks.first()
     }
 
-    private fun appendLrcMetadataHeaders(document: LyricDocument, out: MutableList<String>) {
-        document.metadata.title?.takeIf { it.isNotBlank() }?.let { out += "[ti:$it]" }
-        document.metadata.artist?.takeIf { it.isNotBlank() }?.let { out += "[ar:$it]" }
-        document.metadata.album?.takeIf { it.isNotBlank() }?.let { out += "[al:$it]" }
+    private fun appendLrcMetadataHeaders(
+        document: LyricDocument,
+        out: MutableList<String>,
+        stripCreditHeaders: Boolean = false
+    ) {
+        if (!stripCreditHeaders) {
+            document.metadata.title?.takeIf { it.isNotBlank() }?.let { out += "[ti:$it]" }
+            document.metadata.artist?.takeIf { it.isNotBlank() }?.let { out += "[ar:$it]" }
+            document.metadata.album?.takeIf { it.isNotBlank() }?.let { out += "[al:$it]" }
+        }
         document.metadata.customEntries.forEach { (key, value) ->
             val lower = key.lowercase(Locale.ROOT)
-            if (lower !in setOf("ti", "ar", "al", "offset", "artists", "musicname") &&
-                key.isNotBlank() &&
-                value.isNotBlank()
-            ) {
-                out += "[$key:$value]"
+            if (key.isNotBlank() && value.isNotBlank()) {
+                if (stripCreditHeaders) {
+                    if (lower == "language" || lower == "lang") {
+                        out += "[$key:$value]"
+                    }
+                } else if (lower !in setOf("ti", "ar", "al", "offset", "artists", "musicname")) {
+                    out += "[$key:$value]"
+                }
             }
         }
         if (document.fileOffsetMs != 0L) {
