@@ -2,11 +2,15 @@ package com.ella.music.data.ai
 
 import android.content.Context
 import com.ella.music.data.AppNetworkLoggingInterceptor
-import com.ella.music.data.requireHttpsRequests
+import com.ella.music.data.lyrics.document.LyricAgent
+import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.model.AudioInfo
-import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
+import com.ella.music.data.parser.cleanLyricSecondaryText
+import com.ella.music.data.parser.cleanLyricText
+import com.ella.music.data.requireHttpsRequests
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -18,15 +22,15 @@ data class OpenAiSongInterpretationConfig(
     val protocol: AiApiProtocol = AiApiProtocol.Compatible
 )
 
-data class OpenAiSongInterpretationInput(
+internal data class OpenAiSongInterpretationInput(
     val song: Song,
     val tagInfo: SongTagInfo,
     val audioInfo: AudioInfo?,
     val audioInfoText: String,
-    val lyrics: List<LyricLine>
+    val lyricDocument: LyricDocument? = null
 )
 
-class OpenAiSongInterpreter(
+internal class OpenAiSongInterpreter(
     private val context: Context,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -54,7 +58,7 @@ class OpenAiSongInterpreter(
         "你是一个认真但不装腔的音乐评论助手。请用中文解读歌曲，尊重用户提供的歌词和标签信息，" +
             "不要编造确定的创作背景；如果只是推测，请明确说是推测。"
 
-    private fun buildPrompt(input: OpenAiSongInterpretationInput): String {
+    internal fun buildPrompt(input: OpenAiSongInterpretationInput): String {
         val song = input.song
         val tag = input.tagInfo
         val metadata = JSONObject()
@@ -73,7 +77,7 @@ class OpenAiSongInterpreter(
             .put("音频信息", input.audioInfoText)
             .put("文件名", song.fileName.ifBlank { song.path.substringAfterLast('/') })
 
-        val lyricsText = input.lyrics.toPromptLyrics()
+        val lyricsText = input.lyricDocument?.toAiPromptLyrics().orEmpty()
         return buildString {
             appendLine("请根据下面的歌曲信息和歌词做一次 AI 解读。")
             appendLine()
@@ -90,26 +94,74 @@ class OpenAiSongInterpreter(
             appendLine(lyricsText.ifBlank { "（未找到歌词）" })
         }
     }
+}
 
-    private fun List<LyricLine>.toPromptLyrics(): String {
-        val raw = take(180).joinToString("\n") { line ->
-            val parts = buildList {
-                add(line.timeMs.toMinuteSecond())
-                if (line.text.isNotBlank()) add(line.text)
-                if (!line.translation.isNullOrBlank()) add("译：${line.translation}")
-                if (!line.pronunciation.isNullOrBlank()) add("音：${line.pronunciation}")
-                if (!line.backgroundText.isNullOrBlank()) add("和声：${line.backgroundText}")
-                if (!line.backgroundTranslation.isNullOrBlank()) add("和声译：${line.backgroundTranslation}")
+internal fun LyricDocument.toAiPromptLyrics(): String {
+    val agentMap = agents.associateBy { it.id }
+    val hasMultipleAgents = agents.size > 1 ||
+        lines.flatMap { line ->
+            (line.primary?.agentIds.orEmpty() + line.backgrounds.flatMap { it.agentIds })
+        }.distinct().size > 1
+
+    val formattedLines = lines.mapNotNull { line ->
+        val primaryText = line.primary?.fullText()?.cleanLyricText()?.takeIf { it.isNotBlank() }
+        val nonBlankBgs = line.backgrounds.filter { it.fullText().cleanLyricText().isNotBlank() }
+        if (primaryText == null && nonBlankBgs.isEmpty()) return@mapNotNull null
+
+        val startMs = line.effectiveStartMs()?.let { (it - fileOffsetMs).coerceAtLeast(0L) }
+        val parts = buildList {
+            if (startMs != null) add(startMs.toMinuteSecond())
+            if (hasMultipleAgents) {
+                val roleIds = line.primary?.agentIds?.takeIf { it.isNotEmpty() }
+                    ?: nonBlankBgs.firstOrNull()?.agentIds.orEmpty()
+                roleIds.formatAiAgentRole(agentMap)?.let { add("[$it]") }
             }
-            parts.joinToString(" | ")
+            if (primaryText != null) {
+                add(primaryText)
+                line.primary.formatCompanionTexts(prefix = "译：", isTranslation = true).forEach(::add)
+                line.primary.formatCompanionTexts(prefix = "音：", isTranslation = false).forEach(::add)
+            }
+            nonBlankBgs.forEachIndexed { bgIndex, bg ->
+                val bgLabel = if (nonBlankBgs.size > 1) "和声${bgIndex + 1}" else "和声"
+                val bgText = bg.fullText().cleanLyricText()
+                add("$bgLabel：$bgText")
+                bg.formatCompanionTexts(prefix = "${bgLabel}译：", isTranslation = true).forEach(::add)
+                bg.formatCompanionTexts(prefix = "${bgLabel}音：", isTranslation = false).forEach(::add)
+            }
         }
-        return if (raw.length <= 12_000) raw else raw.take(12_000) + "\n（歌词过长，已截断）"
+        parts.joinToString(" | ").takeIf { it.isNotBlank() }
     }
 
-    private fun Long.toMinuteSecond(): String {
-        val totalSeconds = (this / 1000).coerceAtLeast(0)
-        val minutes = totalSeconds / 60
-        val seconds = totalSeconds % 60
-        return "%02d:%02d".format(minutes, seconds)
+    val raw = formattedLines.take(180).joinToString("\n")
+    return if (raw.length <= 12_000) raw else raw.take(12_000) + "\n（歌词过长，已截断）"
+}
+
+private fun Vocal.formatCompanionTexts(prefix: String, isTranslation: Boolean): List<String> {
+    val tracks = if (isTranslation) translations else transliterations
+    val cleaned = tracks.mapNotNull { track ->
+        val text = track.fullText().cleanLyricSecondaryText().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val lang = track.language?.trim()?.takeIf { it.isNotBlank() }
+        lang to text
+    }.distinctBy { it.second }
+    if (cleaned.isEmpty()) return emptyList()
+    val includeLang = cleaned.size > 1 && cleaned.any { it.first != null }
+    return cleaned.map { (lang, text) ->
+        if (includeLang && lang != null) "${prefix.removeSuffix("：")}($lang)：$text" else "$prefix$text"
     }
+}
+
+private fun List<String>.formatAiAgentRole(agentMap: Map<String, LyricAgent>): String? {
+    if (isEmpty()) return null
+    val labels = mapNotNull { id ->
+        val agent = agentMap[id]
+        agent?.name?.trim()?.takeIf { it.isNotBlank() } ?: id.trim().takeIf { it.isNotBlank() }
+    }.distinct()
+    return labels.joinToString(" / ").takeIf { it.isNotBlank() }
+}
+
+private fun Long.toMinuteSecond(): String {
+    val totalSeconds = (this / 1000).coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "%02d:%02d".format(minutes, seconds)
 }

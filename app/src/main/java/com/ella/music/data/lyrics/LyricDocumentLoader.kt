@@ -1,8 +1,7 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.document.CompanionKind
-import com.ella.music.data.lyrics.document.CompanionOrigin
-import com.ella.music.data.lyrics.document.CompanionTrack
+import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
+import com.ella.music.data.lyrics.display.projectDocumentToLines
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
@@ -12,27 +11,24 @@ import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.ReadFinding
 import com.ella.music.data.lyrics.document.ReadFindingCode
 import com.ella.music.data.lyrics.document.TextUnit
-import com.ella.music.data.lyrics.document.TrackPart
 import com.ella.music.data.lyrics.document.Vocal
+import com.ella.music.data.lyrics.formats.KrcDocumentReader
+import com.ella.music.data.lyrics.formats.LyricifyDocumentReader
+import com.ella.music.data.lyrics.formats.QrcDocumentReader
+import com.ella.music.data.lyrics.formats.YrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.model.LyricLine
-import com.ella.music.data.parser.EllaLyricsParser
-import com.ella.music.data.parser.LrcParser
-import com.ella.music.data.parser.cleanLyricText
+import com.ella.music.data.parser.LyricTextFilters
 import com.ella.music.data.parser.isIgnorableLyricText
 import java.security.MessageDigest
-import kotlin.math.abs
 
 /**
  * Pure-Kotlin unified loader converting raw lyric text + provenance into [LoadedLyrics].
  *
  * - TTML is read directly by [TtmlReader] and never falls back to HTML/plain text.
- * - LRC and ELRC are read directly by [LrcDocumentReader] on the file timeline (never via
- *   [LrcParser] / [LegacyLyricsAdapter]).
- * - Remaining legacy formats (YRC, QRC, KRC, Lyricify) still bridge via [LegacyLyricsAdapter]
- *   until PR 5.
+ * - LRC and ELRC are read directly by [LrcDocumentReader] on the file timeline.
+ * - YRC, QRC, KRC, and Lyricify are read directly by their native [DocumentReader]s.
  */
 internal object LyricDocumentLoader {
 
@@ -59,15 +55,10 @@ internal object LyricDocumentLoader {
                     LrcReadOutcome.UnrecognizedPlainText -> null
                 }
             }
-            LyricFormat.YRC, LyricFormat.QRC, LyricFormat.KRC, LyricFormat.LYRICIFY -> {
-                val parsed = LrcParser.parse(effectiveContent, ignoreHeaderTags)
-                if (parsed.lyrics.isEmpty()) return null
-                LegacyLyricsAdapter.fromLegacyResult(
-                    result = parsed,
-                    format = format,
-                    source = source
-                )
-            }
+            LyricFormat.YRC -> YrcDocumentReader.read(effectiveContent, source)
+            LyricFormat.QRC -> QrcDocumentReader.read(effectiveContent, source)
+            LyricFormat.KRC -> KrcDocumentReader.read(effectiveContent, source)
+            LyricFormat.LYRICIFY -> LyricifyDocumentReader.read(effectiveContent, source)
             LyricFormat.PLAIN_TEXT, LyricFormat.UNKNOWN -> {
                 when (val outcome = LrcDocumentReader.read(effectiveContent, source, formatHint = null)) {
                     is LrcReadOutcome.Parsed -> outcome.loaded
@@ -107,7 +98,7 @@ internal object LyricDocumentLoader {
             val trimmed = raw.trim()
             if (trimmed.isNotEmpty() &&
                 !trimmed.isIgnorableLyricText() &&
-                (!ignoreHeaderTags || (!EllaLyricsParser.isIgnorableRawLyricLine(trimmed) && !EllaLyricsParser.isHeaderTagLine(trimmed)))
+                (!ignoreHeaderTags || (!LyricTextFilters.isIgnorableRawLyricLine(trimmed) && !LyricTextFilters.isHeaderTagLine(trimmed)))
             ) {
                 lines += DocumentLine(
                     id = "plain-$idx",
@@ -149,19 +140,21 @@ internal object LyricDocumentLoader {
 
     /**
      * Loads inline online lyrics (e.g. `song.onlineLyrics`) directly through [load] so TTML,
-     * LRC, and ELRC preserve full structure, metadata, and file-timeline offset, and malformed
-     * XML/TTML or timestamped symbol-only LRC never fall back to fake 3-second plain text.
+     * LRC, ELRC, YRC, QRC, KRC, and Lyricify preserve full structure, metadata, and file-timeline
+     * offset, and malformed XML/TTML or timestamped symbol-only LRC never fall back to fake
+     * 3-second plain text.
      *
-     * Optional companion translation/pronunciation strings are parsed through [load] ->
-     * [LegacyLyricsProjection], matched on the playback timeline, and mapped back to the main
-     * document's file timeline.
+     * Optional explicit split companion translation/pronunciation strings are parsed directly into
+     * [LyricDocument]s and attached via [OnlineCompanionMatcher] on the shared offset-adjusted
+     * timeline without going through any legacy projection facade.
      */
     fun loadOnlineWithCompanions(
         rawLyrics: String,
         onlineTranslation: String?,
         onlinePronunciation: String?,
         source: LyricSource,
-        ignoreHeaderTags: Boolean = false
+        ignoreHeaderTags: Boolean = false,
+        toleranceMs: Long = OnlineCompanionMatcher.DEFAULT_ONLINE_TOLERANCE_MS
     ): LoadedLyrics? {
         if (rawLyrics.isBlank()) return null
         val detected = LyricFormatDispatcher.detect(rawLyrics)
@@ -169,123 +162,30 @@ internal object LyricDocumentLoader {
             ?: (if (detected != LyricFormat.TTML) loadPlainTextFallback(rawLyrics, source, ignoreHeaderTags) else null)
             ?: return null
         if (!baseLoaded.document.isPlayable(ignoreHeaderTags) ||
-            LegacyLyricsProjection.toLegacyResult(baseLoaded.document, ignoreHeaderTags)?.lyrics.isNullOrEmpty()
+            projectDocumentToLines(
+                document = baseLoaded.document,
+                preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreHeaderTags)
+            ).isEmpty()
         ) return null
 
-        val extraTranslations = parseCompanionToPlaybackLines(onlineTranslation, source, ignoreHeaderTags)
-        val extraPronunciations = parseCompanionToPlaybackLines(onlinePronunciation, source, ignoreHeaderTags)
+        val translationDoc = onlineTranslation
+            ?.takeIf { it.isNotBlank() }
+            ?.let { load(it, source, ignoreHeaderTags)?.document }
+        val pronunciationDoc = onlinePronunciation
+            ?.takeIf { it.isNotBlank() }
+            ?.let { load(it, source, ignoreHeaderTags)?.document }
 
-        if (extraTranslations.isEmpty() && extraPronunciations.isEmpty()) {
+        if (translationDoc == null && pronunciationDoc == null) {
             return baseLoaded
         }
 
-        val doc = baseLoaded.document
-        val offset = doc.fileOffsetMs
-        val updatedLines = doc.lines.map { line ->
-            val primary = line.primary ?: return@map line
-            val lineStart = line.effectiveStartMs() ?: return@map line
-            val displayTime = (lineStart - offset).coerceAtLeast(0L)
-
-            val matchedTranslationLine = extraTranslations
-                .minByOrNull { abs(it.timeMs - displayTime) }
-                ?.takeIf { abs(it.timeMs - displayTime) <= 500L && it.text.isNotBlank() }
-            val matchedPronunciationLine = extraPronunciations
-                .minByOrNull { abs(it.timeMs - displayTime) }
-                ?.takeIf { abs(it.timeMs - displayTime) <= 500L && (it.text.isNotBlank() || it.words.isNotEmpty() || it.pronunciationWords.isNotEmpty()) }
-
-            val matchedTranslation = matchedTranslationLine?.text
-            val newTranslations = if (matchedTranslation != null &&
-                primary.translations.none { it.fullText().trim() == matchedTranslation.trim() }
-            ) {
-                primary.translations + CompanionTrack(
-                    kind = CompanionKind.TRANSLATION,
-                    origin = CompanionOrigin.ONLINE,
-                    order = primary.translations.size,
-                    rawText = matchedTranslation
-                )
-            } else {
-                primary.translations
-            }
-
-            val pronWords = matchedPronunciationLine?.let { pl ->
-                pl.pronunciationWords.ifEmpty { pl.words }
-            }.orEmpty()
-            val pronParts = pronWords.map { w ->
-                TrackPart(
-                    text = w.text,
-                    startMs = (w.startMs + offset).coerceAtLeast(0L),
-                    endMs = (w.endMs + offset).coerceAtLeast(0L)
-                )
-            }
-            val matchedPronunciation = matchedPronunciationLine?.text?.takeIf { it.isNotBlank() }
-                ?: pronParts.joinToString("") { it.text }.takeIf { it.isNotBlank() }
-
-            val newTransliterations = mergeOnlineTransliteration(
-                existing = primary.transliterations,
-                matchedText = matchedPronunciation,
-                timedParts = pronParts
-            )
-
-            if (newTranslations === primary.translations && newTransliterations === primary.transliterations) {
-                line
-            } else {
-                line.copy(
-                    primary = primary.copy(
-                        translations = newTranslations,
-                        transliterations = newTransliterations
-                    )
-                )
-            }
-        }
-
-        return baseLoaded.copy(document = doc.copy(lines = updatedLines))
-    }
-
-    private fun parseCompanionToPlaybackLines(
-        rawCompanion: String?,
-        source: LyricSource,
-        ignoreHeaderTags: Boolean
-    ): List<LyricLine> {
-        val text = rawCompanion?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val loaded = load(text, source, ignoreHeaderTags) ?: return emptyList()
-        return LegacyLyricsProjection.toLegacyResult(loaded.document, ignoreHeaderTags)?.lyrics.orEmpty()
-    }
-
-    /**
-     * Merges an online transliteration into [existing]:
-     * - If an existing track has the exact same normalized text and lacks timed parts while
-     *   [timedParts] carries timing, enrich that existing track in-place (preserving its original
-     *   language and origin).
-     * - If an existing track has the same text and already has timing (or online has none), keep it.
-     * - Otherwise append a distinct [CompanionOrigin.ONLINE] track.
-     */
-    private fun mergeOnlineTransliteration(
-        existing: List<CompanionTrack>,
-        matchedText: String?,
-        timedParts: List<TrackPart>
-    ): List<CompanionTrack> {
-        if (matchedText == null) return existing
-        val normalizedIncoming = matchedText.cleanLyricText()
-        val matchIdx = existing.indexOfFirst { it.fullText().cleanLyricText() == normalizedIncoming }
-        if (matchIdx >= 0) {
-            val current = existing[matchIdx]
-            if (!current.hasTimedParts() && timedParts.any { it.startMs != null }) {
-                val updated = existing.toMutableList()
-                updated[matchIdx] = current.copy(
-                    parts = timedParts,
-                    rawText = current.rawText ?: matchedText
-                )
-                return updated
-            }
-            return existing
-        }
-        return existing + CompanionTrack(
-            kind = CompanionKind.TRANSLITERATION,
-            origin = CompanionOrigin.ONLINE,
-            order = existing.size,
-            parts = timedParts,
-            rawText = matchedText
+        val attached = OnlineCompanionMatcher.attachCompanions(
+            document = baseLoaded.document,
+            translationDocument = translationDoc,
+            pronunciationDocument = pronunciationDoc,
+            toleranceMs = toleranceMs
         )
+        return if (attached === baseLoaded.document) baseLoaded else baseLoaded.copy(document = attached)
     }
 
     fun sha256Hex(content: String): String {

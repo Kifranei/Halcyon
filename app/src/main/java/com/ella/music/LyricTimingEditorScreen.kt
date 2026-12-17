@@ -2802,6 +2802,9 @@ private fun formatLossSummaryLines(
     if (OverwriteRisk.TARGET_TAG_OCCUPIED in overwriteRisks) {
         lines += stringResource(R.string.lyric_timing_editor_loss_target_tag_occupied)
     }
+    if (OverwriteRisk.EXTERNAL_EXTENSION_MISMATCH in overwriteRisks) {
+        lines += stringResource(R.string.lyric_timing_editor_loss_external_extension_mismatch)
+    }
     if (impact != null) {
         val categories = impact.items.map { it.category }.distinct()
         categories.forEach { cat ->

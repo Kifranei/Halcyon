@@ -183,6 +183,7 @@ internal fun DetailMusicVideoScreen(
     val lyricOffsets by settingsManager.lyricOffsetOverrides.collectAsState(initial = emptyMap())
     val lyricLineBlacklist by settingsManager.lyricLineBlacklist.collectAsState(initial = emptyList())
     val hideLyricExtraInfo by settingsManager.hideLyricExtraInfo.collectAsState(initial = true)
+    val ignoreLyricHeaderTags by settingsManager.ignoreLyricHeaderTags.collectAsState(initial = false)
     val importedMvOffsets by settingsManager.musicVideoOffsetsJson.collectAsState(initial = "")
     val effectiveMvOffsetMs = remember(source, importedMvOffsets) {
         MusicVideoOffsetsParser.loadForSource(context, source, importedMvOffsets).forSource(source)
@@ -204,19 +205,20 @@ internal fun DetailMusicVideoScreen(
         , effectiveMvOffsetMs,
         captionSyncOffsetMs,
         lyricLineBlacklist,
-        hideLyricExtraInfo
+        hideLyricExtraInfo,
+        ignoreLyricHeaderTags
     ) {
         value = if (lyricsNeeded) {
-            withContext(Dispatchers.IO) { repository.getLyrics(song) }
-                .filterBlacklistedLyricLines(
-                    rules = lyricLineBlacklist.map(::LyricBlacklistRule),
-                    hideExtraInfo = hideLyricExtraInfo
-                )
-                .shiftedBy(
-                    (lyricOffsets[song.lyricIdentityKey()] ?: 0L) +
-                        effectiveMvOffsetMs +
-                        captionSyncOffsetMs
-                )
+            val loaded = withContext(Dispatchers.IO) { repository.getLoadedLyrics(song) }
+            com.ella.music.ui.player.prepareMusicVideoLyrics(
+                loaded = loaded,
+                totalOffsetMs = (lyricOffsets[song.lyricIdentityKey()] ?: 0L) +
+                    effectiveMvOffsetMs +
+                    captionSyncOffsetMs,
+                blacklistRules = lyricLineBlacklist.map(::LyricBlacklistRule),
+                hideExtraInfo = hideLyricExtraInfo,
+                ignoreHeaderTags = ignoreLyricHeaderTags
+            )
         } else {
             emptyList()
         }
