@@ -58,6 +58,81 @@ internal object LyricsSidecarStorage {
             .putLong(song.path.trim(), System.currentTimeMillis()).apply()
     }
 
+    internal data class ExistingSidecarInspection(
+        val fileName: String,
+        val existsAndNonEmpty: Boolean,
+        val contentDigest: String
+    )
+
+    fun inspectExisting(
+        context: Context,
+        song: Song,
+        format: LyricsSidecarFormat
+    ): ExistingSidecarInspection? {
+        val path = song.path.trim()
+        if (path.isBlank() || path.isHttpAudioSource()) return null
+        val localPath = when {
+            path.isContentAudioSource() -> {
+                val uri = Uri.parse(path)
+                treeDocumentLocation(uri)?.let { location ->
+                    val name = LyricsSidecarPaths.sidecarFileName(location.audioName, format) ?: return null
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(
+                        location.treeUri,
+                        LyricsSidecarPaths.childDocumentId(location.parentDocumentId, name)
+                    )
+                    val content = readDocument(context, docUri)
+                    val nonEmpty = !content.isNullOrBlank()
+                    return ExistingSidecarInspection(
+                        fileName = name,
+                        existsAndNonEmpty = nonEmpty,
+                        contentDigest = PluginLyricsWriteGuard.digestOf(content)
+                    )
+                }
+                mediaStoreDataPath(context, uri) ?: return null
+            }
+            path.isFileUriAudioSource() -> Uri.parse(path).path ?: return null
+            else -> path
+        }
+        val audioFile = File(localPath)
+        val parent = audioFile.parentFile ?: return null
+        val name = LyricsSidecarPaths.sidecarFileName(audioFile.name, format) ?: return null
+        val target = File(parent, name)
+        val directContent = runCatching {
+            if (target.isFile && target.canRead() && target.length() <= MAX_SIDECAR_BYTES) {
+                target.readText(Charsets.UTF_8)
+            } else null
+        }.getOrNull()
+        if (directContent != null) {
+            return ExistingSidecarInspection(
+                fileName = name,
+                existsAndNonEmpty = directContent.isNotBlank(),
+                contentDigest = PluginLyricsWriteGuard.digestOf(directContent)
+            )
+        }
+        val parentDocumentId = LyricsSidecarPaths.storagePathToDocumentId(parent.absolutePath)
+        if (parentDocumentId != null) {
+            grantedTreesCovering(context, parentDocumentId, requireWrite = false).forEach { treeUri ->
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(
+                    treeUri,
+                    LyricsSidecarPaths.childDocumentId(parentDocumentId, name)
+                )
+                val content = readDocument(context, docUri)
+                if (content != null) {
+                    return ExistingSidecarInspection(
+                        fileName = name,
+                        existsAndNonEmpty = content.isNotBlank(),
+                        contentDigest = PluginLyricsWriteGuard.digestOf(content)
+                    )
+                }
+            }
+        }
+        return ExistingSidecarInspection(
+            fileName = name,
+            existsAndNonEmpty = false,
+            contentDigest = ""
+        )
+    }
+
     fun save(context: Context, song: Song, format: LyricsSidecarFormat, content: String): LyricsSidecarSaveResult =
         saveInternal(context, song, format, content).also { result ->
             if (result is LyricsSidecarSaveResult.Saved) markPreferred(context, song)
