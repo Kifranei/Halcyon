@@ -34,7 +34,8 @@ internal object YrcDocumentReader {
         content: String,
         source: LyricSource = LyricSource.InMemory
     ): LoadedLyrics? {
-        if (content.isBlank()) return null
+        val sanitized = content.removePrefix("\uFEFF")
+        if (sanitized.isBlank()) return null
 
         var title: String? = null
         var artist: String? = null
@@ -45,7 +46,7 @@ internal object YrcDocumentReader {
         val findings = mutableListOf<ReadFinding>()
         var anyWordTimed = false
 
-        content.lines().forEachIndexed { rawIndex, rawLine ->
+        sanitized.lines().forEachIndexed { rawIndex, rawLine ->
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) return@forEachIndexed
             // Netease YRC commonly starts with JSON credit lines like {"t":0,"c":[...]}

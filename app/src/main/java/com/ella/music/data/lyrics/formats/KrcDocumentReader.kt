@@ -51,9 +51,10 @@ internal object KrcDocumentReader {
         content: String,
         source: LyricSource = LyricSource.InMemory
     ): LoadedLyrics? {
-        if (content.isBlank()) return null
+        val sanitized = content.removePrefix("\uFEFF")
+        if (sanitized.isBlank()) return null
 
-        val rawLines = content.lines()
+        val rawLines = sanitized.lines()
         val findings = mutableListOf<ReadFinding>()
 
         val languageLine = rawLines.firstOrNull { it.trim().startsWith(LANGUAGE_PREFIX, ignoreCase = true) }?.trim()

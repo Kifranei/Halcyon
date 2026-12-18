@@ -997,10 +997,26 @@ internal class LyricTimingEditorViewModel(
                 pendingSavedDocument = null
                 pendingSavedSessionToken = -1L
                 if (expectedToken == sessionToken) {
-                    val updatedLoaded = session.state.loaded.copy(source = decision.updatedSource)
+                    val savedFormat = decision.format.toLyricFormat()
+                    val currentLoaded = session.state.loaded
+                    val updatedDocument = if (currentLoaded.document.sourceFormat != savedFormat) {
+                        currentLoaded.document.copy(sourceFormat = savedFormat)
+                    } else {
+                        currentLoaded.document
+                    }
+                    val updatedLoaded = currentLoaded.copy(
+                        document = updatedDocument,
+                        source = decision.updatedSource
+                    )
+                    val baselineBase = expectedDoc ?: updatedDocument
+                    val updatedBaseline = if (baselineBase.sourceFormat != savedFormat) {
+                        baselineBase.copy(sourceFormat = savedFormat)
+                    } else {
+                        baselineBase
+                    }
                     session.markSaved(
                         updatedLoaded = updatedLoaded,
-                        savedBaselineDocument = expectedDoc ?: updatedLoaded.document
+                        savedBaselineDocument = updatedBaseline
                     )
                     openedSnapshot = decision.newSnapshot
                     publishSession()
@@ -1172,4 +1188,10 @@ internal class LyricTimingEditorViewModel(
         val cleaned = pathPrefixMatch?.groupValues?.getOrNull(1)?.trim() ?: trimmed
         return cleaned.takeIf { it.isNotBlank() && !it.startsWith("/") }
     }
+}
+
+internal fun ExportFormat.toLyricFormat(): LyricFormat = when (this) {
+    ExportFormat.TTML -> LyricFormat.TTML
+    ExportFormat.LRC -> LyricFormat.LRC
+    ExportFormat.ELRC, ExportFormat.WORD_LRC -> LyricFormat.ELRC
 }

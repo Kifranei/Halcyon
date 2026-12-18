@@ -34,7 +34,8 @@ internal object LyricifyDocumentReader {
         content: String,
         source: LyricSource = LyricSource.InMemory
     ): LoadedLyrics? {
-        if (content.isBlank()) return null
+        val sanitized = content.removePrefix("\uFEFF")
+        if (sanitized.isBlank()) return null
 
         var title: String? = null
         var artist: String? = null
@@ -46,7 +47,7 @@ internal object LyricifyDocumentReader {
         val seenAgents = LinkedHashSet<String>()
         var anyWordTimed = false
 
-        content.lines().forEachIndexed { rawIndex, rawLine ->
+        sanitized.lines().forEachIndexed { rawIndex, rawLine ->
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) return@forEachIndexed
 

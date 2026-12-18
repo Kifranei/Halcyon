@@ -35,9 +35,10 @@ internal object QrcDocumentReader {
         content: String,
         source: LyricSource = LyricSource.InMemory
     ): LoadedLyrics? {
-        if (content.isBlank()) return null
+        val sanitized = content.removePrefix("\uFEFF")
+        if (sanitized.isBlank()) return null
 
-        val rawLines = content.lines()
+        val rawLines = sanitized.lines()
         val headerMatches = rawLines.mapNotNull { lineHeaderPattern.matchEntire(it.trim()) }
         if (headerMatches.isEmpty()) return null
         if (headerMatches.any { krcWordPattern.containsMatchIn(it.groupValues[3]) }) return null

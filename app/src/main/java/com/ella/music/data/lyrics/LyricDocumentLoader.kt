@@ -43,8 +43,9 @@ internal object LyricDocumentLoader {
         source: LyricSource,
         ignoreHeaderTags: Boolean = false
     ): LoadedLyrics? {
-        if (rawContent.isBlank()) return null
-        val unwrapped = LyricHtmlWrapper.unwrapIfPresent(rawContent)
+        val sanitizedRaw = rawContent.removePrefix("\uFEFF")
+        if (sanitizedRaw.isBlank()) return null
+        val unwrapped = LyricHtmlWrapper.unwrapIfPresent(sanitizedRaw)
         val effectiveContent = unwrapped.text
         val format = LyricFormatDispatcher.detect(effectiveContent)
         val loaded = when (format) {
@@ -86,8 +87,9 @@ internal object LyricDocumentLoader {
         source: LyricSource,
         ignoreHeaderTags: Boolean = false
     ): LoadedLyrics? {
-        if (rawContent.isBlank()) return null
-        val unwrapped = LyricHtmlWrapper.unwrapIfPresent(rawContent)
+        val sanitizedRaw = rawContent.removePrefix("\uFEFF")
+        if (sanitizedRaw.isBlank()) return null
+        val unwrapped = LyricHtmlWrapper.unwrapIfPresent(sanitizedRaw)
         val effectiveContent = unwrapped.text
         if (LyricFormatDispatcher.detect(effectiveContent) == LyricFormat.TTML) return null
         if (LrcDocumentReader.read(effectiveContent, source) is LrcReadOutcome.Parsed) return null

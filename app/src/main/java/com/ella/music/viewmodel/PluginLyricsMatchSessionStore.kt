@@ -12,9 +12,16 @@ import com.ella.music.data.model.Song
 import com.ella.music.plugin.source.PluginLyricsRenderFormat
 import com.ella.music.plugin.source.PluginLyricsResult
 import com.ella.music.plugin.source.PluginSearchHit
+import com.ella.music.plugin.source.defaultRenderFormat
+import com.ella.music.plugin.source.toLyricDocument
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 internal data class SearchRequestToken(
@@ -70,9 +77,21 @@ internal data class PluginLyricsMatchSessionState(
  * options alive across screen rotation, font/density changes, permission dialogs, and
  * [com.ella.music.LyricTimingEditorActivity] round-trips.
  */
-internal class PluginLyricsMatchSessionStore {
+internal class PluginLyricsMatchSessionStore(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob())
+) {
     private val _state = MutableStateFlow<PluginLyricsMatchSessionState?>(null)
     val state: StateFlow<PluginLyricsMatchSessionState?> = _state.asStateFlow()
+
+    private var searchJob: Job? = null
+    private var fetchLyricsJob: Job? = null
+
+    private fun cancelActiveRequests() {
+        searchJob?.cancel()
+        searchJob = null
+        fetchLyricsJob?.cancel()
+        fetchLyricsJob = null
+    }
 
     fun ensureSession(song: Song): PluginLyricsMatchSessionState {
         val identity = songIdentityFor(song)
@@ -80,6 +99,7 @@ internal class PluginLyricsMatchSessionStore {
         if (existing != null && existing.songIdentity == identity) {
             return existing
         }
+        cancelActiveRequests()
         existing?.sessionId?.let(MatchCandidateEditBridge::clearSession)
         val initialQuery = listOf(song.title, song.artist)
             .filter { it.isNotBlank() }
@@ -95,6 +115,7 @@ internal class PluginLyricsMatchSessionStore {
     }
 
     fun clearSession() {
+        cancelActiveRequests()
         val current = _state.value
         if (current != null) {
             MatchCandidateEditBridge.clearSession(current.sessionId)
@@ -141,6 +162,7 @@ internal class PluginLyricsMatchSessionStore {
 
     fun beginSearch(query: String? = null): SearchRequestToken? {
         val current = _state.value ?: return null
+        cancelActiveRequests()
         val nextSearchSeq = current.searchRequestSeq + 1L
         val nextCandidateSeq = current.candidateRequestSeq + 1L
         _state.value = current.copy(
@@ -190,6 +212,46 @@ internal class PluginLyricsMatchSessionStore {
         return true
     }
 
+    fun cancelSearch(token: SearchRequestToken): Boolean {
+        val current = _state.value ?: return false
+        if (current.sessionId != token.sessionId || current.searchRequestSeq != token.seq) {
+            return false
+        }
+        if (!current.loading) return false
+        _state.value = current.copy(loading = false)
+        return true
+    }
+
+    fun launchSearch(
+        query: String? = null,
+        emptyMessage: String?,
+        searchAction: suspend (String) -> List<PluginSearchHit>
+    ): Job? {
+        val token = beginSearch(query) ?: return null
+        val current = _state.value ?: return null
+        val effectiveQuery = current.query.ifBlank { current.boundSong.title }
+        val job = scope.launch {
+            try {
+                val hits = searchAction(effectiveQuery)
+                completeSearch(
+                    token = token,
+                    results = hits,
+                    emptyMessage = emptyMessage
+                )
+            } catch (err: CancellationException) {
+                cancelSearch(token)
+                throw err
+            } catch (_: Throwable) {
+                failSearch(
+                    token = token,
+                    message = emptyMessage
+                )
+            }
+        }
+        searchJob = job
+        return job
+    }
+
     fun setMessage(message: String?) {
         val current = _state.value ?: return
         _state.value = current.copy(message = message)
@@ -197,6 +259,8 @@ internal class PluginLyricsMatchSessionStore {
 
     fun beginCandidateFetch(hit: PluginSearchHit): CandidateRequestToken? {
         val current = _state.value ?: return null
+        fetchLyricsJob?.cancel()
+        fetchLyricsJob = null
         val nextSeq = current.candidateRequestSeq + 1L
         val key = candidateKeyFor(hit)
         _state.value = current.copy(
@@ -216,6 +280,8 @@ internal class PluginLyricsMatchSessionStore {
         val current = _state.value ?: return false
         val key = candidateKeyFor(hit)
         if (current.candidates[key] == null) return false
+        fetchLyricsJob?.cancel()
+        fetchLyricsJob = null
         _state.value = current.copy(
             selectedHit = hit,
             fetchingHit = null,
@@ -274,6 +340,60 @@ internal class PluginLyricsMatchSessionStore {
             message = message
         )
         return true
+    }
+
+    fun cancelCandidateFetch(token: CandidateRequestToken): Boolean {
+        val current = _state.value ?: return false
+        if (current.sessionId != token.sessionId || current.candidateRequestSeq != token.seq) {
+            return false
+        }
+        if (!current.fetchingLyrics && current.fetchingHit == null) return false
+        _state.value = current.copy(
+            fetchingHit = null,
+            fetchingLyrics = false
+        )
+        return true
+    }
+
+    fun launchCandidateFetch(
+        hit: PluginSearchHit,
+        fetchFailedMessage: String?,
+        fetchAction: suspend (PluginSearchHit) -> PluginLyricsResult?
+    ): Job? {
+        if (openCachedCandidatePreview(hit)) {
+            return null
+        }
+        val token = beginCandidateFetch(hit) ?: return null
+        val job = scope.launch {
+            try {
+                val result = fetchAction(hit)
+                val doc = result?.toLyricDocument()
+                if (result == null || doc == null || doc.lines.isEmpty()) {
+                    failCandidateFetch(
+                        token = token,
+                        message = fetchFailedMessage
+                    )
+                } else {
+                    completeCandidateFetch(
+                        token = token,
+                        hit = hit,
+                        rawResult = result,
+                        document = doc,
+                        defaultFormat = result.defaultRenderFormat()
+                    )
+                }
+            } catch (err: CancellationException) {
+                cancelCandidateFetch(token)
+                throw err
+            } catch (_: Throwable) {
+                failCandidateFetch(
+                    token = token,
+                    message = fetchFailedMessage
+                )
+            }
+        }
+        fetchLyricsJob = job
+        return job
     }
 
     fun updateRenderFormat(format: PluginLyricsRenderFormat) {

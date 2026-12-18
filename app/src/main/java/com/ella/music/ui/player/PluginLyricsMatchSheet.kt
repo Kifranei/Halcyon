@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -83,9 +82,7 @@ import com.ella.music.plugin.source.LyricoPluginManager
 import com.ella.music.plugin.source.PluginLyricsRenderFormat
 import com.ella.music.plugin.source.PluginLyricsRenderOptions
 import com.ella.music.plugin.source.PluginSearchHit
-import com.ella.music.plugin.source.defaultRenderFormat
 import com.ella.music.plugin.source.toAudioTagInfo
-import com.ella.music.plugin.source.toLyricDocument
 import com.ella.music.ui.components.EllaIcons
 import com.ella.music.ui.components.EllaLoadingIndicator
 import com.ella.music.ui.components.EllaMiuixBottomSheet
@@ -98,9 +95,7 @@ import com.ella.music.ui.components.LyricTimingEditorLauncher
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.toast
 import com.ella.music.viewmodel.MainViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,20 +166,11 @@ internal fun PluginLyricsMatchSheet(
     var pendingSaveDestination by remember { mutableStateOf<Int?>(null) }
     val saveDestination = pendingSaveDestination ?: persistedSaveDestination
     var savingWrite by remember { mutableStateOf(false) }
-    var searchJob by remember(session.sessionId) { mutableStateOf<Job?>(null) }
-    var fetchLyricsJob by remember(session.sessionId) { mutableStateOf<Job?>(null) }
     var lastPreviewTitle by remember(session.sessionId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(session.selectedHit) {
         session.selectedHit?.song?.title?.takeIf { it.isNotBlank() }?.let { title ->
             lastPreviewTitle = title
-        }
-    }
-
-    DisposableEffect(session.sessionId) {
-        onDispose {
-            searchJob?.cancel()
-            fetchLyricsJob?.cancel()
         }
     }
 
@@ -495,26 +481,10 @@ internal fun PluginLyricsMatchSheet(
         }
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        searchJob?.cancel()
-        fetchLyricsJob?.cancel()
-        val token = sessionStore.beginSearch() ?: return
-        val searchQuery = sessionStore.state.value?.query?.ifBlank { boundSong.title } ?: boundSong.title
-        searchJob = scope.launch {
-            val result = runCatching { manager.searchSongs(searchQuery) }
-            result.onSuccess { hits ->
-                sessionStore.completeSearch(
-                    token = token,
-                    results = hits,
-                    emptyMessage = context.getString(R.string.lyric_match_no_results)
-                )
-            }.onFailure { err ->
-                if (err is CancellationException) throw err
-                sessionStore.failSearch(
-                    token = token,
-                    message = context.getString(R.string.lyric_match_no_results)
-                )
-            }
-        }
+        sessionStore.launchSearch(
+            emptyMessage = context.getString(R.string.lyric_match_no_results),
+            searchAction = { searchQuery -> manager.searchSongs(searchQuery) }
+        )
     }
 
     // Run initial search only once per session (survives rotation, density/font change, and editor return).
@@ -581,37 +551,11 @@ internal fun PluginLyricsMatchSheet(
                     onClick = {
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
-                        fetchLyricsJob?.cancel()
-                        if (sessionStore.openCachedCandidatePreview(hit)) {
-                            return@PluginSearchResultRow
-                        }
-                        val token = sessionStore.beginCandidateFetch(hit) ?: return@PluginSearchResultRow
-                        fetchLyricsJob = scope.launch {
-                            val fetchResult = runCatching { manager.getLyrics(hit) }
-                            fetchResult.onSuccess { result ->
-                                val doc = result?.toLyricDocument()
-                                if (result == null || doc == null || doc.lines.isEmpty()) {
-                                    sessionStore.failCandidateFetch(
-                                        token = token,
-                                        message = context.getString(R.string.lyric_match_fetch_failed)
-                                    )
-                                } else {
-                                    sessionStore.completeCandidateFetch(
-                                        token = token,
-                                        hit = hit,
-                                        rawResult = result,
-                                        document = doc,
-                                        defaultFormat = result.defaultRenderFormat()
-                                    )
-                                }
-                            }.onFailure { err ->
-                                if (err is CancellationException) throw err
-                                sessionStore.failCandidateFetch(
-                                    token = token,
-                                    message = context.getString(R.string.lyric_match_fetch_failed)
-                                )
-                            }
-                        }
+                        sessionStore.launchCandidateFetch(
+                            hit = hit,
+                            fetchFailedMessage = context.getString(R.string.lyric_match_fetch_failed),
+                            fetchAction = { selected -> manager.getLyrics(selected) }
+                        )
                     }
                 )
             }
