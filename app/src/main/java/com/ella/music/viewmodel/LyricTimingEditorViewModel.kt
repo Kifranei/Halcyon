@@ -285,7 +285,12 @@ internal class LyricTimingEditorViewModel(
             is LyricSource.EmbeddedTag -> source.contentDigest
             else -> null
         }
-        return OriginalSnapshot(source = source, contentDigest = digest)
+        val keyValueCount = (source as? LyricSource.EmbeddedTag)?.keyValueCount ?: 1
+        return OriginalSnapshot(
+            source = source,
+            contentDigest = digest,
+            keyValueCount = keyValueCount
+        )
     }
 
     private val isBusy: Boolean
@@ -790,7 +795,7 @@ internal class LyricTimingEditorViewModel(
                 expectedOriginalSnapshot = decision.expectedOriginalSnapshot,
                 recommendedCopy = decision.recommendedCopy,
                 forceDestination = decision.forceDestination,
-                expectedTargetOccupiedDigest = decision.expectedTargetOccupiedDigest
+                expectedTargetSnapshot = decision.expectedTargetSnapshot
             )
             _uiState.value = _uiState.value.copy(isSaving = false)
             handleSaveDecision(result, isAudioTagTarget = isAudioTarget)

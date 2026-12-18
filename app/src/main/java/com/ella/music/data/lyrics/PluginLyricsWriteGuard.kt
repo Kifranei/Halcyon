@@ -2,10 +2,11 @@ package com.ella.music.data.lyrics
 
 import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricDocumentSemantics
-import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.edit.TargetInspectionResult
-import com.ella.music.data.lyrics.export.DocumentFormatWriters
+import com.ella.music.data.lyrics.edit.TargetVerificationOutcome
+import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
+import com.ella.music.data.lyrics.edit.verifyTargetSnapshot
 import com.ella.music.data.lyrics.export.DocumentWriteOptions
 import com.ella.music.data.lyrics.export.EditProblem
 import com.ella.music.data.lyrics.export.ExportFormat
@@ -42,24 +43,29 @@ internal data class PluginCandidateDocument(
 }
 
 internal data class PluginWritePlan(
+    val sessionId: String,
     val songId: Long,
     val songPath: String,
     val candidateKey: String,
     val documentVersion: Long,
+    val options: PluginLyricsRenderOptions,
     val target: PluginWriteTarget,
     val actualFormat: ExportFormat,
     val content: String,
     val contentDigest: String,
     val reparsedDocument: LyricDocument?,
-    val initialTargetInspection: TargetInspectionResult,
+    val targetSnapshot: WriteTargetSnapshot,
     val impactSummary: ImpactSummary,
     val isCrossFormatPreview: Boolean
 ) {
+    val initialTargetInspection: TargetInspectionResult
+        get() = targetSnapshot.inspection
+
     val targetHasExistingContent: Boolean
-        get() = initialTargetInspection is TargetInspectionResult.Occupied
+        get() = targetSnapshot.inspection is TargetInspectionResult.Occupied
 
     val targetMultiValueConflict: Boolean
-        get() = (initialTargetInspection as? TargetInspectionResult.Occupied)?.keyValueCount?.let { it > 1 } == true
+        get() = (targetSnapshot.inspection as? TargetInspectionResult.Occupied)?.keyValueCount?.let { it > 1 } == true
 
     val requiresConfirmation: Boolean
         get() = targetHasExistingContent || !impactSummary.isEmpty() || isCrossFormatPreview
@@ -134,13 +140,15 @@ internal object PluginLyricsWriteGuard {
     }
 
     fun prepareWritePlan(
+        sessionId: String,
         songId: Long,
         songPath: String,
         candidate: PluginCandidateDocument,
         target: PluginWriteTarget,
         options: PluginLyricsRenderOptions,
-        inspection: TargetInspectionResult
+        targetSnapshot: WriteTargetSnapshot
     ): PluginWritePrepareOutcome {
+        val inspection = targetSnapshot.inspection
         if (inspection is TargetInspectionResult.Unreadable) {
             return PluginWritePrepareOutcome.TargetUnreadable(inspection.reason)
         }
@@ -159,16 +167,18 @@ internal object PluginLyricsWriteGuard {
 
         return PluginWritePrepareOutcome.Planned(
             PluginWritePlan(
+                sessionId = sessionId,
                 songId = songId,
                 songPath = songPath,
                 candidateKey = candidate.candidateKey,
                 documentVersion = candidate.version,
+                options = options,
                 target = target,
                 actualFormat = verified.format,
                 content = verified.text,
                 contentDigest = LyricDocumentLoader.sha256Hex(verified.text),
                 reparsedDocument = verified.reparsedDocument,
-                initialTargetInspection = inspection,
+                targetSnapshot = targetSnapshot,
                 impactSummary = verified.impact,
                 isCrossFormatPreview = verified.format != previewFormat
             )
@@ -177,38 +187,32 @@ internal object PluginLyricsWriteGuard {
 
     /**
      * Verifies right before committing (including after returning from a system write-permission
-     * prompt) that the active song, candidate, document version, and target state all still match.
-     * Unreadable targets are always rejected.
+     * prompt) that the active session, song, candidate, document version, render options,
+     * content digest, and target snapshot all still match.
+     * Unreadable targets are always rejected as [TargetVerificationOutcome.UNVERIFIABLE].
      */
     fun verifyBeforeCommit(
         plan: PluginWritePlan,
+        currentSessionId: String,
         currentSongId: Long,
         currentSongPath: String,
         currentCandidateKey: String,
         currentDocumentVersion: Long,
-        currentInspection: TargetInspectionResult
-    ): Boolean {
-        if (currentInspection is TargetInspectionResult.Unreadable) return false
-        if (plan.songId != currentSongId ||
+        currentOptions: PluginLyricsRenderOptions,
+        currentTargetSnapshot: WriteTargetSnapshot?,
+        currentContentDigest: String = plan.contentDigest
+    ): TargetVerificationOutcome {
+        if (plan.sessionId != currentSessionId ||
+            plan.songId != currentSongId ||
             plan.songPath != currentSongPath ||
             plan.candidateKey != currentCandidateKey ||
-            plan.documentVersion != currentDocumentVersion
+            plan.documentVersion != currentDocumentVersion ||
+            plan.options != currentOptions ||
+            plan.contentDigest != currentContentDigest
         ) {
-            return false
+            return TargetVerificationOutcome.CONFLICT
         }
-        return inspectionsMatch(plan.initialTargetInspection, currentInspection)
-    }
-
-    private fun inspectionsMatch(
-        initial: TargetInspectionResult,
-        current: TargetInspectionResult
-    ): Boolean = when {
-        initial is TargetInspectionResult.Unreadable || current is TargetInspectionResult.Unreadable -> false
-        initial is TargetInspectionResult.Occupied && current is TargetInspectionResult.Occupied ->
-            initial.digest == current.digest && initial.keyValueCount == current.keyValueCount
-        (initial is TargetInspectionResult.NotFound || initial is TargetInspectionResult.Empty) &&
-            (current is TargetInspectionResult.NotFound || current is TargetInspectionResult.Empty) -> true
-        else -> false
+        return verifyTargetSnapshot(plan.targetSnapshot, currentTargetSnapshot)
     }
 
     internal fun resolveTargetExportFormat(

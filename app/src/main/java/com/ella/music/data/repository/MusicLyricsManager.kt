@@ -16,6 +16,10 @@ import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.TextUnit
 import com.ella.music.data.lyrics.document.Vocal
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.data.lyrics.edit.audioTagValuesDigest
+import com.ella.music.data.lyrics.edit.inspectAudioTagByKey
+import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.metadata.AudioTagRepository
 import com.ella.music.data.metadata.EmbeddedLyricOrigin
 import com.ella.music.data.metadata.EmbeddedLyricSelection
@@ -278,7 +282,7 @@ internal class MusicLyricsManager(
                 uri = saf.uri,
                 displayName = saf.displayName,
                 formatHint = if (preferTtml) LyricFormat.TTML else null,
-                contentDigest = LyricDocumentLoader.sha256Hex(saf.content)
+                contentDigest = saf.rawBytesDigest
             )
             loadPlayableExternalLyricsByFormat(saf.content, source, preferTtml, ignoreHeaderTags)?.let { return it }
         }
@@ -322,10 +326,9 @@ internal class MusicLyricsManager(
         preferTtml: Boolean,
         ignoreHeaderTags: Boolean
     ): LoadedLyrics? {
-        val selection = audioTagRepository.readTagsBlocking(effectivePath)
-            ?.embeddedLyricsSelection(preferTtml = preferTtml)
-            ?: return null
-        val source = selection.toLyricSource(effectivePath)
+        val info = audioTagRepository.readTagsBlocking(effectivePath) ?: return null
+        val selection = info.embeddedLyricsSelection(preferTtml = preferTtml) ?: return null
+        val source = selection.toLyricSource(effectivePath, info)
         val loaded = LyricDocumentLoader.load(selection.content, source, ignoreHeaderTags)
             ?: (if (!preferTtml) LyricDocumentLoader.loadPlainTextFallback(selection.content, source, ignoreHeaderTags) else null)
             ?: return null
@@ -334,40 +337,59 @@ internal class MusicLyricsManager(
         return loaded.takeIf { isTtml == preferTtml }
     }
 
-    private fun EmbeddedLyricSelection.toLyricSource(songPath: String): LyricSource {
-        val digest = LyricDocumentLoader.sha256Hex(content)
+    private fun EmbeddedLyricSelection.toLyricSource(songPath: String, info: AudioTagInfo): LyricSource {
+        fun keyInspection(resolvedTagKey: String): Pair<String, Int> {
+            val occupied = inspectAudioTagByKey(info, resolvedTagKey) as? TargetInspectionResult.Occupied
+            return if (occupied != null) {
+                occupied.digest to occupied.keyValueCount
+            } else {
+                audioTagValuesDigest(listOf(content)) to keyValueCount
+            }
+        }
         return when (origin) {
             EmbeddedLyricOrigin.STPP -> LyricSource.EmbeddedStpp(
                 songPath = songPath,
-                contentDigest = digest
+                contentDigest = LyricDocumentLoader.sha256Hex(content)
             )
-            EmbeddedLyricOrigin.DEDICATED_TAG -> LyricSource.EmbeddedTag(
-                songPath = songPath,
-                tagKey = tagKey ?: "TTMLLYRICS",
-                valueIndex = valueIndex,
-                isDedicatedTtmlKey = true,
-                isAmbiguousMergedValue = false,
-                contentDigest = digest,
-                keyValueCount = keyValueCount
-            )
-            EmbeddedLyricOrigin.STANDARD_TAG -> LyricSource.EmbeddedTag(
-                songPath = songPath,
-                tagKey = tagKey ?: "LYRICS",
-                valueIndex = valueIndex,
-                isDedicatedTtmlKey = false,
-                isAmbiguousMergedValue = false,
-                contentDigest = digest,
-                keyValueCount = keyValueCount
-            )
-            EmbeddedLyricOrigin.MERGED_STANDARD -> LyricSource.EmbeddedTag(
-                songPath = songPath,
-                tagKey = tagKey ?: "LYRICS",
-                valueIndex = valueIndex,
-                isDedicatedTtmlKey = false,
-                isAmbiguousMergedValue = true,
-                contentDigest = digest,
-                keyValueCount = keyValueCount
-            )
+            EmbeddedLyricOrigin.DEDICATED_TAG -> {
+                val resolvedKey = tagKey ?: "TTMLLYRICS"
+                val (keyDigest, count) = keyInspection(resolvedKey)
+                LyricSource.EmbeddedTag(
+                    songPath = songPath,
+                    tagKey = resolvedKey,
+                    valueIndex = valueIndex,
+                    isDedicatedTtmlKey = true,
+                    isAmbiguousMergedValue = false,
+                    contentDigest = keyDigest,
+                    keyValueCount = count
+                )
+            }
+            EmbeddedLyricOrigin.STANDARD_TAG -> {
+                val resolvedKey = tagKey ?: "LYRICS"
+                val (keyDigest, count) = keyInspection(resolvedKey)
+                LyricSource.EmbeddedTag(
+                    songPath = songPath,
+                    tagKey = resolvedKey,
+                    valueIndex = valueIndex,
+                    isDedicatedTtmlKey = false,
+                    isAmbiguousMergedValue = false,
+                    contentDigest = keyDigest,
+                    keyValueCount = count
+                )
+            }
+            EmbeddedLyricOrigin.MERGED_STANDARD -> {
+                val resolvedKey = tagKey ?: "LYRICS"
+                val (keyDigest, count) = keyInspection(resolvedKey)
+                LyricSource.EmbeddedTag(
+                    songPath = songPath,
+                    tagKey = resolvedKey,
+                    valueIndex = valueIndex,
+                    isDedicatedTtmlKey = false,
+                    isAmbiguousMergedValue = true,
+                    contentDigest = keyDigest,
+                    keyValueCount = count
+                )
+            }
         }
     }
 
@@ -468,11 +490,14 @@ internal fun selectPlayableExternalFileLyrics(
     ignoreHeaderTags: Boolean = false
 ): LoadedLyrics? {
     findExternalLyricCandidatesByFormat(effectivePath, preferTtml).forEach { candidate ->
+        val rawDigest = (LyricsSidecarStorage.inspectFileTarget(File(candidate.path)) as? TargetInspectionResult.Occupied)
+            ?.digest
+            ?: LyricsSidecarStorage.sha256HexBytes(candidate.content.toByteArray(Charsets.UTF_8))
         val source = LyricSource.ExternalFile(
             path = candidate.path,
             displayName = candidate.displayName,
             formatHint = if (preferTtml) LyricFormat.TTML else null,
-            contentDigest = LyricDocumentLoader.sha256Hex(candidate.content)
+            contentDigest = rawDigest
         )
         loadPlayableExternalLyricsByFormat(candidate.content, source, preferTtml, ignoreHeaderTags)?.let {
             return it
