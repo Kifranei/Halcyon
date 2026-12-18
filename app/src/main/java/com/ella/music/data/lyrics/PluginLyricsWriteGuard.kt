@@ -38,8 +38,8 @@ internal data class PluginCandidateDocument(
     val confirmedDocument: LyricDocument = originalDocument,
     val version: Long = 0L
 ) {
-    val isSemanticallyEdited: Boolean
-        get() = !LyricDocumentSemantics.areSemanticallyEqual(originalDocument, confirmedDocument)
+    val isSemanticallyEdited: Boolean =
+        !LyricDocumentSemantics.areSemanticallyEqual(originalDocument, confirmedDocument)
 }
 
 internal data class PluginWritePlan(
@@ -52,7 +52,6 @@ internal data class PluginWritePlan(
     val target: PluginWriteTarget,
     val actualFormat: ExportFormat,
     val content: String,
-    val contentDigest: String,
     val reparsedDocument: LyricDocument?,
     val targetSnapshot: WriteTargetSnapshot,
     val impactSummary: ImpactSummary,
@@ -91,7 +90,7 @@ internal sealed interface PluginTagApplyOutcome {
 }
 
 /**
- * Pure-Kotlin single-step generation, round-trip verification, and write guard for
+ * Pure-Kotlin single-step generation, parseability check, and write guard for
  * [com.ella.music.ui.player.PluginLyricsMatchSheet].
  *
  * The exact same [ExportPlanner.generateAndVerify] result produces the preview document,
@@ -176,7 +175,6 @@ internal object PluginLyricsWriteGuard {
                 target = target,
                 actualFormat = verified.format,
                 content = verified.text,
-                contentDigest = LyricDocumentLoader.sha256Hex(verified.text),
                 reparsedDocument = verified.reparsedDocument,
                 targetSnapshot = targetSnapshot,
                 impactSummary = verified.impact,
@@ -188,7 +186,7 @@ internal object PluginLyricsWriteGuard {
     /**
      * Verifies right before committing (including after returning from a system write-permission
      * prompt) that the active session, song, candidate, document version, render options,
-     * content digest, and target snapshot all still match.
+     * and target snapshot all still match.
      * Unreadable targets are always rejected as [TargetVerificationOutcome.UNVERIFIABLE].
      */
     fun verifyBeforeCommit(
@@ -199,16 +197,14 @@ internal object PluginLyricsWriteGuard {
         currentCandidateKey: String,
         currentDocumentVersion: Long,
         currentOptions: PluginLyricsRenderOptions,
-        currentTargetSnapshot: WriteTargetSnapshot?,
-        currentContentDigest: String = plan.contentDigest
+        currentTargetSnapshot: WriteTargetSnapshot?
     ): TargetVerificationOutcome {
         if (plan.sessionId != currentSessionId ||
             plan.songId != currentSongId ||
             plan.songPath != currentSongPath ||
             plan.candidateKey != currentCandidateKey ||
             plan.documentVersion != currentDocumentVersion ||
-            plan.options != currentOptions ||
-            plan.contentDigest != currentContentDigest
+            plan.options != currentOptions
         ) {
             return TargetVerificationOutcome.CONFLICT
         }

@@ -513,6 +513,16 @@ class LyricExportIntegrityTest {
             }
             val output = DocumentFormatWriters.write(expected, format)
             LyricExportRoundTripVerifier.assertMatches(expected, output)
+            val corruptions = listOf(
+                output.text.lineSequence().filterNot { it.contains("Alpha") || it.contains("♪") }.joinToString("\n"),
+                output.text.replace("00:01.001", "00:01.101"),
+                output.text.replace("Alpha", "Different")
+            )
+            corruptions.forEach { text ->
+                org.junit.Assert.assertThrows(AssertionError::class.java) {
+                    LyricExportRoundTripVerifier.assertMatches(expected, output.copy(text = text))
+                }
+            }
         }
     }
 
@@ -523,8 +533,12 @@ class LyricExportIntegrityTest {
         val rich = doc.copy(
             metadata = LyricMetadata(title = "Song", artist = "Artist", album = "Album", songwriters = listOf("Writer")),
             fileOffsetMs = 123L,
-            lines = listOf(first.copy(backgrounds = first.backgrounds + doc.lines[1].backgrounds), doc.lines[1], doc.lines[1].copy(id = "duplicate", sourceKey = "L3"))
+            lines = listOf(first.copy(backgrounds = first.backgrounds + doc.lines[1].backgrounds), doc.lines[1], doc.lines[1].copy(id = "duplicate", sourceKey = "L3")).map { line ->
+                line.copy(primary = line.primary?.copy(agentIds = listOf("v1")),
+                    backgrounds = line.backgrounds.map { it.copy(agentIds = listOf("v1")) })
+            }
         )
+        assertEquals(listOf("v1"), rich.lines.first().primary!!.agentIds)
         assertEquals(2, rich.lines.first().backgrounds.size)
         assertEquals("たと", rich.lines[1].primary!!.units.first().rubies.single().text)
         assertEquals("前进", rich.lines.first().primary!!.translations.single().fullText())
@@ -558,6 +572,24 @@ class LyricExportIntegrityTest {
             org.junit.Assert.assertThrows(AssertionError::class.java) {
                 LyricExportRoundTripVerifier.assertMatches(doc, broken)
             }
+        }
+    }
+    @Test
+    fun nativeWordFormatsConvertToTtmlWithoutLosingTextOrAbsoluteWordTimes() {
+        val samples = mapOf(
+            LyricFormat.QRC to "[1000,2000]Hel(1000,1000)lo(2000,1000)",
+            LyricFormat.KRC to "[1000,2000]<0,1000,0>Hel<1000,1000,0>lo",
+            LyricFormat.YRC to "[1000,2000](1000,1000,0)Hel(2000,1000,0)lo",
+            LyricFormat.LYRICIFY to "[1]Hel(1000,1000)lo(2000,1000)"
+        )
+        samples.forEach { (format, input) ->
+            val document = LyricDocumentLoader.load(input, LyricSource.InMemory)!!.document
+            assertEquals(format, document.sourceFormat)
+            val primary = document.lines.single().primary!!
+            assertEquals("Hello", primary.fullText())
+            assertEquals(listOf(1000L, 2000L), primary.units.map { it.startMs })
+            assertEquals(listOf(2000L, 3000L), primary.units.map { it.endMs })
+            LyricExportRoundTripVerifier.assertMatches(document, DocumentFormatWriters.write(document, ExportFormat.TTML))
         }
     }
 }

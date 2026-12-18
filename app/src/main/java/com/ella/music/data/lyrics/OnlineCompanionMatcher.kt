@@ -299,6 +299,7 @@ internal object OnlineCompanionMatcher {
         val usedPrimaryDocOrders = BooleanArray(primaries.size)
         val usedCandidateDocOrders = BooleanArray(candidates.size)
 
+        // Consume exact 0 ms matches in document order (1-to-1, no reuse).
         val primariesByTime = LinkedHashMap<Long, MutableList<PrimarySlot>>()
         primaries.forEach { slot ->
             primariesByTime.getOrPut(slot.normalizedTimeMs) { mutableListOf() }.add(slot)
@@ -323,6 +324,7 @@ internal object OnlineCompanionMatcher {
 
         if (toleranceMs <= 0L) return matches
 
+        // Match remaining slots chronologically within toleranceMs, still without reuse.
         val remP = primaries
             .filter { !usedPrimaryDocOrders[it.docOrder] }
             .sortedWith(compareBy<PrimarySlot> { it.normalizedTimeMs }.thenBy { it.docOrder })

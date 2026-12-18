@@ -191,7 +191,7 @@ internal object ExportPlanner {
         options: DocumentWriteOptions = DocumentWriteOptions(),
         blockingFindings: List<ReadFinding> = emptyList(),
         writer: (LyricDocument, ExportFormat, DocumentWriteOptions) -> FormatWriteResult = { doc, fmt, opts ->
-            DocumentFormatWriters.write(doc, fmt, opts)
+            DocumentFormatWriters.writeFiltered(doc, fmt, opts)
         }
     ): VerifiedFormatOutput? {
         val filteredDoc = DocumentFormatWriters.filterDocumentCompanions(
@@ -649,14 +649,11 @@ internal object ExportPlanner {
                 val (category, detail) = key
                 val lineKeys = LinkedHashSet<String>()
                 val positions = LinkedHashSet<ReadablePosition>()
-                var hasUnlocatedEvent = false
 
                 for (ev in events) {
                     val lineKey = ev.lineId ?: ev.lineIndex?.let { "idx:$it" }
                     if (lineKey != null) {
                         lineKeys += lineKey
-                    } else {
-                        hasUnlocatedEvent = true
                     }
                     if (positions.size < MAX_SAMPLE_POSITIONS) {
                         val pos = when {
@@ -670,7 +667,7 @@ internal object ExportPlanner {
                     }
                 }
 
-                val affectedCount = if (lineKeys.isEmpty() || (hasUnlocatedEvent && lineKeys.isEmpty())) {
+                val affectedCount = if (lineKeys.isEmpty()) {
                     null
                 } else {
                     lineKeys.size

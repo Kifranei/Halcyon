@@ -335,7 +335,7 @@ internal fun LyricTimingEditorScreen(
                 .fillMaxSize()
                 .background(pageBackground)
         ) {
-
+            // Top bar: Back | Title | Guide | Export Save As | Save
             EllaSmallTopAppBar(
                 title = stringResource(R.string.lyric_timing_editor_title),
                 color = pageBackground,
@@ -402,6 +402,7 @@ internal fun LyricTimingEditorScreen(
                 }
             )
 
+            // Mode toggle (Line / Word) and clickable source tag
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -458,6 +459,7 @@ internal fun LyricTimingEditorScreen(
                 }
             }
 
+            // Line counter on left + Undo / Redo icon buttons on right
             if (!uiState.isLoading && !editState.isBlankDraftMode) {
                 BoxWithConstraints(
                     modifier = Modifier
@@ -549,7 +551,7 @@ internal fun LyricTimingEditorScreen(
                     )
                 }
                 editState.isBlankDraftMode -> {
-                    // top-aligned scrollable multiline input, full height without transport bar
+                    // Top-aligned scrollable multiline input, full height without transport bar
                     BlankDraftInputArea(
                         rawText = editState.draftRawText,
                         enabled = isInteractive,
@@ -1945,6 +1947,7 @@ internal fun EditorBottomControlPanel(
                 }
             }
 
+            // -2s | Play/Pause | +2s | Bold current time | Speed | Locate
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(metrics.row1Gap),
@@ -2008,12 +2011,14 @@ internal fun EditorBottomControlPanel(
                 }
             }
 
+            // Dedicated progress slider
             Slider(
                 value = (currentPositionMs.toFloat() / songDurationMs.toFloat()).coerceIn(0f, 1f),
                 onValueChange = { fraction -> onSeek((fraction * songDurationMs).toLong()) },
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // -50 | Start | Next | End | +50
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -159,12 +159,19 @@ internal object DocumentFormatWriters {
             includeTranslation = options.includeTranslation,
             includeRomanization = options.includeRomanization
         )
-        return when (format) {
-            ExportFormat.TTML -> writeTtml(filtered)
-            ExportFormat.LRC -> writeLrc(filtered, options)
-            ExportFormat.ELRC -> writeElrc(filtered, options, bracketWords = false)
-            ExportFormat.WORD_LRC -> writeElrc(filtered, options, bracketWords = true)
-        }
+        return writeFiltered(filtered, format, options)
+    }
+
+    /** The caller has already applied the companion switches in [options]. */
+    internal fun writeFiltered(
+        document: LyricDocument,
+        format: ExportFormat,
+        options: DocumentWriteOptions
+    ): FormatWriteResult = when (format) {
+        ExportFormat.TTML -> writeTtml(document)
+        ExportFormat.LRC -> writeLrc(document, options)
+        ExportFormat.ELRC -> writeElrc(document, options, bracketWords = false)
+        ExportFormat.WORD_LRC -> writeElrc(document, options, bracketWords = true)
     }
 
     private fun writeTtml(document: LyricDocument): FormatWriteResult {

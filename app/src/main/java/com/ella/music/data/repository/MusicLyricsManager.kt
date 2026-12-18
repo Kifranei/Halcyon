@@ -145,8 +145,8 @@ internal class MusicLyricsManager(
         val plain = loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
             ?: loadEmbeddedLoadedLyricsByFormat(effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
         MusicRepository.LyricFormatAvailability(
-            hasTtml = ttml?.isPlayableForSelection(ignoreHeaderTags) == true,
-            hasPlain = plain?.isPlayableForSelection(ignoreHeaderTags) == true
+            hasTtml = ttml != null,
+            hasPlain = plain != null
         ).also { availability ->
             if (!song.isFileLibraryRemoteSong() || availability.hasAnyFormat() || song.hasWebDavMetadataCache()) {
                 lyricFormatAvailabilityCache[cacheKey] = availability
@@ -174,9 +174,9 @@ internal class MusicLyricsManager(
                 loaded = loadLoadedLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags)
             }
         }
-        val playable = loaded?.isPlayableForSelection(ignoreHeaderTags) == true
+        val playable = loaded != null
         if (!song.isFileLibraryRemoteSong() || playable || song.hasWebDavMetadataCache()) {
-            if (loaded != null && playable) {
+            if (loaded != null) {
                 loadedLyricsCache[cacheKey] = loaded
             } else {
                 loadedLyricsEmptyKeys.add(cacheKey)

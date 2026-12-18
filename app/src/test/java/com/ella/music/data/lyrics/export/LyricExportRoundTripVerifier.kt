@@ -56,7 +56,8 @@ internal object LyricExportRoundTripVerifier {
     }
 
     private fun tracks(values: List<CompanionTrack>): List<List<Any?>> = values.map { t ->
-        listOf(t.kind, t.language, t.fullText().trim(), t.parts.filter { it.startMs != null || it.endMs != null })
+        listOf(t.kind, t.language, t.type.takeIf { t.origin == com.ella.music.data.lyrics.document.CompanionOrigin.HEADER },
+            t.fullText().trim(), t.parts.filter { it.startMs != null || it.endMs != null })
     }.sortedBy { it.toString() }
 
     fun xml(text: String): Document = DocumentBuilderFactory.newInstance().apply {

@@ -269,7 +269,7 @@ internal fun PluginLyricsMatchSheet(
             }
         }
 
-    suspend fun commitVerifiedPlan(plan: PluginWritePlan) {
+    suspend fun commitVerifiedPlan(plan: PluginWritePlan, skipTargetReinspect: Boolean = false) {
         val currentSession = sessionStore.state.value
         val currentCandidate = currentSession?.selectedCandidate
         val currentOptions = currentSession?.let {
@@ -279,7 +279,9 @@ internal fun PluginLyricsMatchSheet(
                 includeRomanization = it.includeRomanization
             )
         }
-        val currentSnapshot = withContext(Dispatchers.IO) {
+        // Immediate writes reuse the inspection from preparation. Confirmation and system
+        // permission callbacks must re-read the target after the user has had time to change it.
+        val currentSnapshot = if (skipTargetReinspect) plan.targetSnapshot else withContext(Dispatchers.IO) {
             when (plan.target) {
                 is PluginWriteTarget.Sidecar ->
                     LyricsSidecarStorage.reinspectForCommit(context, plan.targetSnapshot.target)
@@ -385,7 +387,7 @@ internal fun PluginLyricsMatchSheet(
                                         if (safOutcome.plan.requiresConfirmation) {
                                             sessionStore.setPendingWritePlan(safOutcome.plan)
                                         } else {
-                                            commitVerifiedPlan(safOutcome.plan)
+                                            commitVerifiedPlan(safOutcome.plan, skipTargetReinspect = true)
                                         }
                                         return
                                     }
@@ -464,7 +466,7 @@ internal fun PluginLyricsMatchSheet(
                         if (outcome.plan.requiresConfirmation) {
                             sessionStore.setPendingWritePlan(outcome.plan)
                         } else {
-                            commitVerifiedPlan(outcome.plan)
+                            commitVerifiedPlan(outcome.plan, skipTargetReinspect = true)
                         }
                     }
                 }
