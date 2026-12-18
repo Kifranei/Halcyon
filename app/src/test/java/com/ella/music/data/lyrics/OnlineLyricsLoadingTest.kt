@@ -1,43 +1,21 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.document.DocumentLine
-import com.ella.music.data.lyrics.document.LoadedLyrics
-import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricFormat
-import com.ella.music.data.lyrics.document.LyricMetadata
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.ReadFindingCode
-import com.ella.music.data.lyrics.document.TextUnit
-import com.ella.music.data.lyrics.document.Vocal
-import com.ella.music.data.lyrics.export.CopyReason
-import com.ella.music.data.lyrics.export.DocumentFormatWriters
-import com.ella.music.data.lyrics.export.EditProblemReason
-import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.ExportIntent
-import com.ella.music.data.lyrics.export.ExportLossCategory
 import com.ella.music.data.lyrics.export.ExportPlan
 import com.ella.music.data.lyrics.export.ExportPlanner
 import com.ella.music.data.lyrics.export.ExportRequest
-import com.ella.music.data.lyrics.export.FormatWriteResult
-import com.ella.music.data.lyrics.export.ReadablePosition
-import com.ella.music.data.lyrics.export.TargetScope
 import com.ella.music.data.lyrics.export.TargetState
-import com.ella.music.data.lyrics.lrc.LrcDocumentReader
-import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.lyrics.ttml.TtmlWriter
 import com.ella.music.data.metadata.TtmlContentValidator
-import java.io.File
-import java.io.StringReader
-import java.util.Locale
-import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.xml.sax.InputSource
 
 class OnlineLyricsLoadingTest {
 

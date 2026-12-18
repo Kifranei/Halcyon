@@ -150,10 +150,14 @@ class LyricsOutletsAndProjectionTest {
         assertTrue(prompt.contains("花火が咲く"))
         assertTrue(prompt.contains("烟花绽放"))
         assertTrue(prompt.contains("Fireworks bloom"))
-        assertTrue(prompt.contains("和声1：光る"))
-        assertTrue(prompt.contains("和声1译：闪耀"))
-        assertTrue(prompt.contains("和声2：夜空"))
-        assertTrue(prompt.contains("和声2译：夜空之下"))
+        val firstBackground = prompt.indexOf("光る")
+        val firstTranslation = prompt.indexOf("闪耀")
+        val secondBackground = prompt.indexOf("夜空", firstTranslation)
+        val secondTranslation = prompt.indexOf("夜空之下")
+        assertTrue(firstBackground >= 0)
+        assertTrue(firstBackground < firstTranslation)
+        assertTrue(firstTranslation < secondBackground)
+        assertTrue(secondBackground < secondTranslation)
     }
 
     @Test

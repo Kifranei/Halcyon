@@ -185,10 +185,11 @@ internal object LyricsSidecarStorage {
      */
     internal fun readFileWithDigest(
         file: File,
-        decode: (ByteArray) -> String = { it.toString(Charsets.UTF_8) }
+        decode: (ByteArray) -> String = { it.toString(Charsets.UTF_8) },
+        openStream: (File) -> InputStream = { it.inputStream() }
     ): DecodedBytesWithDigest? = runCatching {
         if (file.isDirectory) return null
-        val bytes = file.inputStream().use { it.readBytes() }
+        val bytes = openStream(file).use { it.readBytes() }
         decodeBytesWithDigest(bytes, decode)
     }.getOrNull()
 

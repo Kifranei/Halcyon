@@ -1,56 +1,24 @@
 package com.ella.music.data.lyrics
 
 import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.ReadFindingCode
-import com.ella.music.data.lyrics.edit.OverwriteRisk
 import com.ella.music.data.lyrics.edit.hasExternalExtensionMismatch
 import com.ella.music.data.lyrics.export.ExportFormat
+import com.ella.music.data.lyrics.formats.KrcDocumentReader
+import com.ella.music.data.lyrics.formats.LyricifyDocumentReader
+import com.ella.music.data.lyrics.formats.QrcDocumentReader
+import com.ella.music.data.lyrics.formats.YrcDocumentReader
 import com.ella.music.data.repository.parseKuwoJsonToLoadedLyrics
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Base64
-import com.ella.music.data.lyrics.document.LyricDocument
-import com.ella.music.data.lyrics.edit.LyricEditCoordinator
-import com.ella.music.data.lyrics.edit.LyricEditSession
-import com.ella.music.data.lyrics.edit.LyricEditStorage
-import com.ella.music.data.lyrics.edit.OriginalSnapshot
-import com.ella.music.data.lyrics.edit.SaveDecision
-import com.ella.music.data.lyrics.edit.TargetInspectionResult
-import com.ella.music.data.lyrics.edit.TargetVerificationOutcome
-import com.ella.music.data.lyrics.edit.WriteIntent
-import com.ella.music.data.lyrics.edit.WriteTargetResult
-import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
-import com.ella.music.data.lyrics.edit.toWriteTargetIdentity
-import com.ella.music.data.lyrics.edit.verifyTargetSnapshot
-import com.ella.music.data.lyrics.export.PreparedOutput
-import com.ella.music.data.lyrics.formats.KrcDocumentReader
-import com.ella.music.data.lyrics.formats.LyricifyDocumentReader
-import com.ella.music.data.lyrics.formats.QrcDocumentReader
-import com.ella.music.data.lyrics.formats.YrcDocumentReader
-import com.ella.music.data.model.Song
-import com.ella.music.plugin.source.PluginLyricsPayloadType
-import com.ella.music.plugin.source.PluginLyricsRenderFormat
-import com.ella.music.plugin.source.PluginLyricsResult
-import com.ella.music.plugin.source.PluginSearchHit
-import com.ella.music.plugin.source.PluginSongSearchResult
-import com.ella.music.viewmodel.PluginLyricsMatchSessionStore
-import com.ella.music.viewmodel.toLyricFormat
-import java.io.File
-import java.nio.file.Files
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 
 class NativeLyricFormatsReaderTest {
 
@@ -225,7 +193,6 @@ class NativeLyricFormatsReaderTest {
         assertFalse(hasExternalExtensionMismatch(ttmlSource, ExportFormat.TTML))
         assertFalse(hasExternalExtensionMismatch(lrcSource, ExportFormat.LRC))
         assertTrue(hasExternalExtensionMismatch(ttmlSource, ExportFormat.LRC))
-        assertEquals("EXTERNAL_EXTENSION_MISMATCH", OverwriteRisk.EXTERNAL_EXTENSION_MISMATCH.name)
     }
 
     private val testSource = LyricSource.InMemory

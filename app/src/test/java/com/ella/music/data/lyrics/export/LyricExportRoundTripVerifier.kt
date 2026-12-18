@@ -6,17 +6,17 @@ import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.w3c.dom.Document
-import org.w3c.dom.Element
-import org.xml.sax.InputSource
 import java.io.StringReader
 import java.io.StringWriter
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.w3c.dom.Document
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
 
 /**
  * Test-only comparison of the expected target document with the actual writer output.

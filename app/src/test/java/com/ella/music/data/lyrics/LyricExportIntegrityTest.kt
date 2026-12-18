@@ -1,9 +1,5 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.R
-import com.ella.music.data.lyrics.document.CompanionKind
-import com.ella.music.data.lyrics.document.CompanionOrigin
-import com.ella.music.data.lyrics.document.CompanionTrack
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
@@ -13,11 +9,6 @@ import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.TextUnit
 import com.ella.music.data.lyrics.document.Vocal
-import com.ella.music.data.lyrics.edit.TargetInspectionResult
-import com.ella.music.data.lyrics.edit.WriteIntent
-import com.ella.music.data.lyrics.edit.WriteTargetIdentity
-import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
-import com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier
 import com.ella.music.data.lyrics.export.CopyReason
 import com.ella.music.data.lyrics.export.DocumentFormatWriters
 import com.ella.music.data.lyrics.export.ExportFormat
@@ -29,28 +20,15 @@ import com.ella.music.data.lyrics.export.ExportPlanner
 import com.ella.music.data.lyrics.export.ExportRequest
 import com.ella.music.data.lyrics.export.FormatWriteResult
 import com.ella.music.data.lyrics.export.LrcTimestampPrecision
+import com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier
 import com.ella.music.data.lyrics.export.TargetScope
 import com.ella.music.data.lyrics.export.TargetState
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.lyrics.ttml.TtmlWriter
 import com.ella.music.data.model.Song
-import com.ella.music.plugin.source.PluginLyricsLine
-import com.ella.music.plugin.source.PluginLyricsRenderFormat
-import com.ella.music.plugin.source.PluginLyricsRenderOptions
-import com.ella.music.plugin.source.PluginLyricsResult
-import com.ella.music.plugin.source.PluginLyricsWord
-import com.ella.music.plugin.source.PluginSearchHit
-import com.ella.music.plugin.source.PluginSongSearchResult
-import com.ella.music.plugin.source.toLyricDocument
-import com.ella.music.ui.components.LyricExportLossFormatter
-import com.ella.music.viewmodel.PluginLyricsMatchSessionStore
-import java.io.ByteArrayInputStream
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -437,7 +415,6 @@ class LyricExportIntegrityTest {
         assertTrue(collisionPlan.impact.items.any { it.detail == ExportLossDetail.ROUNDING_COLLISION })
         assertTrue(collisionPlan.impact.requiresConfirmation)
     }
-
 
     @Test
     fun editShiftUnchangedSameFormatCopyAndBlockedSourceSummary() {

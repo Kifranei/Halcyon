@@ -378,9 +378,10 @@ internal class AndroidLyricEditStorage(
  */
 internal fun reloadExternalFileExact(
     source: LyricSource.ExternalFile,
-    ignoreHeaderTags: Boolean = false
+    ignoreHeaderTags: Boolean = false,
+    openStream: (File) -> InputStream = { it.inputStream() }
 ): Pair<LoadedLyrics, OriginalSnapshot>? {
-    val read = LyricsSidecarStorage.readFileWithDigest(File(source.path)) ?: return null
+    val read = LyricsSidecarStorage.readFileWithDigest(File(source.path), openStream = openStream) ?: return null
     if (read.content.isBlank()) return null
     val updatedSource = source.copy(contentDigest = read.rawBytesDigest)
     val loaded = LyricDocumentLoader.load(read.content, updatedSource, ignoreHeaderTags)

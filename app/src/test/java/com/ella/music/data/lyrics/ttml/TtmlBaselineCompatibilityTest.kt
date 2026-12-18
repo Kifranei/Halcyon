@@ -1,7 +1,6 @@
 package com.ella.music.data.lyrics.ttml
-import com.ella.music.data.lyrics.loadAndProjectTtml
 import com.ella.music.data.lyrics.loadAndProjectLyrics
-
+import com.ella.music.data.lyrics.loadAndProjectTtml
 import com.ella.music.data.metadata.TtmlContentValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

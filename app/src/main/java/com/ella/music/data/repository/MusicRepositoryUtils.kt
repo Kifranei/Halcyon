@@ -245,12 +245,13 @@ internal data class ExternalLyricCandidate(
 
 internal fun findExternalLyricCandidatesByFormat(
     songPath: String,
-    preferTtml: Boolean
+    preferTtml: Boolean,
+    openStream: (File) -> java.io.InputStream = { it.inputStream() }
 ): Sequence<ExternalLyricCandidate> {
     val song = File(songPath)
     return LyricsSidecarPaths.candidateNames(song.name, preferTtml).asSequence().mapNotNull { name ->
         val file = File(song.parentFile, name)
-        val read = LyricsSidecarStorage.readFileWithDigest(file) ?: return@mapNotNull null
+        val read = LyricsSidecarStorage.readFileWithDigest(file, openStream = openStream) ?: return@mapNotNull null
         ExternalLyricCandidate(file.absolutePath, name, read.content, read.rawBytesDigest)
     }
 }

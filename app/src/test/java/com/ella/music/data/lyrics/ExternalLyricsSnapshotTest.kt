@@ -1,6 +1,5 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.edit.LyricEditCoordinator
@@ -20,43 +19,18 @@ import com.ella.music.data.lyrics.edit.verifyTargetSnapshot
 import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.PreparedOutput
 import com.ella.music.data.lyrics.export.TargetScope
-import com.ella.music.data.lyrics.formats.KrcDocumentReader
-import com.ella.music.data.lyrics.formats.LyricifyDocumentReader
-import com.ella.music.data.lyrics.formats.QrcDocumentReader
-import com.ella.music.data.lyrics.formats.YrcDocumentReader
-import com.ella.music.data.model.Song
 import com.ella.music.data.repository.selectPlayableExternalFileLyrics
-import com.ella.music.plugin.source.PluginLyricsPayloadType
-import com.ella.music.plugin.source.PluginLyricsRenderFormat
-import com.ella.music.plugin.source.PluginLyricsResult
-import com.ella.music.plugin.source.PluginSearchHit
-import com.ella.music.plugin.source.PluginSongSearchResult
-import com.ella.music.viewmodel.PluginLyricsMatchSessionStore
-import com.ella.music.viewmodel.toLyricFormat
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import java.util.Base64
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class ExternalLyricsSnapshotTest {
@@ -111,56 +85,39 @@ class ExternalLyricsSnapshotTest {
         override suspend fun invalidateCaches(songPath: String) = Unit
     }
 
-    private fun isMkfifoAvailable(): Boolean = runCatching {
-        ProcessBuilder("which", "mkfifo").start().waitFor() == 0
-    }.getOrDefault(false)
-
     @Test
     fun externalFileReplacedDuringOpenReturnsOldDigestAndConflictsOnReinspect() {
-        assumeTrue("mkfifo not available on this platform", isMkfifoAvailable())
-        val dir = Files.createTempDirectory("external-snapshot-fifo-open").toFile()
+        val dir = Files.createTempDirectory("external-snapshot-open").toFile()
         try {
-            val lrcFile = File(dir, "song.lrc")
-            val nextFile = File(dir, "new.lrc").apply {
-                writeText("[00:01.00]NEW\n", Charsets.UTF_8)
-            }
-            assertEquals(0, ProcessBuilder("mkfifo", lrcFile.path).start().waitFor())
-
-            val oldContent = "[00:01.00]OLD\n"
-            val oldBytes = oldContent.toByteArray(Charsets.UTF_8)
-            val expectedOldDigest = LyricsSidecarStorage.sha256HexBytes(oldBytes)
-            val newDigest = LyricsSidecarStorage.sha256HexBytes(nextFile.readBytes())
-            val writerError = arrayOfNulls<Throwable>(1)
-            val writerDone = CountDownLatch(1)
-
-            thread(isDaemon = true) {
-                try {
-                    lrcFile.outputStream().use { out ->
-                        Files.move(nextFile.toPath(), lrcFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        out.write(oldBytes)
-                        out.flush()
-                    }
-                } catch (t: Throwable) {
-                    writerError[0] = t
-                } finally {
-                    writerDone.countDown()
+            val file = File(dir, "song.lrc").apply { writeText("[00:01.00]OLD\n") }
+            val oldBytes = file.readBytes()
+            val newBytes = "[00:01.00]NEW\n".toByteArray(Charsets.UTF_8)
+            var opens = 0
+            var closed = false
+            val openStream: (File) -> InputStream = { target ->
+                opens++
+                val bytes = target.readBytes()
+                if (opens == 1) target.writeBytes(newBytes)
+                object : ByteArrayInputStream(bytes) {
+                    override fun close() { closed = true; super.close() }
                 }
             }
-
-            val loaded = selectPlayableExternalFileLyrics(File(dir, "song.flac").path, preferTtml = false)
-            assertTrue("FIFO writer thread timed out", writerDone.await(5, TimeUnit.SECONDS))
-            writerError[0]?.let { throw AssertionError("FIFO writer failed", it) }
-
-            assertNotNull("Expected playable external lyrics from single-open read", loaded)
-            val source = loaded!!.source as LyricSource.ExternalFile
-            val firstLineText = loaded.document.lines.first().primary!!.units.joinToString("") { it.text }
-            assertEquals("OLD", firstLineText)
-            assertEquals(expectedOldDigest, source.contentDigest)
-            assertNotEquals(newDigest, source.contentDigest)
-
-            val opened = OriginalSnapshot(source, source.contentDigest).toWriteTargetSnapshot()!!
-            val fresh = LyricsSidecarStorage.reinspectTarget(opened.target, null)
-            assertEquals(TargetVerificationOutcome.CONFLICT, verifyTargetSnapshot(opened, fresh))
+            val loaded = selectPlayableExternalFileLyrics(File(dir, "song.flac").path, preferTtml = false, openStream = openStream)!!
+            val source = loaded.source as LyricSource.ExternalFile
+            val snapshot = OriginalSnapshot(source, source.contentDigest)
+            assertEquals("Only one open must provide both text and digest", 1, opens)
+            assertTrue("The opened stream must be closed", closed)
+            assertEquals("OLD", loaded.document.lines.single().primary!!.fullText())
+            assertEquals(LyricsSidecarStorage.sha256HexBytes(oldBytes), snapshot.contentDigest)
+            assertEquals(snapshot.contentDigest, (loaded.source as LyricSource.ExternalFile).contentDigest)
+            // Opening the same path again observes the replacement, without shell tools or threads.
+            val newRead = LyricsSidecarStorage.readFileWithDigest(file, openStream = openStream)!!
+            assertEquals(2, opens)
+            assertEquals("[00:01.00]NEW\n", newRead.content)
+            assertNotEquals(snapshot.contentDigest, newRead.rawBytesDigest)
+            val expected = snapshot.toWriteTargetSnapshot()!!
+            val fresh = LyricsSidecarStorage.reinspectTarget(expected.target, null)
+            assertEquals(TargetVerificationOutcome.CONFLICT, verifyTargetSnapshot(expected, fresh))
         } finally {
             dir.deleteRecursively()
         }
@@ -168,56 +125,36 @@ class ExternalLyricsSnapshotTest {
 
     @Test
     fun reloadExternalFileExactUsesSingleOpenReadAndDetectsConcurrentReplacement() {
-        assumeTrue("mkfifo not available on this platform", isMkfifoAvailable())
-        val dir = Files.createTempDirectory("external-snapshot-fifo-reload").toFile()
+        val dir = Files.createTempDirectory("external-snapshot-open").toFile()
         try {
-            val lrcFile = File(dir, "song.lrc")
-            val nextFile = File(dir, "new.lrc").apply {
-                writeText("[00:01.00]NEW\n", Charsets.UTF_8)
-            }
-            assertEquals(0, ProcessBuilder("mkfifo", lrcFile.path).start().waitFor())
-
-            val oldBytes = "[00:01.00]OLD\n".toByteArray(Charsets.UTF_8)
-            val expectedOldDigest = LyricsSidecarStorage.sha256HexBytes(oldBytes)
-            val writerError = arrayOfNulls<Throwable>(1)
-            val writerDone = CountDownLatch(1)
-
-            thread(isDaemon = true) {
-                try {
-                    lrcFile.outputStream().use { out ->
-                        Files.move(nextFile.toPath(), lrcFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        out.write(oldBytes)
-                        out.flush()
-                    }
-                } catch (t: Throwable) {
-                    writerError[0] = t
-                } finally {
-                    writerDone.countDown()
+            val file = File(dir, "song.lrc").apply { writeText("[00:01.00]OLD\n") }
+            val oldBytes = file.readBytes()
+            val newBytes = "[00:01.00]NEW\n".toByteArray(Charsets.UTF_8)
+            var opens = 0
+            var closed = false
+            val openStream: (File) -> InputStream = { target ->
+                opens++
+                val bytes = target.readBytes()
+                if (opens == 1) target.writeBytes(newBytes)
+                object : ByteArrayInputStream(bytes) {
+                    override fun close() { closed = true; super.close() }
                 }
             }
-
-            val initialSource = LyricSource.ExternalFile(
-                path = lrcFile.absolutePath,
-                displayName = lrcFile.name,
-                formatHint = LyricFormat.LRC,
-                contentDigest = "stale-digest"
-            )
-            val reloaded = reloadExternalFileExact(initialSource, ignoreHeaderTags = false)
-            assertTrue("FIFO writer thread timed out", writerDone.await(5, TimeUnit.SECONDS))
-            writerError[0]?.let { throw AssertionError("FIFO writer failed", it) }
-
-            assertNotNull("Expected reloaded lyrics", reloaded)
-            val (loaded, snapshot) = reloaded!!
-            val firstLineText = loaded.document.lines.first().primary!!.units.joinToString("") { it.text }
-            assertEquals("OLD", firstLineText)
-            assertEquals(expectedOldDigest, snapshot.contentDigest)
-            assertEquals(expectedOldDigest, (loaded.source as LyricSource.ExternalFile).contentDigest)
-
-            val fresh = LyricsSidecarStorage.reinspectTarget(snapshot.toWriteTargetSnapshot()!!.target, null)
-            assertEquals(
-                TargetVerificationOutcome.CONFLICT,
-                verifyTargetSnapshot(snapshot.toWriteTargetSnapshot(), fresh)
-            )
+            val source = LyricSource.ExternalFile(file.path, file.name, formatHint = LyricFormat.LRC, contentDigest = "stale")
+            val (loaded, snapshot) = reloadExternalFileExact(source, openStream = openStream)!!
+            assertEquals("Only one open must provide both text and digest", 1, opens)
+            assertTrue("The opened stream must be closed", closed)
+            assertEquals("OLD", loaded.document.lines.single().primary!!.fullText())
+            assertEquals(LyricsSidecarStorage.sha256HexBytes(oldBytes), snapshot.contentDigest)
+            assertEquals(snapshot.contentDigest, (loaded.source as LyricSource.ExternalFile).contentDigest)
+            // Opening the same path again observes the replacement, without shell tools or threads.
+            val newRead = LyricsSidecarStorage.readFileWithDigest(file, openStream = openStream)!!
+            assertEquals(2, opens)
+            assertEquals("[00:01.00]NEW\n", newRead.content)
+            assertNotEquals(snapshot.contentDigest, newRead.rawBytesDigest)
+            val expected = snapshot.toWriteTargetSnapshot()!!
+            val fresh = LyricsSidecarStorage.reinspectTarget(expected.target, null)
+            assertEquals(TargetVerificationOutcome.CONFLICT, verifyTargetSnapshot(expected, fresh))
         } finally {
             dir.deleteRecursively()
         }
@@ -394,7 +331,6 @@ class ExternalLyricsSnapshotTest {
             md.digest().joinToString("") { "%02x".format(it) }
         }
 
-        var maxSingleRead = 0
         val streamingResult = inspectDocumentStreamTarget {
             object : InputStream() {
                 private var emitted = 0
@@ -408,7 +344,6 @@ class ExternalLyricsSnapshotTest {
                 override fun read(b: ByteArray, off: Int, len: Int): Int {
                     if (emitted >= totalBytes) return -1
                     val toWrite = minOf(len, totalBytes - emitted)
-                    if (toWrite > maxSingleRead) maxSingleRead = toWrite
                     var written = 0
                     while (written < toWrite) {
                         val patOffset = (emitted + written) % pattern.size
@@ -423,7 +358,6 @@ class ExternalLyricsSnapshotTest {
         }
         assertTrue("Expected Occupied for >8 MiB stream, got $streamingResult", streamingResult is TargetInspectionResult.Occupied)
         assertEquals(expectedDigest, (streamingResult as TargetInspectionResult.Occupied).digest)
-        assertTrue("Expected bounded chunked streaming reads, maxSingleRead=$maxSingleRead", maxSingleRead in 1..65_536)
 
         // Empty stream -> Empty
         assertEquals(

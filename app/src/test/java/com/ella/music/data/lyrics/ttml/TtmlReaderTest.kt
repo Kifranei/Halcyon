@@ -2,42 +2,14 @@ package com.ella.music.data.lyrics.ttml
 
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.ReadFindingCode
+import com.ella.music.data.lyrics.ttml.TtmlReader
+import com.ella.music.data.lyrics.ttml.TtmlWriter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.ella.music.data.lyrics.*
-import com.ella.music.data.lyrics.document.DocumentLine
-import com.ella.music.data.lyrics.document.LoadedLyrics
-import com.ella.music.data.lyrics.document.LyricDocument
-import com.ella.music.data.lyrics.document.LyricFormat
-import com.ella.music.data.lyrics.document.LyricMetadata
-import com.ella.music.data.lyrics.document.LyricSource
-import com.ella.music.data.lyrics.document.TextUnit
-import com.ella.music.data.lyrics.document.Vocal
-import com.ella.music.data.lyrics.export.CopyReason
-import com.ella.music.data.lyrics.export.DocumentFormatWriters
-import com.ella.music.data.lyrics.export.EditProblemReason
-import com.ella.music.data.lyrics.export.ExportFormat
-import com.ella.music.data.lyrics.export.ExportIntent
-import com.ella.music.data.lyrics.export.ExportLossCategory
-import com.ella.music.data.lyrics.export.ExportPlan
-import com.ella.music.data.lyrics.export.ExportPlanner
-import com.ella.music.data.lyrics.export.ExportRequest
-import com.ella.music.data.lyrics.export.FormatWriteResult
-import com.ella.music.data.lyrics.export.ReadablePosition
-import com.ella.music.data.lyrics.export.TargetScope
-import com.ella.music.data.lyrics.export.TargetState
-import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.lyrics.ttml.TtmlWriter
-import com.ella.music.data.metadata.TtmlContentValidator
-import java.io.File
-import java.io.StringReader
-import java.util.Locale
-import javax.xml.parsers.DocumentBuilderFactory
-import org.junit.Assert.assertFalse
-import org.xml.sax.InputSource
 
 class TtmlReaderTest {
 
@@ -89,10 +61,13 @@ class TtmlReaderTest {
         assertEquals(full.lines.single().primary!!.units, noTranslit.lines.single().primary!!.units)
         assertTrue(noTranslit.lines.single().primary!!.transliterations.isEmpty())
 
-        val untimedRubyXml = TtmlBaselineCompatibilityTest.ISSUE_850_SAMPLE
-            .replace("""<span tts:ruby="text" begin="00:05.063" end="00:05.503">さ</span>""", """<span tts:ruby="text">さ</span>""")
-            .replace("""<span tts:ruby="text" begin="00:05.503" end="00:05.903">だ</span>""", """<span tts:ruby="text">だ</span>""")
-            .replace("""<span tts:ruby="text" begin="00:05.903" end="00:06.243">め</span>""", """<span tts:ruby="text">め</span>""")
+        val untimedRubyXml = com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.mutateXml(
+            TtmlBaselineCompatibilityTest.ISSUE_850_SAMPLE
+        ) { xml ->
+            com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.elements(xml, "span")
+                .filter { it.getAttributeNS("http://www.w3.org/ns/ttml#styling", "ruby") == "text" }
+                .forEach { it.removeAttribute("begin"); it.removeAttribute("end") }
+        }
         val untimedRuby = TtmlReader.read(untimedRubyXml)!!.document
         val rubies = untimedRuby.lines.single().primary!!.units[0].rubies
         assertEquals(listOf("さ", "だ", "め"), rubies.map { it.text })
@@ -241,7 +216,10 @@ class TtmlReaderTest {
         val endOnlyDoc = TtmlReader.read(endOnlyXml)!!.document
         assertEquals(2000L, endOnlyDoc.lines.single().primary!!.units.first().endMs)
         val rewrittenEndOnly = TtmlWriter.write(endOnlyDoc)
-        assertTrue(rewrittenEndOnly.contains("""<span end="00:02.000">A</span>"""))
+        val xml = com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.xml(rewrittenEndOnly)
+        val span = com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.elements(xml, "span").single { it.textContent == "A" }
+        assertEquals("00:02.000", span.getAttribute("end"))
+        assertFalse(span.hasAttribute("begin"))
     }
 
     @Test

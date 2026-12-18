@@ -1,15 +1,9 @@
 package com.ella.music.data.lyrics.lrc
 
 import com.ella.music.data.lyrics.document.LyricFormat
+import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.ReadFindingCode
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import com.ella.music.data.lyrics.*
-import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.export.ExportIntent
 import com.ella.music.data.lyrics.export.ExportPlan
 import com.ella.music.data.lyrics.export.ExportPlanner
@@ -17,8 +11,12 @@ import com.ella.music.data.lyrics.export.ExportRequest
 import com.ella.music.data.lyrics.export.TargetState
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
-import com.ella.music.data.lyrics.ttml.TtmlReader
-import org.junit.Assert.assertNotNull
+import com.ella.music.data.lyrics.projectDocumentForTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class LrcDocumentReaderTest {
 

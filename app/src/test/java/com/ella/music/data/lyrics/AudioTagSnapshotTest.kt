@@ -1,6 +1,5 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.edit.TargetInspectionResult
 import com.ella.music.data.lyrics.edit.TargetVerificationOutcome
 import com.ella.music.data.lyrics.edit.WriteIntent
@@ -10,22 +9,8 @@ import com.ella.music.data.lyrics.edit.audioTagValuesDigest
 import com.ella.music.data.lyrics.edit.inspectAudioTagByKey
 import com.ella.music.data.lyrics.edit.verifyTargetSnapshot
 import com.ella.music.data.metadata.AudioTagInfo
-import com.ella.music.data.model.Song
-import com.ella.music.plugin.source.PluginLyricsRenderFormat
-import com.ella.music.plugin.source.PluginLyricsRenderOptions
-import com.ella.music.plugin.source.PluginLyricsResult
-import com.ella.music.plugin.source.PluginSearchHit
-import com.ella.music.plugin.source.PluginSongSearchResult
-import com.ella.music.viewmodel.PluginLyricsMatchSessionStore
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 

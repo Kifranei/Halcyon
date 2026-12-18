@@ -4,7 +4,6 @@ import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricDocument
-import com.ella.music.data.lyrics.document.LyricDocumentSemantics
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
@@ -20,7 +19,6 @@ import com.ella.music.data.lyrics.export.ExportLossDetail
 import com.ella.music.data.lyrics.export.ExportPlan
 import com.ella.music.data.lyrics.export.ExportPlanner
 import com.ella.music.data.lyrics.export.ExportRequest
-import com.ella.music.data.lyrics.export.FormatWriteResult
 import com.ella.music.data.lyrics.export.LrcTimestampPrecision
 import com.ella.music.data.lyrics.export.TargetScope
 import com.ella.music.data.lyrics.export.TargetState
@@ -67,7 +65,6 @@ class LrcRoundTripTest {
         val written = (plan as ExportPlan.Ready).output.text
         assertTrue(written.contains("[00:01.00]♪"))
         assertTrue(written.contains("[00:02.00]Hello"))
-
 
     }
 
@@ -479,7 +476,6 @@ class LrcRoundTripTest {
         assertEquals("ha na bi", samePlayback.lyrics.single().pronunciation)
         assertEquals(listOf("ha", "na", "bi"), samePlayback.lyrics.single().pronunciationWords.map { it.text.trim() })
     }
-
 
     @Test
     fun plainLrcEditUndoAndActiveDowngradeDecisions() {

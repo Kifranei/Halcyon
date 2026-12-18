@@ -2,16 +2,6 @@ package com.ella.music.data.lyrics
 
 import com.ella.music.data.lyrics.document.LyricDocumentSemantics
 import com.ella.music.data.lyrics.document.LyricSource
-import com.ella.music.data.lyrics.ttml.TtmlReader
-import com.ella.music.data.lyrics.ttml.TtmlWriter
-import com.ella.music.data.metadata.TtmlContentValidator
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import com.ella.music.data.lyrics.export.CopyReason
 import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.ExportIntent
@@ -22,16 +12,15 @@ import com.ella.music.data.lyrics.export.ExportRequest
 import com.ella.music.data.lyrics.export.TargetState
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
+import com.ella.music.data.lyrics.ttml.TtmlReader
+import com.ella.music.data.lyrics.ttml.TtmlWriter
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.metadata.EmbeddedLyricOrigin
 import com.ella.music.data.metadata.Mp4StppLyricsReader
+import com.ella.music.data.metadata.TtmlContentValidator
 import com.ella.music.data.metadata.resolveEmbeddedLyrics
 import com.ella.music.data.model.shiftedBy
 import com.ella.music.data.repository.embeddedLyricsSelection
-import com.ella.music.data.repository.findExternalLyricCandidatesByFormat
-import com.ella.music.data.repository.matchingWebDavLyrics
-import com.ella.music.data.repository.selectPlayableExternalFileLyrics
-import com.ella.music.data.webdav.WebDavItem
 import com.ella.music.viewmodel.LyricBlacklistRule
 import com.ella.music.viewmodel.filterBlacklistedLyricLines
 import java.io.ByteArrayOutputStream
@@ -39,6 +28,13 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class LoadedLyricsCrossSourceTest {
 

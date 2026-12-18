@@ -487,9 +487,10 @@ internal fun matchingWebDavLyrics(
 internal fun selectPlayableExternalFileLyrics(
     effectivePath: String,
     preferTtml: Boolean,
-    ignoreHeaderTags: Boolean = false
+    ignoreHeaderTags: Boolean = false,
+    openStream: (File) -> java.io.InputStream = { it.inputStream() }
 ): LoadedLyrics? {
-    findExternalLyricCandidatesByFormat(effectivePath, preferTtml).forEach { candidate ->
+    findExternalLyricCandidatesByFormat(effectivePath, preferTtml, openStream).forEach { candidate ->
         val source = LyricSource.ExternalFile(
             path = candidate.path,
             displayName = candidate.displayName,
