@@ -244,7 +244,7 @@ internal fun LyricTimingEditorScreen(
         }
     }
 
-    // Strictly verify Activity.RESULT_OK on write permission callback (fixes B4).
+    // Strictly verify Activity.RESULT_OK on write permission callback.
     val writePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -335,7 +335,7 @@ internal fun LyricTimingEditorScreen(
                 .fillMaxSize()
                 .background(pageBackground)
         ) {
-            // Row 1: Top bar (Back | Title | Guide ? | Export Save As | Save)
+
             EllaSmallTopAppBar(
                 title = stringResource(R.string.lyric_timing_editor_title),
                 color = pageBackground,
@@ -402,7 +402,6 @@ internal fun LyricTimingEditorScreen(
                 }
             )
 
-            // Row 2: Mode toggle (Line / Word) on the left + clickable Source Tag on the right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -459,7 +458,6 @@ internal fun LyricTimingEditorScreen(
                 }
             }
 
-            // Row 3: Line counter on left + Undo / Redo icon buttons on right
             if (!uiState.isLoading && !editState.isBlankDraftMode) {
                 BoxWithConstraints(
                     modifier = Modifier
@@ -551,7 +549,7 @@ internal fun LyricTimingEditorScreen(
                     )
                 }
                 editState.isBlankDraftMode -> {
-                    // Fixes B7 & review: top-aligned scrollable multiline input, full height without transport bar
+                    // top-aligned scrollable multiline input, full height without transport bar
                     BlankDraftInputArea(
                         rawText = editState.draftRawText,
                         enabled = isInteractive,
@@ -768,7 +766,7 @@ internal fun LyricTimingEditorScreen(
         }
     }
 
-    // Dialogs (all rendered inside Miuix Scaffold's overlay host, fixing B6)
+    // Dialogs (all rendered inside Miuix Scaffold's overlay host)
     EditorDialogsHost(
         dialog = uiState.dialog,
         availableSources = uiState.availableSources,
@@ -1947,7 +1945,6 @@ internal fun EditorBottomControlPanel(
                 }
             }
 
-            // Bottom Row 1: -2s | Play/Pause | +2s | Bold current time | Speed | Locate
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(metrics.row1Gap),
@@ -2011,14 +2008,12 @@ internal fun EditorBottomControlPanel(
                 }
             }
 
-            // Bottom Row 2: Dedicated progress slider
             Slider(
                 value = (currentPositionMs.toFloat() / songDurationMs.toFloat()).coerceIn(0f, 1f),
                 onValueChange = { fraction -> onSeek((fraction * songDurationMs).toLong()) },
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Bottom Row 3: -50 | Start | Next | End | +50
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

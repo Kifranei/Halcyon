@@ -50,7 +50,7 @@ class TtmlBaselineCompatibilityTest {
     }
 
     @Test
-    fun legacyProjectionKeepsSinglePronunciationSlotForIssue850Sample() {
+    fun playbackProjectionKeepsSinglePronunciationSlotForIssue850Sample() {
         val parsed = loadAndProjectTtml(ISSUE_850_SAMPLE)
         assertNotNull(parsed)
         val line = parsed!!.lyrics.single()

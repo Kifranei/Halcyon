@@ -15,6 +15,42 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
+import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.edit.LyricEditCoordinator
+import com.ella.music.data.lyrics.edit.LyricEditSession
+import com.ella.music.data.lyrics.edit.LyricEditStorage
+import com.ella.music.data.lyrics.edit.OriginalSnapshot
+import com.ella.music.data.lyrics.edit.SaveDecision
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.data.lyrics.edit.TargetVerificationOutcome
+import com.ella.music.data.lyrics.edit.WriteIntent
+import com.ella.music.data.lyrics.edit.WriteTargetResult
+import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
+import com.ella.music.data.lyrics.edit.toWriteTargetIdentity
+import com.ella.music.data.lyrics.edit.verifyTargetSnapshot
+import com.ella.music.data.lyrics.export.PreparedOutput
+import com.ella.music.data.lyrics.formats.KrcDocumentReader
+import com.ella.music.data.lyrics.formats.LyricifyDocumentReader
+import com.ella.music.data.lyrics.formats.QrcDocumentReader
+import com.ella.music.data.lyrics.formats.YrcDocumentReader
+import com.ella.music.data.model.Song
+import com.ella.music.plugin.source.PluginLyricsPayloadType
+import com.ella.music.plugin.source.PluginLyricsRenderFormat
+import com.ella.music.plugin.source.PluginLyricsResult
+import com.ella.music.plugin.source.PluginSearchHit
+import com.ella.music.plugin.source.PluginSongSearchResult
+import com.ella.music.viewmodel.PluginLyricsMatchSessionStore
+import com.ella.music.viewmodel.toLyricFormat
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 
 class NativeLyricFormatsReaderTest {
 
@@ -190,5 +226,134 @@ class NativeLyricFormatsReaderTest {
         assertFalse(hasExternalExtensionMismatch(lrcSource, ExportFormat.LRC))
         assertTrue(hasExternalExtensionMismatch(ttmlSource, ExportFormat.LRC))
         assertEquals("EXTERNAL_EXTENSION_MISMATCH", OverwriteRisk.EXTERNAL_EXTENSION_MISMATCH.name)
+    }
+
+    private val testSource = LyricSource.InMemory
+
+    private fun assertDocumentsEquivalent(expected: LyricDocument, actual: LyricDocument) {
+        assertEquals(expected.sourceFormat, actual.sourceFormat)
+        assertEquals(expected.fileOffsetMs, actual.fileOffsetMs)
+        assertEquals(expected.agents, actual.agents)
+        assertEquals(expected.lines.size, actual.lines.size)
+        expected.lines.zip(actual.lines).forEach { (eLine, aLine) ->
+            assertEquals(eLine.startMs, aLine.startMs)
+            assertEquals(eLine.endMs, aLine.endMs)
+            assertEquals(eLine.primary?.agentIds, aLine.primary?.agentIds)
+            assertEquals(eLine.primary?.fullText(), aLine.primary?.fullText())
+            assertEquals(eLine.primary?.units, aLine.primary?.units)
+            assertEquals(eLine.primary?.translations, aLine.primary?.translations)
+            assertEquals(eLine.primary?.transliterations, aLine.primary?.transliterations)
+            assertEquals(eLine.backgrounds.size, aLine.backgrounds.size)
+            eLine.backgrounds.zip(aLine.backgrounds).forEach { (eBg, aBg) ->
+                assertEquals(eBg.agentIds, aBg.agentIds)
+                assertEquals(eBg.fullText(), aBg.fullText())
+                assertEquals(eBg.units, aBg.units)
+            }
+        }
+    }
+
+    @Test
+    fun qrcWithAndWithoutUtf8BomProducesIdenticalDocumentForLyricAndOffsetFirstLines() {
+        val lyricFirst = "[1000,1000]FIRST(1000,1000)\n[2500,1200]SECOND(2500,1200)"
+        val offsetFirst = "[offset:150]\n$lyricFirst"
+
+        for (raw in listOf(lyricFirst, offsetFirst)) {
+            val bomRaw = "\uFEFF$raw"
+            val loaderNoBom = LyricDocumentLoader.load(raw, testSource)!!
+            val loaderBom = LyricDocumentLoader.load(bomRaw, testSource)!!
+            assertDocumentsEquivalent(loaderNoBom.document, loaderBom.document)
+            assertEquals(2, loaderBom.document.lines.size)
+            assertEquals("FIRST", loaderBom.document.lines[0].primary?.fullText())
+            assertEquals("SECOND", loaderBom.document.lines[1].primary?.fullText())
+            assertEquals(1000L, loaderBom.document.lines[0].primary?.units?.single()?.startMs)
+            assertEquals(2000L, loaderBom.document.lines[0].primary?.units?.single()?.endMs)
+
+            val directNoBom = QrcDocumentReader.read(raw, testSource)!!
+            val directBom = QrcDocumentReader.read(bomRaw, testSource)!!
+            assertDocumentsEquivalent(directNoBom.document, directBom.document)
+        }
+        assertEquals(150L, LyricDocumentLoader.load("\uFEFF$offsetFirst", testSource)!!.document.fileOffsetMs)
+    }
+
+    @Test
+    fun krcWithAndWithoutUtf8BomProducesIdenticalDocumentForLyricOffsetAndLanguageFirstLines() {
+        val langJson = """{"content":[{"type":1,"lyricContent":[["第一句"],["第二句"]]}]}"""
+        val langHeader = "[language:${Base64.getEncoder().encodeToString(langJson.toByteArray(Charsets.UTF_8))}]"
+        val body = "[1000,1000]<0,1000,0>FIRST\n[2500,1200]<0,1200,0>SECOND"
+
+        val lyricFirst = "$body\n$langHeader"
+        val offsetFirst = "[offset:-200]\n$body\n$langHeader"
+        val languageFirst = "$langHeader\n$body"
+
+        for (raw in listOf(lyricFirst, offsetFirst, languageFirst)) {
+            val bomRaw = "\uFEFF$raw"
+            val loaderNoBom = LyricDocumentLoader.load(raw, testSource)!!
+            val loaderBom = LyricDocumentLoader.load(bomRaw, testSource)!!
+            assertDocumentsEquivalent(loaderNoBom.document, loaderBom.document)
+            assertEquals(2, loaderBom.document.lines.size)
+            assertEquals("FIRST", loaderBom.document.lines[0].primary?.fullText())
+            assertEquals("SECOND", loaderBom.document.lines[1].primary?.fullText())
+            val firstTr = loaderBom.document.lines[0].primary?.translations?.firstOrNull()?.fullText()
+            assertEquals("第一句", firstTr)
+
+            val directNoBom = KrcDocumentReader.read(raw, testSource)!!
+            val directBom = KrcDocumentReader.read(bomRaw, testSource)!!
+            assertDocumentsEquivalent(directNoBom.document, directBom.document)
+        }
+        assertEquals(-200L, LyricDocumentLoader.load("\uFEFF$offsetFirst", testSource)!!.document.fileOffsetMs)
+    }
+
+    @Test
+    fun yrcWithAndWithoutUtf8BomProducesIdenticalDocumentForLyricAndOffsetFirstLines() {
+        val lyricFirst = "[1000,1000](1000,1000,0)FIRST\n[2500,1200](2500,1200,0)SECOND"
+        val offsetFirst = "[offset:300]\n$lyricFirst"
+
+        for (raw in listOf(lyricFirst, offsetFirst)) {
+            val bomRaw = "\uFEFF$raw"
+            val loaderNoBom = LyricDocumentLoader.load(raw, testSource)!!
+            val loaderBom = LyricDocumentLoader.load(bomRaw, testSource)!!
+            assertDocumentsEquivalent(loaderNoBom.document, loaderBom.document)
+            assertEquals(2, loaderBom.document.lines.size)
+            assertEquals("FIRST", loaderBom.document.lines[0].primary?.fullText())
+            assertEquals("SECOND", loaderBom.document.lines[1].primary?.fullText())
+
+            val directNoBom = YrcDocumentReader.read(raw, testSource)!!
+            val directBom = YrcDocumentReader.read(bomRaw, testSource)!!
+            assertDocumentsEquivalent(directNoBom.document, directBom.document)
+        }
+        assertEquals(300L, LyricDocumentLoader.load("\uFEFF$offsetFirst", testSource)!!.document.fileOffsetMs)
+    }
+
+    @Test
+    fun lyricifyWithAndWithoutUtf8BomProducesIdenticalDocumentForLyricAndOffsetFirstLines() {
+        val lyricFirst = "[0]FIRST(1000,1000)\n[2]SECOND(2500,1200)"
+        val offsetFirst = "[offset:75]\n$lyricFirst"
+
+        for (raw in listOf(lyricFirst, offsetFirst)) {
+            val bomRaw = "\uFEFF$raw"
+            val loaderNoBom = LyricDocumentLoader.load(raw, testSource)!!
+            val loaderBom = LyricDocumentLoader.load(bomRaw, testSource)!!
+            assertDocumentsEquivalent(loaderNoBom.document, loaderBom.document)
+            assertEquals(2, loaderBom.document.lines.size)
+            assertEquals("FIRST", loaderBom.document.lines[0].primary?.fullText())
+            assertEquals(listOf("v1"), loaderBom.document.lines[0].primary?.agentIds)
+            assertEquals("SECOND", loaderBom.document.lines[1].primary?.fullText())
+            assertEquals(listOf("v2"), loaderBom.document.lines[1].primary?.agentIds)
+
+            val directNoBom = LyricifyDocumentReader.read(raw, testSource)!!
+            val directBom = LyricifyDocumentReader.read(bomRaw, testSource)!!
+            assertDocumentsEquivalent(directNoBom.document, directBom.document)
+        }
+        assertEquals(75L, LyricDocumentLoader.load("\uFEFF$offsetFirst", testSource)!!.document.fileOffsetMs)
+    }
+
+    @Test
+    fun bomBeforeHtmlWrapperAndPlainTextFallbackAreStrippedCleanly() {
+        val wrapped = "\uFEFF<html><body>[00:01.00]A<br>[00:02.00]B</body></html>"
+        val loaded = LyricDocumentLoader.load(wrapped, testSource)!!
+        assertEquals(listOf("A", "B"), loaded.document.lines.map { it.primary?.fullText() })
+
+        val plain = LyricDocumentLoader.loadPlainTextFallback("\uFEFFHello\nWorld", testSource)!!
+        assertEquals(listOf("Hello", "World"), plain.document.lines.map { it.primary?.fullText() })
     }
 }

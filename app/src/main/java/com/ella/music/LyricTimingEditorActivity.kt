@@ -98,7 +98,7 @@ class LyricTimingEditorActivity : ComponentActivity() {
                 systemDarkOverride = systemDark
             ) {
                 // Miuix Scaffold provides the overlay/popup host required by EllaMiuixDialog and
-                // ConfirmDangerDialog (fixes B6 in standalone LyricTimingEditorActivity).
+                // ConfirmDangerDialog.
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = Color.Transparent,

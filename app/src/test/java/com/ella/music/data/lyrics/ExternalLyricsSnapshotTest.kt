@@ -1,5 +1,6 @@
 package com.ella.music.data.lyrics
 
+import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.edit.LyricEditCoordinator
@@ -19,14 +20,19 @@ import com.ella.music.data.lyrics.edit.verifyTargetSnapshot
 import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.PreparedOutput
 import com.ella.music.data.lyrics.export.TargetScope
+import com.ella.music.data.lyrics.formats.KrcDocumentReader
+import com.ella.music.data.lyrics.formats.LyricifyDocumentReader
+import com.ella.music.data.lyrics.formats.QrcDocumentReader
+import com.ella.music.data.lyrics.formats.YrcDocumentReader
+import com.ella.music.data.model.Song
 import com.ella.music.data.repository.selectPlayableExternalFileLyrics
-import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Test
+import com.ella.music.plugin.source.PluginLyricsPayloadType
+import com.ella.music.plugin.source.PluginLyricsRenderFormat
+import com.ella.music.plugin.source.PluginLyricsResult
+import com.ella.music.plugin.source.PluginSearchHit
+import com.ella.music.plugin.source.PluginSongSearchResult
+import com.ella.music.viewmodel.PluginLyricsMatchSessionStore
+import com.ella.music.viewmodel.toLyricFormat
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -34,11 +40,26 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
 
-class Pr4RectificationPhase3Test {
+class ExternalLyricsSnapshotTest {
 
     private class RealExternalFileStorage(
         private var nextWriteNeedsPermission: Boolean = false
@@ -97,7 +118,7 @@ class Pr4RectificationPhase3Test {
     @Test
     fun externalFileReplacedDuringOpenReturnsOldDigestAndConflictsOnReinspect() {
         assumeTrue("mkfifo not available on this platform", isMkfifoAvailable())
-        val dir = Files.createTempDirectory("pr4-phase3-fifo-open").toFile()
+        val dir = Files.createTempDirectory("external-snapshot-fifo-open").toFile()
         try {
             val lrcFile = File(dir, "song.lrc")
             val nextFile = File(dir, "new.lrc").apply {
@@ -148,7 +169,7 @@ class Pr4RectificationPhase3Test {
     @Test
     fun reloadExternalFileExactUsesSingleOpenReadAndDetectsConcurrentReplacement() {
         assumeTrue("mkfifo not available on this platform", isMkfifoAvailable())
-        val dir = Files.createTempDirectory("pr4-phase3-fifo-reload").toFile()
+        val dir = Files.createTempDirectory("external-snapshot-fifo-reload").toFile()
         try {
             val lrcFile = File(dir, "song.lrc")
             val nextFile = File(dir, "new.lrc").apply {
@@ -204,7 +225,7 @@ class Pr4RectificationPhase3Test {
 
     @Test
     fun unchangedExternalFileSavesInPlaceSuccessfully() = runBlocking {
-        val dir = Files.createTempDirectory("pr4-phase3-save-ok").toFile()
+        val dir = Files.createTempDirectory("external-snapshot-save-ok").toFile()
         try {
             val songFile = File(dir, "song.flac")
             val lrcFile = File(dir, "song.lrc").apply {
@@ -235,7 +256,7 @@ class Pr4RectificationPhase3Test {
 
     @Test
     fun utf8BomExternalFileOpensAndSavesWithoutFalseConflict() = runBlocking {
-        val dir = Files.createTempDirectory("pr4-phase3-utf8-bom").toFile()
+        val dir = Files.createTempDirectory("external-snapshot-utf8-bom").toFile()
         try {
             val songFile = File(dir, "song.flac")
             val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
@@ -277,7 +298,7 @@ class Pr4RectificationPhase3Test {
 
     @Test
     fun externalFileReplacedDuringConfirmationCountdownOrPermissionWaitBlocksWithZeroWrites() = runBlocking {
-        val dir = Files.createTempDirectory("pr4-phase3-replace-midflow").toFile()
+        val dir = Files.createTempDirectory("external-snapshot-replace-midflow").toFile()
         try {
             val songFile = File(dir, "song.flac")
             // Subcase A: replaced during lossy confirmation countdown
@@ -423,5 +444,64 @@ class Pr4RectificationPhase3Test {
             }
         }
         assertTrue("Expected Unreadable on IOException, got $unreadable", unreadable is TargetInspectionResult.Unreadable)
+    }
+
+    @Test
+    fun bomOnlyModificationOnDiskIsDetectedAsConflictDuringPreSaveReverification() {
+        val tempDir = Files.createTempDirectory("lyrics-save-bom-conflict").toFile()
+        try {
+            val lrcFile = File(tempDir, "song.lrc")
+            val bodyBytes = "[1000,1000]FIRST(1000,1000)\n[2500,1200]SECOND(2500,1200)".toByteArray(Charsets.UTF_8)
+            val bomBytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + bodyBytes
+
+            // Case 1: Opened with BOM, external tool strips BOM
+            lrcFile.writeBytes(bomBytes)
+            val readWithBom = LyricsSidecarStorage.readFileWithDigest(lrcFile)!!
+            val sourceWithBom = LyricSource.ExternalFile(
+                path = lrcFile.absolutePath,
+                displayName = lrcFile.name,
+                contentDigest = readWithBom.rawBytesDigest
+            )
+            val targetIdentity = sourceWithBom.toWriteTargetIdentity()!!
+            val expectedWithBom = WriteTargetSnapshot(
+                target = targetIdentity,
+                intent = WriteIntent.OVERWRITE,
+                inspection = TargetInspectionResult.Occupied(digest = readWithBom.rawBytesDigest)
+            )
+            lrcFile.writeBytes(bodyBytes)
+            val reinspectedNoBom = WriteTargetSnapshot(
+                target = targetIdentity,
+                intent = WriteIntent.OVERWRITE,
+                inspection = LyricsSidecarStorage.inspectFileTarget(lrcFile)
+            )
+            assertNotEquals(
+                (expectedWithBom.inspection as TargetInspectionResult.Occupied).digest,
+                (reinspectedNoBom.inspection as TargetInspectionResult.Occupied).digest
+            )
+            assertEquals(
+                TargetVerificationOutcome.CONFLICT,
+                verifyTargetSnapshot(expectedWithBom, reinspectedNoBom)
+            )
+
+            // Case 2: Opened without BOM, external tool adds BOM
+            val readNoBom = LyricsSidecarStorage.readFileWithDigest(lrcFile)!!
+            val expectedNoBom = WriteTargetSnapshot(
+                target = targetIdentity,
+                intent = WriteIntent.OVERWRITE,
+                inspection = TargetInspectionResult.Occupied(digest = readNoBom.rawBytesDigest)
+            )
+            lrcFile.writeBytes(bomBytes)
+            val reinspectedWithBom = WriteTargetSnapshot(
+                target = targetIdentity,
+                intent = WriteIntent.OVERWRITE,
+                inspection = LyricsSidecarStorage.inspectFileTarget(lrcFile)
+            )
+            assertEquals(
+                TargetVerificationOutcome.CONFLICT,
+                verifyTargetSnapshot(expectedNoBom, reinspectedWithBom)
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

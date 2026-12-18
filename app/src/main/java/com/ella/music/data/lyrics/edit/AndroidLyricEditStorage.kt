@@ -225,7 +225,7 @@ internal class AndroidLyricEditStorage(
     }
 
     /**
-     * Reads a user-picked local lyric document (SAF URI) directly through PR1's [LyricDocumentLoader],
+     * Reads a user-picked local lyric document (SAF URI) directly through [LyricDocumentLoader],
      * including completely untimed / half-timed TTML files that auto playback selection skips.
      */
     suspend fun loadImportedDocumentUri(uri: Uri): Pair<LoadedLyrics, OriginalSnapshot>? =
@@ -423,7 +423,7 @@ internal fun audioTagValuesDigest(values: List<String>): String {
 }
 
 /**
- * Shared key-based audio tag inspection for both PR2 editor and PR4 plugin match sheet.
+ * Shared key-based audio tag inspection for the editor and plugin match sheet.
  *
  * Reads all raw values under [tagKey] case-insensitively from [AudioTagInfo.customTags],
  * falling back to BOTH [AudioTagInfo.embeddedLyrics.lyricsSelection] and

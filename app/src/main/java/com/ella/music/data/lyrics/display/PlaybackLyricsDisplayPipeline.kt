@@ -61,7 +61,7 @@ internal data class PreparedPlaybackLyrics(
 /**
  * Unified, unidirectional base projection from [LyricDocument] to display [LyricLine] entries.
  *
- * Handles all lyric formats (TTML, LRC/ELRC with Scheme C same-millisecond grouping, YRC, QRC,
+ * Handles all lyric formats (TTML, LRC/ELRC with same-millisecond grouping, YRC, QRC,
  * KRC, Lyricify, and plain text): applies `fileOffsetMs`, companion track selection, Ruby
  * binding, single/multi-background layout, and duet side assignment.
  *

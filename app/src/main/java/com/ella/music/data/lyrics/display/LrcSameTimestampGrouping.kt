@@ -15,7 +15,7 @@ internal data class ProjectedLrcEntry(
 )
 
 /**
- * Display-only same-millisecond companion grouping (Scheme C) for single-file LRC / ELRC
+ * Display-only same-millisecond companion grouping for single-file LRC / ELRC
  * documents without explicit companion roles.
  *
  * Groups entries sharing the exact same raw timestamp into primary + pronunciation + translation

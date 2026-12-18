@@ -184,7 +184,7 @@ internal data class LyricDocument(
     val agents: List<LyricAgent> = emptyList(),
     val lines: List<DocumentLine> = emptyList(),
     val xmlSpacePreserve: Boolean = false,
-    val isSynthesizedFromAdapter: Boolean = false
+    val isPlainTextFallback: Boolean = false
 ) {
     fun isPlayable(ignoreHeaderTags: Boolean = false): Boolean =
         lines.any { it.hasPlayableContent(ignoreHeaderTags) && it.effectiveStartMs() != null }

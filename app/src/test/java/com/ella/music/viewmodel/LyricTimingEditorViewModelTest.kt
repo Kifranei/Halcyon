@@ -334,9 +334,9 @@ class LyricTimingEditorViewModelTest {
             Manifest.permission.WRITE_EXTERNAL_STORAGE
         )
         val dir = tempFolder.newFolder("qrc_bom_overwrite")
-        val audioFile = File(dir, "AAAReview4.flac").apply { writeBytes(byteArrayOf(0)) }
+        val audioFile = File(dir, "bom-qrc.flac").apply { writeBytes(byteArrayOf(0)) }
         val qrcText = "[1000,1000]FIRST(1000,1000)\n[2500,1200]SECOND(2500,1200)"
-        val lrcFile = File(dir, "AAAReview4.lrc").apply {
+        val lrcFile = File(dir, "bom-qrc.lrc").apply {
             writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + qrcText.toByteArray(Charsets.UTF_8))
         }
 

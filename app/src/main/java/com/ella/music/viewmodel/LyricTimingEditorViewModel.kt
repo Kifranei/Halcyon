@@ -888,7 +888,7 @@ internal class LyricTimingEditorViewModel(
     }
 
     /**
-     * Handles the system write permission callback (fixes B4):
+     * Handles the system write permission callback:
      * Only resumes the pending write if [granted] is strictly true (`resultCode == Activity.RESULT_OK`).
      * Never re-prompts on denial or cancellation.
      */

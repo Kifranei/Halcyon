@@ -20,6 +20,28 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.ella.music.data.lyrics.*
+import com.ella.music.data.lyrics.document.LyricMetadata
+import com.ella.music.data.lyrics.export.CopyReason
+import com.ella.music.data.lyrics.export.DocumentFormatWriters
+import com.ella.music.data.lyrics.export.EditProblemReason
+import com.ella.music.data.lyrics.export.ExportFormat
+import com.ella.music.data.lyrics.export.ExportIntent
+import com.ella.music.data.lyrics.export.ExportLossCategory
+import com.ella.music.data.lyrics.export.ExportPlan
+import com.ella.music.data.lyrics.export.ExportPlanner
+import com.ella.music.data.lyrics.export.ExportRequest
+import com.ella.music.data.lyrics.export.FormatWriteResult
+import com.ella.music.data.lyrics.export.ReadablePosition
+import com.ella.music.data.lyrics.export.TargetScope
+import com.ella.music.data.lyrics.export.TargetState
+import com.ella.music.data.lyrics.ttml.TtmlWriter
+import com.ella.music.data.metadata.TtmlContentValidator
+import java.io.File
+import java.io.StringReader
+import java.util.Locale
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
 
 class ExportPlannerTest {
 
@@ -738,5 +760,331 @@ class ExportPlannerTest {
             writer = corruptWriter
         )
         assertEquals(ExportPlan.GenerationFailed, plan)
+    }
+
+    @Test
+    fun exportPlannerAcceptsRubyTtmlAndRejectsDroppedDuplicateOrTranslationOnlyPrimary() {
+        val rubyTtml = """
+            <tt xmlns="http://www.w3.org/ns/ttml"
+                xmlns:tts="http://www.w3.org/ns/ttml#styling"
+                xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+                itunes:timing="Word" xml:lang="ja">
+              <body><div>
+                <p begin="00:01.000" end="00:03.000" itunes:key="L1">
+                  <span begin="00:01.000" end="00:02.000" tts:ruby="container"><span tts:ruby="base">運命</span><span tts:ruby="text">さだめ</span></span><span begin="00:02.000" end="00:03.000">なら</span>
+                </p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loaded = TtmlReader.read(rubyTtml, LyricSource.ExternalFile("/music/a.ttml", "a.ttml"))!!
+        val plan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = loaded,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.TTML),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertTrue("Expected Ready for Ruby TTML, got $plan", plan is ExportPlan.Ready)
+
+        // Anti-case 1: Two identical lines, buggy writer drops the second one -> GenerationFailed
+        val dupDoc = LyricDocument(
+            sourceFormat = LyricFormat.LRC,
+            lines = listOf(
+                DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("Same line")))),
+                DocumentLine("l2", startMs = 3000L, primary = Vocal("v2", startMs = 3000L, units = listOf(TextUnit("Same line"))))
+            )
+        )
+        val droppedDupPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(dupDoc, LyricSource.ExternalFile("/music/dup.lrc", "dup.lrc")),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        ) { _, fmt, _ ->
+            FormatWriteResult(fmt, "[00:01.00]Same line", emptyList(), emittedLineCount = 1)
+        }
+        assertEquals(ExportPlan.GenerationFailed, droppedDupPlan)
+
+        // Anti-case 2: Primary text appears only inside a translation -> GenerationFailed
+        val trOnlyPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(
+                    LyricDocument(
+                        sourceFormat = LyricFormat.LRC,
+                        lines = listOf(
+                            DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("Original"))))
+                        )
+                    ),
+                    LyricSource.ExternalFile("/music/tr.lrc", "tr.lrc")
+                ),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        ) { _, fmt, _ ->
+            FormatWriteResult(fmt, "[00:01.00]WrongPrimary\n[00:01.00]Original", emptyList(), emittedLineCount = 1)
+        }
+        assertEquals(ExportPlan.GenerationFailed, trOnlyPlan)
+    }
+
+    @Test
+    fun untimedLineAndEstimatedPlainTextFallbackRequireEditInsteadOfReady() {
+        val partialDoc = LyricDocument(
+            sourceFormat = LyricFormat.LRC,
+            lines = listOf(
+                DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("a")))),
+                DocumentLine("l2", startMs = null, primary = Vocal("v2", startMs = null, units = listOf(TextUnit("b"))))
+            )
+        )
+        val partialPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(partialDoc, LyricSource.ExternalFile("/music/p.lrc", "p.lrc")),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.SaveOriginal,
+                destination = TargetState.OriginalUnchanged
+            )
+        )
+        assertTrue(partialPlan is ExportPlan.NeedsEdit)
+        val partialEdit = partialPlan as ExportPlan.NeedsEdit
+        assertEquals(EditProblemReason.MISSING_REQUIRED_TIMING, partialEdit.problem.reason)
+        assertEquals(ReadablePosition.LineNumber(2), partialEdit.problem.position)
+
+        val plainFallback = LyricDocumentLoader.loadPlainTextFallback(
+            rawContent = "Line one\nLine two",
+            source = LyricSource.EmbeddedTag("/music/p.mp3", "USLT")
+        )!!
+        val fallbackPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = plainFallback,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.TTML),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertTrue(fallbackPlan is ExportPlan.NeedsEdit)
+        assertEquals(EditProblemReason.MISSING_REQUIRED_TIMING, (fallbackPlan as ExportPlan.NeedsEdit).problem.reason)
+        assertEquals(ReadablePosition.LineNumber(1), fallbackPlan.problem.position)
+    }
+
+    @Test
+    fun writersEmitAsciiTimestampsUnderArabicLocale() {
+        val prev = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("ar"))
+            val doc = LyricDocument(
+                sourceFormat = LyricFormat.TTML,
+                lines = listOf(
+                    DocumentLine(
+                        id = "l1",
+                        startMs = 1234L,
+                        endMs = 3456L,
+                        primary = Vocal(
+                            id = "v1",
+                            startMs = 1234L,
+                            endMs = 3456L,
+                            units = listOf(TextUnit("Hello", startMs = 1234L, endMs = 3456L, hasExplicitTiming = true))
+                        )
+                    )
+                )
+            )
+            val ttml = TtmlWriter.write(doc)
+            assertTrue(ttml.contains("""begin="00:01.234""""))
+            assertTrue(TtmlContentValidator.isValidTtmlLyrics(ttml))
+
+            val lrc = DocumentFormatWriters.write(doc, ExportFormat.LRC).text
+            assertTrue(lrc.contains("[00:01.234]Hello"))
+
+            val elrc = DocumentFormatWriters.write(doc, ExportFormat.ELRC).text
+            assertTrue(elrc.contains("[00:01.234]<00:01.234>Hello<00:03.456>"))
+        } finally {
+            Locale.setDefault(prev)
+        }
+    }
+
+    @Test
+    fun standaloneEndMarkerAndOverlappingEndReportTimingLoss() {
+        val lrcWithEnd = "[00:01.00]Hello\n[00:04.00]\n[00:05.00]Next"
+        val loadedLrc = LyricDocumentLoader.load(lrcWithEnd, LyricSource.InMemory)!!
+        val writtenLrc = DocumentFormatWriters.write(loadedLrc.document, ExportFormat.LRC)
+        assertTrue(writtenLrc.text.contains("[00:04.00]"))
+
+        val overlappingDoc = LyricDocument(
+            sourceFormat = LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine("l1", startMs = 1000L, endMs = 5000L, primary = Vocal("v1", startMs = 1000L, endMs = 5000L, units = listOf(TextUnit("First")))),
+                DocumentLine("l2", startMs = 3000L, endMs = 6000L, primary = Vocal("v2", startMs = 3000L, endMs = 6000L, units = listOf(TextUnit("Second"))))
+            )
+        )
+        val overlapRes = DocumentFormatWriters.write(overlappingDoc, ExportFormat.LRC)
+        assertTrue(overlapRes.losses.any { it.category == ExportLossCategory.TIMING_STRUCTURE_CHANGED })
+    }
+
+    @Test
+    fun positiveOffsetClampsDisplayWithoutChangingSourceTimeline() {
+        val clampedLrc = "[offset:200]\n[00:00.10]Hello"
+        val loadedClamped = LyricDocumentLoader.load(clampedLrc, LyricSource.ExternalFile("/music/c.lrc", "c.lrc"))!!
+        assertEquals(100L, loadedClamped.document.lines.single().startMs)
+        assertEquals(200L, loadedClamped.document.fileOffsetMs)
+        assertEquals(0L, projectDocumentForTest(loadedClamped.document)!!.lyrics.single().timeMs)
+        assertTrue(loadedClamped.findings.none { it.blocksInPlaceOverwrite })
+        val clampedPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = loadedClamped,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.SaveOriginal,
+                destination = TargetState.OriginalUnchanged
+            )
+        )
+        assertTrue(clampedPlan is ExportPlan.Ready)
+        assertTrue((clampedPlan as ExportPlan.Ready).output.text.contains("[offset:200]"))
+        assertTrue(clampedPlan.output.text.contains("[00:00.10]Hello"))
+    }
+
+    @Test
+    fun lrcCoreMetadataSurvivesTtmlExport() {
+        val metaDoc = LyricDocument(
+            sourceFormat = LyricFormat.LRC,
+            metadata = LyricMetadata(title = "Song", artist = "Singer", album = "Album"),
+            lines = listOf(
+                DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("Line"))))
+            )
+        )
+        val metaTtml = TtmlWriter.write(metaDoc)
+        val rereadMeta = TtmlReader.read(metaTtml)!!.document
+        assertEquals("Song", rereadMeta.metadata.title)
+        assertEquals("Singer", rereadMeta.metadata.artist)
+        assertEquals("Album", rereadMeta.metadata.album)
+    }
+
+    @Test
+    fun endToEndTempFileAndStppProvenanceFlowThroughExportPlanner() {
+        val tmpDir = File(System.getProperty("java.io.tmpdir"), "halcyon_e2e_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val ttmlContent = """<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:01.000" end="00:02.000">Hello</p></div></body></tt>"""
+            val sidecar = File(tmpDir, "track.ttml").apply { writeText(ttmlContent) }
+
+            val fileLoaded = LyricDocumentLoader.load(
+                rawContent = sidecar.readText(),
+                source = LyricSource.ExternalFile(
+                    path = sidecar.absolutePath,
+                    displayName = sidecar.name,
+                    contentDigest = LyricDocumentLoader.sha256Hex(ttmlContent)
+                )
+            )!!
+            val shifted = fileLoaded.document.copy(
+                lines = fileLoaded.document.lines.map { it.copy(startMs = 1100L) }
+            )
+            val saveFilePlan = ExportPlanner.planExport(
+                ExportRequest(
+                    lyrics = fileLoaded.copy(document = shifted),
+                    revision = 1L,
+                    original = fileLoaded.document,
+                    intent = ExportIntent.SaveOriginal,
+                    destination = TargetState.OriginalUnchanged
+                )
+            )
+            assertTrue(saveFilePlan is ExportPlan.Ready)
+            assertEquals(TargetScope.ORIGINAL_ONLY, (saveFilePlan as ExportPlan.Ready).output.targetScope)
+
+            val stppLoaded = LyricDocumentLoader.load(
+                rawContent = ttmlContent,
+                source = LyricSource.EmbeddedStpp("/music/track.m4a", LyricDocumentLoader.sha256Hex(ttmlContent))
+            )!!
+            val saveStppPlan = ExportPlanner.planExport(
+                ExportRequest(
+                    lyrics = stppLoaded.copy(document = shifted),
+                    revision = 1L,
+                    original = stppLoaded.document,
+                    intent = ExportIntent.SaveOriginal,
+                    destination = TargetState.OriginalReadOnly
+                )
+            )
+            assertTrue(saveStppPlan is ExportPlan.OfferCopy)
+            val stppOffer = saveStppPlan as ExportPlan.OfferCopy
+            assertEquals(CopyReason.SOURCE_READ_ONLY, stppOffer.reason)
+            assertEquals(TargetScope.NEW_COPY_ONLY, stppOffer.output.targetScope)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun lrcWithOnlyArtistAndAlbumExportsNamespaceAwareValidTtml() {
+        val lrc = "[ar:ABC]\n[al:DEF]\n[00:01.00]Hello"
+        val loaded = LyricDocumentLoader.load(lrc, LyricSource.ExternalFile("/music/a.lrc", "a.lrc"))!!
+        val plan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = loaded,
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.TTML),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertTrue(plan is ExportPlan.Ready)
+        val xml = (plan as ExportPlan.Ready).output.text
+        assertTrue(xml.contains("xmlns:amll="))
+
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val dom = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+        assertEquals("tt", dom.documentElement.localName)
+    }
+
+    @Test
+    fun lrcAndElrcExportHandleNotePlaceholderAndSimultaneousPrimaryLines() {
+        val placeholderDoc = LyricDocument(
+            sourceFormat = LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("♪")))),
+                DocumentLine("l2", startMs = 2000L, primary = Vocal("v2", startMs = 2000L, units = listOf(TextUnit("Hello"))))
+            )
+        )
+        val lrcPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(placeholderDoc, LyricSource.ExternalFile("/music/n.ttml", "n.ttml")),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertFalse("LRC with ♪ placeholder should not fail", lrcPlan is ExportPlan.GenerationFailed)
+
+        val elrcPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(placeholderDoc, LyricSource.ExternalFile("/music/n.ttml", "n.ttml")),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.ELRC),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertFalse("ELRC with ♪ placeholder should not fail", elrcPlan is ExportPlan.GenerationFailed)
+
+        val simultaneousDoc = LyricDocument(
+            sourceFormat = LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("One")))),
+                DocumentLine("l2", startMs = 1000L, primary = Vocal("v2", startMs = 1000L, units = listOf(TextUnit("Two"))))
+            )
+        )
+        val simPlan = ExportPlanner.planExport(
+            ExportRequest(
+                lyrics = LoadedLyrics(simultaneousDoc, LyricSource.ExternalFile("/music/s.ttml", "s.ttml")),
+                revision = 1L,
+                original = null,
+                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
+                destination = TargetState.NewCopyTarget
+            )
+        )
+        assertTrue("Simultaneous 1s lines without role loss should not fabricate rounding collision, got $simPlan", simPlan is ExportPlan.Ready)
     }
 }

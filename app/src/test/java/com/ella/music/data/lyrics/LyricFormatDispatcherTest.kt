@@ -68,10 +68,10 @@ class LyricFormatDispatcherTest {
     }
 
     @Test
-    fun legacyAdapterUnshiftsOffsetBackToFileTimeline() {
+    fun documentKeepsFileTimelineWhilePlaybackAppliesOffset() {
         val rawLrc = "[offset:200]\n[00:02.00]Line one\n[00:05.00]Line two"
         val parsed = loadAndProjectLyrics(rawLrc)
-        // Legacy result is shifted by -200ms
+        // Playback result is shifted by -200ms
         assertEquals(listOf(1_800L, 4_800L), parsed.lyrics.map { it.timeMs })
 
         val loaded = LyricDocumentLoader.load(rawLrc, com.ella.music.data.lyrics.document.LyricSource.InMemory)!!

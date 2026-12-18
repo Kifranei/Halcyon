@@ -23,8 +23,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.ella.music.R
+import com.ella.music.data.lyrics.export.ExportFormat
+import com.ella.music.data.lyrics.export.ExportLossDetail
+import com.ella.music.data.lyrics.export.ExportPlanner
+import com.ella.music.data.lyrics.export.FormatWriteResult
+import com.ella.music.data.model.Song
+import com.ella.music.plugin.source.PluginLyricsLine
+import com.ella.music.plugin.source.PluginLyricsWord
+import com.ella.music.plugin.source.PluginSearchHit
+import com.ella.music.plugin.source.PluginSongSearchResult
+import com.ella.music.ui.components.LyricExportLossFormatter
+import com.ella.music.viewmodel.PluginLyricsMatchSessionStore
+import java.io.ByteArrayInputStream
+import java.io.File
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 
 class PluginFormatAndWriteGuardTest {
+    private val testSource = LyricSource.Online("test")
 
     private val parser = PluginJsonParser(pluginJson)
 
@@ -275,5 +292,173 @@ class PluginFormatAndWriteGuardTest {
             )
         )
         assertTrue(emptyOutcome is PluginWritePrepareOutcome.NeedsEdit)
+    }
+
+    @Test
+    fun threeSameTimestampLrcLinesStayThreeIndependentTtmlParagraphsEvenWithoutTranslation() {
+        val raw = """
+            [00:01.00]First
+            [00:01.00]Second
+            [00:01.00]Third
+            [00:05.00]Last
+        """.trimIndent()
+        val doc = LyricDocumentLoader.load(raw, testSource)!!.document
+        assertEquals(4, doc.lines.size)
+
+        val ttml = LyricsSidecarConverter.documentToTtml(doc)
+        assertTrue(LyricsSidecarConverter.looksLikeTtml(ttml))
+        val reread = LyricDocumentLoader.load(ttml, testSource)!!.document
+        assertEquals(4, reread.lines.size)
+        assertEquals(listOf("First", "Second", "Third", "Last"), reread.lines.map { it.primary!!.fullText() })
+        assertEquals(listOf(1_000L, 1_000L, 1_000L, 5_000L), reread.lines.map { it.startMs })
+        assertTrue(reread.lines.all { it.primary!!.translations.isEmpty() })
+
+        // Turning off includeTranslation must NOT drop any of the three same-timestamp primary lines.
+        val candidate = PluginCandidateDocument(
+            candidateKey = "same-ts",
+            rawResult = null,
+            originalDocument = doc
+        )
+        val outcome = PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
+            songId = 1L,
+            songPath = "/music/a.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
+            candidate = candidate,
+            options = PluginLyricsRenderOptions(
+                format = PluginLyricsRenderFormat.TTML,
+                includeTranslation = false,
+                includeRomanization = false
+            ),
+            targetSnapshot = WriteTargetSnapshot(
+                target = WriteTargetIdentity.DirectFile("/music/a.ttml"),
+                intent = WriteIntent.CREATE,
+                inspection = TargetInspectionResult.NotFound
+            )
+        ) as PluginWritePrepareOutcome.Planned
+        val rereadNoTr = LyricDocumentLoader.load(outcome.plan.content, testSource)!!.document
+        assertEquals(4, rereadNoTr.lines.size)
+        assertEquals(listOf("First", "Second", "Third", "Last"), rereadNoTr.lines.map { it.primary!!.fullText() })
+    }
+
+    @Test
+    fun explicitCompanionTrackIsOmittedWhenToggledOffWithoutReportingFormatLoss() {
+        val result = PluginLyricsResult(
+            tags = emptyMap(),
+            original = listOf(
+                PluginLyricsLine(1_000L, 3_000L, lineText = "Hello", hasExplicitWords = false)
+            ),
+            translated = listOf(
+                PluginLyricsLine(1_000L, 3_000L, lineText = "你好", hasExplicitWords = false)
+            ),
+            romanization = listOf(
+                PluginLyricsLine(1_000L, 3_000L, lineText = "he lo", hasExplicitWords = false)
+            )
+        )
+        val candidate = PluginCandidateDocument(
+            candidateKey = "comp",
+            rawResult = result,
+            originalDocument = result.toLyricDocument()!!
+        )
+
+        // With translation on, TTML includes bound translation
+        val withTr = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
+            songId = 1L,
+            songPath = "/music/a.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
+            candidate = candidate,
+            options = PluginLyricsRenderOptions(
+                format = PluginLyricsRenderFormat.TTML,
+                includeTranslation = true,
+                includeRomanization = false
+            ),
+            targetSnapshot = WriteTargetSnapshot(
+                target = WriteTargetIdentity.DirectFile("/music/a.ttml"),
+                intent = WriteIntent.CREATE,
+                inspection = TargetInspectionResult.NotFound
+            )
+        ) as PluginWritePrepareOutcome.Planned).plan
+        val docWithTr = LyricDocumentLoader.load(withTr.content, testSource)!!.document
+        assertEquals("你好", docWithTr.lines.single().primary!!.translations.single().fullText())
+        assertTrue(docWithTr.lines.single().primary!!.transliterations.isEmpty())
+        assertTrue("User-disabled romanization must not be reported as format loss", withTr.impactSummary.isEmpty())
+        assertFalse(withTr.requiresConfirmation)
+
+        // With translation off, TTML omits translation and reports zero format loss
+        val withoutTr = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
+            songId = 1L,
+            songPath = "/music/a.flac",
+            target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
+            candidate = candidate,
+            options = PluginLyricsRenderOptions(
+                format = PluginLyricsRenderFormat.TTML,
+                includeTranslation = false,
+                includeRomanization = false
+            ),
+            targetSnapshot = WriteTargetSnapshot(
+                target = WriteTargetIdentity.DirectFile("/music/a.ttml"),
+                intent = WriteIntent.CREATE,
+                inspection = TargetInspectionResult.NotFound
+            )
+        ) as PluginWritePrepareOutcome.Planned).plan
+        val docWithoutTr = LyricDocumentLoader.load(withoutTr.content, testSource)!!.document
+        assertTrue(docWithoutTr.lines.single().primary!!.translations.isEmpty())
+        assertTrue("User-disabled companions must not trigger format loss", withoutTr.impactSummary.isEmpty())
+        assertFalse(withoutTr.requiresConfirmation)
+    }
+
+    @Test
+    fun structuredWordPluginWithPlainLrcSidecarWritesPlainLrcAndReportsWordTimingLoss() {
+        val result = PluginLyricsResult(
+            tags = emptyMap(),
+            original = listOf(
+                PluginLyricsLine(
+                    start = 1_000L,
+                    end = 2_500L,
+                    words = listOf(
+                        PluginLyricsWord(1_000L, 1_500L, "Hello "),
+                        PluginLyricsWord(1_500L, 2_500L, "world")
+                    )
+                )
+            ),
+            translated = null,
+            romanization = null
+        )
+        val candidate = PluginCandidateDocument(
+            candidateKey = "word-plain",
+            rawResult = result,
+            originalDocument = result.toLyricDocument()!!
+        )
+        val options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC)
+
+        for (inspection in listOf(
+            TargetInspectionResult.NotFound,
+            TargetInspectionResult.Occupied(PluginLyricsWriteGuard.digestOf("existing"))
+        )) {
+            val plan = (PluginLyricsWriteGuard.prepareWritePlan(
+                sessionId = "s-1",
+                songId = 1L,
+                songPath = "/music/a.flac",
+                target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.LRC, "a.lrc"),
+                candidate = candidate,
+                options = options,
+                targetSnapshot = WriteTargetSnapshot(
+                    target = WriteTargetIdentity.DirectFile("/music/a.lrc"),
+                    intent = if (inspection is TargetInspectionResult.NotFound) WriteIntent.CREATE else WriteIntent.OVERWRITE,
+                    inspection = inspection
+                )
+            ) as PluginWritePrepareOutcome.Planned).plan
+
+            assertEquals(ExportFormat.LRC, plan.actualFormat)
+            assertFalse("Plain LRC must not emit inline word timestamps", plan.content.contains("<00:01."))
+            assertTrue(plan.content.contains("[00:01.00]Hello world"))
+            assertTrue(
+                "Word timing loss must be reported",
+                plan.impactSummary.items.any { it.detail == ExportLossDetail.WORD_TIMING }
+            )
+            assertTrue(plan.requiresConfirmation)
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.ella.music.data.lyrics
 
+import com.ella.music.R
 import com.ella.music.data.lyrics.document.CompanionKind
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.CompanionTrack
@@ -12,6 +13,10 @@ import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.TextUnit
 import com.ella.music.data.lyrics.document.Vocal
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.data.lyrics.edit.WriteIntent
+import com.ella.music.data.lyrics.edit.WriteTargetIdentity
+import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
 import com.ella.music.data.lyrics.export.CopyReason
 import com.ella.music.data.lyrics.export.DocumentFormatWriters
 import com.ella.music.data.lyrics.export.ExportFormat
@@ -29,6 +34,19 @@ import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
 import com.ella.music.data.lyrics.ttml.TtmlReader
 import com.ella.music.data.lyrics.ttml.TtmlWriter
+import com.ella.music.data.model.Song
+import com.ella.music.plugin.source.PluginLyricsLine
+import com.ella.music.plugin.source.PluginLyricsRenderFormat
+import com.ella.music.plugin.source.PluginLyricsRenderOptions
+import com.ella.music.plugin.source.PluginLyricsResult
+import com.ella.music.plugin.source.PluginLyricsWord
+import com.ella.music.plugin.source.PluginSearchHit
+import com.ella.music.plugin.source.PluginSongSearchResult
+import com.ella.music.plugin.source.toLyricDocument
+import com.ella.music.ui.components.LyricExportLossFormatter
+import com.ella.music.viewmodel.PluginLyricsMatchSessionStore
+import java.io.ByteArrayInputStream
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -36,7 +54,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class Phase5ExportAndVerificationTest {
+class LyricExportIntegrityTest {
+    private val testSource = LyricSource.Online("test")
 
     private fun brillianceSection4Ttml(): String = """
         <tt xmlns="http://www.w3.org/ns/ttml"
@@ -666,5 +685,90 @@ class Phase5ExportAndVerificationTest {
             assertTrue(riskyPlan.impact.items.any { it.detail == ExportLossDetail.UNREPRESENTED_SOURCE_INFO })
             assertTrue(riskyPlan.impact.notices.any { it.contains("遗漏") || it.contains("未建模") })
         }
+    }
+
+    @Test
+    fun exportPlannerGenerateAndVerifyRejectsCorruptedWriters() {
+        val doc = LyricDocumentLoader.load(
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="00:00:01.000" end="00:00:03.000">
+                  <span begin="00:00:01.000" end="00:00:02.000">Hello </span>
+                  <span begin="00:00:02.000" end="00:00:03.000">world</span>
+                  <span ttm:role="x-bg" begin="00:00:02.500" end="00:00:03.000">(yeah)</span>
+                </p>
+                <p begin="00:00:04.000" end="00:00:06.000">Second line</p>
+              </div></body>
+            </tt>
+            """.trimIndent(),
+            testSource
+        )!!.document
+
+        // Dropped line
+        val droppedLine = ExportPlanner.generateAndVerify(
+            document = doc,
+            format = ExportFormat.TTML,
+            writer = { _, _, _ ->
+                FormatWriteResult(
+                    format = ExportFormat.TTML,
+                    text = """<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:00:01.000" end="00:00:03.000">Hello world</p></div></body></tt>""",
+                    losses = emptyList(),
+                    emittedLineCount = 1
+                )
+            }
+        )
+        assertNull(droppedLine)
+
+        // Altered word timing
+        val alteredTiming = ExportPlanner.generateAndVerify(
+            document = doc,
+            format = ExportFormat.TTML,
+            writer = { _, _, _ ->
+                FormatWriteResult(
+                    format = ExportFormat.TTML,
+                    text = """
+                    <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                      <body><div>
+                        <p begin="00:00:01.000" end="00:00:03.000">
+                          <span begin="00:00:01.000" end="00:00:01.200">Hello </span>
+                          <span begin="00:00:01.200" end="00:00:03.000">world</span>
+                          <span ttm:role="x-bg" begin="00:00:02.500" end="00:00:03.000">(yeah)</span>
+                        </p>
+                        <p begin="00:00:04.000" end="00:00:06.000">Second line</p>
+                      </div></body>
+                    </tt>
+                    """.trimIndent(),
+                    losses = emptyList(),
+                    emittedLineCount = 2
+                )
+            }
+        )
+        assertNull(alteredTiming)
+
+        // Misbound background (background dropped)
+        val missingBg = ExportPlanner.generateAndVerify(
+            document = doc,
+            format = ExportFormat.TTML,
+            writer = { _, _, _ ->
+                FormatWriteResult(
+                    format = ExportFormat.TTML,
+                    text = """
+                    <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                      <body><div>
+                        <p begin="00:00:01.000" end="00:00:03.000">
+                          <span begin="00:00:01.000" end="00:00:02.000">Hello </span>
+                          <span begin="00:00:02.000" end="00:00:03.000">world</span>
+                        </p>
+                        <p begin="00:00:04.000" end="00:00:06.000">Second line</p>
+                      </div></body>
+                    </tt>
+                    """.trimIndent(),
+                    losses = emptyList(),
+                    emittedLineCount = 2
+                )
+            }
+        )
+        assertNull(missingBg)
     }
 }

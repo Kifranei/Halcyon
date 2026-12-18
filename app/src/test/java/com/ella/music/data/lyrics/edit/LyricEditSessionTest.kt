@@ -249,7 +249,7 @@ class LyricEditSessionTest {
         val session = LyricEditSession(LoadedLyrics(doc, LyricSource.InMemory))
         assertTrue(session.state.isWordMode)
 
-        // In word mode, full line text edit is rejected (eliminating B1 dual-write mismatch)
+        // In word mode, full line text edit is rejected
         assertEquals(
             EditResult.Rejected(EditRejectionReason.FIELD_READ_ONLY),
             session.updatePrimaryLineText("L1", "Different")
@@ -410,7 +410,7 @@ class LyricEditSessionTest {
         val session = LyricEditSession(emptyLoaded, startInBlankDraftMode = true)
         assertTrue(session.state.isBlankDraftMode)
 
-        // Typing first character does NOT exit blank draft mode (fixes B7)
+        // Typing first character does NOT exit blank draft mode
         session.updateDraftRawText("A")
         assertTrue(session.state.isBlankDraftMode)
         assertTrue(session.state.document.lines.isEmpty())

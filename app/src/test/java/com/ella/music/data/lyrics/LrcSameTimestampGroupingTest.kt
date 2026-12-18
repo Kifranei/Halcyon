@@ -23,7 +23,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class Phase5ProjectionRegressionTest {
+class LrcSameTimestampGroupingTest {
 
     @Test
     fun insertingOrDeletingThreeLineGroupDoesNotAlterOtherTwoLineGroups() {
@@ -193,7 +193,7 @@ class Phase5ProjectionRegressionTest {
     }
 
     @Test
-    fun pronunciationRecognitionMatchesSchemeCAndThreeLineRules() {
+    fun pronunciationRecognitionUsesTwoAndThreeLineRules() {
         val pureKana = loadAndProjectLyrics("[00:01.00]倉木麻衣\n[00:01.00]くらき まい").lyrics.single()
         assertEquals("くらき まい", pureKana.pronunciation)
         assertNull(pureKana.translation)

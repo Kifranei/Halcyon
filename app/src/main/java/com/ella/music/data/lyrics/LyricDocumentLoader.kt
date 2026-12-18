@@ -133,7 +133,7 @@ internal object LyricDocumentLoader {
                 sourceFormat = LyricFormat.PLAIN_TEXT,
                 timingKind = LyricTimingKind.NONE,
                 lines = lines,
-                isSynthesizedFromAdapter = true
+                isPlainTextFallback = true
             ),
             source = source,
             findings = findings

@@ -34,23 +34,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Acceptance test suite covering every row of the Phase 3 structured LRC/ELRC refactor matrix:
- * source document fidelity, playback projection parity, writer output, structural re-read
- * verification, empty-playable-copy protection, multi-track transliterations, and legacy formats.
- */
-class Phase3AcceptanceTest {
+class LrcRoundTripTest {
 
-    // Row 1: `[00:01.00]♪` followed by 2s Hello
     @Test
-    fun row01_notePlaceholderPreservedInDocumentAndWriteFilteredInPlaybackAndCheckedByIntegrity() {
+    fun notePlaceholderPreservedInDocumentAndWriteFilteredInPlaybackAndCheckedByIntegrity() {
         val lrc = "[00:01.00]♪\n[00:02.00]Hello"
         val source = LyricSource.ExternalFile("/music/a.lrc", "a.lrc")
         val loaded = LyricDocumentLoader.load(lrc, source)!!
 
         // Source document has 2 lines
         assertEquals(LyricFormat.LRC, loaded.document.sourceFormat)
-        assertFalse(loaded.document.isSynthesizedFromAdapter)
+        assertFalse(loaded.document.isPlainTextFallback)
         assertEquals(2, loaded.document.lines.size)
         assertEquals("♪", loaded.document.lines[0].primary?.fullText())
         assertEquals("Hello", loaded.document.lines[1].primary?.fullText())
@@ -90,9 +84,8 @@ class Phase3AcceptanceTest {
         assertTrue("Faulty writer dropping ♪ must return GenerationFailed", faultyPlan is ExportPlan.GenerationFailed)
     }
 
-    // Row 2: Online candidate with only ♪, ……, or empty timestamps under both ignoreHeaderTags values
     @Test
-    fun row02_symbolOnlyAndEmptyTimestampCandidatesDoNotMaskFallbackAndNeverBecomePlainText() {
+    fun symbolOnlyAndEmptyTimestampCandidatesDoNotMaskFallbackAndNeverBecomePlainText() {
         val onlineSource = LyricSource.Online("netease", "1")
         val candidates = listOf(
             "[00:01.00]♪",
@@ -141,9 +134,8 @@ class Phase3AcceptanceTest {
         assertFalse(emptyMarkers.document.isPlayable())
     }
 
-    // Row 3: ♪ primary + timed Hello background promotes to playable LRC; untimed bg still falls back to TTML
     @Test
-    fun row03_notePrimaryWithPlayableBackgroundPromotesTimedBgToLrcAndPreservesBgInElrc() {
+    fun notePrimaryWithPlayableBackgroundPromotesTimedBgToLrcAndPreservesBgInElrc() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body><div>
@@ -226,9 +218,8 @@ class Phase3AcceptanceTest {
         assertTrue(TtmlReader.read(unanchoredLrcPlan.output.text)!!.document.isPlayable())
     }
 
-    // Row 4: Multi-timestamp, 3 simultaneous lines, 2 identical lines, simultaneous CJK+foreign
     @Test
-    fun row04_multiTimestampSimultaneousDuplicatesAndRoleLossReporting() {
+    fun multiTimestampSimultaneousDuplicatesAndRoleLossReporting() {
         val lrc = """
             [00:01.00][00:03.00]A
             [00:02.00]One
@@ -284,9 +275,8 @@ class Phase3AcceptanceTest {
         assertFalse(lrcCopyPlan.impact.items.any { it.detail == ExportLossDetail.ROUNDING_COLLISION })
     }
 
-    // Row 5: 1000ms and 1005ms lines + ultra-short 5ms word under ms vs centisecond target
     @Test
-    fun row05_millisecondPrecisionLosslessAndCentisecondTargetDistinguishesStructureLossFromMinorRounding() {
+    fun millisecondPrecisionLosslessAndCentisecondTargetDistinguishesStructureLossFromMinorRounding() {
         val doc = LyricDocument(
             sourceFormat = LyricFormat.ELRC,
             timingKind = LyricTimingKind.WORD,
@@ -338,9 +328,8 @@ class Phase3AcceptanceTest {
         assertTrue(centiPlan.impact.requiresConfirmation)
     }
 
-    // Row 6: Offset positive, negative, word-timed online pronunciation, double round-trip
     @Test
-    fun row06_offsetAppliedOnceAcrossPositiveNegativeOnlinePronunciationAndDoubleRoundTrip() {
+    fun offsetAppliedOnceAcrossPositiveNegativeOnlinePronunciationAndDoubleRoundTrip() {
         val posLrc = "[offset:200]\n[00:00.10]Hello"
         val posLoaded = LyricDocumentLoader.load(posLrc, LyricSource.ExternalFile("/music/o.lrc", "o.lrc"))!!
         assertEquals(100L, posLoaded.document.lines.single().startMs)
@@ -378,9 +367,8 @@ class Phase3AcceptanceTest {
         assertEquals(listOf(1500L, 2000L, 2500L), projected.lyrics.single().pronunciationWords.map { it.startMs })
     }
 
-    // Row 7: Standalone end-marker, single timed word, [] and <> word timing, explicit spaces/gaps, overlap finding
     @Test
-    fun row07_endMarkerSingleTimedWordSpacesGapsAndOverlapFinding() {
+    fun endMarkerSingleTimedWordSpacesGapsAndOverlapFinding() {
         val elrc = """
             [00:01.00]<00:01.00>Solo<00:02.00>
             [00:03.00]<00:03.00>Hello<00:03.50> <00:03.80>world<00:04.50>
@@ -406,9 +394,8 @@ class Phase3AcceptanceTest {
         assertTrue(overlap.findings.any { it.code == ReadFindingCode.UNREPRESENTED_STRUCTURE && it.blocksInPlaceOverwrite })
     }
 
-    // Row 8: Agents, backgrounds, untimed companions, metadata; display toggles do not affect writer output
     @Test
-    fun row08_explicitRolesMetadataPreservedAndDisplayTogglesDoNotAffectOutput() {
+    fun explicitRolesMetadataPreservedAndDisplayTogglesDoNotAffectOutput() {
         val elrc = """
             [ti:Title]
             [ar:Artist]
@@ -439,9 +426,8 @@ class Phase3AcceptanceTest {
         assertEquals(1, pbIgnored.lyrics.size)
     }
 
-    // Row 9: Built-in kana + online timed romaji; same text untimed + online timed; TTML keeps 2 separate tracks
     @Test
-    fun row09_pronunciationSingleTrackSelectionSameTextAlignmentAndTtmlSeparateTracks() {
+    fun pronunciationSingleTrackSelectionSameTextAlignmentAndTtmlSeparateTracks() {
         val ttmlKana = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body><div>
@@ -506,9 +492,8 @@ class Phase3AcceptanceTest {
         assertEquals(listOf("ha", "na", "bi"), samePlayback.lyrics.single().pronunciationWords.map { it.text.trim() })
     }
 
-    // Row 10: Faulty writers dropping duplicate, turning primary into untimed translation, or deleting space
     @Test
-    fun row10_faultyWritersAreAllInterceptedAsGenerationFailed() {
+    fun faultyWritersAreAllInterceptedAsGenerationFailed() {
         val dupDoc = LyricDocumentLoader.load("[00:01.00]Same\n[00:01.00]Same", LyricSource.InMemory)!!
         val dropDup = ExportPlanner.planExport(
             ExportRequest(dupDoc, 1L, null, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
@@ -531,9 +516,8 @@ class Phase3AcceptanceTest {
         assertTrue(stripSpace is ExportPlan.GenerationFailed)
     }
 
-    // Row 11: Plain LRC edit -> Ready, undo -> Unchanged, active downgrade -> single OfferCopy
     @Test
-    fun row11_plainLrcEditUndoAndActiveDowngradeDecisions() {
+    fun plainLrcEditUndoAndActiveDowngradeDecisions() {
         val loaded = LyricDocumentLoader.load("[00:01.00]Hello\n[00:03.00]World", LyricSource.ExternalFile("/music/p.lrc", "p.lrc"))!!
         val edited = loaded.document.copy(
             lines = listOf(
@@ -553,9 +537,8 @@ class Phase3AcceptanceTest {
         assertTrue(undonePlan is ExportPlan.Unchanged)
     }
 
-    // Row 12: Legacy formats QRC / KRC / YRC / Lyricify preserve existing detection & playback
     @Test
-    fun row12_legacyFormatsPreserveExistingDetectionAndPlayback() {
+    fun legacyFormatsPreserveExistingDetectionAndPlayback() {
         val qrc = "[1000,2000]Hello (1000,1000)world(2000,1000)"
         assertEquals(LyricFormat.QRC, LyricFormatDispatcher.detect(qrc))
         assertEquals("Hello world", loadAndProjectLyrics(qrc).lyrics.single().text)
