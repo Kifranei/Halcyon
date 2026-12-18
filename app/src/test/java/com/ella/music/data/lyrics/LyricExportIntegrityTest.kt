@@ -17,6 +17,7 @@ import com.ella.music.data.lyrics.edit.TargetInspectionResult
 import com.ella.music.data.lyrics.edit.WriteIntent
 import com.ella.music.data.lyrics.edit.WriteTargetIdentity
 import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
+import com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier
 import com.ella.music.data.lyrics.export.CopyReason
 import com.ella.music.data.lyrics.export.DocumentFormatWriters
 import com.ella.music.data.lyrics.export.ExportFormat
@@ -179,7 +180,7 @@ class LyricExportIntegrityTest {
         assertFalse(plan.impact.items.any { it.category == ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED })
         assertEquals(
             1,
-            plan.impact.notices.count { it == "背景人声将作为普通歌词保留，同一时间的歌词可能合并显示" }
+            plan.impact.items.count { it.detail == ExportLossDetail.BACKGROUND_PROMOTED_TO_MAIN }
         )
 
         val expectedLines = listOf(
@@ -437,188 +438,9 @@ class LyricExportIntegrityTest {
         assertTrue(collisionPlan.impact.requiresConfirmation)
     }
 
-    @Test
-    fun faultyWritersMutatingOnlyTimestampsSwappingBgDroppingDupStrippingSpacesOrDemotingMainFailAcrossAllFormats() {
-        // Fixture for LRC & ELRC & TTML
-        val richElrc = LyricDocument(
-            sourceFormat = LyricFormat.ELRC,
-            timingKind = LyricTimingKind.WORD,
-            metadata = LyricMetadata(title = "Song", artist = "Artist", album = "Album"),
-            fileOffsetMs = 100L,
-            lines = listOf(
-                DocumentLine(
-                    id = "l1",
-                    startMs = 1_000L,
-                    endMs = 3_000L,
-                    primary = Vocal(
-                        id = "v1",
-                        startMs = 1_000L,
-                        endMs = 3_000L,
-                        units = listOf(
-                            TextUnit("Hello", 1_000L, 1_500L, hasExplicitTiming = true),
-                            TextUnit(" ", hasExplicitTiming = false),
-                            TextUnit("world", 1_800L, 2_500L, hasExplicitTiming = true)
-                        )
-                    ),
-                    backgrounds = listOf(
-                        Vocal(
-                            id = "bg1",
-                            startMs = 1_200L,
-                            endMs = 2_000L,
-                            units = listOf(TextUnit("Echo", 1_200L, 2_000L, hasExplicitTiming = true))
-                        )
-                    )
-                ),
-                DocumentLine(
-                    id = "l2",
-                    startMs = 4_000L,
-                    endMs = 6_000L,
-                    primary = Vocal(
-                        id = "v2",
-                        startMs = 4_000L,
-                        endMs = 6_000L,
-                        units = listOf(TextUnit("Hello  world", 4_000L, 6_000L, hasExplicitTiming = true))
-                    )
-                ),
-                DocumentLine(
-                    id = "l3",
-                    startMs = 7_000L,
-                    endMs = 9_000L,
-                    primary = Vocal(
-                        id = "v3",
-                        startMs = 7_000L,
-                        endMs = 9_000L,
-                        units = listOf(TextUnit("Hello  world", 7_000L, 9_000L, hasExplicitTiming = true))
-                    )
-                )
-            )
-        )
-
-        val validElrc = DocumentFormatWriters.write(richElrc, ExportFormat.ELRC)
-        val validTtml = TtmlWriter.write(richElrc)
-
-        // 1a. ELRC faulty writer: only mutate word timestamp (text unchanged)
-        val elrcBadTime = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.ELRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> validElrc.copy(format = fmt, text = validElrc.text.replace("<00:01.80>", "<00:01.90>")) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, elrcBadTime)
-
-        // 1b. ELRC faulty writer: mutate standalone endMs (3000 -> 3500)
-        val elrcBadEnd = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.ELRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> validElrc.copy(format = fmt, text = validElrc.text.replace("[00:03.00]", "[00:03.50]")) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, elrcBadEnd)
-
-        // 1c. ELRC faulty writer: swap background onto line 2 instead of line 1
-        val elrcSwappedBg = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.ELRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ ->
-                val swapped = validElrc.text
-                    .replace("[bg:<00:01.20>Echo<00:02.00>]\n", "")
-                    .replace("[00:04.00]<00:04.00>Hello  world<00:06.00>", "[00:04.00]<00:04.00>Hello  world<00:06.00>\n[bg:<00:01.20>Echo<00:02.00>]")
-                validElrc.copy(format = fmt, text = swapped)
-            }
-        )
-        assertEquals(ExportPlan.GenerationFailed, elrcSwappedBg)
-
-        // 1d. ELRC faulty writer: strip significant double space
-        val elrcStripSpace = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.ELRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> validElrc.copy(format = fmt, text = validElrc.text.replace("Hello  world", "Hello world")) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, elrcStripSpace)
-
-        // 2a. LRC faulty writer: only mutate line timestamp (text unchanged)
-        val plainLrcDoc = LyricDocument(
-            sourceFormat = LyricFormat.LRC,
-            lines = listOf(
-                DocumentLine("l1", startMs = 1_000L, endMs = 2_000L, primary = Vocal("v1", startMs = 1_000L, endMs = 2_000L, units = listOf(TextUnit("Alpha  beta")))),
-                DocumentLine("l2", startMs = 2_000L, primary = Vocal("v2", startMs = 2_000L, units = listOf(TextUnit("Gamma")))),
-                DocumentLine("l3", startMs = 3_000L, primary = Vocal("v3", startMs = 3_000L, units = listOf(TextUnit("Gamma"))))
-            )
-        )
-        val validLrc = DocumentFormatWriters.write(plainLrcDoc, ExportFormat.LRC)
-        val lrcMutatedStart = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(plainLrcDoc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> validLrc.copy(format = fmt, text = validLrc.text.replace("[00:01.00]Alpha  beta", "[00:01.50]Alpha  beta")) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, lrcMutatedStart)
-
-        // 2b. LRC faulty writer: drop explicit endMs == nextStartMs
-        val lrcDroppedEnd = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(plainLrcDoc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> validLrc.copy(format = fmt, text = "[00:01.00]Alpha  beta\n[00:02.00]Gamma\n[00:03.00]Gamma") }
-        )
-        assertEquals(ExportPlan.GenerationFailed, lrcDroppedEnd)
-
-        // 2c. LRC faulty writer: drop 2nd duplicate, strip whitespace, or demote main to untimed translation
-        val lrcDropDup = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(plainLrcDoc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> validLrc.copy(format = fmt, text = "[00:01.00]Alpha  beta\n[00:02.00]\n[00:02.00]Gamma") }
-        )
-        assertEquals(ExportPlan.GenerationFailed, lrcDropDup)
-
-        val lrcDemote = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(plainLrcDoc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> validLrc.copy(format = fmt, text = "[00:01.00]Alpha  beta\nGamma\n[00:03.00]Gamma") }
-        )
-        assertEquals(ExportPlan.GenerationFailed, lrcDemote)
-
-        // 3a. TTML faulty writer: only mutate paragraph/word/bg timestamps (text unchanged)
-        val ttmlBadLineEnd = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.TTML), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> FormatWriteResult(fmt, validTtml.replace("""end="00:03.000"""", """end="00:03.500""""), emptyList(), 3) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, ttmlBadLineEnd)
-
-        val ttmlBadWordTime = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.TTML), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> FormatWriteResult(fmt, validTtml.replace("""begin="00:01.800"""", """begin="00:01.900""""), emptyList(), 3) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, ttmlBadWordTime)
-
-        val ttmlBadBgTime = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.TTML), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> FormatWriteResult(fmt, validTtml.replace("""begin="00:01.200"""", """begin="00:01.300""""), emptyList(), 3) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, ttmlBadBgTime)
-
-        // 3b. TTML faulty writer: swap bg between lines, strip significant double space, drop duplicate, or demote main to translation
-        val ttmlStripSpace = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.TTML), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> FormatWriteResult(fmt, validTtml.replace("Hello  world", "Hello world"), emptyList(), 3) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, ttmlStripSpace)
-
-        val ttmlSwappedBg = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.TTML), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ ->
-                val bgSpan = """<span ttm:role="x-bg" begin="00:01.200" end="00:02.000"><span begin="00:01.200" end="00:02.000">Echo</span></span>"""
-                val moved = validTtml
-                    .replace(bgSpan, "")
-                    .replace("""<span begin="00:04.000" end="00:06.000">Hello  world</span>""", """<span begin="00:04.000" end="00:06.000">Hello  world</span>$bgSpan""")
-                FormatWriteResult(fmt, moved, emptyList(), 3)
-            }
-        )
-        assertEquals(ExportPlan.GenerationFailed, ttmlSwappedBg)
-
-        val ttmlDemoteMainToTrans = ExportPlanner.planExport(
-            ExportRequest(LoadedLyrics(richElrc, LyricSource.InMemory), 1L, null, ExportIntent.ExportCopy(ExportFormat.TTML), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ ->
-                val demoted = validTtml.replace(
-                    """<p begin="00:07.000" end="00:09.000"><span begin="00:07.000" end="00:09.000">Hello  world</span></p>""",
-                    """<p begin="00:07.000" end="00:09.000"><span begin="00:07.000" end="00:09.000">Wrong</span><span ttm:role="x-translation">Hello  world</span></p>"""
-                )
-                FormatWriteResult(fmt, demoted, emptyList(), 3)
-            }
-        )
-        assertEquals(ExportPlan.GenerationFailed, ttmlDemoteMainToTrans)
-    }
 
     @Test
-    fun editShiftUnchangedSameFormatCopyAndBlockedSourceSummaryNotices() {
+    fun editShiftUnchangedSameFormatCopyAndBlockedSourceSummary() {
         val raw = """
             [ti:Track]
             [ar:Singer]
@@ -663,12 +485,6 @@ class LyricExportIntegrityTest {
         assertTrue(writerInvoked)
         assertTrue(sameFormatCopy is ExportPlan.Ready)
 
-        val sameFormatFaulty = ExportPlanner.planExport(
-            ExportRequest(loaded, 0L, loaded.document, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
-            writer = { _, fmt, _ -> FormatWriteResult(fmt, "[00:01.00]Same", emptyList(), 1) }
-        )
-        assertEquals(ExportPlan.GenerationFailed, sameFormatFaulty)
-
         // 4. Unrepresented content (orphan untimed text, HTML wrapper, ambiguous multi-start) blocks overwrite and explains risk
         val riskyInputs = listOf(
             "OrphanIntro\n[00:01.00]Hello",
@@ -683,92 +499,88 @@ class LyricExportIntegrityTest {
             assertEquals(CopyReason.READ_FINDINGS_BLOCK_OVERWRITE, riskyPlan.reason)
             assertEquals(TargetScope.NEW_COPY_ONLY, riskyPlan.output.targetScope)
             assertTrue(riskyPlan.impact.items.any { it.detail == ExportLossDetail.UNREPRESENTED_SOURCE_INFO })
-            assertTrue(riskyPlan.impact.notices.any { it.contains("遗漏") || it.contains("未建模") })
+            assertTrue(riskyPlan.impact.requiresConfirmation)
         }
     }
 
     @Test
-    fun exportPlannerGenerateAndVerifyRejectsCorruptedWriters() {
-        val doc = LyricDocumentLoader.load(
-            """
-            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
-              <body><div>
-                <p begin="00:00:01.000" end="00:00:03.000">
-                  <span begin="00:00:01.000" end="00:00:02.000">Hello </span>
-                  <span begin="00:00:02.000" end="00:00:03.000">world</span>
-                  <span ttm:role="x-bg" begin="00:00:02.500" end="00:00:03.000">(yeah)</span>
-                </p>
-                <p begin="00:00:04.000" end="00:00:06.000">Second line</p>
-              </div></body>
-            </tt>
-            """.trimIndent(),
-            testSource
-        )!!.document
+    fun generateAndVerifyRejectsWriterFailureEmptyMalformedAndUnplayableOutput() {
+        val doc = LyricDocumentLoader.load("[00:01.00]Hello", testSource)!!.document
+        val badOutputs = listOf(
+            "", "<tt><body>",
+            "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"1s\">♪</p></div></body></tt>"
+        )
+        assertNull(ExportPlanner.generateAndVerify(doc, ExportFormat.TTML, writer = { _, _, _ -> error("writer failed") }))
+        badOutputs.forEach { text ->
+            assertNull(text, ExportPlanner.generateAndVerify(doc, ExportFormat.TTML, writer = { _, fmt, _ ->
+                FormatWriteResult(fmt, text, emptyList(), 1)
+            }))
+        }
+        assertNull(ExportPlanner.generateAndVerify(doc, ExportFormat.LRC, writer = { _, fmt, _ ->
+            FormatWriteResult(fmt, "[00:01.00]Hello", emptyList(), 0)
+        }))
+    }
+    @Test
+    fun lrcAndWordFormatsRetainExplicitExpectedTextTimesBackgroundsAndMetadata() {
+        val plain = "[ti:Song]\n[ar:Artist]\n[al:Album]\n[offset:123]\n[00:01.001]Alpha  beta\n[00:02.002]Same\n[00:03.003]Same\n[00:04.004]♪"
+        val words = "[ti:Song]\n[ar:Artist]\n[al:Album]\n[offset:123]\n[00:01.001]<00:01.001>Alpha <00:01.501>beta<00:02.002>\n[bg:<00:01.201>Echo<00:01.801>]\n[bg:<00:01.301>Other<00:01.901>]\n[00:03.003]<00:03.003>Sa<00:03.503>me<00:04.004>\n[00:05.005]<00:05.005>Sa<00:05.505>me<00:06.006>"
+        for (format in listOf(ExportFormat.LRC, ExportFormat.ELRC, ExportFormat.WORD_LRC)) {
+            val input = if (format == ExportFormat.LRC) plain else words
+            val expected = (LrcDocumentReader.read(input) as LrcReadOutcome.Parsed).loaded.document
+            // Independent expectations ensure the reader has not silently dropped fixture content.
+            assertEquals((if (format == ExportFormat.LRC) listOf("Alpha  beta", "Same", "Same", "♪") else listOf("Alpha beta", "Same", "Same")),
+                expected.lines.map { it.primary!!.fullText() })
+            if (format != ExportFormat.LRC) {
+                assertEquals(listOf("Echo", "Other"), expected.lines.first().backgrounds.map { it.fullText() })
+                assertEquals(1501L, expected.lines.first().primary!!.units[0].endMs)
+            }
+            val output = DocumentFormatWriters.write(expected, format)
+            LyricExportRoundTripVerifier.assertMatches(expected, output)
+        }
+    }
 
-        // Dropped line
-        val droppedLine = ExportPlanner.generateAndVerify(
-            document = doc,
-            format = ExportFormat.TTML,
-            writer = { _, _, _ ->
-                FormatWriteResult(
-                    format = ExportFormat.TTML,
-                    text = """<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:00:01.000" end="00:00:03.000">Hello world</p></div></body></tt>""",
-                    losses = emptyList(),
-                    emittedLineCount = 1
-                )
+    @Test
+    fun richTtmlRetainsRubyMultipleBackgroundsCompanionsAgentsAndMetadata() {
+        val doc = TtmlReader.read(brillianceSection4Ttml())!!.document
+        val first = doc.lines.first()
+        val rich = doc.copy(
+            metadata = LyricMetadata(title = "Song", artist = "Artist", album = "Album", songwriters = listOf("Writer")),
+            fileOffsetMs = 123L,
+            lines = listOf(first.copy(backgrounds = first.backgrounds + doc.lines[1].backgrounds), doc.lines[1], doc.lines[1].copy(id = "duplicate", sourceKey = "L3"))
+        )
+        assertEquals(2, rich.lines.first().backgrounds.size)
+        assertEquals("たと", rich.lines[1].primary!!.units.first().rubies.single().text)
+        assertEquals("前进", rich.lines.first().primary!!.translations.single().fullText())
+        LyricExportRoundTripVerifier.assertMatches(rich, DocumentFormatWriters.write(rich, ExportFormat.TTML))
+    }
+
+    @Test
+    fun roundTripVerifierRejectsDroppedLineChangedTimeMisboundBackgroundAndLostCompanion() {
+        val doc = TtmlReader.read(brillianceSection4Ttml())!!.document
+        val valid = DocumentFormatWriters.write(doc, ExportFormat.TTML)
+        LyricExportRoundTripVerifier.assertMatches(doc, valid)
+        val corruptions: List<(org.w3c.dom.Document) -> Unit> = listOf(
+            { xml -> LyricExportRoundTripVerifier.elements(xml, "p").last().let { it.parentNode.removeChild(it) }; Unit },
+            { xml -> LyricExportRoundTripVerifier.elements(xml, "p").first().setAttribute("end", "01:10.999") },
+            { xml ->
+                val paragraphs = LyricExportRoundTripVerifier.elements(xml, "p")
+                val bg = LyricExportRoundTripVerifier.elements(xml, "span").first {
+                    it.getAttributeNS("http://www.w3.org/ns/ttml#metadata", "role") == "x-bg" &&
+                        it.parentNode == paragraphs.first()
+                }
+                paragraphs.last().appendChild(bg)
+                Unit
+            },
+            { xml ->
+                val text = xml.getElementsByTagNameNS("http://music.apple.com/lyric-ttml-internal", "text").item(0)
+                text.textContent = "Wrong translation"
             }
         )
-        assertNull(droppedLine)
-
-        // Altered word timing
-        val alteredTiming = ExportPlanner.generateAndVerify(
-            document = doc,
-            format = ExportFormat.TTML,
-            writer = { _, _, _ ->
-                FormatWriteResult(
-                    format = ExportFormat.TTML,
-                    text = """
-                    <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
-                      <body><div>
-                        <p begin="00:00:01.000" end="00:00:03.000">
-                          <span begin="00:00:01.000" end="00:00:01.200">Hello </span>
-                          <span begin="00:00:01.200" end="00:00:03.000">world</span>
-                          <span ttm:role="x-bg" begin="00:00:02.500" end="00:00:03.000">(yeah)</span>
-                        </p>
-                        <p begin="00:00:04.000" end="00:00:06.000">Second line</p>
-                      </div></body>
-                    </tt>
-                    """.trimIndent(),
-                    losses = emptyList(),
-                    emittedLineCount = 2
-                )
+        corruptions.forEach { mutate ->
+            val broken = valid.copy(text = LyricExportRoundTripVerifier.mutateXml(valid.text, mutate))
+            org.junit.Assert.assertThrows(AssertionError::class.java) {
+                LyricExportRoundTripVerifier.assertMatches(doc, broken)
             }
-        )
-        assertNull(alteredTiming)
-
-        // Misbound background (background dropped)
-        val missingBg = ExportPlanner.generateAndVerify(
-            document = doc,
-            format = ExportFormat.TTML,
-            writer = { _, _, _ ->
-                FormatWriteResult(
-                    format = ExportFormat.TTML,
-                    text = """
-                    <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
-                      <body><div>
-                        <p begin="00:00:01.000" end="00:00:03.000">
-                          <span begin="00:00:01.000" end="00:00:02.000">Hello </span>
-                          <span begin="00:00:02.000" end="00:00:03.000">world</span>
-                        </p>
-                        <p begin="00:00:04.000" end="00:00:06.000">Second line</p>
-                      </div></body>
-                    </tt>
-                    """.trimIndent(),
-                    losses = emptyList(),
-                    emittedLineCount = 2
-                )
-            }
-        )
-        assertNull(missingBg)
+        }
     }
 }

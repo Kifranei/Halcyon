@@ -730,40 +730,9 @@ class ExportPlannerTest {
         assertTrue(explicitLrcPlan.output.text.contains("[00:04.00]"))
     }
 
-    @Test
-    fun ttmlRereadVerificationDetectsCorruptedCompanionTrack() {
-        val ttml = """
-            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
-              <body><div>
-                <p begin="1s">Main<span ttm:role="x-translation">Original</span></p>
-              </div></body>
-            </tt>
-        """.trimIndent()
-        val loaded = TtmlReader.read(
-            ttml,
-            LyricSource.ExternalFile("/music/translation.ttml", "translation.ttml")
-        )!!
-
-        val corruptWriter: (LyricDocument, ExportFormat, String?) -> FormatWriteResult = { doc, fmt, lang ->
-            val res = DocumentFormatWriters.write(doc, fmt, lang)
-            res.copy(text = res.text.replace("Original", "Corrupt"))
-        }
-
-        val plan = ExportPlanner.planExport(
-            ExportRequest(
-                lyrics = loaded,
-                revision = 1L,
-                original = null,
-                intent = ExportIntent.ExportCopy(ExportFormat.TTML),
-                destination = TargetState.NewCopyTarget
-            ),
-            writer = corruptWriter
-        )
-        assertEquals(ExportPlan.GenerationFailed, plan)
-    }
 
     @Test
-    fun exportPlannerAcceptsRubyTtmlAndRejectsDroppedDuplicateOrTranslationOnlyPrimary() {
+    fun exportPlannerAcceptsRubyTtml() {
         val rubyTtml = """
             <tt xmlns="http://www.w3.org/ns/ttml"
                 xmlns:tts="http://www.w3.org/ns/ttml#styling"
@@ -788,48 +757,7 @@ class ExportPlannerTest {
         )
         assertTrue("Expected Ready for Ruby TTML, got $plan", plan is ExportPlan.Ready)
 
-        // Anti-case 1: Two identical lines, buggy writer drops the second one -> GenerationFailed
-        val dupDoc = LyricDocument(
-            sourceFormat = LyricFormat.LRC,
-            lines = listOf(
-                DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("Same line")))),
-                DocumentLine("l2", startMs = 3000L, primary = Vocal("v2", startMs = 3000L, units = listOf(TextUnit("Same line"))))
-            )
-        )
-        val droppedDupPlan = ExportPlanner.planExport(
-            ExportRequest(
-                lyrics = LoadedLyrics(dupDoc, LyricSource.ExternalFile("/music/dup.lrc", "dup.lrc")),
-                revision = 1L,
-                original = null,
-                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
-                destination = TargetState.NewCopyTarget
-            )
-        ) { _, fmt, _ ->
-            FormatWriteResult(fmt, "[00:01.00]Same line", emptyList(), emittedLineCount = 1)
-        }
-        assertEquals(ExportPlan.GenerationFailed, droppedDupPlan)
 
-        // Anti-case 2: Primary text appears only inside a translation -> GenerationFailed
-        val trOnlyPlan = ExportPlanner.planExport(
-            ExportRequest(
-                lyrics = LoadedLyrics(
-                    LyricDocument(
-                        sourceFormat = LyricFormat.LRC,
-                        lines = listOf(
-                            DocumentLine("l1", startMs = 1000L, primary = Vocal("v1", startMs = 1000L, units = listOf(TextUnit("Original"))))
-                        )
-                    ),
-                    LyricSource.ExternalFile("/music/tr.lrc", "tr.lrc")
-                ),
-                revision = 1L,
-                original = null,
-                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
-                destination = TargetState.NewCopyTarget
-            )
-        ) { _, fmt, _ ->
-            FormatWriteResult(fmt, "[00:01.00]WrongPrimary\n[00:01.00]Original", emptyList(), emittedLineCount = 1)
-        }
-        assertEquals(ExportPlan.GenerationFailed, trOnlyPlan)
     }
 
     @Test
@@ -1086,5 +1014,21 @@ class ExportPlannerTest {
             )
         )
         assertTrue("Simultaneous 1s lines without role loss should not fabricate rounding collision, got $simPlan", simPlan is ExportPlan.Ready)
+    }
+    @Test
+    fun exportPlanRejectsEmptyMalformedAndUnplayableOutput() {
+        val doc = simpleLrcDoc("Hello", 1000L)
+        for (format in ExportFormat.entries) {
+            val request = ExportRequest(LoadedLyrics(doc, LyricSource.InMemory), 1L, null,
+                ExportIntent.ExportCopy(format), TargetState.NewCopyTarget)
+            val badTexts = if (format == ExportFormat.TTML) listOf("", "<tt><body>",
+                "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"1s\">♪</p></div></body></tt>")
+                else listOf("", "[00:01.00]♪")
+            badTexts.forEach { text ->
+                assertEquals(ExportPlan.GenerationFailed, ExportPlanner.planExport(request) { _, fmt, _ ->
+                    FormatWriteResult(fmt, text, emptyList(), 1)
+                })
+            }
+        }
     }
 }

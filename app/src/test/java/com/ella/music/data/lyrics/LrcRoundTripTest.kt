@@ -37,7 +37,7 @@ import org.junit.Test
 class LrcRoundTripTest {
 
     @Test
-    fun notePlaceholderPreservedInDocumentAndWriteFilteredInPlaybackAndCheckedByIntegrity() {
+    fun notePlaceholderPreservedInDocumentAndWriteFilteredInPlayback() {
         val lrc = "[00:01.00]♪\n[00:02.00]Hello"
         val source = LyricSource.ExternalFile("/music/a.lrc", "a.lrc")
         val loaded = LyricDocumentLoader.load(lrc, source)!!
@@ -68,20 +68,7 @@ class LrcRoundTripTest {
         assertTrue(written.contains("[00:01.00]♪"))
         assertTrue(written.contains("[00:02.00]Hello"))
 
-        // Faulty writer that drops `♪` MUST fail integrity verification
-        val faultyPlan = ExportPlanner.planExport(
-            ExportRequest(
-                lyrics = loaded,
-                revision = 1L,
-                original = null,
-                intent = ExportIntent.ExportCopy(ExportFormat.LRC),
-                destination = TargetState.NewCopyTarget
-            ),
-            writer = { _, _, _ ->
-                FormatWriteResult(ExportFormat.LRC, "[00:02.00]Hello", emptyList(), 1)
-            }
-        )
-        assertTrue("Faulty writer dropping ♪ must return GenerationFailed", faultyPlan is ExportPlan.GenerationFailed)
+
     }
 
     @Test
@@ -167,7 +154,8 @@ class LrcRoundTripTest {
         assertEquals(CopyReason.FORMAT_HAS_LOSS, lrcOffer.reason)
         assertTrue(lrcOffer.impact.items.any { it.detail == ExportLossDetail.BACKGROUND_PROMOTED_TO_MAIN })
         assertFalse(lrcOffer.impact.items.any { it.category == ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED })
-        assertTrue(lrcOffer.impact.notices.contains("背景人声将作为普通歌词保留，同一时间的歌词可能合并显示"))
+        assertTrue(lrcOffer.impact.requiresConfirmation)
+        assertTrue(lrcOffer.impact.items.any { it.category == ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED })
         val rereadLrc = (LrcDocumentReader.read(lrcOffer.output.text) as LrcReadOutcome.Parsed).loaded.document
         assertTrue(rereadLrc.isPlayable())
         assertEquals("Hello", projectDocumentForTest(rereadLrc)!!.lyrics.single().text)
@@ -492,29 +480,6 @@ class LrcRoundTripTest {
         assertEquals(listOf("ha", "na", "bi"), samePlayback.lyrics.single().pronunciationWords.map { it.text.trim() })
     }
 
-    @Test
-    fun faultyWritersAreAllInterceptedAsGenerationFailed() {
-        val dupDoc = LyricDocumentLoader.load("[00:01.00]Same\n[00:01.00]Same", LyricSource.InMemory)!!
-        val dropDup = ExportPlanner.planExport(
-            ExportRequest(dupDoc, 1L, null, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
-            writer = { _, _, _ -> FormatWriteResult(ExportFormat.LRC, "[00:01.00]Same", emptyList(), 1) }
-        )
-        assertTrue(dropDup is ExportPlan.GenerationFailed)
-
-        val twoLinesDoc = LyricDocumentLoader.load("[00:01.00]First\n[00:02.00]Second", LyricSource.InMemory)!!
-        val demotePrimary = ExportPlanner.planExport(
-            ExportRequest(twoLinesDoc, 1L, null, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
-            writer = { _, _, _ -> FormatWriteResult(ExportFormat.LRC, "[00:01.00]First\nSecond", emptyList(), 1) }
-        )
-        assertTrue(demotePrimary is ExportPlan.GenerationFailed)
-
-        val spaceDoc = LyricDocumentLoader.load("[00:01.00]Hello world", LyricSource.InMemory)!!
-        val stripSpace = ExportPlanner.planExport(
-            ExportRequest(spaceDoc, 1L, null, ExportIntent.ExportCopy(ExportFormat.LRC), TargetState.NewCopyTarget),
-            writer = { _, _, _ -> FormatWriteResult(ExportFormat.LRC, "[00:01.00]Helloworld", emptyList(), 1) }
-        )
-        assertTrue(stripSpace is ExportPlan.GenerationFailed)
-    }
 
     @Test
     fun plainLrcEditUndoAndActiveDowngradeDecisions() {

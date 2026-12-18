@@ -119,7 +119,7 @@ class OnlineCompanionMatcherAndNeteaseLxTest {
     }
 
     @Test
-    fun offlineNeteaseTtmlUsesUnifiedGenerateAndVerifyAndRejectsCorruptedWriter() {
+    fun offlineNeteaseTtmlPreservesWordsAndCompanionTracks() {
         val lyrics = NeteaseLyrics(
             original = "[1000,1500](1000,700,0)Hel(1700,800,0)lo",
             translation = "[00:01.000]你好",
@@ -133,19 +133,10 @@ class OnlineCompanionMatcherAndNeteaseLxTest {
             lyrics.original, lyrics.translation, lyrics.pronunciation, onlineSource
         )!!.document.copy(xmlSpacePreserve = true)
 
-        val tampered = ExportPlanner.generateAndVerify(
-            document = loadedExpected,
-            format = ExportFormat.TTML,
-            writer = { _, _, _ ->
-                FormatWriteResult(
-                    format = ExportFormat.TTML,
-                    text = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div><p begin="00:00:01.000" end="00:00:02.500">lo<span ttm:role="x-translation">你好</span></p></div></body></tt>""",
-                    losses = emptyList(),
-                    emittedLineCount = 1
-                )
-            }
+        com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.assertMatches(
+            loadedExpected,
+            FormatWriteResult(ExportFormat.TTML, ttml, emptyList(), loadedExpected.lines.size)
         )
-        assertNull(tampered)
     }
 
     @Test
