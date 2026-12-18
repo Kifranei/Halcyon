@@ -6,6 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.ella.music.R
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.document.LyricFormat
+import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.ui.components.ExternalLyricsReadTarget
@@ -321,5 +324,64 @@ class LyricTimingEditorViewModelTest {
             ),
             event
         )
+    }
+
+    @Test
+    fun forceOverwriteQrcToTtml_updatesDocumentSourceFormatAndClearsUnsavedState() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val dir = tempFolder.newFolder("qrc_bom_overwrite")
+        val audioFile = File(dir, "AAAReview4.flac").apply { writeBytes(byteArrayOf(0)) }
+        val qrcText = "[1000,1000]FIRST(1000,1000)\n[2500,1200]SECOND(2500,1200)"
+        val lrcFile = File(dir, "AAAReview4.lrc").apply {
+            writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + qrcText.toByteArray(Charsets.UTF_8))
+        }
+
+        val song = testSong(audioFile.absolutePath)
+        val vm = LyricTimingEditorViewModel(app)
+        val musicRepo = MusicRepository(app)
+        vm.initialize(
+            song = song,
+            resolveReadTarget = { ExternalLyricsReadTarget(song = song, copiedToCache = false) },
+            preferEmbeddedLyrics = false,
+            preferTtml = null,
+            musicRepository = musicRepo,
+            audioTagRepository = musicRepo.tagRepository,
+            writeSongTags = { _, _ -> Result.success(Unit) }
+        )
+
+        drainMainLooperUntil { !vm.uiState.value.isLoading }
+        assertEquals(LyricFormat.QRC, vm.uiState.value.editState.document.sourceFormat)
+        assertEquals(2, vm.uiState.value.editState.document.lines.size)
+        assertEquals("FIRST", vm.uiState.value.editState.document.lines[0].primary?.fullText())
+        assertEquals("SECOND", vm.uiState.value.editState.document.lines[1].primary?.fullText())
+
+        val secondLineId = vm.uiState.value.editState.document.lines[1].id
+        vm.updateWordText(secondLineId, 0, "SECOND789")
+        assertTrue(vm.uiState.value.editState.hasUnsavedChanges)
+
+        vm.requestSaveOriginal()
+        drainMainLooperUntil { vm.uiState.value.dialog is EditorDialogState.LossyOverwriteConfirm }
+        val confirmDialog = vm.uiState.value.dialog as EditorDialogState.LossyOverwriteConfirm
+
+        vm.confirmForceOverwrite(confirmDialog.decision)
+        drainMainLooperUntil { !vm.uiState.value.isSaving && vm.uiState.value.dialog == EditorDialogState.None }
+
+        assertEquals(LyricFormat.TTML, vm.uiState.value.editState.document.sourceFormat)
+        assertFalse(vm.uiState.value.editState.hasUnsavedChanges)
+
+        val reloaded = LyricDocumentLoader.load(
+            lrcFile.readText(Charsets.UTF_8),
+            LyricSource.ExternalFile(lrcFile.absolutePath, lrcFile.name)
+        )!!
+        assertEquals(LyricFormat.TTML, reloaded.document.sourceFormat)
+        assertEquals(listOf("FIRST", "SECOND789"), reloaded.document.lines.map { it.primary?.fullText() })
+        assertEquals(1000L, reloaded.document.lines[0].startMs)
+        assertEquals(2000L, reloaded.document.lines[0].endMs)
+        assertEquals(2500L, reloaded.document.lines[1].startMs)
+        assertEquals(3700L, reloaded.document.lines[1].endMs)
     }
 }
