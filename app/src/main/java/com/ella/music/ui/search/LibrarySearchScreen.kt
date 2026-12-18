@@ -328,8 +328,8 @@ fun LibrarySearchScreen(
             val current = mutableListOf<SongSearchResult>()
             for (song in effectiveSongSearchSource) {
                 val snippet = mainViewModel.repository
-                    .getLyrics(song, lyricSourceMode)
-                    .firstMatchingLyricSnippet(trimmedQuery)
+                    .getLoadedLyrics(song, lyricSourceMode)
+                    ?.firstMatchingLyricSnippet(trimmedQuery)
                     ?: continue
                 current += SongSearchResult(song = song, lyricSnippet = snippet)
                 value = current.toList()
@@ -389,8 +389,8 @@ fun LibrarySearchScreen(
         for (song in remainingSongs) {
             if (song.searchIdentityKey() in seenKeys) continue
             val snippet = mainViewModel.repository
-                .getLyrics(song, lyricSourceMode)
-                .firstMatchingLyricSnippet(trimmedQuery)
+                .getLoadedLyrics(song, lyricSourceMode)
+                ?.firstMatchingLyricSnippet(trimmedQuery)
                 ?: continue
             current += SongSearchResult(song = song, lyricSnippet = snippet)
             seenKeys += song.searchIdentityKey()

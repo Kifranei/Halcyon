@@ -16,7 +16,8 @@ import com.ella.music.data.lyrics.export.TargetState
 
 internal enum class OverwriteRisk {
     MULTI_VALUE_SAME_KEY,
-    TARGET_TAG_OCCUPIED
+    TARGET_TAG_OCCUPIED,
+    EXTERNAL_EXTENSION_MISMATCH
 }
 
 internal sealed interface PendingWriteDestination {
@@ -29,7 +30,7 @@ internal data class PendingWriteOperation(
     val output: PreparedOutput,
     val destination: PendingWriteDestination,
     val expectedOriginalSnapshot: OriginalSnapshot? = null,
-    val expectedNewAudioTagState: NewAudioTagInspection? = null
+    val expectedTargetSnapshot: WriteTargetSnapshot? = null
 )
 
 internal sealed interface SaveDecision {
@@ -60,7 +61,7 @@ internal sealed interface SaveDecision {
         val expectedOriginalSnapshot: OriginalSnapshot? = null,
         val overwriteRisks: Set<OverwriteRisk> = emptySet(),
         val forceDestination: PendingWriteDestination? = null,
-        val expectedTargetOccupiedDigest: String? = null
+        val expectedTargetSnapshot: WriteTargetSnapshot? = null
     ) : SaveDecision
 
     data class ReadOnlyMustChooseTarget(
@@ -83,6 +84,8 @@ internal sealed interface SaveDecision {
  * Enforces all write-protection invariants:
  * - Semantic unchanged check avoids any disk/tag IO on SaveOriginal.
  * - Re-reads the original bypassing cache before writing to detect external modifications.
+ * - Uses shared [verifyTargetSnapshot] across initial submit, force-overwrite confirmation,
+ *   and post-permission retry.
  * - Runs [ExportPlanner.planExport] before requesting any permission or opening any write stream.
  * - Strictly blocks in-place overwrite for read-only/ambiguous/externally-modified sources.
  * - Surfaces writable-but-lossy saves as [SaveDecision.ConfirmLossyOverwrite] for 3s confirmation.
@@ -156,14 +159,16 @@ internal class LyricEditCoordinator(
                     reason = CopyReason.SOURCE_AMBIGUOUS,
                     expectedOriginalSnapshot = openedSnapshot,
                     overwriteRisks = setOf(OverwriteRisk.MULTI_VALUE_SAME_KEY),
-                    forceDestination = PendingWriteDestination.Original(state.source)
+                    forceDestination = PendingWriteDestination.Original(state.source),
+                    expectedTargetSnapshot = openedSnapshot?.toWriteTargetSnapshot()
                 )
             } else {
                 executePendingWrite(
                     PendingWriteOperation(
                         output = plan.output,
                         destination = PendingWriteDestination.Original(state.source),
-                        expectedOriginalSnapshot = openedSnapshot
+                        expectedOriginalSnapshot = openedSnapshot,
+                        expectedTargetSnapshot = openedSnapshot?.toWriteTargetSnapshot()
                     ),
                     songPath = songPath
                 )
@@ -174,10 +179,11 @@ internal class LyricEditCoordinator(
                 ) {
                     SaveDecision.ConflictExternallyModified(recommendedCopy = plan.output)
                 } else if (plan.canForceOverwriteOriginal && plan.forceOverwriteOutput != null) {
-                    val risks = if (isMultiValueTag) {
-                        setOf(OverwriteRisk.MULTI_VALUE_SAME_KEY)
-                    } else {
-                        emptySet()
+                    val risks = buildSet {
+                        if (isMultiValueTag) add(OverwriteRisk.MULTI_VALUE_SAME_KEY)
+                        if (hasExternalExtensionMismatch(state.source, plan.forceOverwriteOutput.format)) {
+                            add(OverwriteRisk.EXTERNAL_EXTENSION_MISMATCH)
+                        }
                     }
                     SaveDecision.ConfirmLossyOverwrite(
                         recommendedCopy = plan.output,
@@ -186,7 +192,8 @@ internal class LyricEditCoordinator(
                         reason = plan.reason,
                         expectedOriginalSnapshot = openedSnapshot,
                         overwriteRisks = risks,
-                        forceDestination = PendingWriteDestination.Original(state.source)
+                        forceDestination = PendingWriteDestination.Original(state.source),
+                        expectedTargetSnapshot = openedSnapshot?.toWriteTargetSnapshot()
                     )
                 } else {
                     SaveDecision.ReadOnlyMustChooseTarget(
@@ -206,35 +213,32 @@ internal class LyricEditCoordinator(
         expectedOriginalSnapshot: OriginalSnapshot? = null,
         recommendedCopy: PreparedOutput = forceOutput.copy(targetScope = TargetScope.NEW_COPY_ONLY),
         forceDestination: PendingWriteDestination? = null,
-        expectedTargetOccupiedDigest: String? = null
+        expectedTargetSnapshot: WriteTargetSnapshot? = null
     ): SaveDecision {
         val destination = forceDestination ?: PendingWriteDestination.Original(source)
         if (destination is PendingWriteDestination.NewAudioTag) {
-            val current = storage.inspectNewAudioTagTarget(destination.songPath, forceOutput.format)
-            when (current) {
-                NewAudioTagInspection.Unreadable -> {
+            val tagKey = tagKeyForExportFormat(forceOutput.format)
+            val currentSnapshot = inspectAudioTagSnapshot(destination.songPath, tagKey)
+            val verification = verifyTargetSnapshot(expectedTargetSnapshot, currentSnapshot)
+            when (verification) {
+                TargetVerificationOutcome.ALLOW_CREATE,
+                TargetVerificationOutcome.ALLOW_OVERWRITE -> Unit
+                TargetVerificationOutcome.CONFLICT -> {
+                    return SaveDecision.ConflictExternallyModified(recommendedCopy = recommendedCopy)
+                }
+                TargetVerificationOutcome.UNVERIFIABLE -> {
                     return SaveDecision.ReadOnlyMustChooseTarget(
                         recommendedCopy = recommendedCopy,
                         reason = CopyReason.SOURCE_AMBIGUOUS,
                         canWriteAudioTag = false
                     )
                 }
-                NewAudioTagInspection.Empty -> {
-                    if (expectedTargetOccupiedDigest != null) {
-                        return SaveDecision.ConflictExternallyModified(recommendedCopy = recommendedCopy)
-                    }
-                }
-                is NewAudioTagInspection.Occupied -> {
-                    if (expectedTargetOccupiedDigest != null && current.existingDigest != expectedTargetOccupiedDigest) {
-                        return SaveDecision.ConflictExternallyModified(recommendedCopy = recommendedCopy)
-                    }
-                }
             }
             return executePendingWrite(
                 PendingWriteOperation(
                     output = forceOutput,
                     destination = destination,
-                    expectedNewAudioTagState = current
+                    expectedTargetSnapshot = currentSnapshot
                 ),
                 songPath = songPath
             )
@@ -243,13 +247,15 @@ internal class LyricEditCoordinator(
         if (targetSource.isReadOnly) {
             return SaveDecision.Failed("Read-only source cannot be overwritten")
         }
-        if (expectedOriginalSnapshot != null) {
-            when (verifyOriginalUnchanged(targetSource, expectedOriginalSnapshot)) {
-                TargetState.OriginalUnchanged -> Unit
-                TargetState.OriginalModifiedExternally -> {
+        val expectedSnapshot = expectedTargetSnapshot ?: expectedOriginalSnapshot?.toWriteTargetSnapshot()
+        if (expectedSnapshot != null || expectedOriginalSnapshot != null) {
+            when (verifyOriginalSnapshot(targetSource, expectedSnapshot)) {
+                TargetVerificationOutcome.ALLOW_CREATE,
+                TargetVerificationOutcome.ALLOW_OVERWRITE -> Unit
+                TargetVerificationOutcome.CONFLICT -> {
                     return SaveDecision.ConflictExternallyModified(recommendedCopy = recommendedCopy)
                 }
-                else -> {
+                TargetVerificationOutcome.UNVERIFIABLE -> {
                     return SaveDecision.ReadOnlyMustChooseTarget(
                         recommendedCopy = recommendedCopy,
                         reason = CopyReason.SOURCE_AMBIGUOUS,
@@ -262,7 +268,8 @@ internal class LyricEditCoordinator(
             PendingWriteOperation(
                 output = forceOutput,
                 destination = destination,
-                expectedOriginalSnapshot = expectedOriginalSnapshot
+                expectedOriginalSnapshot = expectedOriginalSnapshot,
+                expectedTargetSnapshot = expectedSnapshot
             ),
             songPath = songPath
         )
@@ -289,27 +296,32 @@ internal class LyricEditCoordinator(
             is ExportPlan.Ready -> plan.output
             is ExportPlan.OfferCopy -> plan.output
         }
-        val inspection = storage.inspectNewAudioTagTarget(songPath, output.format)
-        return when (inspection) {
-            NewAudioTagInspection.Unreadable -> SaveDecision.ReadOnlyMustChooseTarget(
+        val tagKey = tagKeyForExportFormat(output.format)
+        val snapshot = inspectAudioTagSnapshot(songPath, tagKey)
+        return when (val inspection = snapshot.inspection) {
+            is TargetInspectionResult.Unreadable,
+            TargetInspectionResult.NotFound -> SaveDecision.ReadOnlyMustChooseTarget(
                 recommendedCopy = output.copy(targetScope = TargetScope.NEW_COPY_ONLY),
                 reason = CopyReason.SOURCE_AMBIGUOUS,
                 canWriteAudioTag = false
             )
-            is NewAudioTagInspection.Occupied -> SaveDecision.ConfirmLossyOverwrite(
+            is TargetInspectionResult.Occupied -> SaveDecision.ConfirmLossyOverwrite(
                 recommendedCopy = output,
                 forceOutput = output,
                 lossImpact = (plan as? ExportPlan.OfferCopy)?.impact?.takeIf { !it.isEmpty() },
                 reason = CopyReason.FORMAT_HAS_LOSS,
-                overwriteRisks = setOf(OverwriteRisk.TARGET_TAG_OCCUPIED),
+                overwriteRisks = buildSet {
+                    add(OverwriteRisk.TARGET_TAG_OCCUPIED)
+                    if (inspection.keyValueCount > 1) add(OverwriteRisk.MULTI_VALUE_SAME_KEY)
+                },
                 forceDestination = PendingWriteDestination.NewAudioTag(songPath),
-                expectedTargetOccupiedDigest = inspection.existingDigest
+                expectedTargetSnapshot = snapshot
             )
-            NewAudioTagInspection.Empty -> executePendingWrite(
+            TargetInspectionResult.Empty -> executePendingWrite(
                 PendingWriteOperation(
                     output = output,
                     destination = PendingWriteDestination.NewAudioTag(songPath),
-                    expectedNewAudioTagState = NewAudioTagInspection.Empty
+                    expectedTargetSnapshot = snapshot
                 ),
                 songPath = songPath
             )
@@ -361,61 +373,41 @@ internal class LyricEditCoordinator(
         if (reverifyOriginal) {
             val copyOutput = pendingOp.output.copy(targetScope = TargetScope.NEW_COPY_ONLY)
             when (val dest = pendingOp.destination) {
-                is PendingWriteDestination.Original -> if (pendingOp.expectedOriginalSnapshot != null) {
-                    when (verifyOriginalUnchanged(dest.source, pendingOp.expectedOriginalSnapshot)) {
-                        TargetState.OriginalUnchanged -> Unit
-                        TargetState.OriginalModifiedExternally -> {
-                            return SaveDecision.ConflictExternallyModified(recommendedCopy = copyOutput)
-                        }
-                        else -> {
-                            return SaveDecision.ReadOnlyMustChooseTarget(
-                                recommendedCopy = copyOutput,
-                                reason = CopyReason.SOURCE_AMBIGUOUS,
-                                canWriteAudioTag = !songPath.isNullOrBlank()
-                            )
+                is PendingWriteDestination.Original -> {
+                    val expected = pendingOp.expectedTargetSnapshot
+                        ?: pendingOp.expectedOriginalSnapshot?.toWriteTargetSnapshot()
+                    if (expected != null || pendingOp.expectedOriginalSnapshot != null) {
+                        when (verifyOriginalSnapshot(dest.source, expected)) {
+                            TargetVerificationOutcome.ALLOW_CREATE,
+                            TargetVerificationOutcome.ALLOW_OVERWRITE -> Unit
+                            TargetVerificationOutcome.CONFLICT -> {
+                                return SaveDecision.ConflictExternallyModified(recommendedCopy = copyOutput)
+                            }
+                            TargetVerificationOutcome.UNVERIFIABLE -> {
+                                return SaveDecision.ReadOnlyMustChooseTarget(
+                                    recommendedCopy = copyOutput,
+                                    reason = CopyReason.SOURCE_AMBIGUOUS,
+                                    canWriteAudioTag = !songPath.isNullOrBlank()
+                                )
+                            }
                         }
                     }
                 }
                 is PendingWriteDestination.NewAudioTag -> {
-                    val expected = pendingOp.expectedNewAudioTagState
-                    val fresh = storage.inspectNewAudioTagTarget(dest.songPath, pendingOp.output.format)
-                    when (fresh) {
-                        NewAudioTagInspection.Unreadable -> {
+                    val tagKey = tagKeyForExportFormat(pendingOp.output.format)
+                    val fresh = inspectAudioTagSnapshot(dest.songPath, tagKey)
+                    when (verifyTargetSnapshot(pendingOp.expectedTargetSnapshot, fresh)) {
+                        TargetVerificationOutcome.ALLOW_CREATE,
+                        TargetVerificationOutcome.ALLOW_OVERWRITE -> Unit
+                        TargetVerificationOutcome.CONFLICT -> {
+                            return SaveDecision.ConflictExternallyModified(recommendedCopy = copyOutput)
+                        }
+                        TargetVerificationOutcome.UNVERIFIABLE -> {
                             return SaveDecision.ReadOnlyMustChooseTarget(
                                 recommendedCopy = copyOutput,
                                 reason = CopyReason.SOURCE_AMBIGUOUS,
                                 canWriteAudioTag = false
                             )
-                        }
-                        NewAudioTagInspection.Empty -> when (expected) {
-                            NewAudioTagInspection.Empty -> Unit
-                            is NewAudioTagInspection.Occupied -> {
-                                return SaveDecision.ConflictExternallyModified(recommendedCopy = copyOutput)
-                            }
-                            null, NewAudioTagInspection.Unreadable -> {
-                                return SaveDecision.ReadOnlyMustChooseTarget(
-                                    recommendedCopy = copyOutput,
-                                    reason = CopyReason.SOURCE_AMBIGUOUS,
-                                    canWriteAudioTag = false
-                                )
-                            }
-                        }
-                        is NewAudioTagInspection.Occupied -> when (expected) {
-                            NewAudioTagInspection.Empty -> {
-                                return SaveDecision.ConflictExternallyModified(recommendedCopy = copyOutput)
-                            }
-                            is NewAudioTagInspection.Occupied -> {
-                                if (expected.existingDigest != fresh.existingDigest) {
-                                    return SaveDecision.ConflictExternallyModified(recommendedCopy = copyOutput)
-                                }
-                            }
-                            null, NewAudioTagInspection.Unreadable -> {
-                                return SaveDecision.ReadOnlyMustChooseTarget(
-                                    recommendedCopy = copyOutput,
-                                    reason = CopyReason.SOURCE_AMBIGUOUS,
-                                    canWriteAudioTag = false
-                                )
-                            }
                         }
                     }
                 }
@@ -432,11 +424,13 @@ internal class LyricEditCoordinator(
                 if (!songPath.isNullOrBlank()) {
                     storage.invalidateCaches(songPath)
                 }
+                val newKeyCount = (result.updatedSource as? LyricSource.EmbeddedTag)?.keyValueCount ?: 1
                 SaveDecision.Saved(
                     updatedSource = result.updatedSource,
                     newSnapshot = OriginalSnapshot(
                         source = result.updatedSource,
-                        contentDigest = result.newContentDigest
+                        contentDigest = result.newContentDigest,
+                        keyValueCount = newKeyCount
                     ),
                     format = pendingOp.output.format
                 )
@@ -450,27 +444,60 @@ internal class LyricEditCoordinator(
         }
     }
 
-    private suspend fun verifyOriginalUnchanged(
+    private suspend fun inspectAudioTagSnapshot(
+        songPath: String,
+        tagKey: String
+    ): WriteTargetSnapshot {
+        val inspection = storage.inspectAudioTagTarget(songPath, tagKey)
+        return WriteTargetSnapshot(
+            target = WriteTargetIdentity.AudioTag(songPath = songPath, tagKey = tagKey),
+            intent = WriteIntent.OVERWRITE,
+            inspection = inspection
+        )
+    }
+
+    private suspend fun readOriginalAsSnapshot(
+        source: LyricSource
+    ): Pair<WriteTargetSnapshot?, Int> {
+        val snapshot = storage.inspectOriginalBypassingCache(source) ?: return null to 1
+        val keyValueCount = (snapshot.inspection as? TargetInspectionResult.Occupied)?.keyValueCount ?: 1
+        return snapshot to keyValueCount
+    }
+
+    private suspend fun verifyOriginalSnapshot(
         source: LyricSource,
-        openedSnapshot: OriginalSnapshot?
-    ): TargetState = inspectOriginal(source, openedSnapshot).first
+        expected: WriteTargetSnapshot?
+    ): TargetVerificationOutcome {
+        val (fresh, _) = readOriginalAsSnapshot(source)
+        return verifyTargetSnapshot(expected, fresh)
+    }
 
     private suspend fun inspectOriginal(
         source: LyricSource,
         openedSnapshot: OriginalSnapshot?
     ): Pair<TargetState, Int> {
-        val expectedDigest = openedSnapshot?.contentDigest ?: return TargetState.OriginalAmbiguous to 1
-        return when (val fresh = storage.readOriginalBypassingCache(source)) {
-            is OriginalReadResult.Content -> {
-                val targetState = if (fresh.contentDigest == expectedDigest) {
-                    TargetState.OriginalUnchanged
-                } else {
-                    TargetState.OriginalModifiedExternally
-                }
-                targetState to fresh.keyValueCount
-            }
-            OriginalReadResult.Missing -> TargetState.OriginalModifiedExternally to 1
-            OriginalReadResult.Unreadable -> TargetState.OriginalAmbiguous to 1
+        val expected = openedSnapshot?.toWriteTargetSnapshot() ?: return TargetState.OriginalAmbiguous to 1
+        val (fresh, keyCount) = readOriginalAsSnapshot(source)
+        val state = when (verifyTargetSnapshot(expected, fresh)) {
+            TargetVerificationOutcome.ALLOW_CREATE,
+            TargetVerificationOutcome.ALLOW_OVERWRITE -> TargetState.OriginalUnchanged
+            TargetVerificationOutcome.CONFLICT -> TargetState.OriginalModifiedExternally
+            TargetVerificationOutcome.UNVERIFIABLE -> TargetState.OriginalAmbiguous
         }
+        return state to keyCount
+    }
+}
+
+internal fun hasExternalExtensionMismatch(source: LyricSource, targetFormat: ExportFormat): Boolean {
+    val name = when (source) {
+        is LyricSource.ExternalFile -> source.displayName.ifBlank { source.path.substringAfterLast('/') }
+        is LyricSource.ExternalDocumentUri -> source.displayName
+        else -> return false
+    }
+    val ext = name.substringAfterLast('.', "").lowercase()
+    if (ext.isBlank()) return false
+    return when (targetFormat) {
+        ExportFormat.TTML -> ext != "ttml" && ext != "xml"
+        ExportFormat.LRC, ExportFormat.ELRC, ExportFormat.WORD_LRC -> ext == "ttml" || ext == "xml"
     }
 }

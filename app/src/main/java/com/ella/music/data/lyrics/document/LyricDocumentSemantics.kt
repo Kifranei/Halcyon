@@ -3,7 +3,7 @@ package com.ella.music.data.lyrics.document
 /**
  * Semantic equality helpers for [LyricDocument].
  *
- * Ignores session-local IDs ([DocumentLine.id], [Vocal.id]) and adapter provenance flags so
+ * Ignores session-local IDs ([DocumentLine.id], [Vocal.id]) and plain-text fallback markers so
  * documents can be compared across edits, undo/redo, and read -> write -> read round-trips.
  */
 internal object LyricDocumentSemantics {

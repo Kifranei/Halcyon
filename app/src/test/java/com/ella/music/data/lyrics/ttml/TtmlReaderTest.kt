@@ -2,7 +2,10 @@ package com.ella.music.data.lyrics.ttml
 
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.ReadFindingCode
+import com.ella.music.data.lyrics.ttml.TtmlReader
+import com.ella.music.data.lyrics.ttml.TtmlWriter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -58,10 +61,13 @@ class TtmlReaderTest {
         assertEquals(full.lines.single().primary!!.units, noTranslit.lines.single().primary!!.units)
         assertTrue(noTranslit.lines.single().primary!!.transliterations.isEmpty())
 
-        val untimedRubyXml = TtmlBaselineCompatibilityTest.ISSUE_850_SAMPLE
-            .replace("""<span tts:ruby="text" begin="00:05.063" end="00:05.503">さ</span>""", """<span tts:ruby="text">さ</span>""")
-            .replace("""<span tts:ruby="text" begin="00:05.503" end="00:05.903">だ</span>""", """<span tts:ruby="text">だ</span>""")
-            .replace("""<span tts:ruby="text" begin="00:05.903" end="00:06.243">め</span>""", """<span tts:ruby="text">め</span>""")
+        val untimedRubyXml = com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.mutateXml(
+            TtmlBaselineCompatibilityTest.ISSUE_850_SAMPLE
+        ) { xml ->
+            com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.elements(xml, "span")
+                .filter { it.getAttributeNS("http://www.w3.org/ns/ttml#styling", "ruby") == "text" }
+                .forEach { it.removeAttribute("begin"); it.removeAttribute("end") }
+        }
         val untimedRuby = TtmlReader.read(untimedRubyXml)!!.document
         val rubies = untimedRuby.lines.single().primary!!.units[0].rubies
         assertEquals(listOf("さ", "だ", "め"), rubies.map { it.text })
@@ -147,5 +153,112 @@ class TtmlReaderTest {
         """.trimIndent()
         val loadedAmbig = TtmlReader.read(ambiguousBg)!!
         assertTrue(loadedAmbig.findings.any { it.code == ReadFindingCode.AMBIGUOUS_BACKGROUND_REFERENCE && it.blocksInPlaceOverwrite })
+    }
+
+    @Test
+    fun outerTimedSpanPreservesInnerRubyAndRecordsFindingForMultiRubyWrapper() {
+        val singleRubyXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+              <body><div>
+                <p begin="00:01.000" end="00:03.000">
+                  <span begin="00:01.000" end="00:02.000"><span tts:ruby="container"><span tts:ruby="base">運命</span><span tts:ruby="text">さだめ</span></span></span>
+                </p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val loaded = TtmlReader.read(singleRubyXml)!!
+        val unit = loaded.document.lines.single().primary!!.units.single()
+        assertEquals("運命", unit.text)
+        assertEquals(1000L, unit.startMs)
+        assertEquals(2000L, unit.endMs)
+        assertEquals(listOf("さだめ"), unit.rubies.map { it.text })
+
+        val multiRubyXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+              <body><div>
+                <p begin="00:01.000" end="00:03.000">
+                  <span begin="00:01.000" end="00:03.000"><span tts:ruby="container"><span tts:ruby="base">運</span><span tts:ruby="text">うん</span></span><span tts:ruby="container"><span tts:ruby="base">命</span><span tts:ruby="text">めい</span></span></span>
+                </p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val multiLoaded = TtmlReader.read(multiRubyXml)!!
+        val units = multiLoaded.document.lines.single().primary!!.units
+        assertEquals(2, units.size)
+        assertEquals("うん", units[0].rubies.single().text)
+        assertEquals("めい", units[1].rubies.single().text)
+        assertTrue(multiLoaded.findings.any { it.code == ReadFindingCode.UNREPRESENTED_STRUCTURE && it.blocksInPlaceOverwrite })
+    }
+
+    @Test
+    fun directAndNestedParagraphsKeepDocumentOrder() {
+        val mixedBodyXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body>
+                <p begin="00:01.000" end="00:02.000">Direct P</p>
+                <div><p begin="00:02.000" end="00:03.000">Div P</p></div>
+              </body>
+            </tt>
+        """.trimIndent()
+        val mixedDoc = TtmlReader.read(mixedBodyXml)!!.document
+        assertEquals(listOf("Direct P", "Div P"), mixedDoc.lines.map { it.primary!!.fullText() })
+    }
+
+    @Test
+    fun endOnlySpanTimingSurvivesRoundTrip() {
+        val endOnlyXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div>
+                <p begin="00:01.000" end="00:03.000"><span end="00:02.000">A</span>B</p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val endOnlyDoc = TtmlReader.read(endOnlyXml)!!.document
+        assertEquals(2000L, endOnlyDoc.lines.single().primary!!.units.first().endMs)
+        val rewrittenEndOnly = TtmlWriter.write(endOnlyDoc)
+        val xml = com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.xml(rewrittenEndOnly)
+        val span = com.ella.music.data.lyrics.export.LyricExportRoundTripVerifier.elements(xml, "span").single { it.textContent == "A" }
+        assertEquals("00:02.000", span.getAttribute("end"))
+        assertFalse(span.hasAttribute("begin"))
+    }
+
+    @Test
+    fun outerBeginAndInnerEndMergeOnSingleUnitAndFlagMultiUnitConstraint() {
+        val plainXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div>
+                <p begin="1s" end="5s"><span begin="2s" end="3s"><span end="2.5s">One</span></span>Two</p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val plainLoaded = TtmlReader.read(plainXml)!!
+        val firstUnit = plainLoaded.document.lines.single().primary!!.units.first()
+        assertEquals("One", firstUnit.text)
+        assertEquals(2000L, firstUnit.startMs)
+        assertEquals(2500L, firstUnit.endMs)
+        assertTrue(TtmlWriter.write(plainLoaded.document).contains("<span begin=\"00:02.000\" end=\"00:02.500\">One</span>Two"))
+
+        val rubyXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+              <body><div>
+                <p begin="1s" end="5s"><span begin="2s"><span tts:ruby="container" end="2.5s"><span tts:ruby="base">運命</span><span tts:ruby="text">さだめ</span></span></span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val rubyLoaded = TtmlReader.read(rubyXml)!!
+        val rubyUnit = rubyLoaded.document.lines.single().primary!!.units.single()
+        assertEquals(2000L, rubyUnit.startMs)
+        assertEquals(2500L, rubyUnit.endMs)
+        assertEquals(listOf("さだめ"), rubyUnit.rubies.map { it.text })
+
+        val multiMixedXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div>
+                <p begin="1s" end="5s"><span begin="2s" end="4s"><span end="2.5s">One</span>Two</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val multiLoaded = TtmlReader.read(multiMixedXml)!!
+        assertTrue(multiLoaded.findings.any { it.code == ReadFindingCode.UNREPRESENTED_STRUCTURE && it.blocksInPlaceOverwrite })
     }
 }

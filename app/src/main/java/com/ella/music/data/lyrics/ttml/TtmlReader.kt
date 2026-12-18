@@ -275,7 +275,7 @@ internal object TtmlReader {
             agents = agents,
             lines = lines,
             xmlSpacePreserve = xmlSpacePreserve,
-            isSynthesizedFromAdapter = false
+            isPlainTextFallback = false
         )
 
         return LoadedLyrics(

@@ -37,7 +37,7 @@ class UntimedTtmlRegressionTest {
             assertEquals("Missing start", line.primary!!.fullText())
             assertNull(line.startMs)
             assertNull(line.primary!!.startMs)
-            assertEquals(listOf("First"), LegacyLyricsProjection.toLegacyResult(document)!!.lyrics.map { it.text })
+            assertEquals(listOf("First"), projectDocumentForTest(document)!!.lyrics.map { it.text })
 
             val edited = document.copy(metadata = document.metadata.copy(title = "Edited"))
             val expected = ExportPlan.NeedsEdit(EditProblem(EditProblemReason.MISSING_REQUIRED_TIMING, ReadablePosition.LineNumber(2)))
@@ -55,14 +55,14 @@ class UntimedTtmlRegressionTest {
             val fixed = edited.copy(lines = edited.lines.toMutableList().also { it[1] = fixedLine })
             assertTrue(plan(ExportIntent.SaveOriginal, fixed) is ExportPlan.Ready)
             assertFalse(plan(ExportIntent.ExportCopy(ExportFormat.TTML), fixed) is ExportPlan.NeedsEdit)
-            assertTrue(LegacyLyricsProjection.toLegacyResult(fixed)!!.lyrics.any { it.text == "Missing start" })
+            assertTrue(projectDocumentForTest(fixed)!!.lyrics.any { it.text == "Missing start" })
         }
     }
 
     @Test
     fun timedBackgroundAndMusicPlaceholderRemainPlayable() {
         val loaded = TtmlReader.read(input("<p begin=\"00:03.000\" end=\"00:04.000\">♪<span ttm:role=\"x-bg\" begin=\"00:03.000\" end=\"00:04.000\">(echo)</span></p>"))!!
-        val projected = LegacyLyricsProjection.toLegacyResult(loaded.document)!!
+        val projected = projectDocumentForTest(loaded.document)!!
         assertEquals(2, projected.lyrics.size)
         assertEquals(3000L, projected.lyrics[1].timeMs)
     }

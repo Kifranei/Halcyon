@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyric_sidecar_destination_title">Save to</string>
-    <string name="lyric_sidecar_destination_embedded">Write into song file</string>
-    <string name="lyric_sidecar_destination_lrc">Save as external .LRC</string>
-    <string name="lyric_sidecar_destination_ttml">Save as external .TTML</string>
-    <string name="lyric_sidecar_destination_hint">Saved as a lyrics file with the same name in the song\'s folder. The audio file is not modified, so its date modified is kept.</string>
+    <string name="lyric_sidecar_destination_embedded">Embedded</string>
+    <string name="lyric_sidecar_destination_lrc">LRC file</string>
+    <string name="lyric_sidecar_destination_ttml">TTML file</string>
+    <string name="lyric_sidecar_destination_hint">Saves alongside audio; audio unchanged</string>
     <string name="lyric_sidecar_save_lrc">Save .LRC lyrics file</string>
     <string name="lyric_sidecar_save_ttml">Save .TTML lyrics file</string>
     <string name="lyric_sidecar_saved">Saved: %1$s</string>

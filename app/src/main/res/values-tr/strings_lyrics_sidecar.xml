@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyric_sidecar_destination_title">Kaydetme yeri</string>
-    <string name="lyric_sidecar_destination_embedded">Şarkı dosyasına yaz</string>
-    <string name="lyric_sidecar_destination_lrc">Harici .LRC olarak kaydet</string>
-    <string name="lyric_sidecar_destination_ttml">Harici .TTML olarak kaydet</string>
-    <string name="lyric_sidecar_destination_hint">Şarkının klasörüne aynı adlı bir şarkı sözü dosyası olarak kaydedilir. Ses dosyası değiştirilmez, bu nedenle değiştirilme tarihi korunur.</string>
+    <string name="lyric_sidecar_destination_embedded">Gömülü</string>
+    <string name="lyric_sidecar_destination_lrc">LRC dosyası</string>
+    <string name="lyric_sidecar_destination_ttml">TTML dosyası</string>
+    <string name="lyric_sidecar_destination_hint">Şarkıyla aynı klasöre kaydedilir; ses dosyası değişmez</string>
     <string name="lyric_sidecar_save_lrc">.LRC şarkı sözü dosyasını kaydet</string>
     <string name="lyric_sidecar_save_ttml">.TTML şarkı sözü dosyasını kaydet</string>
     <string name="lyric_sidecar_saved">Kaydedildi: %1$s</string>

@@ -100,6 +100,7 @@ import androidx.compose.ui.unit.TextUnit as ComposeTextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ella.music.data.lyrics.MatchCandidateEditRequest
 import com.ella.music.data.lyrics.document.DocumentLine
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricFormat
@@ -115,6 +116,7 @@ import com.ella.music.data.lyrics.export.ExportLossCategory
 import com.ella.music.data.lyrics.export.ImpactSummary
 import com.ella.music.data.lyrics.export.PreparedOutput
 import com.ella.music.data.model.Song
+import com.ella.music.player.isSamePlaybackIdentity
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
 import com.ella.music.ui.components.EllaIcons
@@ -124,6 +126,7 @@ import com.ella.music.ui.components.EllaMiuixChip
 import com.ella.music.ui.components.EllaMiuixDialog
 import com.ella.music.ui.components.EllaSmallTopAppBar
 import com.ella.music.ui.components.ExternalLyricsReadTarget
+import com.ella.music.ui.components.rememberEditorWarningLines
 import com.ella.music.ui.components.GlassChevronBackwardIcon
 import com.ella.music.ui.components.SelectionCheck
 import com.ella.music.ui.components.toast
@@ -156,6 +159,7 @@ internal fun LyricTimingEditorScreen(
     resolveReadTarget: suspend () -> ExternalLyricsReadTarget,
     preferEmbeddedLyrics: Boolean = false,
     preferTtmlOverride: Boolean? = null,
+    matchEditRequest: MatchCandidateEditRequest? = null,
     mainViewModel: MainViewModel,
     playerViewModel: PlayerViewModel,
     editorViewModel: LyricTimingEditorViewModel,
@@ -169,10 +173,10 @@ internal fun LyricTimingEditorScreen(
     val currentPosition by playerViewModel.currentPosition.collectAsStateWithLifecycle()
     val isPlayerPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
 
-    val isCurrentSong = currentSong?.let { it.id == song.id && it.path == song.path } == true
+    val isCurrentSong = song.isSamePlaybackIdentity(currentSong)
     val lyricListState = rememberLazyListState()
     var followPlayback by remember(song.path) { mutableStateOf(true) }
-    var playbackSpeed by remember { mutableStateOf(1.0f) }
+    val playbackSpeed by playerViewModel.playbackSpeed.collectAsStateWithLifecycle()
     var pendingAutoFocusLineId by remember { mutableStateOf<String?>(null) }
 
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
@@ -188,27 +192,30 @@ internal fun LyricTimingEditorScreen(
     var timingActionsBounds by remember { mutableStateOf<Rect?>(null) }
     var locateButtonBounds by remember { mutableStateOf<Rect?>(null) }
 
-    // Initialize ViewModel session once per logical song/intent (survives rotation).
-    LaunchedEffect(song.id, song.path, preferEmbeddedLyrics, preferTtmlOverride) {
-        editorViewModel.initialize(
-            song = song,
-            resolveReadTarget = resolveReadTarget,
-            preferEmbeddedLyrics = preferEmbeddedLyrics,
-            preferTtml = preferTtmlOverride,
-            musicRepository = mainViewModel.repository,
-            audioTagRepository = audioTagRepository,
-            writeSongTags = { s, tags -> mainViewModel.writeSongMetadata(s, tags).map { Unit } }
-        )
+    // Initialize ViewModel session once per logical song/candidate (survives rotation).
+    LaunchedEffect(song.id, song.path, preferEmbeddedLyrics, preferTtmlOverride, matchEditRequest?.token) {
+        if (matchEditRequest != null) {
+            editorViewModel.initializeForMatchCandidate(matchEditRequest)
+        } else {
+            editorViewModel.initialize(
+                song = song,
+                resolveReadTarget = resolveReadTarget,
+                preferEmbeddedLyrics = preferEmbeddedLyrics,
+                preferTtml = preferTtmlOverride,
+                musicRepository = mainViewModel.repository,
+                audioTagRepository = audioTagRepository,
+                writeSongTags = { s, tags -> mainViewModel.writeSongMetadata(s, tags).map { Unit } }
+            )
+        }
     }
 
-    // Ensure playback follows the edited song when opened.
-    LaunchedEffect(song.id, song.path) {
-        if (!isCurrentSong) playerViewModel.playSong(song)
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            playerViewModel.setPlaybackSpeed(1.0f)
+    // Auto-select the bound song at most once per edit session (survives rotation & backgrounding).
+    // Preserves the existing queue by inserting after the current item when outside the queue.
+    LaunchedEffect(uiState.isLoading) {
+        if (!uiState.isLoading && editorViewModel.consumeInitialAutoSelect()) {
+            if (!song.isSamePlaybackIdentity(playerViewModel.currentSong.value)) {
+                playerViewModel.playSongPreservingQueue(song)
+            }
         }
     }
 
@@ -237,7 +244,7 @@ internal fun LyricTimingEditorScreen(
         }
     }
 
-    // Strictly verify Activity.RESULT_OK on write permission callback (fixes B4).
+    // Strictly verify Activity.RESULT_OK on write permission callback.
     val writePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -328,7 +335,7 @@ internal fun LyricTimingEditorScreen(
                 .fillMaxSize()
                 .background(pageBackground)
         ) {
-            // Row 1: Top bar (Back | Title | Guide ? | Export Save As | Save)
+            // Top bar: Back | Title | Guide | Export Save As | Save
             EllaSmallTopAppBar(
                 title = stringResource(R.string.lyric_timing_editor_title),
                 color = pageBackground,
@@ -362,19 +369,21 @@ internal fun LyricTimingEditorScreen(
                             }
                         )
                     }
-                    IconButton(
-                        onClick = { editorViewModel.openExportFormatPicker() },
-                        enabled = isInteractive
-                    ) {
-                        Icon(
-                            imageVector = EllaIcons.Download,
-                            contentDescription = stringResource(R.string.common_export),
-                            tint = if (isInteractive) {
-                                MiuixTheme.colorScheme.onSurface
-                            } else {
-                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
-                            }
-                        )
+                    if (!uiState.isMatchCandidateMode) {
+                        IconButton(
+                            onClick = { editorViewModel.openExportFormatPicker() },
+                            enabled = isInteractive
+                        ) {
+                            Icon(
+                                imageVector = EllaIcons.Download,
+                                contentDescription = stringResource(R.string.common_export),
+                                tint = if (isInteractive) {
+                                    MiuixTheme.colorScheme.onSurface
+                                } else {
+                                    MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
+                                }
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { editorViewModel.requestSaveOriginal() },
@@ -393,7 +402,7 @@ internal fun LyricTimingEditorScreen(
                 }
             )
 
-            // Row 2: Mode toggle (Line / Word) on the left + clickable Source Tag on the right
+            // Mode toggle (Line / Word) and clickable source tag
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -436,7 +445,7 @@ internal fun LyricTimingEditorScreen(
 
                 Spacer(Modifier.weight(1f))
 
-                if (!uiState.isLoading) {
+                if (!uiState.isLoading && !uiState.isMatchCandidateMode) {
                     SourceTagBadge(
                         source = editState.source,
                         format = editState.document.sourceFormat,
@@ -450,7 +459,7 @@ internal fun LyricTimingEditorScreen(
                 }
             }
 
-            // Row 3: Line counter on left + Undo / Redo icon buttons on right
+            // Line counter on left + Undo / Redo icon buttons on right
             if (!uiState.isLoading && !editState.isBlankDraftMode) {
                 BoxWithConstraints(
                     modifier = Modifier
@@ -542,7 +551,7 @@ internal fun LyricTimingEditorScreen(
                     )
                 }
                 editState.isBlankDraftMode -> {
-                    // Fixes B7 & review: top-aligned scrollable multiline input, full height without transport bar
+                    // Top-aligned scrollable multiline input, full height without transport bar
                     BlankDraftInputArea(
                         rawText = editState.draftRawText,
                         enabled = isInteractive,
@@ -672,7 +681,7 @@ internal fun LyricTimingEditorScreen(
                     cardBackground = cardBackground,
                     onTogglePlay = {
                         if (!isCurrentSong) {
-                            playerViewModel.playSong(song)
+                            playerViewModel.playSongPreservingQueue(song)
                         } else {
                             playerViewModel.togglePlayPause()
                         }
@@ -697,7 +706,6 @@ internal fun LyricTimingEditorScreen(
                             playbackSpeed < 1.15f -> 1.25f
                             else -> 0.5f
                         }
-                        playbackSpeed = next
                         playerViewModel.setPlaybackSpeed(next)
                     },
                     onLocatePlayback = {
@@ -760,7 +768,7 @@ internal fun LyricTimingEditorScreen(
         }
     }
 
-    // Dialogs (all rendered inside Miuix Scaffold's overlay host, fixing B6)
+    // Dialogs (all rendered inside Miuix Scaffold's overlay host)
     EditorDialogsHost(
         dialog = uiState.dialog,
         availableSources = uiState.availableSources,
@@ -1939,7 +1947,7 @@ internal fun EditorBottomControlPanel(
                 }
             }
 
-            // Bottom Row 1: -2s | Play/Pause | +2s | Bold current time | Speed | Locate
+            // -2s | Play/Pause | +2s | Bold current time | Speed | Locate
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(metrics.row1Gap),
@@ -2003,14 +2011,14 @@ internal fun EditorBottomControlPanel(
                 }
             }
 
-            // Bottom Row 2: Dedicated progress slider
+            // Dedicated progress slider
             Slider(
                 value = (currentPositionMs.toFloat() / songDurationMs.toFloat()).coerceIn(0f, 1f),
                 onValueChange = { fraction -> onSeek((fraction * songDurationMs).toLong()) },
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Bottom Row 3: -50 | Start | Next | End | +50
+            // -50 | Start | Next | End | +50
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2794,31 +2802,4 @@ private fun DialogOptionRow(
 private fun formatLossSummaryLines(
     impact: ImpactSummary?,
     overwriteRisks: Set<OverwriteRisk> = emptySet()
-): List<String> {
-    val lines = mutableListOf<String>()
-    if (OverwriteRisk.MULTI_VALUE_SAME_KEY in overwriteRisks) {
-        lines += stringResource(R.string.lyric_timing_editor_loss_multi_value_tag)
-    }
-    if (OverwriteRisk.TARGET_TAG_OCCUPIED in overwriteRisks) {
-        lines += stringResource(R.string.lyric_timing_editor_loss_target_tag_occupied)
-    }
-    if (impact != null) {
-        val categories = impact.items.map { it.category }.distinct()
-        categories.forEach { cat ->
-            val label = when (cat) {
-                ExportLossCategory.MAIN_OR_BACKGROUND_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_background)
-                ExportLossCategory.TIMING_STRUCTURE_CHANGED -> stringResource(R.string.lyric_timing_editor_loss_word_timing)
-                ExportLossCategory.TRANSLATION_OR_READING_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_companion)
-                ExportLossCategory.ROLE_OR_LANGUAGE_OMITTED -> stringResource(R.string.lyric_timing_editor_loss_agent)
-                ExportLossCategory.TIMING_PRECISION_ROUNDED -> stringResource(R.string.lyric_timing_editor_loss_precision)
-            }
-            lines += label
-        }
-        if (impact.hasSourceRisk || (lines.isEmpty() && overwriteRisks.isEmpty())) {
-            lines += stringResource(R.string.lyric_timing_editor_loss_structure)
-        }
-    } else if (lines.isEmpty()) {
-        lines += stringResource(R.string.lyric_timing_editor_loss_structure)
-    }
-    return lines.distinct()
-}
+): List<String> = rememberEditorWarningLines(impact = impact, overwriteRisks = overwriteRisks)

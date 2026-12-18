@@ -155,12 +155,35 @@ private fun KtvLyricLine(
     KtvOutlinedText(text = annotated, textAlign = textAlign, outlined = outlined, modifier = modifier)
 }
 
+/**
+ * Prepares lyrics for MV captions and KTV overlay from [LoadedLyrics] using the unified
+ * playback pipeline, applying file offset, blacklist, and total MV offset once, while
+ * keeping only primary vocal lines (pure background lines are excluded on MV).
+ */
+internal fun prepareMusicVideoLyrics(
+    loaded: com.ella.music.data.lyrics.document.LoadedLyrics?,
+    totalOffsetMs: Long = 0L,
+    blacklistRules: List<com.ella.music.viewmodel.LyricBlacklistRule> = emptyList(),
+    hideExtraInfo: Boolean = true,
+    ignoreHeaderTags: Boolean = false
+): List<LyricLine> = com.ella.music.data.lyrics.display.preparePlaybackLyrics(
+    loaded = loaded,
+    song = null,
+    userOffsetMs = totalOffsetMs,
+    blacklistRules = blacklistRules,
+    hideExtraInfo = hideExtraInfo,
+    preferences = com.ella.music.data.lyrics.display.PlaybackDisplayPreferences(
+        ignoreHeaderTags = ignoreHeaderTags
+    )
+).lines.filter { it.text.isNotBlank() }
+
 /** Returns only the visible lyric track; TTML x-bg remains metadata for the normal player. */
-private fun visibleKtvLyricsTimeline(lyrics: List<LyricLine>): List<LyricLine> =
+internal fun visibleKtvLyricsTimeline(lyrics: List<LyricLine>): List<LyricLine> =
     lyrics.filter { it.text.isNotBlank() }.sortedBy { it.timeMs }
 
-private fun LyricLine.ktvEndMs(): Long =
-    (words.maxOfOrNull { it.endMs } ?: endMs ?: (timeMs + 4_000L)).coerceAtLeast(timeMs + 1L)
+internal fun LyricLine.ktvEndMs(): Long =
+    (listOfNotNull(endMs, words.maxOfOrNull { it.endMs }).maxOrNull() ?: (timeMs + 4_000L))
+        .coerceAtLeast(timeMs + 1L)
 
 private val KtvBlue = Color(0xFF2F6BFF)
 private val KtvSungYellow = Color(0xFFFFE600)

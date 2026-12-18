@@ -42,7 +42,7 @@ object TtmlContentValidator {
 
         return runCatching {
             val factory = SAXParserFactory.newInstance().apply {
-                // Match EllaTtmlParser: tolerate undeclared prefixes (e.g., itunes:, ttm:) while
+                // Match TtmlReader: tolerate undeclared prefixes (e.g., itunes:, ttm:) while
                 // resolving element local names via substringAfter(':').
                 isNamespaceAware = false
                 isValidating = false

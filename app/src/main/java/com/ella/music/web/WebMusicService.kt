@@ -1,5 +1,8 @@
 package com.ella.music.web
 
+import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.display.toExternalLyricLine
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -213,31 +216,12 @@ class WebMusicService : Service() {
                     get("/api/lyrics/{id}") {
                         val song = repository.findSong(call.parameters["id"])
                             ?: return@get call.respondText("Not found", status = HttpStatusCode.NotFound)
-                        val lyrics = repository.getLyrics(song)
+                        val loaded = repository.getLoadedLyrics(song)
+                        val lyrics = loaded?.let {
+                            projectDocumentToLines(it.document)
+                        }.orEmpty()
                         call.respondText(
-                            buildJsonArray {
-                                lyrics.forEach { line ->
-                                    add(buildJsonObject {
-                                        put("timeMs", line.timeMs)
-                                        put("endMs", line.endMs ?: -1L)
-                                        put("text", line.text)
-                                        line.translation?.takeIf { it.isNotBlank() }?.let { put("translation", it) }
-                                        line.pronunciation?.takeIf { it.isNotBlank() }?.let { put("pronunciation", it) }
-                                        line.backgroundText?.takeIf { it.isNotBlank() }?.let { put("backgroundText", it) }
-                                        line.backgroundTranslation?.takeIf { it.isNotBlank() }
-                                            ?.let { put("backgroundTranslation", it) }
-                                        put("words", buildJsonArray {
-                                            line.words.forEach { word ->
-                                                add(buildJsonObject {
-                                                    put("text", word.text)
-                                                    put("startMs", word.startMs)
-                                                    put("endMs", word.endMs)
-                                                })
-                                            }
-                                        })
-                                    })
-                                }
-                            }.toString(),
+                            buildWebLyricsJson(lyrics),
                             ContentType.Application.Json
                         )
                     }
@@ -447,3 +431,40 @@ class WebMusicService : Service() {
                 .removeSuffix("}")
     }
 }
+
+internal fun buildWebLyricsJson(lines: List<com.ella.music.data.model.LyricLine>): String =
+    buildJsonArray {
+        lines.forEachIndexed { index, line ->
+            val nextLine = lines.getOrNull(index + 1)
+            val external = line.toExternalLyricLine(nextLine = nextLine) ?: return@forEachIndexed
+            val isStandaloneBackground = line.text.isBlank()
+            add(buildJsonObject {
+                put("timeMs", external.primary.startMs)
+                put("endMs", line.endMs ?: external.primary.endMs)
+                if (isStandaloneBackground) {
+                    put("text", "")
+                    put("backgroundText", external.primary.text)
+                } else {
+                    put("text", external.primary.text)
+                    external.secondary?.text?.takeIf { it.isNotBlank() }?.let { put("backgroundText", it) }
+                    external.secondary?.translation?.takeIf { it.isNotBlank() }
+                        ?.let { put("backgroundTranslation", it) }
+                }
+                external.primary.translation?.takeIf { it.isNotBlank() }?.let { put("translation", it) }
+                external.primary.pronunciation?.takeIf { it.isNotBlank() }?.let { put("pronunciation", it) }
+                put("words", buildJsonArray {
+                    external.primary.words.forEach { word ->
+                        add(buildJsonObject {
+                            put("text", word.text)
+                            put("startMs", word.startMs)
+                            put("endMs", word.endMs)
+                            val rubyText = word.ruby.joinToString("") { it.text }.trim()
+                            if (rubyText.isNotEmpty()) {
+                                put("ruby", rubyText)
+                            }
+                        })
+                    }
+                })
+            })
+        }
+    }.toString()

@@ -1844,6 +1844,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playerManager.playSong(song)
     }
 
+    fun playSongPreservingQueue(song: Song) {
+        playerManager.playSongPreservingQueue(song)
+    }
+
     /** Plays a home-history item as an independent selection, not as any browse category. */
     fun playSongUncategorized(song: Song) {
         lazyOnlineQueueController.clear()

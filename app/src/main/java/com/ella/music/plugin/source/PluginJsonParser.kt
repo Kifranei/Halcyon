@@ -1,14 +1,24 @@
 package com.ella.music.plugin.source
 
-import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
-import com.ella.music.data.parser.LrcParser
-import com.ella.music.data.parser.hasMultipleSingableUnits
-import com.ella.music.data.parser.stripWholeLineOnlyWordTiming
+import com.ella.music.data.lyrics.CompanionCandidate
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.OnlineCompanionMatcher
+import com.ella.music.data.lyrics.document.DocumentLine
+import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.document.LyricFormat
+import com.ella.music.data.lyrics.document.LyricMetadata
+import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.document.LyricTimingKind
+import com.ella.music.data.lyrics.document.TextUnit
+import com.ella.music.data.lyrics.document.TrackPart
+import com.ella.music.data.lyrics.document.Vocal
+import com.ella.music.data.lyrics.export.DocumentFormatWriters
+import com.ella.music.data.lyrics.export.DocumentWriteOptions
+import com.ella.music.data.lyrics.export.ExportFormat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -126,9 +136,6 @@ class PluginJsonParser(
 
     private fun parseLyricsElement(root: JsonElement): PluginLyricsResult? {
         if (root is JsonArray) {
-            // API 4 permits getLyrics to return multiple candidate payloads. Halcyon's picker
-            // currently selects one result, so keep the first usable candidate instead of
-            // treating the whole array as an invalid lyric object.
             return root.firstNotNullOfOrNull { parseLyricsElement(it) }
         }
         if (root is JsonNull) return null
@@ -193,53 +200,144 @@ data class PluginLyricsRenderOptions(
     val includeRomanization: Boolean = true
 )
 
+internal fun PluginLyricsRenderFormat.toExportFormat(document: LyricDocument): ExportFormat = when (this) {
+    PluginLyricsRenderFormat.TTML -> ExportFormat.TTML
+    PluginLyricsRenderFormat.WORD_LRC -> ExportFormat.WORD_LRC
+    PluginLyricsRenderFormat.ENHANCED_LRC -> ExportFormat.ELRC
+    PluginLyricsRenderFormat.PLAIN_LRC -> ExportFormat.LRC
+    PluginLyricsRenderFormat.AUTO -> when {
+        document.sourceFormat == LyricFormat.TTML -> ExportFormat.TTML
+        document.timingKind == LyricTimingKind.WORD -> ExportFormat.ELRC
+        else -> ExportFormat.LRC
+    }
+}
+
 fun PluginLyricsResult.toEmbeddedLyricsText(
     options: PluginLyricsRenderOptions = PluginLyricsRenderOptions()
 ): String {
     val format = effectiveRenderFormat(options.format)
     directRawFor(format, options)?.let { raw ->
-        return if (format == PluginLyricsRenderFormat.TTML) raw.trim() else raw.stripLrcMetadataTags()
+        return if (format == PluginLyricsRenderFormat.TTML) {
+            raw.trim()
+        } else {
+            DocumentFormatWriters.stripCreditMetadataHeaders(raw)
+        }
     }
-    return toLyricLines().renderLyricsText(format, options, tags)
+    val document = toLyricDocument() ?: return ""
+    val exportFormat = format.toExportFormat(document)
+    val preparedDoc = if (exportFormat == ExportFormat.TTML) {
+        document.copy(xmlSpacePreserve = true)
+    } else {
+        document
+    }
+    return DocumentFormatWriters.write(
+        document = preparedDoc,
+        format = exportFormat,
+        options = DocumentWriteOptions(
+            includeTranslation = options.includeTranslation,
+            includeRomanization = options.includeRomanization,
+            stripCreditHeaders = true,
+            emitSameTimestampRomanization = options.includeRomanization
+        )
+    ).text.trim()
 }
 
-/**
- * Renders already-parsed [LyricLine]s with the same LRC/TTML writers used by
- * [toEmbeddedLyricsText], so external sidecar files and embedded tags share one output format.
- */
-internal fun List<LyricLine>.renderLyricsText(
-    format: PluginLyricsRenderFormat,
-    options: PluginLyricsRenderOptions = PluginLyricsRenderOptions(),
-    tags: Map<String, String> = emptyMap()
-): String {
-    if (isEmpty()) return ""
-    val rendered = when (format) {
-        PluginLyricsRenderFormat.TTML -> renderTtml(tags, options)
-        PluginLyricsRenderFormat.WORD_LRC -> renderWordLrc(tags, options)
-        PluginLyricsRenderFormat.ENHANCED_LRC -> renderEnhancedLrc(tags, options)
-        PluginLyricsRenderFormat.PLAIN_LRC,
-        PluginLyricsRenderFormat.AUTO -> renderPlainLrc(tags, options)
-    }.trim()
-    return if (format == PluginLyricsRenderFormat.TTML) rendered else rendered.stripLrcMetadataTags()
+internal fun PluginLyricsResult.toLyricDocument(): LyricDocument? {
+    val source = LyricSource.Online(provider = "plugin")
+    if (payloadType != PluginLyricsPayloadType.STRUCTURED) {
+        val raw = rawTtml
+            .ifBlank { rawEnhancedLrc }
+            .ifBlank { rawMultiPersonEnhancedLrc }
+            .ifBlank { rawVerbatimLrc }
+            .ifBlank { rawPlainLrc }
+        return raw.takeIf { it.isNotBlank() }?.let {
+            LyricDocumentLoader.load(it, source)?.document
+        }
+    }
+
+    val sortedOriginal = original.sortedBy { it.start }
+    var hasAnyWordTiming = false
+    val docLines = sortedOriginal.mapIndexedNotNull { index, line ->
+        val text = line.text
+        if (text.isBlank()) return@mapIndexedNotNull null
+        val isWordTimed = line.hasExplicitWords && line.words.isNotEmpty()
+        val units = if (isWordTimed) {
+            hasAnyWordTiming = true
+            line.words.map { w ->
+                TextUnit(
+                    text = w.text,
+                    startMs = w.start,
+                    endMs = w.end.takeIf { it >= w.start },
+                    hasExplicitTiming = true
+                )
+            }
+        } else {
+            listOf(TextUnit(text = text, hasExplicitTiming = false))
+        }
+        val explicitEnd = line.end.takeIf { it > line.start }
+            ?: line.words.lastOrNull()?.end?.takeIf { it > line.start }
+        DocumentLine(
+            id = "plugin-$index",
+            startMs = line.start,
+            endMs = explicitEnd,
+            primary = Vocal(
+                id = "plugin-v-$index",
+                startMs = line.start,
+                endMs = explicitEnd,
+                units = units
+            )
+        )
+    }
+    if (docLines.isEmpty()) return null
+
+    val baseDoc = LyricDocument(
+        sourceFormat = if (hasAnyWordTiming) LyricFormat.ELRC else LyricFormat.LRC,
+        timingKind = if (hasAnyWordTiming) LyricTimingKind.WORD else LyricTimingKind.LINE,
+        xmlSpacePreserve = true,
+        metadata = LyricMetadata(
+            title = tags["ti"]?.takeIf { it.isNotBlank() },
+            artist = tags["ar"]?.takeIf { it.isNotBlank() },
+            album = tags["al"]?.takeIf { it.isNotBlank() }
+        ),
+        lines = docLines
+    )
+
+    val translationCandidates = translated.orEmpty().mapNotNull { line ->
+        val text = line.text.trim()
+        if (text.isBlank()) return@mapNotNull null
+        CompanionCandidate(
+            fileStartMs = line.start,
+            text = text
+        )
+    }
+    val romanCandidates = romanization.orEmpty().mapNotNull { line ->
+        val text = line.text.trim()
+        val parts = if (line.hasExplicitWords && line.words.isNotEmpty()) {
+            line.words.map { w ->
+                TrackPart(
+                    text = w.text,
+                    startMs = w.start,
+                    endMs = w.end.takeIf { it >= w.start }
+                )
+            }
+        } else {
+            emptyList()
+        }
+        if (text.isBlank() && parts.isEmpty()) return@mapNotNull null
+        CompanionCandidate(
+            fileStartMs = line.start,
+            text = text,
+            timedParts = parts
+        )
+    }
+
+    return OnlineCompanionMatcher.attachCandidates(
+        document = baseDoc,
+        translationCandidates = translationCandidates,
+        pronunciationCandidates = romanCandidates,
+        toleranceMs = OnlineCompanionMatcher.PLUGIN_STRUCTURED_TOLERANCE_MS
+    )
 }
-
-/** The matched result as parsed lines (structured payloads merged with translation/romanization). */
-internal fun PluginLyricsResult.exportLyricLines(): List<LyricLine> = toLyricLines()
-
-/**
- * Matches a full-line LRC ID/metadata tag such as `[ti:..]`, `[ar:..]`, `[al:..]`,
- * `[by:..]`, `[offset:0]`, `[length:..]`, `[language:..]`. The key starts with a
- * letter, which distinguishes these from timestamp tags like `[00:12.34]` (digit start),
- * so timed lyric/translation/romanization lines are preserved.
- */
-private val LRC_METADATA_TAG = Regex("""^\[[A-Za-z][A-Za-z0-9 _\-]*:[^\]]*]$""")
-
-/** Drops meaningless LRC metadata header lines so they are not written into a song's lyrics. */
-private fun String.stripLrcMetadataTags(): String =
-    lineSequence()
-        .filterNot { LRC_METADATA_TAG.matches(it.trim()) }
-        .joinToString("\n")
-        .trim()
 
 fun PluginLyricsResult.defaultRenderFormat(): PluginLyricsRenderFormat =
     effectiveRenderFormat(PluginLyricsRenderFormat.AUTO)
@@ -250,7 +348,7 @@ private fun PluginLyricsResult.effectiveRenderFormat(requested: PluginLyricsRend
         rawTtml.isNotBlank() -> PluginLyricsRenderFormat.TTML
         rawEnhancedLrc.isNotBlank() || rawMultiPersonEnhancedLrc.isNotBlank() -> PluginLyricsRenderFormat.ENHANCED_LRC
         rawVerbatimLrc.isNotBlank() -> PluginLyricsRenderFormat.WORD_LRC
-        original.any { it.words.size > 1 } -> PluginLyricsRenderFormat.ENHANCED_LRC
+        original.any { it.hasExplicitWords && it.words.isNotEmpty() } -> PluginLyricsRenderFormat.ENHANCED_LRC
         else -> PluginLyricsRenderFormat.PLAIN_LRC
     }
 }
@@ -271,155 +369,6 @@ private fun PluginLyricsResult.directRawFor(
     }
 }
 
-private fun PluginLyricsResult.toLyricLines(): List<LyricLine> {
-    if (payloadType != PluginLyricsPayloadType.STRUCTURED) {
-        val raw = rawTtml
-            .ifBlank { rawEnhancedLrc }
-            .ifBlank { rawMultiPersonEnhancedLrc }
-            .ifBlank { rawVerbatimLrc }
-            .ifBlank { rawPlainLrc }
-        return raw.takeIf { it.isNotBlank() }
-            ?.let { LrcParser.parse(it).lyrics }
-            .orEmpty()
-    }
-    return original.sortedBy { it.start }.mapNotNull { line ->
-        val text = line.text
-        if (text.isBlank()) return@mapNotNull null
-        val translation = translated.nearestLine(line.start)?.text?.trim()?.takeIf { it.isNotBlank() }
-        val roman = romanization.nearestLine(line.start)
-        val rawWords = line.words.map { LyricWord(it.text, it.start, it.end) }
-        val hasWordTiming = rawWords.size > 1 ||
-            (rawWords.size == 1 && !text.hasMultipleSingableUnits())
-        LyricLine(
-            timeMs = line.start,
-            text = text,
-            words = if (hasWordTiming) rawWords else emptyList(),
-            hasExplicitWordTiming = hasWordTiming,
-            translation = translation,
-            pronunciation = roman?.text?.trim()?.takeIf { it.isNotBlank() },
-            pronunciationWords = roman?.words.orEmpty().takeIf { it.size > 1 }?.map { LyricWord(it.text, it.start, it.end) }.orEmpty(),
-            endMs = line.end ?: rawWords.lastOrNull()?.endMs
-        )
-    }.stripWholeLineOnlyWordTiming()
-}
-
-private fun List<LyricLine>.renderPlainLrc(
-    tags: Map<String, String>,
-    options: PluginLyricsRenderOptions
-): String = buildString {
-    sortedBy { it.timeMs }.forEach { line ->
-        val text = line.text.trim()
-        if (text.isBlank()) return@forEach
-        appendLine("${line.timeMs.lrcTimestamp()}$text")
-        appendCompanions(line, options)
-    }
-}
-
-private fun List<LyricLine>.renderEnhancedLrc(
-    tags: Map<String, String>,
-    options: PluginLyricsRenderOptions
-): String = buildString {
-    sortedBy { it.timeMs }.forEach { line ->
-        val text = line.text.trim()
-        if (text.isBlank()) return@forEach
-        val words = line.words.takeIf { it.size > 1 }
-        if (words == null) {
-            appendLine("${line.timeMs.lrcTimestamp()}$text")
-        } else {
-            append(line.timeMs.lrcTimestamp())
-            words.forEach { word ->
-                append(word.startMs.enhancedTimestamp())
-                append(word.text)
-            }
-            val end = line.endMs ?: words.lastOrNull()?.endMs
-            if (end != null) append(end.enhancedTimestamp())
-            appendLine()
-        }
-        appendCompanions(line, options)
-    }
-}
-
-private fun List<LyricLine>.renderWordLrc(
-    tags: Map<String, String>,
-    options: PluginLyricsRenderOptions
-): String = buildString {
-    sortedBy { it.timeMs }.forEach { line ->
-        val text = line.text.trim()
-        if (text.isBlank()) return@forEach
-        val words = line.words.takeIf { it.size > 1 }
-        if (words == null) {
-            appendLine("${line.timeMs.lrcTimestamp()}$text")
-        } else {
-            words.forEach { word ->
-                append(word.startMs.lrcTimestamp())
-                append(word.text)
-            }
-            val end = line.endMs ?: words.lastOrNull()?.endMs
-            if (end != null) append(end.lrcTimestamp())
-            appendLine()
-        }
-        appendCompanions(line, options)
-    }
-}
-
-private fun List<LyricLine>.renderTtml(
-    tags: Map<String, String>,
-    options: PluginLyricsRenderOptions
-): String = buildString {
-    appendLine("""<?xml version="1.0" encoding="utf-8"?>""")
-    appendLine("""<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">""")
-    if (tags.isNotEmpty()) {
-        appendLine("  <head>")
-        appendLine("    <metadata>")
-        tags["ti"]?.takeIf { it.isNotBlank() }?.let { appendLine("""      <amll:meta xmlns:amll="http://www.example.com/ns/amll" key="musicName" value="${it.escapeXml()}"/>""") }
-        tags["ar"]?.takeIf { it.isNotBlank() }?.let { appendLine("""      <amll:meta xmlns:amll="http://www.example.com/ns/amll" key="artists" value="${it.escapeXml()}"/>""") }
-        tags["al"]?.takeIf { it.isNotBlank() }?.let { appendLine("""      <amll:meta xmlns:amll="http://www.example.com/ns/amll" key="album" value="${it.escapeXml()}"/>""") }
-        appendLine("    </metadata>")
-        appendLine("  </head>")
-    }
-    appendLine("  <body>")
-    appendLine("    <div>")
-    sortedBy { it.timeMs }.forEachIndexed { index, line ->
-        val text = line.text.trim()
-        if (text.isBlank()) return@forEachIndexed
-        val end = line.endMs ?: line.words.lastOrNull()?.endMs ?: (line.timeMs + 2_000L)
-        append("""      <p begin="${line.timeMs.ttmlTimestamp()}" end="${end.ttmlTimestamp()}" itunes:key="L$index">""")
-        val words = line.words.takeIf { it.size > 1 }
-        if (words == null) {
-            append(text.escapeXml())
-        } else {
-            words.forEach { word ->
-                append("""<span begin="${word.startMs.ttmlTimestamp()}" end="${word.endMs.ttmlTimestamp()}">${word.text.escapeXml()}</span>""")
-            }
-        }
-        if (options.includeRomanization) {
-            val roman = line.pronunciation?.takeIf { it.isNotBlank() }
-            if (roman != null) append("""<span ttm:role="x-romanization">${roman.escapeXml()}</span>""")
-        }
-        if (options.includeTranslation) {
-            val translation = line.translation?.takeIf { it.isNotBlank() }
-            if (translation != null) append("""<span ttm:role="x-translation">${translation.escapeXml()}</span>""")
-        }
-        appendLine("</p>")
-    }
-    appendLine("    </div>")
-    appendLine("  </body>")
-    append("</tt>")
-}
-
-private fun StringBuilder.appendCompanions(line: LyricLine, options: PluginLyricsRenderOptions) {
-    if (options.includeRomanization) {
-        line.pronunciation?.trim()?.takeIf { it.isNotBlank() }?.let { roman ->
-            appendLine("${line.timeMs.lrcTimestamp()}$roman")
-        }
-    }
-    if (options.includeTranslation) {
-        line.translation?.trim()?.takeIf { it.isNotBlank() }?.let { translation ->
-            appendLine("${line.timeMs.lrcTimestamp()}$translation")
-        }
-    }
-}
-
 fun PluginSongSearchResult.toPluginSongRequest(): PluginSongRequest =
     PluginSongRequest(
         id = id,
@@ -433,34 +382,6 @@ fun PluginSongSearchResult.toPluginSongRequest(): PluginSongRequest =
         fields = fields,
         internal = internal
     )
-
-private fun List<PluginLyricsLine>?.nearestLine(start: Long): PluginLyricsLine? =
-    this?.minByOrNull { kotlin.math.abs(it.start - start) }
-        ?.takeIf { kotlin.math.abs(it.start - start) <= 1500L }
-
-private fun Long.lrcTimestamp(): String {
-    val minutes = this / 60000
-    val seconds = (this % 60000) / 1000
-    val centis = (this % 1000) / 10
-    return "[%02d:%02d.%02d]".format(minutes, seconds, centis)
-}
-
-private fun Long.enhancedTimestamp(): String = lrcTimestamp().replace('[', '<').replace(']', '>')
-
-private fun Long.ttmlTimestamp(): String {
-    val hours = this / 3_600_000
-    val minutes = (this % 3_600_000) / 60_000
-    val seconds = (this % 60_000) / 1000
-    val millis = this % 1000
-    return "%02d:%02d:%02d.%03d".format(hours, minutes, seconds, millis)
-}
-
-private fun String.escapeXml(): String =
-    replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
 
 private fun String.toPayloadType(): PluginLyricsPayloadType? = when (trim()) {
     "structured", "STRUCTURED" -> PluginLyricsPayloadType.STRUCTURED
@@ -478,19 +399,33 @@ private fun JsonArray?.parseWordLines(): List<PluginLyricsLine> = this?.mapNotNu
     val end = line.longAt(1) ?: start
     val wordsArray = line.arrayAt(2)
     val text = line.stringAt(2)
-    val words = when {
-        wordsArray != null -> wordsArray.mapNotNull { wordElement ->
-            val word = wordElement as? JsonArray ?: return@mapNotNull null
-            PluginLyricsWord(
-                start = word.longAt(0) ?: start,
-                end = word.longAt(1) ?: end,
-                text = word.stringAt(2).orEmpty()
-            ).takeIf { it.text.isNotEmpty() }
+    when {
+        wordsArray != null -> {
+            val words = wordsArray.mapNotNull { wordElement ->
+                val word = wordElement as? JsonArray ?: return@mapNotNull null
+                PluginLyricsWord(
+                    start = word.longAt(0) ?: start,
+                    end = word.longAt(1) ?: end,
+                    text = word.stringAt(2).orEmpty()
+                ).takeIf { it.text.isNotEmpty() }
+            }
+            if (words.isEmpty()) null else PluginLyricsLine(
+                start = start,
+                end = end,
+                words = words,
+                lineText = null,
+                hasExplicitWords = true
+            )
         }
-        !text.isNullOrEmpty() -> listOf(PluginLyricsWord(start, end, text))
-        else -> emptyList()
+        !text.isNullOrEmpty() -> PluginLyricsLine(
+            start = start,
+            end = end,
+            words = emptyList(),
+            lineText = text,
+            hasExplicitWords = false
+        )
+        else -> null
     }
-    PluginLyricsLine(start, end, words).takeIf { words.isNotEmpty() }
 }.orEmpty()
 
 private fun JsonArray?.parseTextLines(): List<PluginLyricsLine> = this?.mapNotNull { element ->
@@ -498,7 +433,13 @@ private fun JsonArray?.parseTextLines(): List<PluginLyricsLine> = this?.mapNotNu
     val start = line.longAt(0) ?: return@mapNotNull null
     val end = line.longAt(1) ?: start
     val text = line.stringAt(2).orEmpty()
-    PluginLyricsLine(start, end, listOf(PluginLyricsWord(start, end, text))).takeIf { text.isNotBlank() }
+    if (text.isBlank()) null else PluginLyricsLine(
+        start = start,
+        end = end,
+        words = emptyList(),
+        lineText = text,
+        hasExplicitWords = false
+    )
 }.orEmpty()
 
 private fun JsonArray.longAt(index: Int): Long? =

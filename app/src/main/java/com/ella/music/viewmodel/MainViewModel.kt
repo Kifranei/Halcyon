@@ -63,6 +63,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
+    internal val lyricMatchSessionStore = PluginLyricsMatchSessionStore(viewModelScope)
 
     val repository = MusicRepository.getInstance(application)
     val settingsManager = SettingsManager.getInstance(application)

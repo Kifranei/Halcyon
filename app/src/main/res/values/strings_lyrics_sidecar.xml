@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyric_sidecar_destination_title">保存位置</string>
-    <string name="lyric_sidecar_destination_embedded">写入歌曲文件</string>
-    <string name="lyric_sidecar_destination_lrc">保存为外置 .LRC</string>
-    <string name="lyric_sidecar_destination_ttml">保存为外置 .TTML</string>
-    <string name="lyric_sidecar_destination_hint">保存为与歌曲同目录、同名的歌词文件，不会修改音频文件（保留修改日期）。</string>
+    <string name="lyric_sidecar_destination_embedded">内嵌标签</string>
+    <string name="lyric_sidecar_destination_lrc">LRC 文件</string>
+    <string name="lyric_sidecar_destination_ttml">TTML 文件</string>
+    <string name="lyric_sidecar_destination_hint">同目录同名保存，音频不变</string>
     <string name="lyric_sidecar_save_lrc">保存 .LRC 歌词文件</string>
     <string name="lyric_sidecar_save_ttml">保存 .TTML 歌词文件</string>
     <string name="lyric_sidecar_saved">已保存：%1$s</string>

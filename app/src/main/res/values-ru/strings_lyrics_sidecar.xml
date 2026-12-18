@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyric_sidecar_destination_title">Сохранить в</string>
-    <string name="lyric_sidecar_destination_embedded">Записать в файл трека</string>
-    <string name="lyric_sidecar_destination_lrc">Сохранить как внешний .LRC</string>
-    <string name="lyric_sidecar_destination_ttml">Сохранить как внешний .TTML</string>
-    <string name="lyric_sidecar_destination_hint">Сохраняется как файл текста с тем же именем в папке трека. Аудиофайл не изменяется, поэтому дата изменения сохраняется.</string>
+    <string name="lyric_sidecar_destination_embedded">В тег</string>
+    <string name="lyric_sidecar_destination_lrc">Файл LRC</string>
+    <string name="lyric_sidecar_destination_ttml">Файл TTML</string>
+    <string name="lyric_sidecar_destination_hint">Сохраняется рядом с треком; аудиофайл не меняется</string>
     <string name="lyric_sidecar_save_lrc">Сохранить файл текста .LRC</string>
     <string name="lyric_sidecar_save_ttml">Сохранить файл текста .TTML</string>
     <string name="lyric_sidecar_saved">Сохранено: %1$s</string>

@@ -402,7 +402,7 @@ internal object LrcDocumentReader {
             fileOffsetMs = fileOffsetMs,
             agents = agents.values.toList(),
             lines = lines,
-            isSynthesizedFromAdapter = false
+            isPlainTextFallback = false
         )
 
         return LrcReadOutcome.Parsed(

@@ -1,8 +1,13 @@
 package com.ella.music.data.netease
 
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.OnlineCompanionMatcher
+import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.export.DocumentWriteOptions
+import com.ella.music.data.lyrics.export.ExportFormat
+import com.ella.music.data.lyrics.export.ExportPlanner
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.model.Song
-import com.ella.music.data.parser.EllaLyricsParser
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Base64
@@ -56,22 +61,19 @@ internal fun offlineNeteaseTags(detail: JSONObject, song: Song, lyrics: NeteaseL
 }
 
 internal fun offlineNeteaseTtml(lyrics: NeteaseLyrics): String? {
-    val lines = mergeOnlineLyricCompanions(EllaLyricsParser.parse(lyrics.original).lyrics, lyrics.translation, lyrics.pronunciation)
-    if (lines.isEmpty()) return null
-    fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
-    fun time(ms: Long) = "${ms / 1000}.${(ms % 1000).toString().padStart(3, '0')}s"
-    return buildString {
-        append("<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\"><body><div>")
-        lines.forEachIndexed { index, line ->
-            val end = line.endMs ?: lines.getOrNull(index + 1)?.timeMs ?: (line.timeMs + 5000)
-            append("<p xml:space=\"preserve\" begin=\"${time(line.timeMs)}\" end=\"${time(end)}\">")
-            if (line.words.isEmpty()) append(escape(line.text)) else line.words.forEach { word ->
-                append("<span begin=\"${time(word.startMs)}\" end=\"${time(word.endMs)}\">${escape(word.text)}</span>")
-            }
-            line.translation?.takeIf { it.isNotBlank() }?.let { append("<span ttm:role=\"x-translation\">${escape(it)}</span>") }
-            line.pronunciation?.takeIf { it.isNotBlank() }?.let { append("<span ttm:role=\"x-roman\">${escape(it)}</span>") }
-            append("</p>")
-        }
-        append("</div></body></tt>")
-    }
+    val source = LyricSource.Online(provider = "netease")
+    val loaded = LyricDocumentLoader.loadOnlineWithCompanions(
+        rawLyrics = lyrics.original,
+        onlineTranslation = lyrics.translation.takeIf { it.isNotBlank() },
+        onlinePronunciation = lyrics.pronunciation.takeIf { it.isNotBlank() },
+        source = source,
+        toleranceMs = OnlineCompanionMatcher.DEFAULT_ONLINE_TOLERANCE_MS
+    ) ?: return null
+    val doc = loaded.document.copy(xmlSpacePreserve = true)
+    if (doc.lines.isEmpty()) return null
+    return ExportPlanner.generateAndVerify(
+        document = doc,
+        format = ExportFormat.TTML,
+        options = DocumentWriteOptions()
+    )?.text?.takeIf { it.isNotBlank() }
 }

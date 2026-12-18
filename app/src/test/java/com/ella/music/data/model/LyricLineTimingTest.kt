@@ -35,7 +35,7 @@ class LyricLineTimingTest {
     }
 
     /**
-     * Updated in PR3: explicit-end TTML background-only lines (e.g. split multi-background vocals
+     * explicit-end TTML background-only lines (e.g. split multi-background vocals
      * that span across the start of the next line) must retain their explicit end timestamp rather
      * than being truncated at `nextLineStartMs`.
      */

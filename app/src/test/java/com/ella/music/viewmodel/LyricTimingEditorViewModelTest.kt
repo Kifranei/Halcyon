@@ -6,11 +6,15 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.ella.music.R
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.document.LyricFormat
+import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.ui.components.ExternalLyricsReadTarget
 import com.ella.music.ui.components.LyricTimingEditorLauncher
 import com.ella.music.ui.components.localFilePathOrNull
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -27,7 +31,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], application = Application::class)
@@ -47,13 +50,14 @@ class LyricTimingEditorViewModelTest {
         fileName = File(path).name
     )
 
-    private fun drainMainLooperUntil(predicate: () -> Boolean) {
+    private fun drainMainLooperUntil(vm: LyricTimingEditorViewModel, predicate: () -> Boolean) {
         val looper = Shadows.shadowOf(android.os.Looper.getMainLooper())
         repeat(200) {
             looper.idle()
             if (predicate()) return
             Thread.sleep(10)
         }
+        throw AssertionError("Timed out waiting for editor state; current state=${vm.uiState.value}")
     }
 
     @Test
@@ -82,7 +86,7 @@ class LyricTimingEditorViewModelTest {
             writeSongTags = { _, _ -> Result.success(Unit) }
         )
 
-        drainMainLooperUntil { vm.uiState.value.isLoading }
+        drainMainLooperUntil(vm) { vm.uiState.value.isLoading }
         assertTrue(vm.uiState.value.isLoading)
         assertFalse(vm.uiState.value.editState.isBlankDraftMode)
 
@@ -95,7 +99,7 @@ class LyricTimingEditorViewModelTest {
         assertEquals(EditorDialogState.None, vm.uiState.value.dialog)
 
         gate.complete(ExternalLyricsReadTarget(song = song, copiedToCache = false))
-        drainMainLooperUntil { !vm.uiState.value.isLoading }
+        drainMainLooperUntil(vm) { !vm.uiState.value.isLoading }
 
         assertFalse(vm.uiState.value.isLoading)
         assertFalse(vm.uiState.value.editState.isBlankDraftMode)
@@ -128,7 +132,7 @@ class LyricTimingEditorViewModelTest {
             writeSongTags = { _, _ -> Result.success(Unit) }
         )
 
-        drainMainLooperUntil { vm.uiState.value.isLoading }
+        drainMainLooperUntil(vm) { vm.uiState.value.isLoading }
         assertTrue(vm.uiState.value.isLoading)
         assertFalse(vm.uiState.value.editState.isBlankDraftMode)
 
@@ -136,7 +140,7 @@ class LyricTimingEditorViewModelTest {
         assertEquals("", vm.uiState.value.editState.draftRawText)
 
         gate.complete(ExternalLyricsReadTarget(song = song, copiedToCache = false))
-        drainMainLooperUntil { !vm.uiState.value.isLoading }
+        drainMainLooperUntil(vm) { !vm.uiState.value.isLoading }
 
         assertFalse(vm.uiState.value.isLoading)
         assertTrue(vm.uiState.value.editState.isBlankDraftMode)
@@ -173,7 +177,7 @@ class LyricTimingEditorViewModelTest {
             writeSongTags = { _, _ -> Result.success(Unit) }
         )
 
-        drainMainLooperUntil { vm.uiState.value.isLoading }
+        drainMainLooperUntil(vm) { vm.uiState.value.isLoading }
         vm.requestBack()
         val event = withTimeout(1_000L) { vm.events.first() }
         assertEquals(EditorUiEvent.Finish, event)
@@ -202,12 +206,12 @@ class LyricTimingEditorViewModelTest {
             audioTagRepository = MusicRepository(app).tagRepository,
             writeSongTags = { _, _ -> Result.success(Unit) }
         )
-        drainMainLooperUntil { !newVm.uiState.value.isLoading }
+        drainMainLooperUntil(newVm) { !newVm.uiState.value.isLoading }
         newVm.updateDraftRawText("New line")
         newVm.confirmBlankDraft()
         newVm.stampStartAt(1_000L)
         newVm.requestSaveOriginal()
-        drainMainLooperUntil { newVm.uiState.value.dialog is EditorDialogState.ReadOnlyTargetChoice }
+        drainMainLooperUntil(newVm) { newVm.uiState.value.dialog is EditorDialogState.ReadOnlyTargetChoice }
         val newDialog = newVm.uiState.value.dialog as EditorDialogState.ReadOnlyTargetChoice
         assertTrue(newDialog.isNewLyrics)
 
@@ -226,10 +230,10 @@ class LyricTimingEditorViewModelTest {
             audioTagRepository = MusicRepository(app).tagRepository,
             writeSongTags = { _, _ -> Result.success(Unit) }
         )
-        drainMainLooperUntil { !cacheVm.uiState.value.isLoading }
+        drainMainLooperUntil(cacheVm) { !cacheVm.uiState.value.isLoading }
         cacheVm.shiftSelected(100L)
         cacheVm.requestSaveOriginal()
-        drainMainLooperUntil { cacheVm.uiState.value.dialog is EditorDialogState.ReadOnlyTargetChoice }
+        drainMainLooperUntil(cacheVm) { cacheVm.uiState.value.dialog is EditorDialogState.ReadOnlyTargetChoice }
         val cacheDialog = cacheVm.uiState.value.dialog as EditorDialogState.ReadOnlyTargetChoice
         assertFalse(cacheDialog.isNewLyrics)
     }
@@ -277,7 +281,7 @@ class LyricTimingEditorViewModelTest {
             writeSongTags = { _, _ -> Result.success(Unit) }
         )
 
-        drainMainLooperUntil { !vm.uiState.value.isLoading }
+        drainMainLooperUntil(vm) { !vm.uiState.value.isLoading }
         assertFalse(vm.uiState.value.editState.isBlankDraftMode)
         assertFalse(vm.uiState.value.isCacheCopyReadOnly)
         assertEquals(1, vm.uiState.value.editState.document.lines.size)
@@ -312,7 +316,7 @@ class LyricTimingEditorViewModelTest {
             writeSongTags = { _, _ -> Result.success(Unit) }
         )
 
-        drainMainLooperUntil { !vm.uiState.value.isLoading }
+        drainMainLooperUntil(vm) { !vm.uiState.value.isLoading }
         val event = withTimeout(1_000L) { vm.events.first() }
         assertEquals(
             EditorUiEvent.ToastText(
@@ -321,5 +325,65 @@ class LyricTimingEditorViewModelTest {
             ),
             event
         )
+    }
+
+    @Test
+    fun forceOverwriteQrcToTtml_updatesDocumentSourceFormatAndClearsUnsavedState() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        )
+        val dir = tempFolder.newFolder("qrc_bom_overwrite")
+        val audioFile = File(dir, "bom-qrc.flac").apply { writeBytes(byteArrayOf(0)) }
+        val qrcText = "[1000,1000]FIRST(1000,1000)\n[2500,1200]SECOND(2500,1200)"
+        val lrcFile = File(dir, "bom-qrc.lrc").apply {
+            writeBytes(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + qrcText.toByteArray(Charsets.UTF_8))
+        }
+
+        val song = testSong(audioFile.absolutePath)
+        val vm = LyricTimingEditorViewModel(app)
+        val musicRepo = MusicRepository(app)
+        vm.initialize(
+            song = song,
+            resolveReadTarget = { ExternalLyricsReadTarget(song = song, copiedToCache = false) },
+            preferEmbeddedLyrics = false,
+            preferTtml = null,
+            musicRepository = musicRepo,
+            audioTagRepository = musicRepo.tagRepository,
+            writeSongTags = { _, _ -> Result.success(Unit) }
+        )
+
+        drainMainLooperUntil(vm) { !vm.uiState.value.isLoading }
+        assertEquals(LyricFormat.QRC, vm.uiState.value.editState.document.sourceFormat)
+        assertEquals(2, vm.uiState.value.editState.document.lines.size)
+        assertEquals("FIRST", vm.uiState.value.editState.document.lines[0].primary?.fullText())
+        assertEquals("SECOND", vm.uiState.value.editState.document.lines[1].primary?.fullText())
+
+        val secondLineId = vm.uiState.value.editState.document.lines[1].id
+        vm.updateWordText(secondLineId, 0, "SECOND789")
+        assertTrue(vm.uiState.value.editState.hasUnsavedChanges)
+
+        vm.requestSaveOriginal()
+        drainMainLooperUntil(vm) { vm.uiState.value.dialog is EditorDialogState.LossyOverwriteConfirm }
+        val confirmDialog = vm.uiState.value.dialog as EditorDialogState.LossyOverwriteConfirm
+        assertTrue(com.ella.music.data.lyrics.edit.OverwriteRisk.EXTERNAL_EXTENSION_MISMATCH in confirmDialog.decision.overwriteRisks)
+
+        vm.confirmForceOverwrite(confirmDialog.decision)
+        drainMainLooperUntil(vm) { !vm.uiState.value.isSaving && vm.uiState.value.dialog == EditorDialogState.None }
+
+        assertEquals(LyricFormat.TTML, vm.uiState.value.editState.document.sourceFormat)
+        assertFalse(vm.uiState.value.editState.hasUnsavedChanges)
+
+        val reloaded = LyricDocumentLoader.load(
+            lrcFile.readText(Charsets.UTF_8),
+            LyricSource.ExternalFile(lrcFile.absolutePath, lrcFile.name)
+        )!!
+        assertEquals(LyricFormat.TTML, reloaded.document.sourceFormat)
+        assertEquals(listOf("FIRST", "SECOND789"), reloaded.document.lines.map { it.primary?.fullText() })
+        assertEquals(1000L, reloaded.document.lines[0].startMs)
+        assertEquals(2000L, reloaded.document.lines[0].endMs)
+        assertEquals(2500L, reloaded.document.lines[1].startMs)
+        assertEquals(3700L, reloaded.document.lines[1].endMs)
     }
 }

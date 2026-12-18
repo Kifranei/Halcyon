@@ -18,13 +18,12 @@ import com.ella.music.data.lyrics.export.ExportRequest
 import com.ella.music.data.lyrics.export.TargetState
 import com.ella.music.data.lyrics.lrc.LrcDocumentReader
 import com.ella.music.data.lyrics.lrc.LrcReadOutcome
-import com.ella.music.data.parser.LrcParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class Phase5ProjectionRegressionTest {
+class LrcSameTimestampGroupingTest {
 
     @Test
     fun insertingOrDeletingThreeLineGroupDoesNotAlterOtherTwoLineGroups() {
@@ -41,9 +40,9 @@ class Phase5ProjectionRegressionTest {
             [00:05.00]就算风向改变
         """.trimIndent()
 
-        val withoutTriple = LrcParser.parse(baseLines).lyrics
-        val withTripleAtEnd = LrcParser.parse("$baseLines\n$threeLineGroup").lyrics
-        val withTripleAtStart = LrcParser.parse(
+        val withoutTriple = loadAndProjectLyrics(baseLines).lyrics
+        val withTripleAtEnd = loadAndProjectLyrics("$baseLines\n$threeLineGroup").lyrics
+        val withTripleAtStart = loadAndProjectLyrics(
             """
             [00:00.00]風が変わっても
             [00:00.00]かぜがかわっても
@@ -77,7 +76,7 @@ class Phase5ProjectionRegressionTest {
 
     @Test
     fun vietnameseFirstAndChineseSecondPreservesOrderWithoutWordTiming() {
-        val plainVietnamese = LrcParser.parse(
+        val plainVietnamese = loadAndProjectLyrics(
             """
             [00:10.00]Khi màn đêm vừa buông
             [00:10.00]当夜幕降临
@@ -87,7 +86,7 @@ class Phase5ProjectionRegressionTest {
         assertEquals("当夜幕降临", plainVietnamese.translation)
         assertNull(plainVietnamese.pronunciation)
 
-        val asciiVietnamese = LrcParser.parse(
+        val asciiVietnamese = loadAndProjectLyrics(
             """
             [00:20.00]Noi vuc sau khong ten
             [00:20.00]在无名的深渊里
@@ -100,7 +99,7 @@ class Phase5ProjectionRegressionTest {
 
     @Test
     fun singleExplicitWordTimedLineBeatsEarlierUntimedOrLineEndCompanion() {
-        val singleUnitBeatsUntimed = LrcParser.parse(
+        val singleUnitBeatsUntimed = loadAndProjectLyrics(
             """
             [00:01.00]你好
             [00:01.00]<00:01.00>Hello<00:02.00>
@@ -110,7 +109,7 @@ class Phase5ProjectionRegressionTest {
         assertEquals("你好", singleUnitBeatsUntimed.translation)
         assertEquals(2000L, singleUnitBeatsUntimed.endMs)
 
-        val standaloneEndDoesNotCountAsWordTimed = LrcParser.parse(
+        val standaloneEndDoesNotCountAsWordTimed = loadAndProjectLyrics(
             """
             [00:01.00]First line
             [00:02.00]
@@ -121,7 +120,7 @@ class Phase5ProjectionRegressionTest {
         assertEquals("Second line", standaloneEndDoesNotCountAsWordTimed.translation)
         assertEquals(2000L, standaloneEndDoesNotCountAsWordTimed.endMs)
 
-        val wordTimedBeatsStandaloneEnd = LrcParser.parse(
+        val wordTimedBeatsStandaloneEnd = loadAndProjectLyrics(
             """
             [00:01.00]翻译在前
             [00:02.00]
@@ -134,7 +133,7 @@ class Phase5ProjectionRegressionTest {
 
     @Test
     fun linesTenMsApartOrCollidingOnlyAfterOffsetClampDoNotMerge() {
-        val tenMsApart = LrcParser.parse(
+        val tenMsApart = loadAndProjectLyrics(
             """
             [00:01.000]First line
             [00:01.010]Second line
@@ -144,7 +143,7 @@ class Phase5ProjectionRegressionTest {
         assertEquals(listOf(1000L, 1010L), tenMsApart.map { it.timeMs })
         assertEquals(listOf<String?>(null, null), tenMsApart.map { it.translation })
 
-        val offsetClamped = LrcParser.parse(
+        val offsetClamped = loadAndProjectLyrics(
             """
             [offset:2000]
             [00:00.500]First before clamp
@@ -156,7 +155,7 @@ class Phase5ProjectionRegressionTest {
         assertEquals(listOf(0L, 0L), offsetClamped.map { it.timeMs })
         assertEquals(listOf<String?>(null, null), offsetClamped.map { it.translation })
 
-        val nonAdjacentSameTimestamp = LrcParser.parse(
+        val nonAdjacentSameTimestamp = loadAndProjectLyrics(
             """
             [00:01.00]Primary
             [00:02.00]Middle
@@ -171,7 +170,7 @@ class Phase5ProjectionRegressionTest {
 
     @Test
     fun distinctAgentsAndDualWordTimedRowsStayIndependentEvenWhenRomajiShaped() {
-        val duet = LrcParser.parse(
+        val duet = loadAndProjectLyrics(
             """
             [00:01.00]v2: ku ra ki ma i
             [00:01.00]v1: 倉木麻衣
@@ -182,7 +181,7 @@ class Phase5ProjectionRegressionTest {
         assertEquals(listOf("ku ra ki ma i", "倉木麻衣"), duet.map { it.text })
         assertTrue(duet.all { it.pronunciation == null && it.translation == null })
 
-        val dualWordTimed = LrcParser.parse(
+        val dualWordTimed = loadAndProjectLyrics(
             """
             [00:01.00]<00:01.00>倉<00:01.30>木<00:01.60>麻<00:01.90>衣<00:02.20>
             [00:01.00]<00:01.00>ku <00:01.30>ra <00:01.60>ki <00:01.90>ma <00:02.20>i<00:02.50>
@@ -194,24 +193,24 @@ class Phase5ProjectionRegressionTest {
     }
 
     @Test
-    fun pronunciationRecognitionMatchesSchemeCAndThreeLineRules() {
-        val pureKana = LrcParser.parse("[00:01.00]倉木麻衣\n[00:01.00]くらき まい").lyrics.single()
+    fun pronunciationRecognitionUsesTwoAndThreeLineRules() {
+        val pureKana = loadAndProjectLyrics("[00:01.00]倉木麻衣\n[00:01.00]くらき まい").lyrics.single()
         assertEquals("くらき まい", pureKana.pronunciation)
         assertNull(pureKana.translation)
 
-        val tonedPinyin = LrcParser.parse("[00:01.00]你好\n[00:01.00]nǐ hǎo").lyrics.single()
+        val tonedPinyin = loadAndProjectLyrics("[00:01.00]你好\n[00:01.00]nǐ hǎo").lyrics.single()
         assertEquals("nǐ hǎo", tonedPinyin.pronunciation)
         assertNull(tonedPinyin.translation)
 
-        val spacedRomaji = LrcParser.parse("[00:01.00]倉木麻衣\n[00:01.00]ku ra ki ma i").lyrics.single()
+        val spacedRomaji = loadAndProjectLyrics("[00:01.00]倉木麻衣\n[00:01.00]ku ra ki ma i").lyrics.single()
         assertEquals("ku ra ki ma i", spacedRomaji.pronunciation)
         assertNull(spacedRomaji.translation)
 
-        val unspacedRomajiLongToken = LrcParser.parse("[00:01.00]風変\n[00:01.00]kaze ga kawattemo").lyrics.single()
+        val unspacedRomajiLongToken = loadAndProjectLyrics("[00:01.00]風変\n[00:01.00]kaze ga kawattemo").lyrics.single()
         assertEquals("kaze ga kawattemo", unspacedRomajiLongToken.pronunciation)
         assertNull(unspacedRomajiLongToken.translation)
 
-        val threeLineMixed = LrcParser.parse(
+        val threeLineMixed = loadAndProjectLyrics(
             """
             [00:21.853] <00:21.853>覚<00:22.261>醒 <00:22.719>READY <00:23.379>OK <00:23.935>
             [00:21.853]ka ku se i READY OK
@@ -222,11 +221,11 @@ class Phase5ProjectionRegressionTest {
         assertEquals("ka ku se i READY OK", threeLineMixed.pronunciation)
         assertEquals("该觉醒了 Ready，ok？", threeLineMixed.translation)
 
-        val goodNight = LrcParser.parse("[00:01.00]おやすみ\n[00:01.00]Good night").lyrics.single()
+        val goodNight = loadAndProjectLyrics("[00:01.00]おやすみ\n[00:01.00]Good night").lyrics.single()
         assertNull(goodNight.pronunciation)
         assertEquals("Good night", goodNight.translation)
 
-        val meToo = LrcParser.parse("[00:01.00]私も\n[00:01.00]me too").lyrics.single()
+        val meToo = loadAndProjectLyrics("[00:01.00]私も\n[00:01.00]me too").lyrics.single()
         assertNull(meToo.pronunciation)
         assertEquals("me too", meToo.translation)
     }
@@ -302,7 +301,7 @@ class Phase5ProjectionRegressionTest {
             )
         )
 
-        val projected = LegacyLyricsProjection.toLegacyResult(doc)!!
+        val projected = projectDocumentForTest(doc)!!
         val line = projected.lyrics.single()
         assertEquals("花火", line.text)
         assertEquals("hanabi", line.pronunciation)
@@ -329,7 +328,7 @@ class Phase5ProjectionRegressionTest {
                 )
             )
         )
-        val singleProjected = LegacyLyricsProjection.toLegacyResult(bgBeforeMainDoc)!!.lyrics
+        val singleProjected = projectDocumentForTest(bgBeforeMainDoc)!!.lyrics
         assertEquals(2, singleProjected.size)
         assertEquals("Main", singleProjected[0].text)
         assertNull(singleProjected[0].backgroundText)
@@ -358,7 +357,7 @@ class Phase5ProjectionRegressionTest {
                 )
             )
         )
-        val pairProjected = LegacyLyricsProjection.toLegacyResult(twoLineWithStandaloneBg)!!.lyrics
+        val pairProjected = projectDocumentForTest(twoLineWithStandaloneBg)!!.lyrics
         assertEquals(2, pairProjected.size)
         assertEquals("覚醒", pairProjected[0].text)
         assertNull(pairProjected[0].pronunciation)
@@ -370,7 +369,7 @@ class Phase5ProjectionRegressionTest {
 
     @Test
     fun sameTimestampMergeDoesNotSpliceFieldsFromDifferentBackgrounds() {
-        val lyrics = LrcParser.parse(
+        val lyrics = loadAndProjectLyrics(
             """
             [00:01]Main
             [bg:Echo]

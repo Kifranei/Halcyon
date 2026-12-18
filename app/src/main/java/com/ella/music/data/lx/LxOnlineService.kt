@@ -54,6 +54,27 @@ data class LxOnlineSong(
     val sourceMetadata: Map<String, String> = emptyMap()
 )
 
+data class LxLyricPayload(
+    val original: String,
+    val translation: String = ""
+)
+
+internal fun formatLxLyricsForDownload(payload: LxLyricPayload?): String? {
+    val original = payload?.original?.takeIf { it.isNotBlank() } ?: return null
+    val translation = payload.translation.takeIf { it.isNotBlank() } ?: return original
+    val loaded = com.ella.music.data.lyrics.LyricDocumentLoader.loadOnlineWithCompanions(
+        rawLyrics = original,
+        onlineTranslation = translation,
+        onlinePronunciation = null,
+        source = com.ella.music.data.lyrics.document.LyricSource.Online(provider = "lx"),
+        toleranceMs = com.ella.music.data.lyrics.OnlineCompanionMatcher.DEFAULT_ONLINE_TOLERANCE_MS
+    ) ?: return original
+    return com.ella.music.data.lyrics.export.ExportPlanner.generateAndVerify(
+        document = loaded.document,
+        format = com.ella.music.data.lyrics.export.ExportFormat.LRC
+    )?.text?.takeIf { it.isNotBlank() } ?: original
+}
+
 internal const val MAX_LX_SOURCE_BYTES = 9_000_000L
 
 internal fun InputStream.readLxSourceText(): String = readUtf8Bounded(MAX_LX_SOURCE_BYTES)
@@ -937,13 +958,13 @@ class LxOnlineService internal constructor(
         }
     }
 
-    suspend fun fetchLyrics(item: LxOnlineSong, sourceScript: String = ""): String? = withContext(Dispatchers.IO) {
+    suspend fun fetchLyrics(item: LxOnlineSong, sourceScript: String = ""): LxLyricPayload? = withContext(Dispatchers.IO) {
         if (sourceScript.isNotBlank()) {
             runCatching {
                 LxUserApiRuntime(context, sourceHttpClient).use { runtime ->
                     runtime.requestLyric(item, sourceScript, extractSourceName(sourceScript))
                 }
-            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+            }.getOrNull()?.takeIf { it.original.isNotBlank() }?.let { return@withContext it }
         }
         when (item.source) {
             LxSearchPlatform.Kuwo.source -> fetchKuwoLyric(item.songmid)
@@ -960,7 +981,7 @@ class LxOnlineService internal constructor(
         val playable = resolvePlayableSong(item, sourceScript)
         val downloaded = downloadAudioToFile(playable, targetFile)
         val actualFile = File(downloaded.path)
-        val lyrics = runCatching { fetchLyrics(item, sourceScript) }.getOrNull()
+        val lyrics = formatLxLyricsForDownload(runCatching { fetchLyrics(item, sourceScript) }.getOrNull())
         val coverBytes = item.coverUrl.takeIf { it.startsWith("http") }?.let { url ->
             runCatching {
                 client.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build())
@@ -1069,7 +1090,7 @@ class LxOnlineService internal constructor(
         }
     }
 
-    private fun fetchKuwoLyric(songmid: String): String? {
+    private fun fetchKuwoLyric(songmid: String): LxLyricPayload? {
         if (songmid.isBlank()) return null
         val request = Request.Builder()
             .url("https://www.kuwo.cn/newh5/singles/songinfoandlrc?musicId=$songmid")
@@ -1088,12 +1109,14 @@ class LxOnlineService internal constructor(
                     val seconds = time % 60.0
                     val text = item.optString("lineLyric").trim()
                     if (text.isBlank()) "" else String.format(java.util.Locale.US, "[%02d:%05.2f]%s", minutes, seconds, text)
-                }.filter { it.isNotBlank() }.joinToString("\n").takeIf { it.isNotBlank() }
+                }.filter { it.isNotBlank() }.joinToString("\n").takeIf { it.isNotBlank() }?.let {
+                    LxLyricPayload(original = it)
+                }
             }
         }.getOrNull()
     }
 
-    private fun fetchNeteaseLyric(songmid: String): String? {
+    private fun fetchNeteaseLyric(songmid: String): LxLyricPayload? {
         if (songmid.isBlank()) return null
         val request = Request.Builder()
             .url("https://music.163.com/api/song/lyric?id=$songmid&lv=-1&tv=-1")
@@ -1106,7 +1129,8 @@ class LxOnlineService internal constructor(
                 val root = JSONObject(response.body?.string().orEmpty())
                 val original = root.optJSONObject("lrc")?.optString("lyric").orEmpty()
                 val translation = root.optJSONObject("tlyric")?.optString("lyric").orEmpty()
-                listOf(original, translation).filter { it.isNotBlank() }.joinToString("\n").takeIf { it.isNotBlank() }
+                if (original.isBlank()) return@use null
+                LxLyricPayload(original = original, translation = translation)
             }
         }.getOrNull()
     }

@@ -173,7 +173,7 @@ public final class LxUserApiRuntime implements AutoCloseable {
         return url;
     }
 
-    public String requestLyric(LxOnlineSong item, String script, String sourceName) throws Exception {
+    public LxLyricPayload requestLyric(LxOnlineSong item, String script, String sourceName) throws Exception {
         JSONObject info = load(script, sourceName, sourceName, "");
         JSONObject sources = info == null ? null : info.optJSONObject("sources");
         String sourceKey = selectSourceKey(sources, item.getSource(), "lyric");
@@ -215,10 +215,7 @@ public final class LxUserApiRuntime implements AutoCloseable {
         if (lyric.isEmpty()) {
             throw new IllegalStateException("源没有返回歌词");
         }
-        if (translation != null && !translation.isEmpty()) {
-            return lyric + "\n" + translation;
-        }
-        return lyric;
+        return new LxLyricPayload(lyric, translation == null ? "" : translation);
     }
 
     static String selectSourceKey(JSONObject sources, String preferred, String action) {
