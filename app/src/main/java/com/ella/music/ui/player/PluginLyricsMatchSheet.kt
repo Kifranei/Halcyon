@@ -269,7 +269,7 @@ internal fun PluginLyricsMatchSheet(
             }
         }
 
-    suspend fun commitVerifiedPlan(plan: PluginWritePlan, skipTargetReinspect: Boolean = false) {
+    suspend fun commitVerifiedPlan(plan: PluginWritePlan) {
         val currentSession = sessionStore.state.value
         val currentCandidate = currentSession?.selectedCandidate
         val currentOptions = currentSession?.let {
@@ -279,9 +279,7 @@ internal fun PluginLyricsMatchSheet(
                 includeRomanization = it.includeRomanization
             )
         }
-        // Immediate writes reuse the inspection from preparation. Confirmation and system
-        // permission callbacks must re-read the target after the user has had time to change it.
-        val currentSnapshot = if (skipTargetReinspect) plan.targetSnapshot else withContext(Dispatchers.IO) {
+        val currentSnapshot = withContext(Dispatchers.IO) {
             when (plan.target) {
                 is PluginWriteTarget.Sidecar ->
                     LyricsSidecarStorage.reinspectForCommit(context, plan.targetSnapshot.target)
@@ -387,7 +385,7 @@ internal fun PluginLyricsMatchSheet(
                                         if (safOutcome.plan.requiresConfirmation) {
                                             sessionStore.setPendingWritePlan(safOutcome.plan)
                                         } else {
-                                            commitVerifiedPlan(safOutcome.plan, skipTargetReinspect = true)
+                                            commitVerifiedPlan(safOutcome.plan)
                                         }
                                         return
                                     }
@@ -466,7 +464,7 @@ internal fun PluginLyricsMatchSheet(
                         if (outcome.plan.requiresConfirmation) {
                             sessionStore.setPendingWritePlan(outcome.plan)
                         } else {
-                            commitVerifiedPlan(outcome.plan, skipTargetReinspect = true)
+                            commitVerifiedPlan(outcome.plan)
                         }
                     }
                 }
