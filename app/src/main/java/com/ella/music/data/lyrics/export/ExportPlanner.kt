@@ -146,7 +146,7 @@ internal object ExportPlanner {
 
     private data class VerifiedWrite(
         val result: FormatWriteResult,
-        val reparsed: LyricDocument?
+        val reparsed: LyricDocument
     )
 
     fun planExport(
@@ -206,10 +206,7 @@ internal object ExportPlanner {
             writer = writer
         ) ?: return null
         val result = verified.result
-        val lostAllPlayable = filteredDoc.isPlayable() && verified.reparsed?.isPlayable() != true
-        if (result.emittedLineCount <= 0 || result.text.isBlank() || lostAllPlayable) {
-            return null
-        }
+        if (filteredDoc.isPlayable() && !verified.reparsed.isPlayable()) return null
         val impact = buildImpactSummary(
             losses = result.losses,
             blockingFindings = blockingFindings,
@@ -241,7 +238,6 @@ internal object ExportPlanner {
                 ?: return ExportPlan.GenerationFailed
             val allReasons = mergeReasons(sourceReasons, CopyReason.FORMAT_NOT_WRITABLE_IN_PLACE)
             val impact = buildImpactSummary(ttmlVerified.result.losses, blockingFindings, hasSourceRisk = sourceReasons.isNotEmpty())
-            val allowForce = canWriteOriginalTarget && ttmlVerified.result.emittedLineCount > 0
             return ExportPlan.OfferCopy(
                 output = PreparedOutput(
                     format = ExportFormat.TTML,
@@ -252,8 +248,8 @@ internal object ExportPlanner {
                 reason = allReasons.first(),
                 secondaryReasons = allReasons.drop(1),
                 impact = impact,
-                canForceOverwriteOriginal = allowForce,
-                forceOverwriteOutput = if (allowForce) {
+                canForceOverwriteOriginal = canWriteOriginalTarget,
+                forceOverwriteOutput = if (canWriteOriginalTarget) {
                     PreparedOutput(
                         format = ExportFormat.TTML,
                         text = ttmlVerified.result.text,
@@ -263,29 +259,27 @@ internal object ExportPlanner {
                 } else {
                     null
                 },
-                forceOverwriteImpact = if (allowForce) impact else null
+                forceOverwriteImpact = if (canWriteOriginalTarget) impact else null
             )
         }
 
         val originalVerified = safeWriteAndVerify(document, originalFormat, request.preferredTranslationLanguage, writer)
             ?: return ExportPlan.GenerationFailed
         val originalResult = originalVerified.result
-        val lostAllPlayable = document.isPlayable() && originalVerified.reparsed?.isPlayable() != true
+        val lostAllPlayable = document.isPlayable() && !originalVerified.reparsed.isPlayable()
 
-        // If original format would lose anything, emit 0 lines, or drop all playable vocals,
-        // switch SaveOriginal to evaluate a verified TTML copy and recompute the impact summary.
-        if (originalResult.losses.isNotEmpty() || originalResult.emittedLineCount == 0 || lostAllPlayable) {
+        // Offer a TTML copy if the original format loses information or all playable vocals.
+        if (originalResult.losses.isNotEmpty() || lostAllPlayable) {
             val ttmlVerified = safeWriteAndVerify(document, ExportFormat.TTML, request.preferredTranslationLanguage, writer)
                 ?: return ExportPlan.GenerationFailed
-            if (ttmlVerified.result.emittedLineCount == 0) return ExportPlan.GenerationFailed
-            val lossReason = if (originalResult.emittedLineCount == 0 || lostAllPlayable) {
+            val lossReason = if (lostAllPlayable) {
                 CopyReason.REQUESTED_FORMAT_EMPTY
             } else {
                 CopyReason.FORMAT_LOSS_ON_ORIGINAL
             }
             val allReasons = mergeReasons(sourceReasons, lossReason)
             val impact = buildImpactSummary(ttmlVerified.result.losses, blockingFindings, hasSourceRisk = sourceReasons.isNotEmpty())
-            val allowForce = canWriteOriginalTarget && originalResult.emittedLineCount > 0 && !lostAllPlayable
+            val allowForce = canWriteOriginalTarget && !lostAllPlayable
             val forceImpact = if (allowForce) {
                 buildImpactSummary(originalResult.losses, blockingFindings, hasSourceRisk = blockingFindings.isNotEmpty())
             } else {
@@ -330,7 +324,6 @@ internal object ExportPlanner {
 
         val effectiveReasons = sourceReasons.ifEmpty { listOf(CopyReason.SOURCE_AMBIGUOUS) }
         val impact = buildImpactSummary(originalResult.losses, blockingFindings, hasSourceRisk = true)
-        val allowForce = canWriteOriginalTarget && originalResult.emittedLineCount > 0
         return ExportPlan.OfferCopy(
             output = PreparedOutput(
                 format = originalFormat,
@@ -341,8 +334,8 @@ internal object ExportPlanner {
             reason = effectiveReasons.first(),
             secondaryReasons = effectiveReasons.drop(1),
             impact = impact,
-            canForceOverwriteOriginal = allowForce,
-            forceOverwriteOutput = if (allowForce) {
+            canForceOverwriteOriginal = canWriteOriginalTarget,
+            forceOverwriteOutput = if (canWriteOriginalTarget) {
                 PreparedOutput(
                     format = originalFormat,
                     text = originalResult.text,
@@ -352,7 +345,7 @@ internal object ExportPlanner {
             } else {
                 null
             },
-            forceOverwriteImpact = if (allowForce) impact else null
+            forceOverwriteImpact = if (canWriteOriginalTarget) impact else null
         )
     }
 
@@ -374,20 +367,12 @@ internal object ExportPlanner {
         val verified = safeWriteAndVerify(document, requestedFormat, request.preferredTranslationLanguage, writer)
             ?: return ExportPlan.GenerationFailed
         val writeResult = verified.result
-        val lostAllPlayable = document.isPlayable() && verified.reparsed?.isPlayable() != true
+        val lostAllPlayable = document.isPlayable() && !verified.reparsed.isPlayable()
 
-        // If requested format produces an empty lyric file OR drops all playable vocals
-        // (e.g., `♪` primary + `Hello` background exported to plain LRC), never return an
-        // unplayable copy; offer a verified TTML copy instead.
-        if (writeResult.emittedLineCount == 0 || lostAllPlayable) {
-            if (requestedFormat == ExportFormat.TTML) {
-                return ExportPlan.GenerationFailed
-            }
+        // A nonempty LRC can still contain only placeholders after conversion.
+        if (lostAllPlayable) {
             val ttmlVerified = safeWriteAndVerify(document, ExportFormat.TTML, request.preferredTranslationLanguage, writer)
                 ?: return ExportPlan.GenerationFailed
-            if (ttmlVerified.result.emittedLineCount == 0) {
-                return ExportPlan.GenerationFailed
-            }
             val allReasons = mergeReasons(copyReasons, CopyReason.REQUESTED_FORMAT_EMPTY)
             val impact = buildImpactSummary(
                 losses = ttmlVerified.result.losses,
