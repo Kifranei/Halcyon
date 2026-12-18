@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
 
 /**
  * Android implementation of [LyricEditStorage].
@@ -43,41 +44,28 @@ internal class AndroidLyricEditStorage(
     private val writeSongTags: suspend (Song, AudioTagInfo) -> Result<Unit>
 ) : LyricEditStorage {
 
-    override suspend fun readOriginalBypassingCache(source: LyricSource): OriginalReadResult =
+    override suspend fun inspectOriginalBypassingCache(source: LyricSource): WriteTargetSnapshot? =
         withContext(Dispatchers.IO) {
-            when (source) {
-                is LyricSource.ExternalFile -> {
-                    val file = File(source.path)
-                    when (val inspected = LyricsSidecarStorage.inspectFileTarget(file)) {
-                        TargetInspectionResult.NotFound -> OriginalReadResult.Missing
-                        TargetInspectionResult.Empty -> OriginalReadResult.Missing
-                        is TargetInspectionResult.Unreadable -> OriginalReadResult.Unreadable
-                        is TargetInspectionResult.Occupied -> runCatching {
-                            val raw = file.readText(Charsets.UTF_8)
-                            OriginalReadResult.Content(inspected.digest, raw)
-                        }.getOrElse { OriginalReadResult.Unreadable }
-                    }
-                }
+            val target = source.toWriteTargetIdentity() ?: return@withContext null
+            val inspection = when (source) {
+                is LyricSource.ExternalFile -> LyricsSidecarStorage.inspectFileTarget(File(source.path))
                 is LyricSource.ExternalDocumentUri -> {
                     val uri = runCatching { Uri.parse(source.uri) }.getOrNull()
-                        ?: return@withContext OriginalReadResult.Unreadable
-                    runCatching {
-                        val stream = context.contentResolver.openInputStream(uri)
-                            ?: return@withContext OriginalReadResult.Missing
-                        val bytes = stream.use { it.readBytes() }
-                        val digest = LyricsSidecarStorage.sha256HexBytes(bytes)
-                        val raw = LyricsSidecarStorage.decodeLyricBytes(bytes)
-                        OriginalReadResult.Content(digest, raw)
-                    }.getOrElse { OriginalReadResult.Unreadable }
+                        ?: return@withContext WriteTargetSnapshot(
+                            target = target,
+                            intent = WriteIntent.OVERWRITE,
+                            inspection = TargetInspectionResult.Unreadable("Invalid document URI")
+                        )
+                    inspectDocumentStreamTarget { context.contentResolver.openInputStream(uri) }
                 }
-                is LyricSource.EmbeddedTag -> {
-                    audioTagRepository.clear(source.songPath)
-                    val info = runCatching { audioTagRepository.readTagsForInspectionBlocking(source.songPath) }.getOrNull()
-                        ?: return@withContext OriginalReadResult.Unreadable
-                    readEmbeddedTagOriginal(info, source)
-                }
-                else -> OriginalReadResult.Unreadable
+                is LyricSource.EmbeddedTag -> inspectAudioTagTarget(source.songPath, source.tagKey)
+                else -> TargetInspectionResult.Unreadable("Unsupported original source")
             }
+            WriteTargetSnapshot(
+                target = target,
+                intent = WriteIntent.OVERWRITE,
+                inspection = inspection
+            )
         }
 
     override suspend fun writeToOriginal(
@@ -260,25 +248,16 @@ internal class AndroidLyricEditStorage(
         val ignoreHeaderTags = SettingsManager.getInstance(context).ignoreLyricHeaderTags.first()
         musicRepository.clearMetadataCache(readSong)
         when (source) {
-            is LyricSource.ExternalFile -> {
-                val file = File(source.path)
-                val inspected = LyricsSidecarStorage.inspectFileTarget(file) as? TargetInspectionResult.Occupied
-                    ?: return@withContext null
-                val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
-                    ?.takeIf { it.isNotBlank() } ?: return@withContext null
-                val updatedSource = source.copy(contentDigest = inspected.digest)
-                val loaded = LyricDocumentLoader.load(raw, updatedSource, ignoreHeaderTags)
-                    ?: LyricDocumentLoader.loadPlainTextFallback(raw, updatedSource, ignoreHeaderTags)
-                    ?: return@withContext null
-                loaded to OriginalSnapshot(source = updatedSource, contentDigest = inspected.digest)
-            }
+            is LyricSource.ExternalFile -> reloadExternalFileExact(source, ignoreHeaderTags)
             is LyricSource.ExternalDocumentUri -> {
                 val uri = runCatching { Uri.parse(source.uri) }.getOrNull() ?: return@withContext null
                 loadDocumentUriInternal(uri, ignoreHeaderTags)
             }
             is LyricSource.EmbeddedTag -> {
                 audioTagRepository.clear(source.songPath)
-                val read = readOriginalBypassingCache(source) as? OriginalReadResult.Content
+                val info = runCatching { audioTagRepository.readTagsForInspectionBlocking(source.songPath) }.getOrNull()
+                    ?: return@withContext null
+                val read = readEmbeddedTagOriginal(info, source) as? OriginalReadResult.Content
                     ?: return@withContext null
                 val raw = read.rawText
                 val updatedSource = source.copy(contentDigest = read.contentDigest, keyValueCount = read.keyValueCount)
@@ -328,11 +307,12 @@ internal class AndroidLyricEditStorage(
         val bytes = runCatching {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull() ?: return null
-        val raw = LyricsSidecarStorage.decodeLyricBytes(bytes)
+        val decoded = LyricsSidecarStorage.decodeBytesWithDigest(bytes) ?: return null
+        val raw = decoded.content
         if (raw.isBlank()) return null
         val displayName = queryDisplayName(uri) ?: "imported.lrc"
         val formatHint = formatHintFromName(displayName)
-        val digest = LyricsSidecarStorage.sha256HexBytes(bytes)
+        val digest = decoded.rawBytesDigest
         val source = LyricSource.ExternalDocumentUri(
             uri = uri.toString(),
             displayName = displayName,
@@ -390,6 +370,36 @@ internal class AndroidLyricEditStorage(
         ExportFormat.WORD_LRC -> "lrc"
         ExportFormat.TTML -> "ttml"
     }
+}
+
+/**
+ * Pure JVM-testable single-open reload for local external lyric files.
+ * Decodes text and computes the raw-byte digest from the exact same read.
+ */
+internal fun reloadExternalFileExact(
+    source: LyricSource.ExternalFile,
+    ignoreHeaderTags: Boolean = false
+): Pair<LoadedLyrics, OriginalSnapshot>? {
+    val read = LyricsSidecarStorage.readFileWithDigest(File(source.path)) ?: return null
+    if (read.content.isBlank()) return null
+    val updatedSource = source.copy(contentDigest = read.rawBytesDigest)
+    val loaded = LyricDocumentLoader.load(read.content, updatedSource, ignoreHeaderTags)
+        ?: LyricDocumentLoader.loadPlainTextFallback(read.content, updatedSource, ignoreHeaderTags)
+        ?: return null
+    return loaded to OriginalSnapshot(source = updatedSource, contentDigest = read.rawBytesDigest)
+}
+
+/**
+ * Pure JVM-testable streaming inspection for document URIs.
+ * Uses [LyricsSidecarStorage.inspectInputStream] without buffering the full payload in memory.
+ */
+internal fun inspectDocumentStreamTarget(
+    openStream: () -> InputStream?
+): TargetInspectionResult = runCatching {
+    val stream = openStream() ?: return@runCatching TargetInspectionResult.NotFound
+    stream.use { LyricsSidecarStorage.inspectInputStream(it) }
+}.getOrElse { err ->
+    TargetInspectionResult.Unreadable(err.message)
 }
 
 internal fun tagKeyForExportFormat(format: ExportFormat): String =

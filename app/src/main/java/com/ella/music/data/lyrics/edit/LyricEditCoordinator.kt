@@ -459,27 +459,9 @@ internal class LyricEditCoordinator(
     private suspend fun readOriginalAsSnapshot(
         source: LyricSource
     ): Pair<WriteTargetSnapshot?, Int> {
-        val target = source.toWriteTargetIdentity() ?: return null to 1
-        return when (val fresh = storage.readOriginalBypassingCache(source)) {
-            is OriginalReadResult.Content -> WriteTargetSnapshot(
-                target = target,
-                intent = WriteIntent.OVERWRITE,
-                inspection = TargetInspectionResult.Occupied(
-                    digest = fresh.contentDigest,
-                    keyValueCount = fresh.keyValueCount
-                )
-            ) to fresh.keyValueCount
-            OriginalReadResult.Missing -> WriteTargetSnapshot(
-                target = target,
-                intent = WriteIntent.OVERWRITE,
-                inspection = TargetInspectionResult.NotFound
-            ) to 1
-            OriginalReadResult.Unreadable -> WriteTargetSnapshot(
-                target = target,
-                intent = WriteIntent.OVERWRITE,
-                inspection = TargetInspectionResult.Unreadable()
-            ) to 1
-        }
+        val snapshot = storage.inspectOriginalBypassingCache(source) ?: return null to 1
+        val keyValueCount = (snapshot.inspection as? TargetInspectionResult.Occupied)?.keyValueCount ?: 1
+        return snapshot to keyValueCount
     }
 
     private suspend fun verifyOriginalSnapshot(

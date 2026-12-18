@@ -155,7 +155,7 @@ internal sealed interface WriteTargetResult {
 }
 
 internal interface LyricEditStorage {
-    suspend fun readOriginalBypassingCache(source: LyricSource): OriginalReadResult
+    suspend fun inspectOriginalBypassingCache(source: LyricSource): WriteTargetSnapshot?
     suspend fun inspectAudioTagTarget(songPath: String, tagKey: String): TargetInspectionResult
     suspend fun writeToOriginal(source: LyricSource, output: PreparedOutput): WriteTargetResult
     suspend fun writeToNewAudioTag(songPath: String, output: PreparedOutput): WriteTargetResult

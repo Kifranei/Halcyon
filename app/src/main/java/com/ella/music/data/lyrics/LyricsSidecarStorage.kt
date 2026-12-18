@@ -153,10 +153,44 @@ internal object LyricsSidecarStorage {
         val state: TargetInspectionResult get() = snapshot.inspection
     }
 
+    internal data class DecodedBytesWithDigest(
+        val content: String,
+        val rawBytesDigest: String
+    )
+
     internal fun sha256HexBytes(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }
     }
+
+    /**
+     * Decodes [bytes] and computes its raw-byte SHA-256 from the exact same byte array so the
+     * returned text and digest always come from a single read. Returns null for empty input.
+     */
+    internal fun decodeBytesWithDigest(
+        bytes: ByteArray,
+        decode: (ByteArray) -> String = ::decodeLyricBytes
+    ): DecodedBytesWithDigest? {
+        if (bytes.isEmpty()) return null
+        return DecodedBytesWithDigest(
+            content = decode(bytes),
+            rawBytesDigest = sha256HexBytes(bytes)
+        )
+    }
+
+    /**
+     * Opens a local file once, reads all bytes without applying the SAF 8 MiB limit, and returns
+     * both the decoded text and raw-byte SHA-256. Skips directories without a pre-open `isFile`
+     * check so there is no stat-to-open window and non-regular readable streams (e.g. FIFOs) work.
+     */
+    internal fun readFileWithDigest(
+        file: File,
+        decode: (ByteArray) -> String = { it.toString(Charsets.UTF_8) }
+    ): DecodedBytesWithDigest? = runCatching {
+        if (file.isDirectory) return null
+        val bytes = file.inputStream().use { it.readBytes() }
+        decodeBytesWithDigest(bytes, decode)
+    }.getOrNull()
 
     /**
      * Pure JVM-testable file inspection honoring [TargetInspectionResult].
@@ -544,7 +578,7 @@ internal object LyricsSidecarStorage {
         val uri: String,
         val displayName: String,
         val content: String,
-        val rawBytesDigest: String = sha256HexBytes(content.toByteArray(Charsets.UTF_8))
+        val rawBytesDigest: String
     )
 
     // Open the next document only if the previous candidate could not be played.
@@ -720,8 +754,8 @@ internal object LyricsSidecarStorage {
                 if (total > MAX_SIDECAR_BYTES) return null
                 buffer.write(chunk, 0, read)
             }
-            val bytes = buffer.toByteArray().takeIf { it.isNotEmpty() } ?: return null
-            decodeLyricBytes(bytes) to sha256HexBytes(bytes)
+            val decoded = decodeBytesWithDigest(buffer.toByteArray(), ::decodeLyricBytes) ?: return null
+            decoded.content to decoded.rawBytesDigest
         }
     }.getOrNull()
 

@@ -490,14 +490,11 @@ internal fun selectPlayableExternalFileLyrics(
     ignoreHeaderTags: Boolean = false
 ): LoadedLyrics? {
     findExternalLyricCandidatesByFormat(effectivePath, preferTtml).forEach { candidate ->
-        val rawDigest = (LyricsSidecarStorage.inspectFileTarget(File(candidate.path)) as? TargetInspectionResult.Occupied)
-            ?.digest
-            ?: LyricsSidecarStorage.sha256HexBytes(candidate.content.toByteArray(Charsets.UTF_8))
         val source = LyricSource.ExternalFile(
             path = candidate.path,
             displayName = candidate.displayName,
             formatHint = if (preferTtml) LyricFormat.TTML else null,
-            contentDigest = rawDigest
+            contentDigest = candidate.contentDigest
         )
         loadPlayableExternalLyricsByFormat(candidate.content, source, preferTtml, ignoreHeaderTags)?.let {
             return it

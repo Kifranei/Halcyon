@@ -8,6 +8,7 @@ import com.ella.music.data.isContentAudioSource
 import com.ella.music.data.isHttpAudioSource
 import com.ella.music.data.looksLikeNeteaseKeyValue
 import com.ella.music.data.lyrics.LyricsSidecarPaths
+import com.ella.music.data.lyrics.LyricsSidecarStorage
 import com.ella.music.data.model.Song
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.metadata.TtmlContentValidator
@@ -238,7 +239,8 @@ internal fun String.looksLikeTtmlLyrics(): Boolean =
 internal data class ExternalLyricCandidate(
     val path: String,
     val displayName: String,
-    val content: String
+    val content: String,
+    val contentDigest: String
 )
 
 internal fun findExternalLyricCandidatesByFormat(
@@ -248,8 +250,8 @@ internal fun findExternalLyricCandidatesByFormat(
     val song = File(songPath)
     return LyricsSidecarPaths.candidateNames(song.name, preferTtml).asSequence().mapNotNull { name ->
         val file = File(song.parentFile, name)
-        val text = readTextIfExists(file.absolutePath) ?: return@mapNotNull null
-        ExternalLyricCandidate(file.absolutePath, name, text)
+        val read = LyricsSidecarStorage.readFileWithDigest(file) ?: return@mapNotNull null
+        ExternalLyricCandidate(file.absolutePath, name, read.content, read.rawBytesDigest)
     }
 }
 

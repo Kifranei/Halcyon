@@ -23,7 +23,7 @@ import org.junit.Test
 class LyricEditCoordinatorTest {
 
     private class FakeStorage : LyricEditStorage {
-        var readResult: OriginalReadResult = OriginalReadResult.Content("digest-1", "[00:01.00]Hello")
+        var originalInspection: TargetInspectionResult = TargetInspectionResult.Occupied("digest-1", keyValueCount = 1)
         var newTagInspection: TargetInspectionResult = TargetInspectionResult.Empty
         var writeResult: WriteTargetResult = WriteTargetResult.Success(
             updatedSource = LyricSource.ExternalFile("/tmp/a.lrc", "a.lrc", LyricFormat.LRC, "digest-2"),
@@ -35,9 +35,14 @@ class LyricEditCoordinatorTest {
         var writeUriCalls = 0
         val invalidatedPaths = mutableListOf<String>()
 
-        override suspend fun readOriginalBypassingCache(source: LyricSource): OriginalReadResult {
+        override suspend fun inspectOriginalBypassingCache(source: LyricSource): WriteTargetSnapshot? {
             readCalls++
-            return readResult
+            val target = source.toWriteTargetIdentity() ?: return null
+            return WriteTargetSnapshot(
+                target = target,
+                intent = WriteIntent.OVERWRITE,
+                inspection = originalInspection
+            )
         }
 
         override suspend fun inspectAudioTagTarget(songPath: String, tagKey: String): TargetInspectionResult =
@@ -100,7 +105,7 @@ class LyricEditCoordinatorTest {
     @Test
     fun externallyModifiedOriginal_blocksOverwriteWithoutWriting() = runBlocking {
         val storage = FakeStorage().apply {
-            readResult = OriginalReadResult.Content("digest-CHANGED", "[00:02.00]Changed externally")
+            originalInspection = TargetInspectionResult.Occupied("digest-CHANGED", keyValueCount = 1)
         }
         val coordinator = LyricEditCoordinator(storage)
         val session = simpleLrcSession()
@@ -217,7 +222,7 @@ class LyricEditCoordinatorTest {
         val confirm = decision as SaveDecision.ConfirmLossyOverwrite
 
         // Simulate external modification while user waited for 3s countdown
-        storage.readResult = OriginalReadResult.Content("digest-EXTERNAL", "[00:09.00]Edited elsewhere")
+        storage.originalInspection = TargetInspectionResult.Occupied("digest-EXTERNAL", keyValueCount = 1)
         val forced = coordinator.executeForceOverwrite(
             source = session.state.source,
             forceOutput = confirm.forceOutput,
@@ -249,7 +254,7 @@ class LyricEditCoordinatorTest {
         val pending = (decision as SaveDecision.NeedPermission).pendingOp
 
         // Simulate external edit while permission dialog was shown
-        storage.readResult = OriginalReadResult.Content("digest-CHANGED", "[00:09.00]External")
+        storage.originalInspection = TargetInspectionResult.Occupied("digest-CHANGED", keyValueCount = 1)
         storage.writeResult = WriteTargetResult.Success(session.state.source, "digest-2")
         val resumed = coordinator.executePendingWrite(
             pendingOp = pending,
@@ -272,7 +277,7 @@ class LyricEditCoordinatorTest {
             keyValueCount = 2
         )
         val storage = FakeStorage().apply {
-            readResult = OriginalReadResult.Content("digest-1", "[00:01.00]Hello", keyValueCount = 2)
+            originalInspection = TargetInspectionResult.Occupied("digest-1", keyValueCount = 2)
             writeResult = WriteTargetResult.Success(multiValueSource.copy(contentDigest = "digest-2", keyValueCount = 1), "digest-2")
         }
         val coordinator = LyricEditCoordinator(storage)
@@ -443,7 +448,9 @@ class LyricEditCoordinatorTest {
         assertEquals(openedDigest, content.contentDigest)
         assertEquals(2, content.keyValueCount)
 
-        val storage = FakeStorage().apply { readResult = content }
+        val storage = FakeStorage().apply {
+            originalInspection = TargetInspectionResult.Occupied(content.contentDigest, keyValueCount = content.keyValueCount)
+        }
         val coordinator = LyricEditCoordinator(storage)
         val session = simpleLrcSession(source = source)
         session.shiftLine("L1", 500L)
