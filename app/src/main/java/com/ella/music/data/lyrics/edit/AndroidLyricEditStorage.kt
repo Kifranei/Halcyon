@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.exception.WritePermissionRequiredException
 import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.LyricsSidecarStorage
 import com.ella.music.data.lyrics.document.LoadedLyrics
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
@@ -47,11 +48,15 @@ internal class AndroidLyricEditStorage(
             when (source) {
                 is LyricSource.ExternalFile -> {
                     val file = File(source.path)
-                    if (!file.exists()) return@withContext OriginalReadResult.Missing
-                    runCatching {
-                        val raw = file.readText(Charsets.UTF_8)
-                        OriginalReadResult.Content(LyricDocumentLoader.sha256Hex(raw), raw)
-                    }.getOrElse { OriginalReadResult.Unreadable }
+                    when (val inspected = LyricsSidecarStorage.inspectFileTarget(file)) {
+                        TargetInspectionResult.NotFound -> OriginalReadResult.Missing
+                        TargetInspectionResult.Empty -> OriginalReadResult.Missing
+                        is TargetInspectionResult.Unreadable -> OriginalReadResult.Unreadable
+                        is TargetInspectionResult.Occupied -> runCatching {
+                            val raw = file.readText(Charsets.UTF_8)
+                            OriginalReadResult.Content(inspected.digest, raw)
+                        }.getOrElse { OriginalReadResult.Unreadable }
+                    }
                 }
                 is LyricSource.ExternalDocumentUri -> {
                     val uri = runCatching { Uri.parse(source.uri) }.getOrNull()
@@ -59,8 +64,10 @@ internal class AndroidLyricEditStorage(
                     runCatching {
                         val stream = context.contentResolver.openInputStream(uri)
                             ?: return@withContext OriginalReadResult.Missing
-                        val raw = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                        OriginalReadResult.Content(LyricDocumentLoader.sha256Hex(raw), raw)
+                        val bytes = stream.use { it.readBytes() }
+                        val digest = LyricsSidecarStorage.sha256HexBytes(bytes)
+                        val raw = LyricsSidecarStorage.decodeLyricBytes(bytes)
+                        OriginalReadResult.Content(digest, raw)
                     }.getOrElse { OriginalReadResult.Unreadable }
                 }
                 is LyricSource.EmbeddedTag -> {
@@ -77,7 +84,7 @@ internal class AndroidLyricEditStorage(
         source: LyricSource,
         output: PreparedOutput
     ): WriteTargetResult = withContext(Dispatchers.IO) {
-        val newDigest = LyricDocumentLoader.sha256Hex(output.text)
+        val rawBytesDigest = LyricsSidecarStorage.sha256HexBytes(output.text.toByteArray(Charsets.UTF_8))
         when (source) {
             is LyricSource.ExternalFile -> {
                 runCatching {
@@ -87,9 +94,9 @@ internal class AndroidLyricEditStorage(
                     WriteTargetResult.Success(
                         updatedSource = source.copy(
                             formatHint = output.format.toLyricFormat(),
-                            contentDigest = newDigest
+                            contentDigest = rawBytesDigest
                         ),
-                        newContentDigest = newDigest
+                        newContentDigest = rawBytesDigest
                     )
                 }.getOrElse { err ->
                     WriteTargetResult.Failure(err.localizedMessage)
@@ -104,9 +111,9 @@ internal class AndroidLyricEditStorage(
                 WriteTargetResult.Success(
                     updatedSource = source.copy(
                         formatHint = output.format.toLyricFormat(),
-                        contentDigest = newDigest
+                        contentDigest = rawBytesDigest
                     ),
-                    newContentDigest = newDigest
+                    newContentDigest = rawBytesDigest
                 )
             }
             is LyricSource.EmbeddedTag -> {
@@ -121,9 +128,10 @@ internal class AndroidLyricEditStorage(
                 }
                 val res = writeSongTags(targetSong, tags)
                 if (res.isSuccess) {
+                    val tagDigest = audioTagValuesDigest(listOf(output.text.cleanEmbeddedTagValue() ?: output.text))
                     WriteTargetResult.Success(
-                        updatedSource = source.copy(contentDigest = newDigest, keyValueCount = 1),
-                        newContentDigest = newDigest
+                        updatedSource = source.copy(contentDigest = tagDigest, keyValueCount = 1),
+                        newContentDigest = tagDigest
                     )
                 } else {
                     val err = res.exceptionOrNull()
@@ -141,15 +149,15 @@ internal class AndroidLyricEditStorage(
         }
     }
 
-    override suspend fun inspectNewAudioTagTarget(
+    override suspend fun inspectAudioTagTarget(
         songPath: String,
-        format: ExportFormat
-    ): NewAudioTagInspection = withContext(Dispatchers.IO) {
-        if (songPath.isBlank()) return@withContext NewAudioTagInspection.Unreadable
+        tagKey: String
+    ): TargetInspectionResult = withContext(Dispatchers.IO) {
+        if (songPath.isBlank()) return@withContext TargetInspectionResult.Unreadable("Blank song path")
         audioTagRepository.clear(songPath)
         val info = runCatching { audioTagRepository.readTagsForInspectionBlocking(songPath) }.getOrNull()
-            ?: return@withContext NewAudioTagInspection.Unreadable
-        inspectAudioTagTarget(info, format)
+            ?: return@withContext TargetInspectionResult.Unreadable("Failed to read audio tags")
+        inspectAudioTagByKey(info, tagKey)
     }
 
     override suspend fun writeToNewAudioTag(
@@ -157,7 +165,7 @@ internal class AndroidLyricEditStorage(
         output: PreparedOutput
     ): WriteTargetResult = withContext(Dispatchers.IO) {
         val isTtml = output.format == ExportFormat.TTML
-        val tagKey = if (isTtml) "TTMLLYRIC" else "LYRICS"
+        val tagKey = tagKeyForExportFormat(output.format)
         val tags = if (isTtml) {
             AudioTagInfo(ttmlLyrics = output.text)
         } else {
@@ -170,7 +178,7 @@ internal class AndroidLyricEditStorage(
         }
         val res = writeSongTags(targetSong, tags)
         if (res.isSuccess) {
-            val newDigest = LyricDocumentLoader.sha256Hex(output.text)
+            val newDigest = audioTagValuesDigest(listOf(output.text.cleanEmbeddedTagValue() ?: output.text))
             WriteTargetResult.Success(
                 updatedSource = LyricSource.EmbeddedTag(
                     songPath = songPath,
@@ -178,7 +186,8 @@ internal class AndroidLyricEditStorage(
                     valueIndex = 0,
                     isDedicatedTtmlKey = isTtml,
                     isAmbiguousMergedValue = false,
-                    contentDigest = newDigest
+                    contentDigest = newDigest,
+                    keyValueCount = 1
                 ),
                 newContentDigest = newDigest
             )
@@ -204,7 +213,7 @@ internal class AndroidLyricEditStorage(
         writeTextToUri(parsed, output.text)?.let { err ->
             return@withContext WriteTargetResult.Failure(err)
         }
-        val newDigest = LyricDocumentLoader.sha256Hex(output.text)
+        val newDigest = LyricsSidecarStorage.sha256HexBytes(output.text.toByteArray(Charsets.UTF_8))
         val displayName = queryDisplayName(parsed) ?: "lyrics.${output.format.extension()}"
         WriteTargetResult.Success(
             updatedSource = LyricSource.ExternalDocumentUri(
@@ -253,15 +262,15 @@ internal class AndroidLyricEditStorage(
         when (source) {
             is LyricSource.ExternalFile -> {
                 val file = File(source.path)
-                if (!file.exists()) return@withContext null
+                val inspected = LyricsSidecarStorage.inspectFileTarget(file) as? TargetInspectionResult.Occupied
+                    ?: return@withContext null
                 val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
                     ?.takeIf { it.isNotBlank() } ?: return@withContext null
-                val digest = LyricDocumentLoader.sha256Hex(raw)
-                val updatedSource = source.copy(contentDigest = digest)
+                val updatedSource = source.copy(contentDigest = inspected.digest)
                 val loaded = LyricDocumentLoader.load(raw, updatedSource, ignoreHeaderTags)
                     ?: LyricDocumentLoader.loadPlainTextFallback(raw, updatedSource, ignoreHeaderTags)
                     ?: return@withContext null
-                loaded to OriginalSnapshot(source = updatedSource, contentDigest = digest)
+                loaded to OriginalSnapshot(source = updatedSource, contentDigest = inspected.digest)
             }
             is LyricSource.ExternalDocumentUri -> {
                 val uri = runCatching { Uri.parse(source.uri) }.getOrNull() ?: return@withContext null
@@ -272,12 +281,15 @@ internal class AndroidLyricEditStorage(
                 val read = readOriginalBypassingCache(source) as? OriginalReadResult.Content
                     ?: return@withContext null
                 val raw = read.rawText
-                val digest = LyricDocumentLoader.sha256Hex(raw)
-                val updatedSource = source.copy(contentDigest = digest, keyValueCount = read.keyValueCount)
+                val updatedSource = source.copy(contentDigest = read.contentDigest, keyValueCount = read.keyValueCount)
                 val loaded = LyricDocumentLoader.load(raw, updatedSource, ignoreHeaderTags)
                     ?: LyricDocumentLoader.loadPlainTextFallback(raw, updatedSource, ignoreHeaderTags)
                     ?: return@withContext null
-                loaded to OriginalSnapshot(source = updatedSource, contentDigest = digest)
+                loaded to OriginalSnapshot(
+                    source = updatedSource,
+                    contentDigest = read.contentDigest,
+                    keyValueCount = read.keyValueCount
+                )
             }
             is LyricSource.EmbeddedStpp -> {
                 audioTagRepository.clear(source.songPath)
@@ -313,13 +325,14 @@ internal class AndroidLyricEditStorage(
         uri: Uri,
         ignoreHeaderTags: Boolean
     ): Pair<LoadedLyrics, OriginalSnapshot>? {
-        val raw = runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull() ?: return null
+        val raw = LyricsSidecarStorage.decodeLyricBytes(bytes)
         if (raw.isBlank()) return null
         val displayName = queryDisplayName(uri) ?: "imported.lrc"
         val formatHint = formatHintFromName(displayName)
-        val digest = LyricDocumentLoader.sha256Hex(raw)
+        val digest = LyricsSidecarStorage.sha256HexBytes(bytes)
         val source = LyricSource.ExternalDocumentUri(
             uri = uri.toString(),
             displayName = displayName,
@@ -379,15 +392,120 @@ internal class AndroidLyricEditStorage(
     }
 }
 
+internal fun tagKeyForExportFormat(format: ExportFormat): String =
+    if (format == ExportFormat.TTML) "TTMLLYRIC" else "LYRICS"
+
+/**
+ * Computes a deterministic digest over all values under a single tag key in original order,
+ * incorporating both value count and per-value lengths to prevent boundary collisions.
+ */
+internal fun audioTagValuesDigest(values: List<String>): String {
+    val encoded = buildString {
+        append(values.size)
+        for (value in values) {
+            append('\u0000')
+            append(value.length)
+            append(':')
+            append(value)
+        }
+    }
+    return LyricDocumentLoader.sha256Hex(encoded)
+}
+
+/**
+ * Shared key-based audio tag inspection for both PR2 editor and PR4 plugin match sheet.
+ *
+ * Reads all raw values under [tagKey] case-insensitively from [AudioTagInfo.customTags],
+ * falling back to BOTH [AudioTagInfo.embeddedLyrics.lyricsSelection] and
+ * [AudioTagInfo.embeddedLyrics.ttmlSelection] whose `tagKey` matches [tagKey] so TTML stored
+ * inside the ordinary `LYRICS` key is never misclassified as empty.
+ */
+internal fun inspectAudioTagByKey(
+    info: AudioTagInfo,
+    tagKey: String
+): TargetInspectionResult {
+    val normalizedKey = tagKey.trim()
+    if (normalizedKey.isEmpty()) {
+        return TargetInspectionResult.Unreadable("Empty audio tag key")
+    }
+    val keyValues = info.customTags.entries
+        .filter { it.key.equals(normalizedKey, ignoreCase = true) }
+        .flatMap { it.value }
+        .mapNotNull { it.cleanEmbeddedTagValue() }
+    if (keyValues.isNotEmpty()) {
+        return TargetInspectionResult.Occupied(
+            digest = audioTagValuesDigest(keyValues),
+            keyValueCount = keyValues.size
+        )
+    }
+
+    val resolved = info.embeddedLyrics
+    val fallbackValues = mutableListOf<String>()
+    resolved.lyricsSelection
+        ?.takeIf { it.tagKey != null && it.tagKey.equals(normalizedKey, ignoreCase = true) }
+        ?.content
+        ?.cleanEmbeddedTagValue()
+        ?.let { fallbackValues.add(it) }
+    resolved.ttmlSelection
+        ?.takeIf { it.tagKey != null && it.tagKey.equals(normalizedKey, ignoreCase = true) }
+        ?.content
+        ?.cleanEmbeddedTagValue()
+        ?.let { value ->
+            if (value !in fallbackValues) fallbackValues.add(value)
+        }
+
+    if (fallbackValues.isNotEmpty()) {
+        return TargetInspectionResult.Occupied(
+            digest = audioTagValuesDigest(fallbackValues),
+            keyValueCount = fallbackValues.size
+        )
+    }
+
+    // If standard lyrics text exists on the ordinary LYRICS field without customTags (e.g.
+    // malformed TTML candidate skipped by TtmlContentValidator), still treat LYRICS as occupied.
+    if (normalizedKey.equals("LYRICS", ignoreCase = true)) {
+        val rawStandard = info.lyrics.cleanEmbeddedTagValue()
+        if (rawStandard != null) {
+            return TargetInspectionResult.Occupied(
+                digest = audioTagValuesDigest(listOf(rawStandard)),
+                keyValueCount = 1
+            )
+        }
+    }
+
+    // If a dedicated TTML key is inspected and raw ttmlLyrics exists without verifiable key
+    // ownership (not STPP and no matching customTags/selection key), stop rather than assuming Empty.
+    if (normalizedKey.equals("TTMLLYRIC", ignoreCase = true) ||
+        normalizedKey.equals("TTMLLYRICS", ignoreCase = true)
+    ) {
+        val rawTtml = info.ttmlLyrics.cleanEmbeddedTagValue()
+        val ttmlSel = resolved.ttmlSelection
+        if (rawTtml != null &&
+            ttmlSel?.origin != EmbeddedLyricOrigin.STPP &&
+            (ttmlSel?.tagKey == null)
+        ) {
+            return TargetInspectionResult.Unreadable("Unable to determine owning key for embedded TTML")
+        }
+    }
+
+    return TargetInspectionResult.Empty
+}
+
 internal fun readEmbeddedTagOriginal(
     info: AudioTagInfo,
     source: LyricSource.EmbeddedTag
 ): OriginalReadResult {
+    val keyInspection = inspectAudioTagByKey(info, source.tagKey)
+    if (keyInspection is TargetInspectionResult.Unreadable) {
+        return OriginalReadResult.Unreadable
+    }
+    if (keyInspection is TargetInspectionResult.Empty || keyInspection is TargetInspectionResult.NotFound) {
+        return OriginalReadResult.Missing
+    }
+    val occupied = keyInspection as TargetInspectionResult.Occupied
+
     val matchingKeyEntries = info.customTags.entries
         .filter { it.key.equals(source.tagKey, ignoreCase = true) }
-    val keyValueCount = matchingKeyEntries
-        .sumOf { entry -> entry.value.count { v -> v.cleanEmbeddedTagValue() != null } }
-        .coerceAtLeast(1)
     val indexedCustomRaw = matchingKeyEntries
         .firstOrNull()
         ?.value
@@ -398,52 +516,23 @@ internal fun readEmbeddedTagOriginal(
         indexedCustomRaw != null -> indexedCustomRaw
         selection != null && (selection.tagKey == null || selection.tagKey.equals(source.tagKey, ignoreCase = true)) ->
             selection.content
-        source.tagKey.equals("LYRICS", ignoreCase = true) -> info.lyrics.cleanEmbeddedTagValue()
+        source.tagKey.equals("LYRICS", ignoreCase = true) ->
+            info.lyrics.cleanEmbeddedTagValue()
+                ?: info.embeddedLyrics.ttmlSelection
+                    ?.takeIf { it.tagKey.equals(source.tagKey, ignoreCase = true) }
+                    ?.content
         source.tagKey.equals("TTMLLYRIC", ignoreCase = true) || source.tagKey.equals("TTMLLYRICS", ignoreCase = true) ->
             info.ttmlLyrics.cleanEmbeddedTagValue()
                 ?: matchingKeyEntries.firstOrNull()?.value?.getOrNull(source.valueIndex)?.cleanEmbeddedTagValue()
         else -> matchingKeyEntries.firstOrNull()?.value?.getOrNull(source.valueIndex)?.cleanEmbeddedTagValue()
     }
     return if (raw == null) {
-        OriginalReadResult.Missing
+        OriginalReadResult.Unreadable
     } else {
         OriginalReadResult.Content(
-            contentDigest = LyricDocumentLoader.sha256Hex(raw),
+            contentDigest = occupied.digest,
             rawText = raw,
-            keyValueCount = keyValueCount
-        )
-    }
-}
-
-internal fun inspectAudioTagTarget(
-    info: AudioTagInfo,
-    format: ExportFormat
-): NewAudioTagInspection {
-    val isTtml = format == ExportFormat.TTML
-    val targetKey = if (isTtml) "TTMLLYRIC" else "LYRICS"
-    val keyValues = info.customTags.entries
-        .filter { it.key.equals(targetKey, ignoreCase = true) }
-        .flatMap { it.value }
-        .mapNotNull { it.cleanEmbeddedTagValue() }
-    val fallbackExisting = if (isTtml) {
-        info.embeddedLyrics.ttmlSelection
-            ?.takeIf { it.tagKey.equals(targetKey, ignoreCase = true) }
-            ?.content
-    } else {
-        info.embeddedLyrics.lyricsSelection
-            ?.takeIf { it.tagKey.equals(targetKey, ignoreCase = true) }
-            ?.content
-            ?: info.lyrics?.takeIf {
-                it.isNotBlank() && info.embeddedLyrics.lyricsSelection?.origin == EmbeddedLyricOrigin.MERGED_STANDARD
-            }
-    }
-    val effectiveValues = if (keyValues.isNotEmpty()) keyValues else listOfNotNull(fallbackExisting)
-    return if (effectiveValues.isEmpty()) {
-        NewAudioTagInspection.Empty
-    } else {
-        NewAudioTagInspection.Occupied(
-            existingDigest = LyricDocumentLoader.sha256Hex(effectiveValues.joinToString("\u0000")),
-            keyValueCount = effectiveValues.size
+            keyValueCount = occupied.keyValueCount
         )
     }
 }
