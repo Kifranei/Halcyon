@@ -3277,7 +3277,7 @@
     <string name="lyric_match_confirm_write_target">写入目标：%1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">目标位置已有歌词内容，继续写入将覆盖原内容。</string>
     <string name="lyric_match_confirm_write_action">确认写入</string>
-    <string name="lyric_match_target_conflict">目标歌词已被外部修改，已取消写入并保留当前草稿</string>
+    <string name="lyric_match_target_conflict">目标歌词已被外部修改，已取消写入并保留当前修改</string>
     <string name="lyric_match_edited_draft_badge">已手动编辑草稿</string>
     <string name="lyric_match_embedded_ttml_target">内嵌 TTMLLYRIC 标签</string>
     <string name="lyric_match_embedded_lyrics_target">内嵌 LYRICS 标签</string>

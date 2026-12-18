@@ -3273,7 +3273,7 @@
     <string name="lyric_match_confirm_write_target">Cible : %1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">La cible contient déjà des paroles et sera remplacée.</string>
     <string name="lyric_match_confirm_write_action">Écrire quand même</string>
-    <string name="lyric_match_target_conflict">Les paroles cibles ont été modifiées en externe ; écriture annulée et brouillon conservé</string>
+    <string name="lyric_match_target_conflict">Les paroles cibles ont été modifiées en externe ; écriture annulée et modifications conservées</string>
     <string name="lyric_match_edited_draft_badge">Brouillon modifié</string>
     <string name="lyric_match_embedded_ttml_target">Balise TTMLLYRIC intégrée</string>
     <string name="lyric_match_embedded_lyrics_target">Balise LYRICS intégrée</string>

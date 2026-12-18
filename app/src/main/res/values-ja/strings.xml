@@ -3273,7 +3273,7 @@
     <string name="lyric_match_confirm_write_target">書き込み先：%1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">書き込み先にはすでに歌詞があり、続行すると上書きされます。</string>
     <string name="lyric_match_confirm_write_action">上書きして保存</string>
-    <string name="lyric_match_target_conflict">書き込み先の歌詞が外部で変更されたため中止しました（下書きは保持されています）</string>
+    <string name="lyric_match_target_conflict">書き込み先の歌詞が外部で変更されたため中止しました（編集内容は保持されています）</string>
     <string name="lyric_match_edited_draft_badge">編集済みの下書き</string>
     <string name="lyric_match_embedded_ttml_target">埋め込み TTMLLYRIC タグ</string>
     <string name="lyric_match_embedded_lyrics_target">埋め込み LYRICS タグ</string>

@@ -3,6 +3,9 @@ package com.ella.music.ui.player
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import com.ella.music.R
@@ -170,6 +173,8 @@ internal fun PlayerScreenSheetHost(
     }
 
     lyricMatchSong?.let { currentSong ->
+        val matchSessionState by mainViewModel.lyricMatchSessionStore.state.collectAsState()
+        key(matchSessionState?.sheetRemountNonce ?: 0) {
         EllaMiuixBottomSheet(
             show = true,
             enableNestedScroll = false,
@@ -203,6 +208,7 @@ internal fun PlayerScreenSheetHost(
                     }
                 }
             )
+        }
         }
     }
 

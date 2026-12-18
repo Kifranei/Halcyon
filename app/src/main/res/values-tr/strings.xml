@@ -3233,7 +3233,7 @@
     <string name="lyric_match_confirm_write_target">Hedef: %1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">Hedefte zaten şarkı sözü var ve üzerine yazılacak.</string>
     <string name="lyric_match_confirm_write_action">Yine de Yaz</string>
-    <string name="lyric_match_target_conflict">Hedef şarkı sözleri dışarıdan değiştirildi; yazma iptal edildi ve taslak korundu</string>
+    <string name="lyric_match_target_conflict">Hedef şarkı sözleri dışarıdan değiştirildi; yazma iptal edildi ve düzenlemeleriniz korundu</string>
     <string name="lyric_match_edited_draft_badge">Düzenlenmiş taslak</string>
     <string name="lyric_match_embedded_ttml_target">Gömülü TTMLLYRIC etiketi</string>
     <string name="lyric_match_embedded_lyrics_target">Gömülü LYRICS etiketi</string>

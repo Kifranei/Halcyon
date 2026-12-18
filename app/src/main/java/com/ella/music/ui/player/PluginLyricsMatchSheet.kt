@@ -1,12 +1,14 @@
 package com.ella.music.ui.player
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,13 +65,17 @@ import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.projectDocumentToLines
 import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.data.lyrics.edit.TargetVerificationOutcome
+import com.ella.music.data.lyrics.edit.WriteIntent
+import com.ella.music.data.lyrics.edit.WriteTargetIdentity
+import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
+import com.ella.music.data.lyrics.edit.inspectAudioTagByKey
 import com.ella.music.data.lyrics.export.DocumentFormatWriters
 import com.ella.music.data.lyrics.export.EditProblem
 import com.ella.music.data.lyrics.export.EditProblemReason
 import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.ReadablePosition
 import com.ella.music.data.metadata.AudioTagInfo
-import com.ella.music.data.metadata.LyricoAudioTagReaderWriter
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubySegment
 import com.ella.music.data.model.Song
@@ -91,7 +98,9 @@ import com.ella.music.ui.components.LyricTimingEditorLauncher
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.toast
 import com.ella.music.viewmodel.MainViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -162,6 +171,31 @@ internal fun PluginLyricsMatchSheet(
     var pendingSaveDestination by remember { mutableStateOf<Int?>(null) }
     val saveDestination = pendingSaveDestination ?: persistedSaveDestination
     var savingWrite by remember { mutableStateOf(false) }
+    var searchJob by remember(session.sessionId) { mutableStateOf<Job?>(null) }
+    var fetchLyricsJob by remember(session.sessionId) { mutableStateOf<Job?>(null) }
+    var lastPreviewTitle by remember(session.sessionId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(session.selectedHit) {
+        session.selectedHit?.song?.title?.takeIf { it.isNotBlank() }?.let { title ->
+            lastPreviewTitle = title
+        }
+    }
+
+    DisposableEffect(session.sessionId) {
+        onDispose {
+            searchJob?.cancel()
+            fetchLyricsJob?.cancel()
+        }
+    }
+
+    BackHandler(
+        enabled = !session.showPreviewSheet &&
+            session.pendingWritePlan == null &&
+            !session.showDiscardConfirm &&
+            session.hasEditedUnappliedCandidate
+    ) {
+        sessionStore.requestDismiss(onDismiss)
+    }
 
     val lyricsOptions = remember(session.renderFormat, session.includeTranslation, session.includeRomanization) {
         PluginLyricsRenderOptions(
@@ -210,50 +244,41 @@ internal fun PluginLyricsMatchSheet(
         context.toast(msg, Toast.LENGTH_LONG)
     }
 
-    suspend fun inspectWriteTarget(target: PluginWriteTarget): TargetInspectionResult =
+    suspend fun inspectWriteTarget(
+        target: PluginWriteTarget,
+        preferSafOnly: Boolean = false
+    ): WriteTargetSnapshot =
         withContext(Dispatchers.IO) {
             when (target) {
-                PluginWriteTarget.EmbeddedTtmlTag -> {
-                    val readResult = runCatching { LyricoAudioTagReaderWriter(context).readTags(boundSong.path) }
-                    val tags = readResult.getOrNull()
-                    if (readResult.isFailure || tags == null) {
-                        return@withContext TargetInspectionResult.Unreadable(readResult.exceptionOrNull()?.message)
-                    }
-                    val customValues = tags.customTags.entries
-                        .filter { it.key.equals("TTMLLYRIC", ignoreCase = true) }
-                        .flatMap { it.value }
-                        .filter { it.isNotBlank() }
-                    val existing = tags.ttmlLyrics?.takeIf { it.isNotBlank() }
-                        ?: customValues.firstOrNull()
-                    val count = maxOf(customValues.size, if (!existing.isNullOrBlank()) 1 else 0)
-                    if (existing.isNullOrBlank()) {
-                        TargetInspectionResult.Empty
-                    } else {
-                        TargetInspectionResult.Occupied(
-                            digest = PluginLyricsWriteGuard.digestOf(existing),
-                            keyValueCount = count
-                        )
-                    }
-                }
+                PluginWriteTarget.EmbeddedTtmlTag,
                 PluginWriteTarget.EmbeddedLyricsTag -> {
-                    val readResult = runCatching { LyricoAudioTagReaderWriter(context).readTags(boundSong.path) }
-                    val tags = readResult.getOrNull()
-                    if (readResult.isFailure || tags == null) {
-                        return@withContext TargetInspectionResult.Unreadable(readResult.exceptionOrNull()?.message)
-                    }
-                    val existing = tags.lyrics?.takeIf { it.isNotBlank() }
-                    if (existing.isNullOrBlank()) {
-                        TargetInspectionResult.Empty
+                    val tagKey = if (target == PluginWriteTarget.EmbeddedTtmlTag) "TTMLLYRIC" else "LYRICS"
+                    val tagRepo = mainViewModel.repository.tagRepository
+                    tagRepo.clear(boundSong.path)
+                    val readResult = runCatching { tagRepo.readTagsForInspectionBlocking(boundSong.path) }
+                    val info = readResult.getOrNull()
+                    val inspection = if (readResult.isFailure || info == null) {
+                        TargetInspectionResult.Unreadable(readResult.exceptionOrNull()?.message)
                     } else {
-                        TargetInspectionResult.Occupied(
-                            digest = PluginLyricsWriteGuard.digestOf(existing),
-                            keyValueCount = 1
-                        )
+                        inspectAudioTagByKey(info, tagKey)
                     }
+                    WriteTargetSnapshot(
+                        target = WriteTargetIdentity.AudioTag(boundSong.path, tagKey),
+                        intent = if (inspection is TargetInspectionResult.NotFound) WriteIntent.CREATE else WriteIntent.OVERWRITE,
+                        inspection = inspection
+                    )
                 }
                 is PluginWriteTarget.Sidecar -> {
-                    LyricsSidecarStorage.inspectExisting(context, boundSong, target.format)?.state
-                        ?: TargetInspectionResult.Unreadable("Unable to resolve sidecar location")
+                    LyricsSidecarStorage.inspectExisting(
+                        context = context,
+                        song = boundSong,
+                        format = target.format,
+                        preferSafOnly = preferSafOnly
+                    )?.snapshot ?: WriteTargetSnapshot(
+                        target = WriteTargetIdentity.DirectFile(boundSong.path),
+                        intent = WriteIntent.OVERWRITE,
+                        inspection = TargetInspectionResult.Unreadable("Unable to resolve sidecar location")
+                    )
                 }
             }
         }
@@ -261,22 +286,47 @@ internal fun PluginLyricsMatchSheet(
     suspend fun commitVerifiedPlan(plan: PluginWritePlan) {
         val currentSession = sessionStore.state.value
         val currentCandidate = currentSession?.selectedCandidate
-        val currentInspection = inspectWriteTarget(plan.target)
-        if (currentInspection is TargetInspectionResult.Unreadable) {
-            context.toast(R.string.lyric_match_target_unreadable, Toast.LENGTH_LONG)
-            return
+        val currentOptions = currentSession?.let {
+            PluginLyricsRenderOptions(
+                format = it.renderFormat,
+                includeTranslation = it.includeTranslation,
+                includeRomanization = it.includeRomanization
+            )
         }
-        if (currentCandidate == null || !PluginLyricsWriteGuard.verifyBeforeCommit(
+        val currentSnapshot = withContext(Dispatchers.IO) {
+            when (plan.target) {
+                is PluginWriteTarget.Sidecar ->
+                    LyricsSidecarStorage.reinspectForCommit(context, plan.targetSnapshot.target)
+                PluginWriteTarget.EmbeddedTtmlTag,
+                PluginWriteTarget.EmbeddedLyricsTag ->
+                    inspectWriteTarget(plan.target)
+            }
+        }
+        val verification = if (currentSession == null || currentCandidate == null || currentOptions == null) {
+            TargetVerificationOutcome.CONFLICT
+        } else {
+            PluginLyricsWriteGuard.verifyBeforeCommit(
                 plan = plan,
+                currentSessionId = currentSession.sessionId,
                 currentSongId = boundSong.id,
                 currentSongPath = boundSong.path,
                 currentCandidateKey = currentCandidate.candidateKey,
                 currentDocumentVersion = currentCandidate.version,
-                currentInspection = currentInspection
+                currentOptions = currentOptions,
+                currentTargetSnapshot = currentSnapshot
             )
-        ) {
-            context.toast(R.string.lyric_match_target_conflict, Toast.LENGTH_LONG)
-            return
+        }
+        when (verification) {
+            TargetVerificationOutcome.UNVERIFIABLE -> {
+                context.toast(R.string.lyric_match_target_unreadable, Toast.LENGTH_LONG)
+                return
+            }
+            TargetVerificationOutcome.CONFLICT -> {
+                context.toast(R.string.lyric_match_target_conflict, Toast.LENGTH_LONG)
+                return
+            }
+            TargetVerificationOutcome.ALLOW_CREATE,
+            TargetVerificationOutcome.ALLOW_OVERWRITE -> Unit
         }
         when (val target = plan.target) {
             PluginWriteTarget.EmbeddedTtmlTag,
@@ -305,7 +355,13 @@ internal fun PluginLyricsMatchSheet(
             }
             is PluginWriteTarget.Sidecar -> {
                 val result = withContext(Dispatchers.IO) {
-                    LyricsSidecarStorage.save(context, boundSong, target.format, plan.content)
+                    LyricsSidecarStorage.saveVerified(
+                        context = context,
+                        song = boundSong,
+                        snapshot = plan.targetSnapshot,
+                        fileName = target.fileName,
+                        content = plan.content
+                    )
                 }
                 when (result) {
                     is LyricsSidecarSaveResult.Saved -> {
@@ -315,17 +371,64 @@ internal fun PluginLyricsMatchSheet(
                         sessionStore.clearSession()
                         onDismiss()
                     }
+                    LyricsSidecarSaveResult.Conflict ->
+                        context.toast(R.string.lyric_match_target_conflict, Toast.LENGTH_LONG)
                     LyricsSidecarSaveResult.RemoteUnsupported ->
                         context.toast(R.string.lyric_match_remote_not_supported)
-                    LyricsSidecarSaveResult.NoWriteAccess ->
+                    LyricsSidecarSaveResult.NoWriteAccess -> {
+                        // Direct file write failed (e.g., scoped storage): try SAF fallback with fresh inspection.
+                        if (plan.targetSnapshot.target is WriteTargetIdentity.DirectFile &&
+                            currentSession != null && currentCandidate != null && currentOptions != null
+                        ) {
+                            val safSnapshot = inspectWriteTarget(target, preferSafOnly = true)
+                            if (safSnapshot.target is WriteTargetIdentity.ExistingDocumentUri ||
+                                safSnapshot.target is WriteTargetIdentity.NewSafDocument
+                            ) {
+                                when (
+                                    val safOutcome = PluginLyricsWriteGuard.prepareWritePlan(
+                                        sessionId = currentSession.sessionId,
+                                        songId = boundSong.id,
+                                        songPath = boundSong.path,
+                                        candidate = currentCandidate,
+                                        target = target,
+                                        options = currentOptions,
+                                        targetSnapshot = safSnapshot
+                                    )
+                                ) {
+                                    is PluginWritePrepareOutcome.Planned -> {
+                                        if (safOutcome.plan.requiresConfirmation) {
+                                            sessionStore.setPendingWritePlan(safOutcome.plan)
+                                        } else {
+                                            commitVerifiedPlan(safOutcome.plan)
+                                        }
+                                        return
+                                    }
+                                    is PluginWritePrepareOutcome.TargetUnreadable -> {
+                                        context.toast(R.string.lyric_match_target_unreadable, Toast.LENGTH_LONG)
+                                        return
+                                    }
+                                    is PluginWritePrepareOutcome.NeedsEdit -> {
+                                        showEditProblemToast(safOutcome.problem)
+                                        return
+                                    }
+                                    PluginWritePrepareOutcome.EmptyOrConvertFailed -> {
+                                        context.toast(R.string.lyric_sidecar_convert_failed)
+                                        return
+                                    }
+                                }
+                            }
+                        }
                         context.toast(R.string.lyric_sidecar_no_write_access, Toast.LENGTH_LONG)
+                    }
                 }
             }
         }
     }
 
     fun requestProtectedWrite(target: PluginWriteTarget) {
+        val startSessionId = session.sessionId
         val candidate = session.selectedCandidate ?: return
+        val startOptions = lyricsOptions
         if (boundSong.path.isBlank() ||
             boundSong.path.startsWith("http://", true) ||
             boundSong.path.startsWith("https://", true)
@@ -337,15 +440,29 @@ internal fun PluginLyricsMatchSheet(
         savingWrite = true
         scope.launch {
             try {
-                val inspection = inspectWriteTarget(target)
+                val targetSnapshot = inspectWriteTarget(target)
+                val latest = sessionStore.state.value
+                val latestCandidate = latest?.selectedCandidate
+                if (latest == null ||
+                    latest.sessionId != startSessionId ||
+                    latestCandidate == null ||
+                    latestCandidate.candidateKey != candidate.candidateKey ||
+                    latestCandidate.version != candidate.version ||
+                    latest.renderFormat != startOptions.format ||
+                    latest.includeTranslation != startOptions.includeTranslation ||
+                    latest.includeRomanization != startOptions.includeRomanization
+                ) {
+                    return@launch
+                }
                 when (
                     val outcome = PluginLyricsWriteGuard.prepareWritePlan(
+                        sessionId = startSessionId,
                         songId = boundSong.id,
                         songPath = boundSong.path,
-                        candidate = candidate,
+                        candidate = latestCandidate,
                         target = target,
-                        options = lyricsOptions,
-                        inspection = inspection
+                        options = startOptions,
+                        targetSnapshot = targetSnapshot
                     )
                 ) {
                     is PluginWritePrepareOutcome.TargetUnreadable -> {
@@ -378,13 +495,25 @@ internal fun PluginLyricsMatchSheet(
         }
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        scope.launch {
-            sessionStore.markSearchStarted()
-            val hits = manager.searchSongs(session.query.ifBlank { boundSong.title })
-            sessionStore.setSearchCompleted(
-                results = hits,
-                emptyMessage = context.getString(R.string.lyric_match_no_results)
-            )
+        searchJob?.cancel()
+        fetchLyricsJob?.cancel()
+        val token = sessionStore.beginSearch() ?: return
+        val searchQuery = sessionStore.state.value?.query?.ifBlank { boundSong.title } ?: boundSong.title
+        searchJob = scope.launch {
+            val result = runCatching { manager.searchSongs(searchQuery) }
+            result.onSuccess { hits ->
+                sessionStore.completeSearch(
+                    token = token,
+                    results = hits,
+                    emptyMessage = context.getString(R.string.lyric_match_no_results)
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                sessionStore.failSearch(
+                    token = token,
+                    message = context.getString(R.string.lyric_match_no_results)
+                )
+            }
         }
     }
 
@@ -421,6 +550,8 @@ internal fun PluginLyricsMatchSheet(
             onQueryChange = { sessionStore.updateQuery(it) },
             placeholder = stringResource(R.string.lyric_match_query_label),
             onSearch = { runSearch() },
+            active = !session.showPreviewSheet,
+            autoFocus = if (session.showPreviewSheet) false else null,
             modifier = Modifier.fillMaxWidth()
         )
         session.message?.let {
@@ -446,34 +577,38 @@ internal fun PluginLyricsMatchSheet(
             items(session.results) { hit ->
                 PluginSearchResultRow(
                     hit = hit,
-                    selected = session.selectedHit == hit,
+                    selected = (session.fetchingHit ?: session.selectedHit) == hit,
                     onClick = {
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
-                        val key = com.ella.music.viewmodel.PluginLyricsMatchSessionStore.candidateKeyFor(hit)
-                        val cachedCandidate = session.candidates[key]
-                        if (cachedCandidate != null && cachedCandidate.rawResult != null) {
-                            sessionStore.openCandidatePreview(
-                                hit = hit,
-                                rawResult = cachedCandidate.rawResult,
-                                document = cachedCandidate.confirmedDocument,
-                                defaultFormat = cachedCandidate.rawResult.defaultRenderFormat()
-                            )
+                        fetchLyricsJob?.cancel()
+                        if (sessionStore.openCachedCandidatePreview(hit)) {
                             return@PluginSearchResultRow
                         }
-                        sessionStore.setFetchingLyrics(hit, true)
-                        scope.launch {
-                            val result = manager.getLyrics(hit)
-                            val doc = result?.toLyricDocument()
-                            if (result == null || doc == null || doc.lines.isEmpty()) {
-                                sessionStore.setFetchingLyrics(hit, false)
-                                sessionStore.setMessage(context.getString(R.string.lyric_match_fetch_failed))
-                            } else {
-                                sessionStore.openCandidatePreview(
-                                    hit = hit,
-                                    rawResult = result,
-                                    document = doc,
-                                    defaultFormat = result.defaultRenderFormat()
+                        val token = sessionStore.beginCandidateFetch(hit) ?: return@PluginSearchResultRow
+                        fetchLyricsJob = scope.launch {
+                            val fetchResult = runCatching { manager.getLyrics(hit) }
+                            fetchResult.onSuccess { result ->
+                                val doc = result?.toLyricDocument()
+                                if (result == null || doc == null || doc.lines.isEmpty()) {
+                                    sessionStore.failCandidateFetch(
+                                        token = token,
+                                        message = context.getString(R.string.lyric_match_fetch_failed)
+                                    )
+                                } else {
+                                    sessionStore.completeCandidateFetch(
+                                        token = token,
+                                        hit = hit,
+                                        rawResult = result,
+                                        document = doc,
+                                        defaultFormat = result.defaultRenderFormat()
+                                    )
+                                }
+                            }.onFailure { err ->
+                                if (err is CancellationException) throw err
+                                sessionStore.failCandidateFetch(
+                                    token = token,
+                                    message = context.getString(R.string.lyric_match_fetch_failed)
                                 )
                             }
                         }
@@ -497,6 +632,7 @@ internal fun PluginLyricsMatchSheet(
     EllaMiuixBottomSheet(
         show = session.showPreviewSheet,
         title = session.selectedHit?.song?.title?.takeIf { it.isNotBlank() }
+            ?: lastPreviewTitle
             ?: stringResource(R.string.lyric_match_preview),
         onDismissRequest = { sessionStore.setShowPreviewSheet(false) },
         enableNestedScroll = false
@@ -922,6 +1058,7 @@ private fun LyricsSaveDestinationControl(
         summary = null,
         items = labels.map { DropdownItem(title = it) },
         selectedIndex = selectedIndex,
+        insideMargin = PaddingValues(horizontal = 4.dp, vertical = 12.dp),
         onSelectedIndexChange = { index ->
             destinations.getOrNull(index)?.let(onSelectedChange)
         }
@@ -955,6 +1092,7 @@ private fun LyricsRenderControls(
         summary = null,
         items = labels.map { DropdownItem(title = it) },
         selectedIndex = selectedIndex,
+        insideMargin = PaddingValues(horizontal = 4.dp, vertical = 12.dp),
         onSelectedIndexChange = { index ->
             formats.getOrNull(index)?.let(onFormatChange)
         }

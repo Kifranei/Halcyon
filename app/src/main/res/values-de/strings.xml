@@ -3273,7 +3273,7 @@
     <string name="lyric_match_confirm_write_target">Ziel: %1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">Das Ziel enthält bereits einen Liedtext und wird überschrieben.</string>
     <string name="lyric_match_confirm_write_action">Trotzdem schreiben</string>
-    <string name="lyric_match_target_conflict">Der Ziel-Liedtext wurde extern geändert; Schreiben abgebrochen und Entwurf behalten</string>
+    <string name="lyric_match_target_conflict">Der Ziel-Liedtext wurde extern geändert; Schreiben abgebrochen und deine Änderungen behalten</string>
     <string name="lyric_match_edited_draft_badge">Bearbeiteter Entwurf</string>
     <string name="lyric_match_embedded_ttml_target">Eingebettetes TTMLLYRIC-Tag</string>
     <string name="lyric_match_embedded_lyrics_target">Eingebettetes LYRICS-Tag</string>

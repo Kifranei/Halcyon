@@ -3233,7 +3233,7 @@
     <string name="lyric_match_confirm_write_target">الهدف: %1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">الهدف يحتوي بالفعل على كلمات وسيتم استبدالها.</string>
     <string name="lyric_match_confirm_write_action">تأكيد الكتابة</string>
-    <string name="lyric_match_target_conflict">تم تعديل الكلمات المستهدفة خارجياً؛ تم إلغاء الكتابة والاحتفاظ بالمسودة</string>
+    <string name="lyric_match_target_conflict">تم تعديل الكلمات المستهدفة خارجياً؛ تم إلغاء الكتابة والاحتفاظ بتعديلاتك</string>
     <string name="lyric_match_edited_draft_badge">مسودة معدّلة</string>
     <string name="lyric_match_embedded_ttml_target">وسم TTMLLYRIC المضمّن</string>
     <string name="lyric_match_embedded_lyrics_target">وسم LYRICS المضمّن</string>

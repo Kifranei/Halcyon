@@ -3273,7 +3273,7 @@
     <string name="lyric_match_confirm_write_target">寫入目標：%1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">目標位置已有歌詞內容，繼續寫入將覆蓋原內容。</string>
     <string name="lyric_match_confirm_write_action">確認寫入</string>
-    <string name="lyric_match_target_conflict">目標歌詞已被外部修改，已取消寫入並保留目前草稿</string>
+    <string name="lyric_match_target_conflict">目標歌詞已被外部修改，已取消寫入並保留目前修改</string>
     <string name="lyric_match_edited_draft_badge">已手動編輯草稿</string>
     <string name="lyric_match_embedded_ttml_target">內嵌 TTMLLYRIC 標籤</string>
     <string name="lyric_match_embedded_lyrics_target">內嵌 LYRICS 標籤</string>

@@ -3273,7 +3273,7 @@
     <string name="lyric_match_confirm_write_target">대상: %1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">대상에 이미 가사가 있어 계속하면 덮어씁니다.</string>
     <string name="lyric_match_confirm_write_action">덮어쓰기</string>
-    <string name="lyric_match_target_conflict">대상 가사가 외부에서 변경되어 쓰기를 취소하고 초안을 유지했습니다</string>
+    <string name="lyric_match_target_conflict">대상 가사가 외부에서 변경되어 쓰기를 취소하고 편집 내용을 유지했습니다</string>
     <string name="lyric_match_edited_draft_badge">편집된 초안</string>
     <string name="lyric_match_embedded_ttml_target">내장 TTMLLYRIC 태그</string>
     <string name="lyric_match_embedded_lyrics_target">내장 LYRICS 태그</string>

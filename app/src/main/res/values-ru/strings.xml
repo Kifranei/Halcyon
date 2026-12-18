@@ -3260,7 +3260,7 @@
     <string name="lyric_match_confirm_write_target">Цель: %1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">В целевом месте уже есть текст песни, он будет перезаписан.</string>
     <string name="lyric_match_confirm_write_action">Записать</string>
-    <string name="lyric_match_target_conflict">Целевой текст был изменён извне; запись отменена, черновик сохранён</string>
+    <string name="lyric_match_target_conflict">Целевой текст был изменён извне; запись отменена, изменения сохранены</string>
     <string name="lyric_match_edited_draft_badge">Изменённый черновик</string>
     <string name="lyric_match_embedded_ttml_target">Встроенный тег TTMLLYRIC</string>
     <string name="lyric_match_embedded_lyrics_target">Встроенный тег LYRICS</string>

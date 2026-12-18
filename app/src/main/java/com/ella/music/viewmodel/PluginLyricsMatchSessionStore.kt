@@ -17,6 +17,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
+internal data class SearchRequestToken(
+    val sessionId: String,
+    val seq: Long
+)
+
+internal data class CandidateRequestToken(
+    val sessionId: String,
+    val seq: Long,
+    val candidateKey: String
+)
+
 internal data class PluginLyricsMatchSessionState(
     val sessionId: String,
     val boundSong: Song,
@@ -27,6 +38,7 @@ internal data class PluginLyricsMatchSessionState(
     val message: String? = null,
     val results: List<PluginSearchHit> = emptyList(),
     val selectedHit: PluginSearchHit? = null,
+    val fetchingHit: PluginSearchHit? = null,
     val candidates: Map<String, PluginCandidateDocument> = emptyMap(),
     val renderFormat: PluginLyricsRenderFormat = PluginLyricsRenderFormat.PLAIN_LRC,
     val includeTranslation: Boolean = true,
@@ -36,7 +48,10 @@ internal data class PluginLyricsMatchSessionState(
     val pendingWritePlan: PluginWritePlan? = null,
     val showDiscardConfirm: Boolean = false,
     val resultListScrollIndex: Int = 0,
-    val resultListScrollOffset: Int = 0
+    val resultListScrollOffset: Int = 0,
+    val searchRequestSeq: Long = 0L,
+    val candidateRequestSeq: Long = 0L,
+    val sheetRemountNonce: Int = 0
 ) {
     val selectedCandidateKey: String?
         get() = selectedHit?.let { PluginLyricsMatchSessionStore.candidateKeyFor(it) }
@@ -99,7 +114,10 @@ internal class PluginLyricsMatchSessionStore {
 
     fun cancelDiscardConfirm() {
         val current = _state.value ?: return
-        _state.value = current.copy(showDiscardConfirm = false)
+        _state.value = current.copy(
+            showDiscardConfirm = false,
+            sheetRemountNonce = current.sheetRemountNonce + 1
+        )
     }
 
     fun confirmDiscardAndClose(onCloseNow: () -> Unit) {
@@ -121,25 +139,35 @@ internal class PluginLyricsMatchSessionStore {
         )
     }
 
-    fun markSearchStarted() {
-        val current = _state.value ?: return
+    fun beginSearch(query: String? = null): SearchRequestToken? {
+        val current = _state.value ?: return null
+        val nextSearchSeq = current.searchRequestSeq + 1L
+        val nextCandidateSeq = current.candidateRequestSeq + 1L
         _state.value = current.copy(
+            query = query ?: current.query,
             hasSearched = true,
             loading = true,
             message = null,
             selectedHit = null,
+            fetchingHit = null,
+            fetchingLyrics = false,
             showPreviewSheet = false,
-            pendingWritePlan = null
+            pendingWritePlan = null,
+            searchRequestSeq = nextSearchSeq,
+            candidateRequestSeq = nextCandidateSeq
         )
+        return SearchRequestToken(sessionId = current.sessionId, seq = nextSearchSeq)
     }
 
-    fun setMessage(message: String?) {
-        val current = _state.value ?: return
-        _state.value = current.copy(message = message)
-    }
-
-    fun setSearchCompleted(results: List<PluginSearchHit>, emptyMessage: String?) {
-        val current = _state.value ?: return
+    fun completeSearch(
+        token: SearchRequestToken,
+        results: List<PluginSearchHit>,
+        emptyMessage: String?
+    ): Boolean {
+        val current = _state.value ?: return false
+        if (current.sessionId != token.sessionId || current.searchRequestSeq != token.seq) {
+            return false
+        }
         _state.value = current.copy(
             loading = false,
             results = results,
@@ -147,25 +175,74 @@ internal class PluginLyricsMatchSessionStore {
             resultListScrollIndex = 0,
             resultListScrollOffset = 0
         )
+        return true
     }
 
-    fun setFetchingLyrics(hit: PluginSearchHit, fetching: Boolean) {
-        val current = _state.value ?: return
+    fun failSearch(token: SearchRequestToken, message: String?): Boolean {
+        val current = _state.value ?: return false
+        if (current.sessionId != token.sessionId || current.searchRequestSeq != token.seq) {
+            return false
+        }
         _state.value = current.copy(
-            selectedHit = hit,
-            fetchingLyrics = fetching,
-            message = if (fetching) null else current.message
+            loading = false,
+            message = message
+        )
+        return true
+    }
+
+    fun setMessage(message: String?) {
+        val current = _state.value ?: return
+        _state.value = current.copy(message = message)
+    }
+
+    fun beginCandidateFetch(hit: PluginSearchHit): CandidateRequestToken? {
+        val current = _state.value ?: return null
+        val nextSeq = current.candidateRequestSeq + 1L
+        val key = candidateKeyFor(hit)
+        _state.value = current.copy(
+            fetchingHit = hit,
+            fetchingLyrics = true,
+            message = null,
+            candidateRequestSeq = nextSeq
+        )
+        return CandidateRequestToken(
+            sessionId = current.sessionId,
+            seq = nextSeq,
+            candidateKey = key
         )
     }
 
-    fun openCandidatePreview(
+    fun openCachedCandidatePreview(hit: PluginSearchHit): Boolean {
+        val current = _state.value ?: return false
+        val key = candidateKeyFor(hit)
+        if (current.candidates[key] == null) return false
+        _state.value = current.copy(
+            selectedHit = hit,
+            fetchingHit = null,
+            fetchingLyrics = false,
+            message = null,
+            showPreviewSheet = true,
+            pendingWritePlan = null,
+            candidateRequestSeq = current.candidateRequestSeq + 1L
+        )
+        return true
+    }
+
+    fun completeCandidateFetch(
+        token: CandidateRequestToken,
         hit: PluginSearchHit,
         rawResult: PluginLyricsResult,
         document: LyricDocument,
         defaultFormat: PluginLyricsRenderFormat
-    ) {
-        val current = _state.value ?: return
+    ): Boolean {
+        val current = _state.value ?: return false
         val key = candidateKeyFor(hit)
+        if (current.sessionId != token.sessionId ||
+            current.candidateRequestSeq != token.seq ||
+            key != token.candidateKey
+        ) {
+            return false
+        }
         val existingCandidate = current.candidates[key]
         val candidate = existingCandidate ?: PluginCandidateDocument(
             candidateKey = key,
@@ -176,12 +253,27 @@ internal class PluginLyricsMatchSessionStore {
         )
         _state.value = current.copy(
             selectedHit = hit,
+            fetchingHit = null,
             candidates = current.candidates + (key to candidate),
             renderFormat = if (existingCandidate != null) current.renderFormat else defaultFormat,
             fetchingLyrics = false,
             showPreviewSheet = true,
             pendingWritePlan = null
         )
+        return true
+    }
+
+    fun failCandidateFetch(token: CandidateRequestToken, message: String?): Boolean {
+        val current = _state.value ?: return false
+        if (current.sessionId != token.sessionId || current.candidateRequestSeq != token.seq) {
+            return false
+        }
+        _state.value = current.copy(
+            fetchingHit = null,
+            fetchingLyrics = false,
+            message = message
+        )
+        return true
     }
 
     fun updateRenderFormat(format: PluginLyricsRenderFormat) {

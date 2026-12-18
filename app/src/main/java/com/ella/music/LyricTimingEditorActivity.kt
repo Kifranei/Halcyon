@@ -33,6 +33,19 @@ class LyricTimingEditorActivity : ComponentActivity() {
     private val editorViewModel: LyricTimingEditorViewModel by viewModels()
 
     private var activeMatchEditToken: String? = null
+    private var editorContentMounted = false
+    private var hasResetPlaybackSpeedOnExit = false
+
+    private fun resetPlaybackSpeedIfNeeded() {
+        if (!editorContentMounted || hasResetPlaybackSpeedOnExit) return
+        hasResetPlaybackSpeedOnExit = true
+        playerViewModel.setPlaybackSpeed(1.0f)
+    }
+
+    private fun exitEditor() {
+        resetPlaybackSpeedIfNeeded()
+        finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +81,7 @@ class LyricTimingEditorActivity : ComponentActivity() {
             finish()
             return
         }
+        editorContentMounted = true
         setContent {
             val settings = remember { SettingsManager.getInstance(this) }
             val themeMode by settings.themeMode.collectAsState(initial = THEME_FOLLOW_SYSTEM)
@@ -116,7 +130,7 @@ class LyricTimingEditorActivity : ComponentActivity() {
                             mainViewModel = mainViewModel,
                             playerViewModel = playerViewModel,
                             editorViewModel = editorViewModel,
-                            onBack = ::finish
+                            onBack = ::exitEditor
                         )
                     }
                 }
@@ -126,7 +140,7 @@ class LyricTimingEditorActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (isFinishing) {
-            playerViewModel.setPlaybackSpeed(1.0f)
+            resetPlaybackSpeedIfNeeded()
             activeMatchEditToken?.let(MatchCandidateEditBridge::removeRequest)
         }
         super.onDestroy()

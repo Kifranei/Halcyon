@@ -3275,7 +3275,7 @@
     <string name="lyric_match_confirm_write_target">Target: %1$s</string>
     <string name="lyric_match_confirm_overwrite_existing">The target already contains lyrics and will be overwritten.</string>
     <string name="lyric_match_confirm_write_action">Write Anyway</string>
-    <string name="lyric_match_target_conflict">Target lyrics changed externally; write cancelled and your draft was kept</string>
+    <string name="lyric_match_target_conflict">Target lyrics changed externally; write cancelled and your edits were kept</string>
     <string name="lyric_match_edited_draft_badge">Edited draft</string>
     <string name="lyric_match_embedded_ttml_target">Embedded TTMLLYRIC tag</string>
     <string name="lyric_match_embedded_lyrics_target">Embedded LYRICS tag</string>
