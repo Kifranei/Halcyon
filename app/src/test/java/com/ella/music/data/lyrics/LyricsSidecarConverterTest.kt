@@ -4,6 +4,9 @@ import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.projectDocumentToLines
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.data.lyrics.edit.WriteIntent
+import com.ella.music.data.lyrics.edit.WriteTargetIdentity
+import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
 import com.ella.music.plugin.source.PluginLyricsLine
 import com.ella.music.plugin.source.PluginLyricsPayloadType
 import com.ella.music.plugin.source.PluginLyricsRenderFormat
@@ -128,12 +131,13 @@ class LyricsSidecarConverterTest {
         val options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC)
 
         val ttmlPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/a.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
             candidate = candidate,
             options = options,
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(WriteTargetIdentity.DirectFile("/music/a.ttml"), WriteIntent.CREATE, TargetInspectionResult.NotFound)
         ) as PluginWritePrepareOutcome.Planned).plan
 
         val line = parseProjected(ttmlPlan.content).single()
@@ -143,12 +147,13 @@ class LyricsSidecarConverterTest {
         assertEquals("你好世界", line.translation)
 
         val lrcPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/a.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.LRC, "a.lrc"),
             candidate = candidate,
             options = options,
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(WriteTargetIdentity.DirectFile("/music/a.lrc"), WriteIntent.CREATE, TargetInspectionResult.NotFound)
         ) as PluginWritePrepareOutcome.Planned).plan
         assertFalse(lrcPlan.content.contains("<00:01."))
         assertTrue(lrcPlan.content.contains("[00:01.00]Hello world"))
@@ -171,23 +176,25 @@ class LyricsSidecarConverterTest {
         )
         val lrcPreviewOptions = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC)
         val ttmlPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/a.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
             candidate = candidate,
             options = lrcPreviewOptions,
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(WriteTargetIdentity.DirectFile("/music/a.ttml"), WriteIntent.CREATE, TargetInspectionResult.NotFound)
         ) as PluginWritePrepareOutcome.Planned).plan
         assertEquals(wordTtml, ttmlPlan.content)
 
         val ttmlOptions = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.TTML)
         val lrcPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/a.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.LRC, "a.lrc"),
             candidate = candidate,
             options = ttmlOptions,
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(WriteTargetIdentity.DirectFile("/music/a.lrc"), WriteIntent.CREATE, TargetInspectionResult.NotFound)
         ) as PluginWritePrepareOutcome.Planned).plan
         val lines = parseProjected(lrcPlan.content)
         assertFalse(LyricsSidecarConverter.looksLikeTtml(lrcPlan.content))
@@ -218,12 +225,13 @@ class LyricsSidecarConverterTest {
         assertTrue(editedCandidate.isSemanticallyEdited)
 
         val ttmlPlan = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/a.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
             candidate = editedCandidate,
             options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.TTML),
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(WriteTargetIdentity.DirectFile("/music/a.ttml"), WriteIntent.CREATE, TargetInspectionResult.NotFound)
         ) as PluginWritePrepareOutcome.Planned).plan
 
         val line = parseProjected(ttmlPlan.content).single()

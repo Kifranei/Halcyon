@@ -3,6 +3,9 @@ package com.ella.music.data.lyrics
 import com.ella.music.R
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.data.lyrics.edit.WriteIntent
+import com.ella.music.data.lyrics.edit.WriteTargetIdentity
+import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
 import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.ExportLossDetail
 import com.ella.music.data.lyrics.export.ExportPlanner
@@ -74,6 +77,7 @@ class Pr4RectificationPhase1Test {
             originalDocument = doc
         )
         val outcome = PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/a.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
@@ -83,7 +87,11 @@ class Pr4RectificationPhase1Test {
                 includeTranslation = false,
                 includeRomanization = false
             ),
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(
+                target = WriteTargetIdentity.DirectFile("/music/a.ttml"),
+                intent = WriteIntent.CREATE,
+                inspection = TargetInspectionResult.NotFound
+            )
         ) as PluginWritePrepareOutcome.Planned
         val rereadNoTr = LyricDocumentLoader.load(outcome.plan.content, testSource)!!.document
         assertEquals(4, rereadNoTr.lines.size)
@@ -112,6 +120,7 @@ class Pr4RectificationPhase1Test {
 
         // With translation on, TTML includes bound translation
         val withTr = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/a.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
@@ -121,7 +130,11 @@ class Pr4RectificationPhase1Test {
                 includeTranslation = true,
                 includeRomanization = false
             ),
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(
+                target = WriteTargetIdentity.DirectFile("/music/a.ttml"),
+                intent = WriteIntent.CREATE,
+                inspection = TargetInspectionResult.NotFound
+            )
         ) as PluginWritePrepareOutcome.Planned).plan
         val docWithTr = LyricDocumentLoader.load(withTr.content, testSource)!!.document
         assertEquals("你好", docWithTr.lines.single().primary!!.translations.single().fullText())
@@ -131,6 +144,7 @@ class Pr4RectificationPhase1Test {
 
         // With translation off, TTML omits translation and reports zero format loss
         val withoutTr = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/a.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "a.ttml"),
@@ -140,7 +154,11 @@ class Pr4RectificationPhase1Test {
                 includeTranslation = false,
                 includeRomanization = false
             ),
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(
+                target = WriteTargetIdentity.DirectFile("/music/a.ttml"),
+                intent = WriteIntent.CREATE,
+                inspection = TargetInspectionResult.NotFound
+            )
         ) as PluginWritePrepareOutcome.Planned).plan
         val docWithoutTr = LyricDocumentLoader.load(withoutTr.content, testSource)!!.document
         assertTrue(docWithoutTr.lines.single().primary!!.translations.isEmpty())
@@ -177,12 +195,17 @@ class Pr4RectificationPhase1Test {
             TargetInspectionResult.Occupied(PluginLyricsWriteGuard.digestOf("existing"))
         )) {
             val plan = (PluginLyricsWriteGuard.prepareWritePlan(
+                sessionId = "s-1",
                 songId = 1L,
                 songPath = "/music/a.flac",
                 target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.LRC, "a.lrc"),
                 candidate = candidate,
                 options = options,
-                inspection = inspection
+                targetSnapshot = WriteTargetSnapshot(
+                    target = WriteTargetIdentity.DirectFile("/music/a.lrc"),
+                    intent = if (inspection is TargetInspectionResult.NotFound) WriteIntent.CREATE else WriteIntent.OVERWRITE,
+                    inspection = inspection
+                )
             ) as PluginWritePrepareOutcome.Planned).plan
 
             assertEquals(ExportFormat.LRC, plan.actualFormat)
@@ -221,7 +244,7 @@ class Pr4RectificationPhase1Test {
             val largeResult = LyricsSidecarStorage.inspectInputStream(ByteArrayInputStream(over8MiBBytes))
             assertTrue("Over-8MiB file must be Occupied, got $largeResult", largeResult is TargetInspectionResult.Occupied)
             val largeDigest = (largeResult as TargetInspectionResult.Occupied).digest
-            assertTrue(largeDigest.startsWith("stream-sha256:"))
+            assertTrue("Expected unified 64-char SHA-256 hex, got $largeDigest", largeDigest.matches(Regex("[0-9a-f]{64}")))
 
             // Same content produces identical streaming digest; 1-byte mutation produces different digest
             val largeResult2 = LyricsSidecarStorage.inspectInputStream(ByteArrayInputStream(over8MiBBytes)) as TargetInspectionResult.Occupied
@@ -336,8 +359,10 @@ class Pr4RectificationPhase1Test {
         val docB = LyricDocumentLoader.load("[00:01.00]Beta", testSource)!!.document
         val emptyResult = PluginLyricsResult(emptyMap(), emptyList(), null, null)
 
-        store.openCandidatePreview(hitB, emptyResult, docB, PluginLyricsRenderFormat.PLAIN_LRC)
-        store.openCandidatePreview(hitA, emptyResult, docA, PluginLyricsRenderFormat.PLAIN_LRC)
+        val tokenB = store.beginCandidateFetch(hitB)!!
+        assertTrue(store.completeCandidateFetch(tokenB, hitB, emptyResult, docB, PluginLyricsRenderFormat.PLAIN_LRC))
+        val tokenA = store.beginCandidateFetch(hitA)!!
+        assertTrue(store.completeCandidateFetch(tokenA, hitA, emptyResult, docA, PluginLyricsRenderFormat.PLAIN_LRC))
 
         val keyA = PluginLyricsMatchSessionStore.candidateKeyFor(hitA)
         val keyB = PluginLyricsMatchSessionStore.candidateKeyFor(hitB)

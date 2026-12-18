@@ -9,6 +9,9 @@ import com.ella.music.data.lyrics.PluginLyricsWriteGuard
 import com.ella.music.data.lyrics.PluginWritePrepareOutcome
 import com.ella.music.data.lyrics.PluginWriteTarget
 import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.data.lyrics.edit.WriteIntent
+import com.ella.music.data.lyrics.edit.WriteTargetIdentity
+import com.ella.music.data.lyrics.edit.WriteTargetSnapshot
 import com.ella.music.plugin.source.PluginLyricsRenderFormat
 import com.ella.music.plugin.source.PluginLyricsRenderOptions
 import com.ella.music.plugin.source.toLyricDocument
@@ -86,12 +89,13 @@ class TtmlTextAlignmentTest {
             originalDocument = result.toLyricDocument()!!
         )
         val saved = (PluginLyricsWriteGuard.prepareWritePlan(
+            sessionId = "s-1",
             songId = 1L,
             songPath = "/music/duet.flac",
             target = PluginWriteTarget.Sidecar(LyricsSidecarFormat.TTML, "duet.ttml"),
             candidate = candidate,
             options = PluginLyricsRenderOptions(format = PluginLyricsRenderFormat.PLAIN_LRC),
-            inspection = TargetInspectionResult.NotFound
+            targetSnapshot = WriteTargetSnapshot(WriteTargetIdentity.DirectFile("/music/duet.ttml"), WriteIntent.CREATE, TargetInspectionResult.NotFound)
         ) as PluginWritePrepareOutcome.Planned).plan.content
         val lines = loadAndProjectLyrics(saved).lyrics
 
