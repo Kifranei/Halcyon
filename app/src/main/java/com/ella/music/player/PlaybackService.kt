@@ -170,6 +170,7 @@ class PlaybackService : MediaLibraryService() {
 
     private var mediaSession: MediaLibrarySession? = null
     private var legacyArtworkPublishSequence = 0L
+    private var lyricClock: ServicePlaybackClock? = null
     private var sessionPresentationPlayer: SessionPresentationPlayer? = null
     private var crossfadePlaybackCoordinator: CrossfadePlaybackCoordinator? = null
     private var crossfadePresentationSettlementJob: kotlinx.coroutines.Job? = null
@@ -473,6 +474,8 @@ class PlaybackService : MediaLibraryService() {
         player.repeatMode = Player.REPEAT_MODE_ALL
         // Pre-buffer the next queue item so skipToNext is decode-ready instead of a cold open.
         player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(/* targetPreloadDurationUs= */ 5_000_000L))
+        val clockProbes = java.util.WeakHashMap<ExoPlayer, AudioClockProbe>()
+        clockProbes[player] = renderersFactory.clockProbe
         val localPlayer = SwitchableLocalPlayer(player)
         val mediaServer = LocalCastMediaServer(this)
         val sessionPlayer: Player = runCatching {
@@ -492,6 +495,11 @@ class PlaybackService : MediaLibraryService() {
             AppLogStore.warn(this, TAG, "Chromecast unavailable; using local player: ${error.message}")
             localPlayer
         }
+        lyricClock = ServicePlaybackClock(
+            sessionPlayer,
+            probe = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) null else clockProbes[localPlayer.activePlayer] },
+            outputIdentity = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) sessionPlayer else localPlayer.activePlayer }
+        )
         serviceScope.launch {
             settingsManager.openPlayerFromNotification.collect { enabled ->
                 openPlayerFromNotification = enabled
@@ -585,6 +593,7 @@ class PlaybackService : MediaLibraryService() {
                 sessionPresentationPlayer?.clearCrossfadePresentation()
             },
             scope = serviceScope,
+            onClockPlayerCreated = { decoder, probe -> clockProbes[decoder] = probe },
             onPlayerCreated = { decoder, gain ->
                 bindPlayerReplayGain(decoder, gain, settingsManager, musicRepository, serviceScope)
                 bindPlayerSongVolume(decoder, gain, settingsManager, serviceScope)
@@ -1072,6 +1081,10 @@ class PlaybackService : MediaLibraryService() {
         if ((player?.mediaItemCount ?: 0) > 0) publishExternalPlaybackSnapshot(player)
     }
 
+    internal fun seekFromApp(caller: Int, args: Bundle): Boolean = lyricClock?.seek(
+        caller, args.getLong("instance"), args.getLong("request"), args.getLong("position")
+    ) == true
+
     override fun onDestroy() {
         if (activeInstance === this) {
             activeInstance = null
@@ -1092,6 +1105,8 @@ class PlaybackService : MediaLibraryService() {
         crossfadePresentationSettlementJob = null
         originOsMediaIslandController?.close()
         originOsMediaIslandController = null
+        lyricClock?.release()
+        lyricClock = null
         crossfadePlaybackCoordinator?.release()
         crossfadePlaybackCoordinator = null
         mediaSession?.run {

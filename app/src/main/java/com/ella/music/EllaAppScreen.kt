@@ -978,7 +978,7 @@ fun EllaApp(
             }
             CompositionLocalProvider(
                 LocalPlayerMorph provides playerMorph,
-                com.ella.music.ui.player.LocalPlayerLyricPositionProvider provides remember(playerViewModel) { playerViewModel::livePositionMs },
+                com.ella.music.ui.player.LocalPlayerLyricPositionProvider provides remember(playerViewModel) { playerViewModel::lyricPositionMs },
                 LocalAppNavigator provides { route ->
                     if (showPlayerOverlay) {
                         returnToPlayerRoute = currentRouteIdentity

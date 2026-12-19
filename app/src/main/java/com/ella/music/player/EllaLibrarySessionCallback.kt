@@ -34,6 +34,7 @@ internal class EllaLibrarySessionCallback(
                 .add(SessionCommand(PlaybackService.ACTION_CLOSE_APP, Bundle.EMPTY))
                 .add(SessionCommand(PlaybackService.ACTION_UPDATE_NOTIFICATION_LYRIC, Bundle.EMPTY))
                 .add(SessionCommand(PlaybackService.ACTION_SYNC_PLAYBACK_MODE, Bundle.EMPTY))
+                .add(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY))
         }
         val sessionCommands = sessionCommandsBuilder.build()
         // Media3 intentionally gives untrusted controllers read-only player commands by
@@ -68,6 +69,8 @@ internal class EllaLibrarySessionCallback(
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
         }
         val handled = when (customCommand.customAction) {
+            APP_SEEK_COMMAND -> controller.packageName == service.packageName && controller.uid == android.os.Process.myUid() &&
+                service.seekFromApp(controller.uid, args)
             PlaybackService.ACTION_UPDATE_NOTIFICATION_LYRIC -> service.updateNotificationLyricPresentation(args)
             PlaybackService.ACTION_SYNC_PLAYBACK_MODE -> service.syncPlaybackModeFromApp(args)
             else -> service.handleNotificationCustomAction(customCommand.customAction)
@@ -149,3 +152,5 @@ internal class EllaLibrarySessionCallback(
         return subList(fromIndex, minOf(fromIndex + pageSize, size))
     }
 }
+
+internal const val APP_SEEK_COMMAND = "com.ella.music.SEEK_WITH_CLOCK"

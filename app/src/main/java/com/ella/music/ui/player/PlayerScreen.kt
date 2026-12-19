@@ -171,7 +171,7 @@ fun PlayerScreen(
         positionFlow = playerViewModel.currentPosition,
         isPlaying = isPlaying,
         anchorKey = currentSongKey,
-        livePositionProvider = playerViewModel::livePositionMs
+        livePositionProvider = playerViewModel::lyricPositionMs
     )
     val duration by playerViewModel.duration.collectAsState()
     val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsState()
@@ -663,7 +663,7 @@ fun PlayerScreen(
               LocalPlayerTimelinePlaying provides isPlaying,
               LocalPlayerSurfaceActive provides playerVisible,
               LocalPlayerCoverVisualizerHost provides coverVisualizerHost,
-              LocalPlayerLyricPositionProvider provides remember(playerViewModel) { playerViewModel::livePositionMs },
+              LocalPlayerLyricPositionProvider provides remember(playerViewModel) { playerViewModel::lyricPositionMs },
               // #727: lyric-driven scrubs (the opening blank row) write their preview
               // fraction here so every seek bar inside the player shows it.
               LocalPlayerSeekPreviewOverride provides remember { mutableStateOf<Float?>(null) },

@@ -1434,6 +1434,8 @@ class ExoPlayerManager(private val context: Context) {
      * thread (the controller's looper). The [currentPosition] StateFlow is only sampled
      * periodically, so remote readers (MCP) get a stale value mid-track without this.
      */
+    fun lyricPositionMs(): Long = PlaybackClockSource.position() ?: _currentPosition.value
+
     fun livePositionMs(): Long =
         pendingSeekTargetMs ?: mediaController?.currentPosition?.coerceAtLeast(0) ?: _currentPosition.value
 
@@ -3169,10 +3171,7 @@ class ExoPlayerManager(private val context: Context) {
     private fun enqueueSeekCommand(target: Long) {
         pendingSeekTargetMs = target
         deferredSeekCommandJob?.cancel()
-        deferredSeekCommandJob = commandScope.launch {
-            delay(SEEK_COMMAND_COALESCE_MS)
-            flushPendingSeekCommand()
-        }
+        flushPendingSeekCommand()
     }
 
     /** Sends only the newest target from a rapid seek burst before a pause/track switch. */
@@ -3180,10 +3179,22 @@ class ExoPlayerManager(private val context: Context) {
         val target = pendingSeekTargetMs ?: return
         pendingSeekTargetMs = null
         deferredSeekCommandJob = null
-        mediaController?.takeIf { it.isConnected }?.seekTo(target)
+        val controller = mediaController?.takeIf { it.isConnected } ?: return
+        val request = PlaybackClockSource.request(target)
+        if (request != null && controller.isSessionCommandAvailable(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY))) {
+            controller.sendCustomCommand(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY), Bundle().apply {
+                putLong("instance", request.first)
+                putLong("request", request.second)
+                putLong("position", target)
+            })
+        } else {
+            PlaybackClockSource.cancelRequest()
+            controller.seekTo(target)
+        }
     }
 
     private fun cancelPendingSeekCommand() {
+        PlaybackClockSource.cancelRequest()
         pendingSeekTargetMs = null
         deferredSeekCommandJob?.cancel()
         deferredSeekCommandJob = null
@@ -3346,7 +3357,6 @@ class ExoPlayerManager(private val context: Context) {
         const val SEEK_END_GUARD_MS = 600L
         const val SEEK_STATE_SAVE_DEBOUNCE_MS = 220L
         // Collapse rapid lyric-page taps before they reach the MediaController command queue.
-        const val SEEK_COMMAND_COALESCE_MS = 48L
         const val MOVE_MEDIA_ITEM_RESTORE_LIMIT = 240
         const val REORDER_TIMELINE_QUIET_MAX_MS = 800L
         const val RESUME_POSITION_MIN_MS = 5_000L

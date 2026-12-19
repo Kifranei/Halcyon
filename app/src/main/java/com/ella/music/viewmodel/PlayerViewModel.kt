@@ -2120,6 +2120,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun livePositionMs(): Long = playerManager.livePositionMs()
 
+    fun lyricPositionMs(): Long = playerManager.lyricPositionMs()
+
     fun playQueueIndex(index: Int, startPlayback: Boolean = true) {
         if (!lazyOnlineQueueController.playIndex(index, shouldPlay = startPlayback)) playerManager.playQueueIndex(index, startPlayback)
     }

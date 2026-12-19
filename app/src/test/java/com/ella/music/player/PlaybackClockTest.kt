@@ -1,0 +1,99 @@
+package com.ella.music.player
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaybackClockTest {
+    private fun sample(position: Long = 1_000, at: Long = 0, segment: Long = 0, playing: Boolean = true,
+                       buffering: Boolean = false, request: Long = 0, stage: SeekStage = SeekStage.NONE,
+                       instance: Long = 1, speed: Float = 1f) = PlaybackClockSnapshot(
+        instance, segment, "song", position, at, speed, playing, buffering, requestId = request, seekStage = stage)
+
+    @Test fun seekBackwardsLandsBeforeTheServiceRespondsAndWaitsForAdvancement() {
+        val clock = PlaybackClock()
+        clock.update(sample(92_000))
+        clock.position(0)
+        clock.request(1, 1, 2_000, 10)
+        assertEquals(2_000L, clock.position(16))
+        clock.update(sample(2_000, 20, 1, request = 1, stage = SeekStage.ACCEPTED))
+        assertEquals(2_000L, clock.position(32))
+        clock.update(sample(2_000, 40, 1, request = 1, stage = SeekStage.POSITIONED))
+        assertEquals(2_000L, clock.position(48))
+        clock.update(sample(2_020, 60, 1, request = 1, stage = SeekStage.ADVANCING))
+        assertEquals(2_024L, clock.position(64))
+    }
+
+    @Test fun lateConfirmationCannotReleaseTheNewRequest() {
+        val clock = PlaybackClock()
+        clock.update(sample())
+        clock.request(1, 1, 2_000, 10)
+        clock.request(1, 2, 5_000, 20)
+        clock.update(sample(2_100, 100, 1, request = 1, stage = SeekStage.ADVANCING))
+        assertEquals(5_000L, clock.position(116))
+        clock.update(sample(5_010, 120, 2, request = 2, stage = SeekStage.ADVANCING))
+        assertEquals(5_026L, clock.position(136))
+        clock.update(sample(2_500, 500, 1, request = 1, stage = SeekStage.ADVANCING))
+        assertTrue(clock.position(150)!! > 5_026)
+    }
+
+    @Test fun pausedSeekEndsAtConfirmedPositionWithoutAdvancement() {
+        val clock = PlaybackClock()
+        clock.update(sample(playing = false))
+        clock.request(1, 1, 5_000, 10)
+        clock.update(sample(5_000, 20, 1, playing = false, request = 1, stage = SeekStage.POSITIONED))
+        assertEquals(5_000L, clock.position(32))
+        assertEquals(5_000L, clock.position(10_000))
+    }
+
+    @Test fun longBufferingHoldsTargetAndFailedSeekReturnsToActualPosition() {
+        val clock = PlaybackClock()
+        clock.update(sample())
+        clock.request(1, 1, 5_000, 10)
+        clock.update(sample(1_000, 20, 1, playing = false, buffering = true, request = 1, stage = SeekStage.ACCEPTED))
+        assertEquals(5_000L, clock.position(5_000))
+        clock.update(sample(1_000, 5_020, 1, playing = false, request = 1, stage = SeekStage.ACCEPTED))
+        assertEquals(1_000L, clock.position(5_032))
+    }
+
+    @Test fun loopingAndNewPlaybackInstanceImmediatelyResetTheClock() {
+        val clock = PlaybackClock()
+        clock.update(sample(92_000))
+        clock.position(0)
+        clock.update(sample(2_000, 16, 1))
+        assertEquals(2_000L, clock.position(16))
+        clock.request(1, 1, 5_000, 20)
+        clock.update(sample(100, 32, instance = 2))
+        assertEquals(100L, clock.position(32))
+        clock.update(sample(80_000, 40, instance = 1))
+        assertTrue(clock.position(48)!! < 200)
+    }
+
+    @Test fun pairingErrorsAndSmallRetreatsNeverReverseNormalPlaybackAtAnySpeed() {
+        for (speed in listOf(.5f, 1f, 2f)) for (error in listOf(12L, 17L, 50L)) {
+            val clock = PlaybackClock()
+            clock.update(sample(speed = speed))
+            var previous = clock.position(0)!!
+            for (frame in 1..300) {
+                val now = frame * 16L
+                if (frame % 3 == 0) clock.update(sample(1_000 + (now * speed).toLong() - error, now, speed = speed))
+                val position = clock.position(now)!!
+                assertTrue("$speed / $error at $now", position >= previous)
+                assertTrue(kotlin.math.abs(position - (1_000 + now * speed)) < 80)
+                previous = position
+            }
+        }
+    }
+
+    @Test fun staleSampleStopsExtrapolatingAndSharedReadersDoNotAdvanceTwice() {
+        val clock = PlaybackClock()
+        clock.update(sample())
+        var previous = clock.position(0)
+        for (now in 16L..2_000L step 16) {
+            val value = clock.position(now)
+            assertEquals(value, clock.position(now))
+            if (now > 350) assertEquals(previous, value)
+            previous = value
+        }
+        assertTrue(previous!! <= 1_350)
+    }
+}

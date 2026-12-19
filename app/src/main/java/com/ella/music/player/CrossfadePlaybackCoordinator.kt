@@ -50,6 +50,7 @@ internal class CrossfadePlaybackCoordinator(
     private val onIncomingFinished: () -> Unit,
     private val scope: CoroutineScope,
     private val mediaSourceFactory: MediaSource.Factory = DefaultMediaSourceFactory(dataSourceFactory),
+    private val onClockPlayerCreated: (ExoPlayer, AudioClockProbe) -> Unit = { _, _ -> },
     private val onPlayerCreated: (ExoPlayer, CrossfadeGainAudioProcessor) -> Unit = { _, _ -> },
     /**
      * Smart-fade recipe provider (lyric boundaries, album-side continuity). Invoked on [scope]
@@ -377,13 +378,7 @@ internal class CrossfadePlaybackCoordinator(
     private fun prepareSecondary(source: MediaItem, target: MediaItem, targetIndex: Int) {
         if (preparedSourceMediaId == source.mediaId && preparedTargetMediaId == target.mediaId) return
         clearSecondary()
-        val standby = secondary ?: ExoPlayer.Builder(context, secondaryRenderersFactory())
-            .setAudioAttributes(audioAttributes, false)
-            .setHandleAudioBecomingNoisy(false)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build()
-            .also { secondary = it; onPlayerCreated(it, secondaryGainProcessor) }
+        val standby = secondary ?: createSecondary()
         val queue = List(primary.mediaItemCount) { index -> primary.getMediaItemAt(index) }
         standby.volume = 0f
         secondaryGainProcessor.gain = 0f
@@ -395,6 +390,21 @@ internal class CrossfadePlaybackCoordinator(
         standby.playWhenReady = false
         preparedSourceMediaId = source.mediaId
         preparedTargetMediaId = target.mediaId
+    }
+
+    private fun createSecondary(): ExoPlayer {
+        val factory = secondaryRenderersFactory()
+        return ExoPlayer.Builder(context, factory)
+            .setAudioAttributes(audioAttributes, false)
+            .setHandleAudioBecomingNoisy(false)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+            .also {
+                secondary = it
+                onClockPlayerCreated(it, factory.clockProbe)
+                onPlayerCreated(it, secondaryGainProcessor)
+            }
     }
 
     private fun promoteIncoming(active: ActiveTransition) {
