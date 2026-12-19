@@ -53,7 +53,9 @@ data class LyricLine(
     val hasExplicitRuby: Boolean = false,
     val rubySegments: List<LyricRubySegment> = emptyList(),
     val backgroundBeforePrimary: Boolean = false,
-    val backgroundVocal: LyricBackgroundVocal? = null
+    val backgroundVocal: LyricBackgroundVocal? = null,
+    val origin: LyricLineOrigin? = null,
+    val inferredEnd: Boolean = false
 )
 
 data class LyricWord(
@@ -80,6 +82,7 @@ fun LyricLine.primaryVocalEndMs(
     nextLineStartMs: Long? = null,
     fallbackDurationMs: Long = 4_000L
 ): Long {
+    if (origin != null) return (endMs ?: words.maxOfOrNull { it.endMs } ?: timeMs + fallbackDurationMs).coerceAtLeast(timeMs + 1)
     val resolvedNextLineStartMs = (nextLineStartMs ?: nextLine?.earliestStartMs())?.takeIf { it > timeMs }
     val mainWordEndMs = words.maxOfOrNull { it.endMs }
     val mainEnd = mainWordEndMs ?: endMs
@@ -111,6 +114,7 @@ fun LyricLine.backgroundVocalEndMs(
     fallbackDurationMs: Long = 4_000L
 ): Long? {
     val startMs = backgroundVocalStartMs() ?: return null
+    if (origin != null) return (backgroundEndMs ?: endMs ?: startMs + fallbackDurationMs).coerceAtLeast(startMs + 1)
     val resolvedNextLineStartMs = (nextLineStartMs ?: nextLine?.earliestStartMs())?.takeIf { it > startMs }
     val explicitEnd = backgroundEndMs
         ?: backgroundVocal?.endMs
@@ -133,6 +137,8 @@ fun LyricLine.primaryEndMs(
     nextLineStartMs: Long? = null,
     fallbackDurationMs: Long = 4_000L
 ): Long {
+    if (origin != null) return if (origin.background) backgroundVocalEndMs(fallbackDurationMs = fallbackDurationMs) ?: timeMs + fallbackDurationMs
+        else primaryVocalEndMs(fallbackDurationMs = fallbackDurationMs)
     val resolvedNextLineStartMs = (nextLineStartMs ?: nextLine?.earliestStartMs())?.takeIf { it > timeMs }
     if (text.isBlank() && !backgroundText.isNullOrBlank()) {
         val explicitBackgroundEnd = backgroundEndMs

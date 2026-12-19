@@ -145,15 +145,14 @@ internal data class DocumentLine(
                 bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull()
             }.minOrNull()
 
-    fun effectiveEndMs(): Long? =
-        endMs
-            ?: listOfNotNull(
-                primary?.endMs,
-                primary?.units?.mapNotNull { it.endMs }?.maxOrNull(),
-                backgrounds.mapNotNull { bg ->
-                    bg.endMs ?: bg.units.mapNotNull { it.endMs }.maxOrNull()
-                }.maxOrNull()
-            ).maxOrNull()
+    /** Editor range belongs to this primary vocal. Whole-song containers use containerEndMs. */
+    fun effectiveEndMs(): Long? = endMs ?: primary?.let { vocal ->
+        vocal.endMs ?: vocal.units.lastOrNull { !it.isLineBreak && it.text.isNotBlank() }
+            ?.endMs?.let { vocal.units.mapNotNull { it.endMs }.maxOrNull() }
+    } ?: if (primary == null) backgrounds.mapNotNull { vocal ->
+        vocal.endMs ?: vocal.units.lastOrNull { !it.isLineBreak && it.text.isNotBlank() }
+            ?.endMs?.let { vocal.units.mapNotNull { it.endMs }.maxOrNull() }
+    }.maxOrNull() else null
 
     fun hasSingableContent(): Boolean {
         val hasPrimary = primary != null && primary.fullText().isNotBlank()

@@ -93,10 +93,12 @@ internal fun preparePlaybackLyrics(
     hideExtraInfo: Boolean = true,
     openingTemplate: String = "",
     openingAsFallback: Boolean = false,
-    preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences()
+    preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences(),
+    independentVocals: Boolean = false
 ): PreparedPlaybackLyrics {
     val document = loaded?.document ?: return PreparedPlaybackLyrics.EMPTY
-    val projected = projectDocumentToLines(document, preferences)
+    val projected = if (independentVocals) projectDocumentToVocalLines(document, preferences)
+        else projectDocumentToLines(document, preferences)
     return finalizePlaybackLyrics(
         rawLines = projected,
         song = song,
@@ -159,7 +161,7 @@ private fun finalizePlaybackLyrics(
         lines = lines.withOpeningMetadataLine(song, openingTemplate, openingAsFallback)
     }
 
-    lines = lines.withImplicitLineEndTimes()
+    lines = lines.withVocalPlaybackIntervals().withImplicitLineEndTimes()
     return buildPreparedResult(lines, sourceFormat)
 }
 

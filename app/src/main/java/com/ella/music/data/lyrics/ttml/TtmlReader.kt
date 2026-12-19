@@ -1,5 +1,7 @@
 package com.ella.music.data.lyrics.ttml
 
+import com.ella.music.data.lyrics.document.expandedTimingBounds
+
 import com.ella.music.data.lyrics.document.CompanionKind
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.CompanionTrack
@@ -279,7 +281,7 @@ internal object TtmlReader {
         )
 
         return LoadedLyrics(
-            document = lyricDocument,
+            document = lyricDocument.expandedTimingBounds(),
             source = source,
             findings = findings
         )
