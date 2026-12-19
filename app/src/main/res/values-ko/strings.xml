@@ -3300,4 +3300,6 @@
     <string name="lyric_match_discard_edits_title">적용되지 않은 가사 편집</string>
     <string name="lyric_match_discard_edits_summary">닫으면 아직 저장하지 않은 가사 편집 내용이 삭제됩니다. 계속할까요?</string>
     <string name="lyric_match_discard_edits_confirm">버리고 닫기</string>
+    <string name="settings_lyric_background_font_size">코러스 글자 크기</string>
+    <string name="settings_lyric_pronunciation_word_aligned">음역을 단어에 맞추기</string>
 </resources>

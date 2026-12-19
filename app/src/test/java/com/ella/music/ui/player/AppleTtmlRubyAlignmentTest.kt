@@ -18,7 +18,7 @@ class AppleTtmlRubyAlignmentTest {
             readingSpans("na na", parts.timedReadingWords())
         )
         assertTrue(readingSpans("na", parts.timedReadingWords()).isEmpty())
-        assertTrue((parts + LyricRubyPart("na")).timedReadingWords().isEmpty())
+        assertEquals(2, readingSpans("na na na", (parts + LyricRubyPart("na")).timedReadingWords()).size)
         assertTrue(readingSpans("na na", parts.reversed().timedReadingWords()).isEmpty())
     }
 

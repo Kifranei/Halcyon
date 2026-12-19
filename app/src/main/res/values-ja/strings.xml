@@ -3300,4 +3300,6 @@
     <string name="lyric_match_discard_edits_title">未適用の編集があります</string>
     <string name="lyric_match_discard_edits_summary">閉じると未保存の歌詞編集が破棄されます。続行しますか？</string>
     <string name="lyric_match_discard_edits_confirm">破棄して閉じる</string>
+    <string name="settings_lyric_background_font_size">コーラスの文字サイズ</string>
+    <string name="settings_lyric_pronunciation_word_aligned">音訳を単語に揃える</string>
 </resources>

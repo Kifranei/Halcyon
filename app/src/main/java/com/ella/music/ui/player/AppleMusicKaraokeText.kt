@@ -1,6 +1,7 @@
 package com.ella.music.ui.player
 
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -235,6 +236,7 @@ internal fun TimedLyricText(
                     textAlign = style.textAlign,
                     rubyBelow = false,
                     breakBefore = lyricUnitBreakAllowedBefore(explicitRubySegments.map { it.baseText }),
+                    texts = explicitRubySegments.map { it.baseText },
                     modifier = modifier
                 ) {
                     staticRubyContent()
@@ -442,6 +444,7 @@ internal fun TimedLyricText(
             textAlign = style.textAlign,
             rubyBelow = effectiveRubyBelow,
             breakBefore = lyricUnitBreakAllowedBefore(timedWords.map { it.word.text }),
+            texts = timedWords.map { it.word.text },
             modifier = modifier
         ) {
             content()
@@ -726,6 +729,7 @@ private fun AppleMusicTimedWordRows(
     textAlign: TextAlign,
     rubyBelow: Boolean = false,
     breakBefore: BooleanArray = BooleanArray(0),
+    texts: List<String> = emptyList(),
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -743,14 +747,18 @@ private fun AppleMusicTimedWordRows(
         } else {
             BooleanArray(placeables.size) { true }
         }
-        val rowRanges = wrapLyricUnitRows(
+        val rowRanges = balancedLyricRows(
             widths = placeables.map { it.width }.toIntArray(),
             breakBefore = breaks,
-            availableWidth = availableWidth
+            availableWidth = availableWidth, texts = texts
         )
         val rows = rowRanges.map { range -> placeables.slice(range) }
-        val rowWidths = rows.map { row -> row.sumOf { it.width } }
-        val rowHeights = rows.map { row -> row.maxOf { it.height } }
+        fun androidx.compose.ui.layout.Placeable.bodyBaseline(): Int =
+            this[androidx.compose.ui.layout.LastBaseline].takeIf { it != androidx.compose.ui.layout.AlignmentLine.Unspecified } ?: height
+        val rowBaselines = rows.map { row -> row.maxOf { it.bodyBaseline() } }
+        val rowHeights = rows.mapIndexed { index, row -> rowBaselines[index] + row.maxOf { it.height-it.bodyBaseline() } }
+        val plan = LayoutPlan(rowRanges, rowRanges.map { range -> range.sumOf { placeables[it].width } }, rowBaselines)
+        val rowWidths = plan.widths
 
         val layoutWidth = availableWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
         val layoutHeight = rowHeights.sum().coerceIn(constraints.minHeight, constraints.maxHeight)
@@ -766,7 +774,7 @@ private fun AppleMusicTimedWordRows(
                 rows[rowIndex].forEach { placeable ->
                     // Bottom-align when ruby is above so furigana grows upward without dropping the kanji.
                     // Top-align when ruby is below so furigana grows downward without raising the kanji.
-                    val placeableY = if (rubyBelow) y else y + rowHeights[rowIndex] - placeable.height
+                    val placeableY = y + plan.baselines[rowIndex] - placeable.bodyBaseline()
                     placeable.placeRelative(x, placeableY)
                     x += placeable.width
                 }
@@ -932,7 +940,12 @@ private fun AppleMusicKaraokeWord(
         val center = glyphLayout.value?.visibleTextCenterX() ?: (glyphs.width / 2f)
         val readingX = (glyphX + center - (reading?.width ?: 0) / 2f).roundToInt()
             .coerceIn(0, (width - (reading?.width ?: 0)).coerceAtLeast(0))
-        layout(width, height) {
+        val baselineOffset = if (rubyBelow) 0 else readingHeight
+        val firstBaseline = glyphs[androidx.compose.ui.layout.FirstBaseline].takeIf { it != androidx.compose.ui.layout.AlignmentLine.Unspecified } ?: glyphs.height
+        val lastBaseline = glyphs[androidx.compose.ui.layout.LastBaseline].takeIf { it != androidx.compose.ui.layout.AlignmentLine.Unspecified } ?: glyphs.height
+        layout(width, height, alignmentLines = mapOf(
+            androidx.compose.ui.layout.FirstBaseline to firstBaseline + baselineOffset,
+            androidx.compose.ui.layout.LastBaseline to lastBaseline + baselineOffset)) {
             glyphs.place(glyphX, if (rubyBelow) 0 else readingHeight)
             reading?.place(readingX, if (rubyBelow) glyphs.height else 0)
         }
@@ -982,6 +995,8 @@ internal class KaraokeLineGeometry {
 /** Holds the last measured paragraph so the draw phase can reuse it without re-laying out text. */
 private class KaraokeGlyphLayout {
     var value: TextLayoutResult? = null
+    var sweep: SweepTrack? = null
+    var segmented: Boolean = false
 }
 
 /**
@@ -1211,6 +1226,22 @@ private fun AppleMusicKaraokeGlyphs(
                         )
                     }
                 }
+                cache.segmented -> {
+                    drawText(textLayoutResult = layout, color = dim)
+                    val mask = androidx.compose.ui.graphics.Path()
+                    cache.sweep?.segments?.forEach { segment ->
+                        val fraction = segment.fraction((progress * 1_000_000).toLong())
+                        if (fraction > 0f) {
+                            val rect = segment.bounds
+                            val edge = if (segment.rtl) rect.right - rect.width * fraction else rect.left + rect.width * fraction
+                            mask.addRect(androidx.compose.ui.geometry.Rect(if (segment.rtl) edge else rect.left, rect.top,
+                                if (segment.rtl) rect.right else edge, rect.bottom))
+                        }
+                    }
+                    clipPath(mask) {
+                        drawText(textLayoutResult = layout, color = fillColor, shadow = glowShadow)
+                    }
+                }
                 else -> {
                     drawText(textLayoutResult = layout, color = dim)
                     // Paint the bright glyph through exactly the same reveal mask as its halo.
@@ -1295,6 +1326,7 @@ private fun AppleMusicKaraokeGlyphs(
         ) {
             cached
         } else {
+            com.ella.music.player.LyricRenderMetrics.measured()
             measurer.measure(
                 text = word.text,
                 style = baseStyle,
@@ -1302,9 +1334,15 @@ private fun AppleMusicKaraokeGlyphs(
                 constraints = constraints,
                 layoutDirection = layoutDirection,
                 density = this
-            ).also { cache.value = it }
+            ).also {
+                cache.value = it
+                cache.sweep = buildSweepTrack(it, listOf(ReadingSpan(0, word.text.length, 0, 1_000_000)))
+                cache.segmented = it.lineCount > 1 || cache.sweep!!.segments.map { segment -> segment.rtl }.distinct().size > 1
+            }
         }
-        layout(layout.size.width, layout.size.height) {}
+        layout(layout.size.width, layout.size.height, alignmentLines = mapOf(
+            androidx.compose.ui.layout.FirstBaseline to layout.firstBaseline.roundToInt(),
+            androidx.compose.ui.layout.LastBaseline to layout.lastBaseline.roundToInt())) {}
     }
 }
 
@@ -1516,7 +1554,7 @@ internal fun groupRubySpansByWord(
     ?.map { group -> group.joinToString(" ") { it.text } }
 
 internal fun List<LyricRubyPart>.timedReadingWords(): List<LyricWord> = map { part ->
-    LyricWord(part.text, part.startMs ?: return emptyList(), part.endMs ?: return emptyList())
+    LyricWord(part.text, part.startMs ?: 0L, part.endMs ?: part.startMs ?: 0L)
 }
 
 private fun alignedRubyWords(
@@ -1530,15 +1568,22 @@ private fun alignedRubyWords(
     if (rubies.isEmpty() || words.isEmpty()) return null
     val grouped = List(words.size) { mutableListOf<LyricWord>() }
     for (ruby in rubies) {
-        val owner = words.indices.firstOrNull { i ->
-            ruby.startMs >= words[i].startMs - toleranceMs && ruby.endMs <= words[i].endMs + toleranceMs
-        } ?: return null
+        val candidates = words.indices.filter { i ->
+            val trailingEnd = maxOf(words[i].endMs, words.getOrNull(i + 1)?.startMs ?: words[i].endMs)
+            ruby.startMs >= words[i].startMs - toleranceMs && ruby.startMs < words[i].endMs + toleranceMs &&
+                ruby.endMs <= trailingEnd + toleranceMs
+        }
+        val exact = candidates.filter { i -> ruby.endMs <= words[i].endMs + toleranceMs }
+        val owner = exact.singleOrNull() ?: candidates.singleOrNull() ?: return null
         grouped[owner] += ruby
     }
+
     grouped.forEachIndexed { i, group ->
         if (group.isEmpty()) return@forEachIndexed
         if (kotlin.math.abs(group.first().startMs - words[i].startMs) > toleranceMs) return null
-        if (kotlin.math.abs(group.last().endMs - words[i].endMs) > toleranceMs) {
+        val end = group.last().endMs
+        val inTrailingPause = end >= words[i].endMs && end <= (words.getOrNull(i+1)?.startMs ?: words[i].endMs) + toleranceMs
+        if (kotlin.math.abs(end - words[i].endMs) > toleranceMs && !inTrailingPause) {
             val text = words[i].text.trim()
             val stem = text.dropLastWhile { it.isLyricPunctuation() }
             val punctuatedLatinWord = stem.length < text.length &&
@@ -1945,7 +1990,9 @@ private fun Char.isAppleMusicLatinLetter(): Boolean = this in 'a'..'z' || this i
  */
 internal fun lyricUnitBreakAllowedBefore(texts: List<String>): BooleanArray =
     BooleanArray(texts.size) { index ->
-        index == 0 || !continuesLatinWord(texts[index - 1], texts[index])
+        index == 0 || ((!continuesLatinWord(texts[index - 1], texts[index])) &&
+            (texts[index].firstOrNull() ?: ' ' ) !in "，。！？、；：,.!?;:)]}）】」』" &&
+            (texts[index - 1].lastOrNull() ?: ' ' ) !in "([{（【「『")
     }
 
 private fun continuesLatinWord(previous: String, current: String): Boolean {
@@ -1969,43 +2016,7 @@ internal fun wrapLyricUnitRows(
     breakBefore: BooleanArray,
     availableWidth: Int
 ): List<IntRange> {
-    if (widths.isEmpty()) return emptyList()
-    val rows = mutableListOf<IntRange>()
-    var rowStart = 0
-    var rowWidth = 0
-    var index = 0
-    while (index < widths.size) {
-        val width = widths[index]
-        if (rowWidth == 0 || rowWidth + width <= availableWidth) {
-            rowWidth += width
-            index++
-            continue
-        }
-        if (index > rowStart && index < breakBefore.size && !breakBefore[index]) {
-            var runStart = index
-            while (runStart > rowStart && !breakBefore[runStart]) runStart--
-            var runWidth = width
-            for (cursor in runStart until index) runWidth += widths[cursor]
-            if (runStart > rowStart && runWidth <= availableWidth) {
-                rows += rowStart until runStart
-                rowStart = runStart
-                rowWidth = runWidth - width
-                continue
-            }
-        }
-        if (index > rowStart) {
-            rows += rowStart until index
-            rowStart = index
-            rowWidth = 0
-            continue
-        }
-        rows += index..index
-        index++
-        rowStart = index
-        rowWidth = 0
-    }
-    if (rowStart < widths.size) rows += rowStart until widths.size
-    return rows
+    return balancedLyricRows(widths, breakBefore, availableWidth)
 }
 
 private fun Char.isAppleMusicCjkCharacter(): Boolean {

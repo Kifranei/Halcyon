@@ -3300,4 +3300,6 @@
     <string name="lyric_match_discard_edits_title">Modifications non appliquées</string>
     <string name="lyric_match_discard_edits_summary">Fermer maintenant annulera vos modifications de paroles non enregistrées. Continuer ?</string>
     <string name="lyric_match_discard_edits_confirm">Ignorer et fermer</string>
+    <string name="settings_lyric_background_font_size">Taille du texte des chœurs</string>
+    <string name="settings_lyric_pronunciation_word_aligned">Aligner la translittération sur les mots</string>
 </resources>

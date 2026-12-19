@@ -116,11 +116,15 @@ class KaraokeGlowRenderingTest {
             }
         }
         val before = brightness(0L)
+        val measures = com.ella.music.player.LyricRenderMetrics.measurements
+        val trajectories = com.ella.music.player.LyricRenderMetrics.trajectories
         val gap = brightness(210L)
         assertTrue(gap > before)
         assertEquals(gap, brightness(390L))
         assertTrue(brightness(500L) > gap)
         assertEquals(before, brightness(0L))
+        assertEquals(measures, com.ella.music.player.LyricRenderMetrics.measurements)
+        assertEquals(trajectories, com.ella.music.player.LyricRenderMetrics.trajectories)
     }
 
     @Test fun appBackgroundReadsOnlineArtworkAndChangesColorWithTheCover() {

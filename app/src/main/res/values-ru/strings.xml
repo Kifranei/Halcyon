@@ -3287,4 +3287,6 @@
     <string name="lyric_match_discard_edits_title">Есть несохранённые правки</string>
     <string name="lyric_match_discard_edits_summary">При закрытии внесённые, но не записанные изменения текста будут потеряны. Продолжить?</string>
     <string name="lyric_match_discard_edits_confirm">Сбросить и закрыть</string>
+    <string name="settings_lyric_background_font_size">Размер текста бэк-вокала</string>
+    <string name="settings_lyric_pronunciation_word_aligned">Выравнивать транслитерацию по словам</string>
 </resources>

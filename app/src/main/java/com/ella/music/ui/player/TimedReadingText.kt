@@ -60,17 +60,21 @@ internal data class ReadingSpan(val start: Int, val end: Int, val fromMs: Long, 
 
 internal fun readingSpans(text: String, words: List<LyricWord>): List<ReadingSpan> {
     var cursor = 0
-    var previousEnd = Long.MIN_VALUE
-    return words.map { word ->
+    var previousStart = Long.MIN_VALUE
+    val result = mutableListOf<ReadingSpan>()
+    for (word in words) {
         val token = word.text.trim()
-        val start = text.indexOf(token, cursor)
-        if (token.isEmpty() || start < 0 || word.startMs < previousEnd || word.endMs <= word.startMs) {
-            return emptyList()
+        while (cursor < text.length && text[cursor].isWhitespace()) cursor++
+        if (token.isEmpty()) continue
+        if (!text.regionMatches(cursor, token, 0, token.length) || word.startMs < previousStart && word.endMs > word.startMs) return emptyList()
+        val start = cursor
+        cursor += token.length
+        if (word.endMs > word.startMs) {
+            previousStart = word.startMs
+            result += ReadingSpan(start, cursor, word.startMs, word.endMs)
         }
-        cursor = start + token.length
-        previousEnd = word.endMs
-        ReadingSpan(start, cursor, word.startMs, word.endMs)
     }
+    return result
 }
 
 /** Preserve the original shaping and wrapping; only the draw mask follows the clock. */
@@ -87,32 +91,28 @@ internal fun TimedReadingText(
 ) {
     val spans = remember(text, words) { readingSpans(text, words) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    var track by remember(text, spans) { mutableStateOf<SweepTrack?>(null) }
     val sweep = if (!active || spans.isEmpty()) Modifier else Modifier.drawWithCache {
         val path = Path()
         onDrawWithContent {
             val result = layout
+            val trajectory = track
             val now = position.value
-            if (result == null || now >= spans.last().untilMs || now == Long.MIN_VALUE) {
+            if (result == null || trajectory == null || now == Long.MIN_VALUE) {
                 drawContent()
                 return@onDrawWithContent
             }
-            val span = spans.first { now < it.untilMs }
-            val progress = ((now - span.fromMs).toFloat() / (span.untilMs - span.fromMs)).coerceIn(0f, 1f)
-            val first = result.getLineForOffset(span.start)
-            val last = result.getLineForOffset(span.end - 1)
-            val line = first + ((last - first + 1) * progress).toInt().coerceAtMost(last - first)
-            val localProgress = progress * (last - first + 1) - (line - first)
-            val start = maxOf(span.start, result.getLineStart(line))
-            val end = minOf(span.end, result.getLineEnd(line)) - 1
-            val rtl = result.getBidiRunDirection(start) == ResolvedTextDirection.Rtl
-            val a = result.getBoundingBox(start)
-            val b = result.getBoundingBox(end.coerceAtLeast(start))
-            val x = if (rtl) a.right + (b.left - a.right) * localProgress
-                else a.left + (b.right - a.left) * localProgress
-            val top = result.getLineTop(line)
             path.reset()
-            if (line > 0) path.addRect(Rect(0f, 0f, size.width, top))
-            path.addRect(Rect(if (rtl) x else 0f, top, if (rtl) size.width else x, result.getLineBottom(line)))
+            trajectory.staticBounds.forEach { path.addRect(it) }
+            trajectory.segments.forEach { segment ->
+                val fraction = segment.fraction(now)
+                if (fraction > 0f) {
+                    val rect = segment.bounds
+                    val x = if (segment.rtl) rect.right - rect.width * fraction else rect.left + rect.width * fraction
+                    path.addRect(Rect(if (segment.rtl) x else rect.left, rect.top,
+                        if (segment.rtl) rect.right else x, rect.bottom))
+                }
+            }
             clipPath(path) { this@onDrawWithContent.drawContent() }
             clipPath(path, ClipOp.Difference) { drawText(result, alpha = unsungAlpha) }
         }
@@ -123,7 +123,7 @@ internal fun TimedReadingText(
         maxLines = if (singleLine) 1 else Int.MAX_VALUE,
         softWrap = !singleLine,
         overflow = TextOverflow.Clip,
-        onTextLayout = { layout = it },
+        onTextLayout = { com.ella.music.player.LyricRenderMetrics.measured(); layout = it; track = buildSweepTrack(it, spans) },
         modifier = modifier,
         fillModifier = sweep
     )

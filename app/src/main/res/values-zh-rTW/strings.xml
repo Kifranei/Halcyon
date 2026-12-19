@@ -3300,4 +3300,6 @@
     <string name="lyric_match_discard_edits_title">有未套用的歌詞修改</string>
     <string name="lyric_match_discard_edits_summary">關閉後將放棄剛才編輯但尚未寫入的歌詞修改，是否繼續？</string>
     <string name="lyric_match_discard_edits_confirm">放棄並關閉</string>
+    <string name="settings_lyric_background_font_size">伴唱字級</string>
+    <string name="settings_lyric_pronunciation_word_aligned">音譯逐詞對齊</string>
 </resources>

@@ -97,11 +97,5 @@ internal fun canReliablyAlignPronunciationWords(
     // If some readings have timing and others are missing timing, cannot align reliably.
     if (nonBlankReadings.any { it.endMs <= it.startMs }) return false
 
-    return nonBlankReadings.all { syllable ->
-        val matchingWords = timedPrimary.filter { word ->
-            syllable.startMs >= word.startMs - toleranceMs &&
-                syllable.endMs <= word.endMs + toleranceMs
-        }
-        matchingWords.size == 1
-    }
+    return com.ella.music.ui.player.groupRubySpansByWord(timedPrimary, nonBlankReadings, toleranceMs) != null
 }

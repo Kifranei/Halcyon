@@ -3260,4 +3260,6 @@
     <string name="lyric_match_discard_edits_title">Uygulanmamış düzenlemeler var</string>
     <string name="lyric_match_discard_edits_summary">Şimdi kapatırsanız henüz kaydedilmemiş şarkı sözü düzenlemeleri silinecek. Devam edilsin mi?</string>
     <string name="lyric_match_discard_edits_confirm">Vazgeç ve kapat</string>
+    <string name="settings_lyric_background_font_size">Geri vokal yazı boyutu</string>
+    <string name="settings_lyric_pronunciation_word_aligned">Çevriyazıyı sözcüklerle hizala</string>
 </resources>

@@ -3302,4 +3302,6 @@
     <string name="lyric_match_discard_edits_title">Unapplied lyric edits</string>
     <string name="lyric_match_discard_edits_summary">Closing now will discard your lyric edits that have not been saved yet. Continue?</string>
     <string name="lyric_match_discard_edits_confirm">Discard &amp; close</string>
+    <string name="settings_lyric_background_font_size">Background vocal size</string>
+    <string name="settings_lyric_pronunciation_word_aligned">Align transliteration with words</string>
 </resources>

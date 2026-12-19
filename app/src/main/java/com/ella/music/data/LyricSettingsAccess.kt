@@ -1,5 +1,11 @@
 package com.ella.music.data
 
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED
+import kotlinx.coroutines.flow.onStart
+import kotlin.math.roundToInt
+
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import com.ella.music.R
@@ -179,6 +185,12 @@ interface LyricSettingsAccess {
     val lyricFontWeight: Flow<Int>
     val lyricFontScale: Flow<Int>
     val lyricSecondaryFontScale: Flow<Int>
+    val lyricCompactBackgroundTextSize: Flow<Int>
+    val lyricWideBackgroundTextSize: Flow<Int>
+    val lyricPronunciationWordAligned: Flow<Boolean>
+    suspend fun setLyricCompactBackgroundTextSize(sizeSp: Int)
+    suspend fun setLyricWideBackgroundTextSize(sizeSp: Int)
+    suspend fun setLyricPronunciationWordAligned(enabled: Boolean)
     val lyricCompactPrimaryTextSize: Flow<Int>
     val lyricCompactSecondaryTextSize: Flow<Int>
     val lyricWidePrimaryTextSize: Flow<Int>
@@ -384,6 +396,25 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
             LYRIC_SECONDARY_FONT_SCALE_ULTRA_WIDE_MAX
         )
     }
+    private val vocalStylePreferences = context.dataStore.data.onStart {
+        context.dataStore.edit { prefs ->
+            val scale = (prefs[KEY_LYRIC_SECONDARY_FONT_SCALE] ?: 100) / 100f
+            if (prefs[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] == null) {
+                prefs[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] = ((prefs[KEY_LYRIC_COMPACT_SECONDARY_TEXT_SIZE]
+                    ?: LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP) * scale).roundToInt().coerceIn(8, 96)
+            }
+            if (prefs[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] == null) {
+                prefs[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] = ((prefs[KEY_LYRIC_WIDE_SECONDARY_TEXT_SIZE]
+                    ?: LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP) * scale).roundToInt().coerceIn(8, 96)
+            }
+        }
+    }
+    override val lyricCompactBackgroundTextSize: Flow<Int> = vocalStylePreferences.map { (it[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] ?: LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP).coerceIn(8, 96) }
+    override val lyricWideBackgroundTextSize: Flow<Int> = vocalStylePreferences.map { (it[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] ?: LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP).coerceIn(8, 96) }
+    override val lyricPronunciationWordAligned: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED] ?: false }
+    override suspend fun setLyricCompactBackgroundTextSize(sizeSp: Int) { context.dataStore.edit { it[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] = sizeSp.coerceIn(8, 96) } }
+    override suspend fun setLyricWideBackgroundTextSize(sizeSp: Int) { context.dataStore.edit { it[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] = sizeSp.coerceIn(8, 96) } }
+    override suspend fun setLyricPronunciationWordAligned(enabled: Boolean) { context.dataStore.edit { it[KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED] = enabled } }
     override val lyricCompactPrimaryTextSize: Flow<Int> = context.dataStore.data.map {
         (it[KEY_LYRIC_COMPACT_PRIMARY_TEXT_SIZE] ?: LYRIC_COMPACT_PRIMARY_TEXT_SIZE_DEFAULT_SP)
             .coerceIn(LYRIC_COMPACT_PRIMARY_TEXT_SIZE_MIN_SP, LYRIC_COMPACT_PRIMARY_TEXT_SIZE_MAX_SP)

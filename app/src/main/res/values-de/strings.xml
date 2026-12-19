@@ -3300,4 +3300,6 @@
     <string name="lyric_match_discard_edits_title">Nicht angewendete Änderungen</string>
     <string name="lyric_match_discard_edits_summary">Beim Schließen gehen deine noch nicht gespeicherten Songtext-Änderungen verloren. Fortfahren?</string>
     <string name="lyric_match_discard_edits_confirm">Verwerfen &amp; schließen</string>
+    <string name="settings_lyric_background_font_size">Schriftgröße des Hintergrundgesangs</string>
+    <string name="settings_lyric_pronunciation_word_aligned">Umschrift an Wörtern ausrichten</string>
 </resources>

@@ -55,11 +55,26 @@ internal fun projectDocumentToVocalLines(
                     rubySegments = background.rubySegments, backgroundVocal = background,
                     origin = background.vocalId?.let(origins::get)))
         } else listOf(line.copy(origin = primary))
+    }.let { projected ->
+        val seen = projected.mapNotNull { it.origin?.id }.toSet()
+        projected + origins.values.filter { origin -> origin.id !in seen && origin.startMs == null && origin.text.isNotBlank() &&
+            !(preferences.ignoreHeaderTags && com.ella.music.data.parser.LyricTextFilters.isHeaderTagLine(origin.text)) }.map { origin ->
+            LyricLine(0, if (origin.background) "" else origin.text,
+                backgroundText = origin.text.takeIf { origin.background }, origin = origin, inferredEnd = true)
+        }
     }.map { line ->
         val origin = line.origin ?: return@map line
         val start = origin.startMs?.let { (it - document.fileOffsetMs).coerceAtLeast(0) }
         val end = origin.endMs?.let { (it - document.fileOffsetMs).coerceAtLeast(0) }
+        val sourceReading = origin.companions.firstOrNull { track -> track.kind == "TRANSLITERATION" &&
+            track.text.filterNot(Char::isWhitespace) == line.pronunciation.orEmpty().filterNot(Char::isWhitespace) }
+        val readingWords = sourceReading?.parts?.map { part ->
+            val from = part.startMs?.let { (it - document.fileOffsetMs).coerceAtLeast(0) } ?: 0
+            val until = if (part.startMs != null && part.endMs != null) (part.endMs - document.fileOffsetMs).coerceAtLeast(0) else from
+            LyricWord(sourceReading.text.substring(part.from, part.until), from, until)
+        } ?: line.pronunciationWords
         line.copy(timeMs = minOf(line.timeMs, start ?: line.timeMs), endMs = end ?: line.endMs,
+            pronunciationWords = readingWords,
             backgroundStartMs = if (origin.background) start ?: line.backgroundStartMs else null,
             backgroundEndMs = if (origin.background) end ?: line.backgroundEndMs else null,
             inferredEnd = origin.endMs == null)

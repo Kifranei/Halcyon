@@ -3304,4 +3304,6 @@
     <string name="lyric_match_discard_edits_title">有未应用的歌词修改</string>
     <string name="lyric_match_discard_edits_summary">关闭后将放弃刚才编辑但尚未写入的歌词修改，是否继续？</string>
     <string name="lyric_match_discard_edits_confirm">放弃并关闭</string>
+    <string name="settings_lyric_background_font_size">伴唱字号</string>
+    <string name="settings_lyric_pronunciation_word_aligned">音译逐词对齐</string>
 </resources>

@@ -47,6 +47,29 @@ class SettingsBackupRoundTripTest {
         assertEquals(DesktopLyricSettings.AUTO_OUTLINE, settings.desktopLyricOutlineColor.first())
     }
 
+    @Test fun backgroundSizesMigrateOnceAndBothProfilesAndAlignmentRestore() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        context.dataStore.edit { it.clear() }
+        val settings = SettingsManager.getInstance(context)
+        settings.setLyricCompactSecondaryTextSize(20)
+        settings.setLyricWideSecondaryTextSize(24)
+        settings.setLyricSecondaryFontScale(125)
+        assertEquals(25, settings.lyricCompactBackgroundTextSize.first())
+        assertEquals(30, settings.lyricWideBackgroundTextSize.first())
+        settings.setLyricCompactSecondaryTextSize(16)
+        settings.setLyricSecondaryFontScale(100)
+        assertEquals(25, settings.lyricCompactBackgroundTextSize.first())
+        settings.setLyricCompactBackgroundTextSize(28)
+        settings.setLyricWideBackgroundTextSize(36)
+        settings.setLyricPronunciationWordAligned(true)
+        val backup = settings.exportSettingsJson()
+        context.dataStore.edit { it.clear() }
+        settings.restoreSettingsJson(backup)
+        assertEquals(28, settings.lyricCompactBackgroundTextSize.first())
+        assertEquals(36, settings.lyricWideBackgroundTextSize.first())
+        assertEquals(true, settings.lyricPronunciationWordAligned.first())
+    }
+
     @Before @After
     fun clearSettingsSingletonBetweenApplications() {
         SettingsManager::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)

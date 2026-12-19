@@ -585,6 +585,31 @@ private fun SettingsPlayerLyricSizingControls(initialBlurPercent: Int? = null) {
     )
     } // search-anchor:end
 
+    val backgroundTextSize by (if (layoutProfile == PlayerLyricLayoutProfile.Wide)
+        settingsManager.lyricWideBackgroundTextSize else settingsManager.lyricCompactBackgroundTextSize)
+        .collectAsStateSeeded(initial = lyricSecondaryTextSize)
+    val pronunciationWordAligned by settingsManager.lyricPronunciationWordAligned.collectAsStateSeeded(initial = false)
+        // search-anchor:start
+        SettingsSearchAnchor(R.string.settings_lyric_background_font_size) {
+        SettingsIntSliderPreference(
+            title = stringResource(R.string.settings_lyric_background_font_size),
+            summary = stringResource(R.string.settings_lyric_font_size_summary, 8, 96),
+            value = backgroundTextSize, valueRange = 8..96, valueText = "${backgroundTextSize}sp",
+            onValueChange = { value -> scope.launch {
+                if (layoutProfile == PlayerLyricLayoutProfile.Wide) settingsManager.setLyricWideBackgroundTextSize(value)
+                else settingsManager.setLyricCompactBackgroundTextSize(value)
+            } }
+        )
+        } // search-anchor:end
+        // search-anchor:start
+        SettingsSearchAnchor(R.string.settings_lyric_pronunciation_word_aligned) {
+        SwitchPreference(
+            title = stringResource(R.string.settings_lyric_pronunciation_word_aligned),
+            checked = pronunciationWordAligned,
+            onCheckedChange = { enabled -> scope.launch { settingsManager.setLyricPronunciationWordAligned(enabled) } }
+        )
+        } // search-anchor:end
+
     // search-anchor:start
     SettingsSearchAnchor(R.string.player_lyric_font_size) {
     SettingsIntSliderPreference(
