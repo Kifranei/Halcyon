@@ -142,7 +142,7 @@ android {
     defaultConfig {
         // All standalone build types use Kano's independent ID; default builds keep
         // the upstream ID so contribution builds do not rename the original application.
-        applicationId = if (originOsTestBuild) "com.ella.music.kano" else "com.ella.music"
+        applicationId = if (originOsTestBuild) "com.kifranei.halcyon.player.kano" else "com.kifranei.halcyon.player"
         minSdk = 29
         targetSdk = 37
         versionCode = 42

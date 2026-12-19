@@ -1,3 +1,16 @@
+# 未发布 / Unreleased
+
+- 安装包标识改为 `com.kifranei.halcyon.player`，与旧版并存时不会互相覆盖；桌面歌词、快捷方式与厂商接力同步指向新标识。
+- Package identifier changed to `com.kifranei.halcyon.player`; it no longer conflicts with the previous build, and desktop lyrics, launcher shortcuts and OEM handoff point at the new ID.
+- 输入与布局（#849、#851、#853）：从艺术家页面搜索图片时不再自动弹出键盘；修复修改时间输入框与操作按钮重叠，以及多选歌曲新建歌单时键盘不弹出。
+- Input and layout (#849, #851, #853): Artist image searches with a prefilled name no longer open the keyboard. Fixed overlapping file date controls and missing keyboard focus when creating a playlist from selected songs.
+- 桌面歌词（#852）：经典悬浮歌词、译文与注音支持自定义描边颜色，可实时预览或恢复黑白自动对比。实验室交叉淡入淡出新增「保留尾奏」（#861），可在最后一句人声结束后淡入下一首，当前歌曲保持原音量播放至结束。
+- Desktop lyrics (#852): Choose and preview a custom outline color for classic floating lyrics, translations and readings, or restore automatic contrast. The experimental Keep the outro option (#861) fades in the next track after the last vocal and keeps the current track at its original volume until it ends.
+- 歌词海报：时计和电影感主题在对应字词上方居中显示 Ruby 注音，长注音按字词宽度缩放。
+- Lyric posters: Clock and cinematic themes center ruby above the corresponding word and scale long readings to fit.
+- 歌词（#863 后续）：主歌词滚动和逐字扫光跟随同一播放时钟，修复快速点按回跳、迷你播放条滚动时渐变消失及重叠伴唱选错行。支持按时间高亮注音和音译。
+- Lyrics (follow-up to #863): Scrolling and word highlighting now share the playback clock. Fixed jumps after rapid seeks, missing gradients in scrolling mini-player lyrics and incorrect selection of overlapping backing vocals. Timed ruby and transliterations now highlight during playback.
+
 # 1.3.2-beta1
 
 - 媒体通知（#841）：可分别设置左右按钮，选择重复功能时自动交换。新增「关闭应用」，停止播放并退出界面。

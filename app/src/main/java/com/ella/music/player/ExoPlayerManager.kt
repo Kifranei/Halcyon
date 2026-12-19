@@ -627,7 +627,10 @@ class ExoPlayerManager(private val context: Context) {
                     lastTransitionMediaId = controller.currentMediaItem?.mediaId
                     return
                 }
-                _currentPosition.value = newPosition.positionMs.coerceAtLeast(0L)
+                if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex ||
+                    reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+                ) cancelPendingSeekCommand()
+                _currentPosition.value = pendingSeekTargetMs ?: newPosition.positionMs.coerceAtLeast(0L)
                 _duration.value = controller.duration.coerceAtLeast(0)
                 if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     updateCurrentSong()
@@ -1426,12 +1429,13 @@ class ExoPlayerManager(private val context: Context) {
     }
 
     /**
-     * Live playback position straight from the controller. Must be called on the main
+     * Keep the optimistic seek position until the coalesced command reaches the controller.
+     * Must be called on the main
      * thread (the controller's looper). The [currentPosition] StateFlow is only sampled
      * periodically, so remote readers (MCP) get a stale value mid-track without this.
      */
     fun livePositionMs(): Long =
-        mediaController?.currentPosition?.coerceAtLeast(0) ?: _currentPosition.value
+        pendingSeekTargetMs ?: mediaController?.currentPosition?.coerceAtLeast(0) ?: _currentPosition.value
 
     fun play() {
         val controller = activeController()
@@ -1863,7 +1867,7 @@ class ExoPlayerManager(private val context: Context) {
                 // MediaController listener callback. The existing 10 Hz position ticker is a
                 // reliable, low-cost reconciliation point for the play/pause state.
                 publishTransportState(controller.isPlaying, controller.playWhenReady)
-                _currentPosition.value = controller.currentPosition.coerceAtLeast(0)
+                _currentPosition.value = livePositionMs()
                 _duration.value = controller.duration.coerceAtLeast(0)
             }
         }
@@ -1954,7 +1958,7 @@ class ExoPlayerManager(private val context: Context) {
         _repeatMode.value = normalizedRepeatMode
         _playbackSpeed.value = controller.playbackParameters.speed
         _playbackPitch.value = controller.playbackParameters.pitch
-        _currentPosition.value = controller.currentPosition.coerceAtLeast(0)
+        _currentPosition.value = pendingSeekTargetMs ?: controller.currentPosition.coerceAtLeast(0)
         _duration.value = controller.duration.coerceAtLeast(0)
 
         reconcileNativeShuffleState(controller)
@@ -2049,7 +2053,7 @@ class ExoPlayerManager(private val context: Context) {
         }
         _playbackState.value = snapshot.playbackState
         _repeatMode.value = normalizeRepeatMode(snapshot.repeatMode)
-        _currentPosition.value = snapshot.positionMs.coerceAtLeast(0L)
+        _currentPosition.value = pendingSeekTargetMs ?: snapshot.positionMs.coerceAtLeast(0L)
         _duration.value = snapshot.durationMs.coerceAtLeast(0L)
 
         if (snapshotSong == null) {

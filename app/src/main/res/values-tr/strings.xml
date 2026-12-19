@@ -1020,6 +1020,8 @@
     <string name="settings_crossfade">Çapraz geçiş</string>
     <string name="settings_crossfade_summary">Sonraki şarkıyı açarken çalan parçayı kısarak geçiş yap; 0 saniye kapatır</string>
     <string name="settings_crossfade_value">%1$.2f sn.</string>
+    <string name="settings_crossfade_keep_outro">Şarkı sonunu koru</string>
+    <string name="settings_crossfade_keep_outro_summary">Geçerli parçayı sesini kısmadan sonuna kadar çal. Zamanlı sözler varsa sonraki parçanın sesini son dize bittikten sonra artır.</string>
     <string name="settings_crossfade_duration">Çapraz geçiş süresi</string>
     <string name="settings_crossfade_curve">Geçiş eğrisi</string>
     <string name="settings_crossfade_curve_summary">İki parça örtüşürken ses seviyesinin nasıl değişeceğini seçin</string>
@@ -2577,7 +2579,7 @@
     <string name="settings_player_cover_long_press_preview">Resmi görüntülemek için kapağa uzun basın</string>
     <string name="settings_player_cover_long_press_preview_summary">Hem dikey hem de yatay oynatıcı sayfalarında kapak önizlemesini denetler</string>
     <string name="settings_lyric_word_seek">Hassas kelime zamanlamalı şarkı sözü sarma</string>
-    <string name="settings_lyric_word_seek_summary">Tam başlangıç zamanına atlamak için zamanlanmış bir kelimeye dokunun</string>
+    <string name="settings_lyric_word_seek_summary">Zamanlı bir kelimenin başına gitmek için kelimeye dokunun. Art arda dokunursanız son dokunuş geçerli olur.</string>
     <string name="settings_lyric_touch_feedback">Şarkı sözü dokunma vurgusu</string>
     <string name="settings_lyric_touch_feedback_summary">Bir şarkı sözüne basarken veya dokunurken dokunma noktasından yayılan bir parlama göster</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">Masaüstü şarkı sözlerini kapak içeriği rengiyle senkronize et</string>
@@ -2739,7 +2741,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Söz parlaklık yoğunluğu %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">Sözler, çeviriler ve okunuşlar için özel bir kenarlık rengi seçin veya otomatik siyah ve beyaz kontrastı kullanın.</string>
+    <string name="settings_desktop_lyric_outline_color">Kenarlık rengi</string>
+    <string name="settings_desktop_lyric_outline_auto">Otomatik kontrast</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
     <string name="settings_mcp_auth_token_copied">MCP bearer token copied</string>
     <string name="settings_mcp_auth_token_summary">Set the copied value as the Authorization header in your MCP client. LAN connections use unencrypted HTTP, so the token could be intercepted by someone monitoring the same network.</string>

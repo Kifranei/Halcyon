@@ -7,6 +7,7 @@ import com.ella.music.R
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.UserPlaylist
+import com.ella.music.ui.components.CreatePlaylistAndAddSheet
 import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaMiuixBottomSheet
@@ -81,7 +82,7 @@ internal fun ArtistScreenSurfaces(
     }
 
     createPlaylistSong?.let { song ->
-        ArtistCreatePlaylistSheet(
+        CreatePlaylistAndAddSheet(
             onDismiss = { onCreatePlaylistSongChange(null) },
             onCreate = { name ->
                 mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->
@@ -122,7 +123,7 @@ internal fun ArtistScreenSurfaces(
     }
 
     createPlaylistSongs?.let { songsToAdd ->
-        ArtistCreatePlaylistSheet(
+        CreatePlaylistAndAddSheet(
             onDismiss = { onCreatePlaylistSongsChange(null) },
             onCreate = { name ->
                 mainViewModel.createPlaylistOrShowDuplicateToast(context, name) { playlist ->

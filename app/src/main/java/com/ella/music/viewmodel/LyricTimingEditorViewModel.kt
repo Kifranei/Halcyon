@@ -240,9 +240,8 @@ internal class LyricTimingEditorViewModel(
     }
 
     private fun isUnreadableLocalAudioFile(songPath: String): Boolean {
-        if (!songPath.startsWith("/")) return false
         val file = File(songPath)
-        return !file.exists() || !file.canRead()
+        return file.isAbsolute && (!file.exists() || !file.canRead())
     }
 
     private fun openLoadedLyrics(

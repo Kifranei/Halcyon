@@ -1648,6 +1648,8 @@
     <string name="settings_crossfade">クロスフェード</string>
     <string name="settings_crossfade_summary">曲の終わり前に現在の曲をフェードアウトし、次の曲をフェードインします。0 秒で無効</string>
     <string name="settings_crossfade_value">%1$.2f 秒</string>
+    <string name="settings_crossfade_keep_outro">アウトロを最後まで再生</string>
+    <string name="settings_crossfade_keep_outro_summary">現在の曲は音量を下げずに最後まで再生します。同期歌詞がある場合は、歌い終わってから次の曲をフェードインします。</string>
     <string name="settings_crossfade_duration">クロスフェード時間</string>
     <string name="settings_crossfade_curve">フェードカーブ</string>
     <string name="settings_crossfade_curve_summary">2曲が重なるときの音量変化カーブを選びます</string>
@@ -2523,7 +2525,7 @@
     <string name="settings_player_cover_long_press_preview">カバー長押しで画像を表示</string>
     <string name="settings_player_cover_long_press_preview_summary">縦画面と横画面のプレーヤーに適用します</string>
     <string name="settings_lyric_word_seek">単語単位の正確なシーク</string>
-    <string name="settings_lyric_word_seek_summary">時間情報付きの単語をタップして開始位置へ移動します</string>
+    <string name="settings_lyric_word_seek_summary">時間情報付きの単語をタップすると、その先頭に移動します。連続でタップした場合は最後のタップが優先されます。</string>
     <string name="settings_lyric_touch_feedback">歌詞タッチの輪郭</string>
     <string name="settings_lyric_touch_feedback_summary">歌詞を押す／タップすると、触点から広がる発光を表示します</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">デスクトップ歌詞をカバー内容色に同期</string>
@@ -2779,7 +2781,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">歌詞グロー強度 %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">歌詞、翻訳、読み仮名の縁取りに、指定した色または自動で選ばれる白・黒を使います。</string>
+    <string name="settings_desktop_lyric_outline_color">縁取りの色</string>
+    <string name="settings_desktop_lyric_outline_auto">自動調整</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
     <string name="settings_mcp_auth_token_copied">MCP bearer token copied</string>
     <string name="settings_mcp_auth_token_summary">Set the copied value as the Authorization header in your MCP client. LAN connections use unencrypted HTTP, so the token could be intercepted by someone monitoring the same network.</string>

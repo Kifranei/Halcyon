@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_library_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.ella.music"
+            android:targetPackage="com.kifranei.halcyon.player"
             android:targetClass="com.ella.music.MainActivity">
             <extra android:name="ella_shortcut_route" android:value="library" />
             <extra android:name="halcyon_shortcut_route" android:value="library" />
@@ -23,7 +23,7 @@
         android:shortcutLongLabel="@string/shortcut_search_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.ella.music"
+            android:targetPackage="com.kifranei.halcyon.player"
             android:targetClass="com.ella.music.MainActivity">
             <extra android:name="ella_shortcut_route" android:value="library_search" />
             <extra android:name="halcyon_shortcut_route" android:value="library_search" />
@@ -38,7 +38,7 @@
         android:shortcutLongLabel="@string/shortcut_play_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.ella.music"
+            android:targetPackage="com.kifranei.halcyon.player"
             android:targetClass="com.ella.music.MainActivity">
             <extra android:name="ella_shortcut_action" android:value="play" />
             <extra android:name="halcyon_shortcut_action" android:value="play" />
@@ -53,7 +53,7 @@
         android:shortcutLongLabel="@string/shortcut_shuffle_all_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.ella.music"
+            android:targetPackage="com.kifranei.halcyon.player"
             android:targetClass="com.ella.music.MainActivity">
             <extra android:name="ella_shortcut_action" android:value="shuffle_all" />
             <extra android:name="halcyon_shortcut_action" android:value="shuffle_all" />

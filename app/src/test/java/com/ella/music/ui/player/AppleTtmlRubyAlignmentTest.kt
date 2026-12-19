@@ -2,6 +2,7 @@ package com.ella.music.ui.player
 import com.ella.music.data.lyrics.loadAndProjectTtml
 
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.LyricWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -10,6 +11,17 @@ import org.junit.Test
 
 /** Apple Music TTML transliterations: "nan" spans exactly the word "なん" (JANE DOE, line 2). */
 class AppleTtmlRubyAlignmentTest {
+    @Test fun repeatedReadingsKeepTheirOwnOffsetsAndTimingGaps() {
+        val parts = listOf(LyricRubyPart("na", 100L, 200L), LyricRubyPart("na", 300L, 400L))
+        assertEquals(
+            listOf(ReadingSpan(0, 2, 100L, 200L), ReadingSpan(3, 5, 300L, 400L)),
+            readingSpans("na na", parts.timedReadingWords())
+        )
+        assertTrue(readingSpans("na", parts.timedReadingWords()).isEmpty())
+        assertTrue((parts + LyricRubyPart("na")).timedReadingWords().isEmpty())
+        assertTrue(readingSpans("na na", parts.reversed().timedReadingWords()).isEmpty())
+    }
+
     private val ttml = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word" xml:lang="ja"><head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="ja-Latn"><text for="L2"><span begin="25.165" end="26.056" xmlns="http://www.w3.org/ns/ttml">nan</span><span begin="26.056" end="26.917" xmlns="http://www.w3.org/ns/ttml">te</span> <span begin="26.917" end="27.840" xmlns="http://www.w3.org/ns/ttml">suko</span><span begin="27.840" end="28.365" xmlns="http://www.w3.org/ns/ttml">shi</span></text></transliteration></transliterations></iTunesMetadata></metadata></head><body><div><p begin="25.165" end="28.365" itunes:key="L2" ttm:agent="v1"><span begin="25.165" end="26.056">なん</span><span begin="26.056" end="26.917">て</span><span begin="26.917" end="27.840">少</span><span begin="27.840" end="28.365">し</span></p></div></body></tt>"""
 
     @Test fun wholeWordReadingsStayOnTheirWords() {

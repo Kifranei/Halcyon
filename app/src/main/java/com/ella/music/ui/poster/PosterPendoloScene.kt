@@ -38,7 +38,8 @@ internal fun PosterPendoloScene(
     lyrics: List<LyricLine>, currentIndex: Int, position: State<Long>, seconds: State<Float>,
     fallbackTitle: String, showTranslation: Boolean,
     fontFamily: FontFamily?, translationFontFamily: FontFamily?,
-    fontWeight: FontWeight, fontScale: Float, modifier: Modifier = Modifier
+    fontWeight: FontWeight, fontScale: Float, showRuby: Boolean, showPronunciation: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val resolvedTypeface by LocalFontFamilyResolver.current.resolve(fontFamily, fontWeight)
     val density = LocalDensity.current
@@ -56,9 +57,9 @@ internal fun PosterPendoloScene(
     }
     val stars = remember { Random(88).let { r -> List(80) { Triple(r.nextFloat(), r.nextFloat(), r.nextFloat()) } } }
     val start = currentIndex - 5
-    val window = remember(lyrics, currentIndex, paint) {
+    val window = remember(lyrics, currentIndex, paint, showRuby) {
         (start..currentIndex + 2).mapNotNull { i ->
-            lyrics.getOrNull(i)?.let { i to posterCinematicLine(it, lyrics.getOrNull(i + 1), paint) }
+            lyrics.getOrNull(i)?.let { i to posterCinematicLine(it, lyrics.getOrNull(i + 1), paint, showRuby) }
         }
     }
     Box(modifier.fillMaxSize().onSizeChanged { viewport = it }) {
@@ -161,6 +162,7 @@ internal fun PosterPendoloScene(
                                     advance, position.value, Color.White, unlit = 0.38f,
                                     opacity = 1f, glow = fontPx * 0.06f)
                             }
+                            drawPosterReading(native, paint, word, x, baseline, showPronunciation)
                             x += word.width + paint.textSize * 0.12f
                         }
                         if (showTranslation && !line.source.translation.isNullOrBlank()) {

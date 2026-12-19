@@ -1717,6 +1717,8 @@
     <string name="settings_crossfade">交叉淡入淡出</string>
     <string name="settings_crossfade_summary">目前歌曲結束前淡出，同時淡入下一首；0 秒為關閉</string>
     <string name="settings_crossfade_value">%1$.2f 秒</string>
+    <string name="settings_crossfade_keep_outro">保留尾奏</string>
+    <string name="settings_crossfade_keep_outro_summary">目前歌曲以原音量播放至結束。有歌詞時間軸時，等最後一句唱完再淡入下一首。</string>
     <string name="settings_crossfade_duration">交叉淡入淡出時長</string>
     <string name="settings_crossfade_curve">淡入淡出曲線</string>
     <string name="settings_crossfade_curve_summary">選擇兩首歌重疊時的音量變化曲線</string>
@@ -2533,7 +2535,7 @@
     <string name="settings_player_cover_long_press_preview">長按封面檢視原圖</string>
     <string name="settings_player_cover_long_press_preview_summary">同時控制直向與橫向播放頁的封面長按預覽</string>
     <string name="settings_lyric_word_seek">逐字歌詞精確定位</string>
-    <string name="settings_lyric_word_seek_summary">點擊逐字歌詞中的字詞時跳轉到其開始時間</string>
+    <string name="settings_lyric_word_seek_summary">點按帶時間的字詞，跳到該字詞的開頭。連續點按時以最後一次為準。</string>
     <string name="settings_lyric_touch_feedback">歌詞點擊輪廓</string>
     <string name="settings_lyric_touch_feedback_summary">按下或點擊歌詞時顯示從觸點擴散的泛光回饋</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">桌面歌詞同步封面內容色</string>
@@ -2784,7 +2786,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">歌詞光暈程度 %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">為歌詞、譯文和注音加上描邊，可自訂顏色或自動搭配黑白描邊。</string>
+    <string name="settings_desktop_lyric_outline_color">描邊顏色</string>
+    <string name="settings_desktop_lyric_outline_auto">自動對比</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
     <string name="settings_mcp_auth_token_copied">MCP bearer token copied</string>
     <string name="settings_mcp_auth_token_summary">Set the copied value as the Authorization header in your MCP client. LAN connections use unencrypted HTTP, so the token could be intercepted by someone monitoring the same network.</string>

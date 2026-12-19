@@ -863,6 +863,8 @@
     <string name="settings_crossfade">Crossfade</string>
     <string name="settings_crossfade_summary">Fade out the current track while fading in the next; 0 seconds turns it off</string>
     <string name="settings_crossfade_value">%1$.2f sec</string>
+    <string name="settings_crossfade_keep_outro">Keep the outro</string>
+    <string name="settings_crossfade_keep_outro_summary">Play the current track at full volume to the end. With timed lyrics, fade in the next track after the last vocal.</string>
     <string name="settings_crossfade_duration">Crossfade duration</string>
     <string name="settings_crossfade_curve">Fade curve</string>
     <string name="settings_crossfade_curve_summary">Choose how volume changes while two tracks overlap</string>
@@ -1328,7 +1330,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Lyric glow radius %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">Outline lyrics, translations and readings with a custom color or automatic black and white contrast.</string>
+    <string name="settings_desktop_lyric_outline_color">Outline color</string>
+    <string name="settings_desktop_lyric_outline_auto">Auto contrast</string>
     <string name="settings_desktop_lyric_background">Lyric background</string>
     <string name="settings_desktop_lyric_background_off">Off</string>
     <string name="settings_desktop_lyric_background_black">Translucent black</string>
@@ -2613,7 +2617,7 @@
     <string name="settings_player_cover_long_press_preview">Long press cover to view image</string>
     <string name="settings_player_cover_long_press_preview_summary">Controls cover preview on both portrait and landscape player pages</string>
     <string name="settings_lyric_word_seek">Precise word-timed lyric seeking</string>
-    <string name="settings_lyric_word_seek_summary">Tap a timed word to seek to its exact start time</string>
+    <string name="settings_lyric_word_seek_summary">Tap a timed word to jump to its start. If you tap several words quickly, the last tap wins.</string>
     <string name="settings_lyric_touch_feedback">Lyric touch outline</string>
     <string name="settings_lyric_touch_feedback_summary">Show an expanding glow from the touch point when pressing or tapping a lyric</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">Sync desktop lyrics with cover content color</string>

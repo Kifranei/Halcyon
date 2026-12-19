@@ -30,6 +30,7 @@ import com.ella.music.data.SettingsManager.Companion.KEY_AUDIO_OUTPUT_SAMPLE_RAT
 import com.ella.music.data.SettingsManager.Companion.KEY_BLUETOOTH_AUTO_PLAY
 import com.ella.music.data.SettingsManager.Companion.KEY_CROSSFADE_DURATION_MS
 import com.ella.music.data.SettingsManager.Companion.KEY_CROSSFADE_ENABLED
+import com.ella.music.data.SettingsManager.Companion.KEY_CROSSFADE_KEEP_OUTRO
 import com.ella.music.data.SettingsManager.Companion.KEY_CROSSFADE_CURVE
 import com.ella.music.data.SettingsManager.Companion.KEY_PLAY_COUNT_THRESHOLD_DURATION_MS
 import com.ella.music.data.SettingsManager.Companion.KEY_PLAY_COUNT_THRESHOLD_PERCENT
@@ -75,6 +76,7 @@ interface PlaybackSettingsAccess {
     val karaokeAccompanimentEnabled: Flow<Boolean>
     val crossfadeDurationMs: Flow<Int>
     val crossfadeEnabled: Flow<Boolean>
+    val crossfadeKeepOutro: Flow<Boolean>
     val crossfadeCurve: Flow<Int>
     val playCountThresholdPercent: Flow<Int>
     val playCountThresholdDurationMs: Flow<Int>
@@ -107,6 +109,7 @@ interface PlaybackSettingsAccess {
     suspend fun setKaraokeAccompanimentEnabled(enabled: Boolean)
     suspend fun setCrossfadeDurationMs(durationMs: Int)
     suspend fun setCrossfadeEnabled(enabled: Boolean)
+    suspend fun setCrossfadeKeepOutro(enabled: Boolean)
     suspend fun setCrossfadeCurve(curve: Int)
     suspend fun setPlayCountThresholdPercent(percent: Int)
     suspend fun setPlayCountThresholdDurationMs(durationMs: Int)
@@ -149,6 +152,7 @@ internal class PlaybackSettingsAccessImpl(private val context: Context) : Playba
         preferences[KEY_CROSSFADE_ENABLED]
             ?: (preferences[KEY_CROSSFADE_DURATION_MS]?.let { it > 0 } ?: false)
     }
+    override val crossfadeKeepOutro = context.dataStore.data.map { it[KEY_CROSSFADE_KEEP_OUTRO] ?: false }
     override val crossfadeCurve: Flow<Int> = context.dataStore.data.map {
         (it[KEY_CROSSFADE_CURVE] ?: SettingsManager.CROSSFADE_CURVE_EQUAL_POWER).coerceIn(
             SettingsManager.CROSSFADE_CURVE_EQUAL_POWER,
@@ -262,6 +266,10 @@ internal class PlaybackSettingsAccessImpl(private val context: Context) : Playba
         // value and is intentionally retained when the user turns crossfade off and on again
         // (#632); the playback coordinator simply treats it as no overlap.
         context.dataStore.edit { it[KEY_CROSSFADE_ENABLED] = enabled }
+    }
+
+    override suspend fun setCrossfadeKeepOutro(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_CROSSFADE_KEEP_OUTRO] = enabled }
     }
 
     override suspend fun setCrossfadeCurve(curve: Int) {

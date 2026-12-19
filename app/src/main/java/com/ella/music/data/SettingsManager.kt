@@ -332,6 +332,7 @@ class SettingsManager(private val context: Context) :
         val KEY_KARAOKE_ACCOMPANIMENT = booleanPreferencesKey("karaoke_accompaniment")
         val KEY_SETUP_WIZARD_COMPLETED = booleanPreferencesKey("setup_wizard_completed")
         val KEY_CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
+        val KEY_CROSSFADE_KEEP_OUTRO = booleanPreferencesKey("crossfade_keep_outro")
         val KEY_CROSSFADE_DURATION_MS = intPreferencesKey("crossfade_duration_ms")
         val KEY_CROSSFADE_CURVE = intPreferencesKey("crossfade_curve")
         val KEY_PLAY_COUNT_THRESHOLD_PERCENT = intPreferencesKey("play_count_threshold_percent")
@@ -1780,6 +1781,7 @@ class SettingsManager(private val context: Context) :
     suspend fun setSpotifyCanvasAutoHideControls(enabled: Boolean) { context.dataStore.edit { it[KEY_SPOTIFY_CANVAS_AUTO_HIDE] = enabled } }
     suspend fun setDesktopLyricWordLift(enabled: Boolean) = desktopLyricSettings.setDesktopLyricWordLift(enabled)
     val desktopLyricOutlineEnabled get() = desktopLyricSettings.desktopLyricOutlineEnabled
+    val desktopLyricOutlineColor get() = desktopLyricSettings.desktopLyricOutlineColor
     val desktopLyricBackgroundMode get() = desktopLyricSettings.desktopLyricBackgroundMode
     val desktopLyricBackgroundOpacity get() = desktopLyricSettings.desktopLyricBackgroundOpacity
     val desktopLyricSyncCoverContentColor get() = desktopLyricSettings.desktopLyricSyncCoverContentColor
@@ -1818,6 +1820,7 @@ class SettingsManager(private val context: Context) :
     suspend fun setDesktopLyricTextColor(color: Int) = desktopLyricSettings.setDesktopLyricTextColor(color)
     suspend fun setDesktopLyricGlowEnabled(enabled: Boolean) = desktopLyricSettings.setDesktopLyricGlowEnabled(enabled)
     suspend fun setDesktopLyricOutlineEnabled(enabled: Boolean) = desktopLyricSettings.setDesktopLyricOutlineEnabled(enabled)
+    suspend fun setDesktopLyricOutlineColor(color: Int) = desktopLyricSettings.setDesktopLyricOutlineColor(color)
     suspend fun setDesktopLyricBackgroundMode(mode: Int) = desktopLyricSettings.setDesktopLyricBackgroundMode(mode)
     suspend fun setDesktopLyricBackgroundOpacity(opacity: Int) = desktopLyricSettings.setDesktopLyricBackgroundOpacity(opacity)
     suspend fun setDesktopLyricSyncCoverContentColor(enabled: Boolean) =
@@ -1976,6 +1979,7 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_KARAOKE_ACCOMPANIMENT)
             setBoolean(KEY_SETUP_WIZARD_COMPLETED)
             setBoolean(KEY_CROSSFADE_ENABLED)
+            setBoolean(KEY_CROSSFADE_KEEP_OUTRO)
             setInt(KEY_CROSSFADE_DURATION_MS)
             setInt(KEY_CROSSFADE_CURVE)
             setInt(KEY_PLAY_COUNT_THRESHOLD_PERCENT)
@@ -2018,6 +2022,7 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_DESKTOP_LYRIC_LOCKED)
             setBoolean(KEY_DESKTOP_LYRIC_GLOW_ENABLED)
             setBoolean(KEY_DESKTOP_LYRIC_OUTLINE_ENABLED)
+            setInt(DesktopLyricSettings.KEY_DESKTOP_LYRIC_OUTLINE_COLOR)
             setBoolean(KEY_DESKTOP_LYRIC_SYNC_COVER_CONTENT_COLOR)
             setBoolean(KEY_SUPER_LYRIC_ENABLED)
             setBoolean(KEY_SUPER_LYRIC_TRANSLATION)

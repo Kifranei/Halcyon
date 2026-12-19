@@ -12,6 +12,8 @@ internal class DesktopLyricSettings(private val dataStore: DataStore<Preferences
     companion object {
         const val MIN_WIDTH_PERCENT = 30
         const val MAX_WIDTH_PERCENT = 100
+        // Custom outlines are opaque ARGB. Zero keeps automatic contrast in backups too.
+        const val AUTO_OUTLINE = 0
 
         /**
          * #815 ⑥-③: visual style of the floating desktop lyric. [STYLE_CLASSIC] is the shared
@@ -57,6 +59,7 @@ internal class DesktopLyricSettings(private val dataStore: DataStore<Preferences
         val KEY_DESKTOP_LYRIC_TEXT_COLOR = intPreferencesKey("desktop_lyric_text_color")
         val KEY_DESKTOP_LYRIC_GLOW_ENABLED = booleanPreferencesKey("desktop_lyric_glow_enabled")
         val KEY_DESKTOP_LYRIC_OUTLINE_ENABLED = booleanPreferencesKey("desktop_lyric_outline_enabled")
+        val KEY_DESKTOP_LYRIC_OUTLINE_COLOR = intPreferencesKey("desktop_lyric_outline_color")
         val KEY_DESKTOP_LYRIC_BACKGROUND_MODE = intPreferencesKey("desktop_lyric_background_mode")
         val KEY_DESKTOP_LYRIC_BACKGROUND_OPACITY = intPreferencesKey("desktop_lyric_background_opacity")
         val KEY_DESKTOP_LYRIC_SYNC_COVER_CONTENT_COLOR = booleanPreferencesKey("desktop_lyric_sync_cover_content_color")
@@ -108,6 +111,7 @@ internal class DesktopLyricSettings(private val dataStore: DataStore<Preferences
     val desktopLyricTextColor: Flow<Int> = dataStore.data.map { it[KEY_DESKTOP_LYRIC_TEXT_COLOR] ?: -1 }
     val desktopLyricGlowEnabled: Flow<Boolean> = dataStore.data.map { it[KEY_DESKTOP_LYRIC_GLOW_ENABLED] ?: false }
     val desktopLyricOutlineEnabled: Flow<Boolean> = dataStore.data.map { it[KEY_DESKTOP_LYRIC_OUTLINE_ENABLED] ?: false }
+    val desktopLyricOutlineColor: Flow<Int> = dataStore.data.map { it[KEY_DESKTOP_LYRIC_OUTLINE_COLOR] ?: AUTO_OUTLINE }
     val desktopLyricBackgroundMode: Flow<Int> = dataStore.data.map {
         (it[KEY_DESKTOP_LYRIC_BACKGROUND_MODE] ?: 0).coerceIn(0, 2)
     }
@@ -268,6 +272,10 @@ internal class DesktopLyricSettings(private val dataStore: DataStore<Preferences
 
     suspend fun setDesktopLyricOutlineEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_DESKTOP_LYRIC_OUTLINE_ENABLED] = enabled }
+    }
+
+    suspend fun setDesktopLyricOutlineColor(color: Int) {
+        dataStore.edit { it[KEY_DESKTOP_LYRIC_OUTLINE_COLOR] = color }
     }
 
     suspend fun setDesktopLyricBackgroundMode(mode: Int) {

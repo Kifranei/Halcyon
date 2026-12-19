@@ -600,8 +600,9 @@ private fun AutoScrollingMiniText(
                                         0f to Color.Transparent,
                                         1f to highlightedColor
                                     ),
-                                    startX = highlightLeft,
-                                    endX = solidHighlightLeft
+                                    // drawText translates its brush with topLeft; clips use viewport coordinates.
+                                    startX = highlightLeft + offsetPx,
+                                    endX = solidHighlightLeft + offsetPx
                                 ),
                                 topLeft = topLeft
                             )
@@ -653,8 +654,8 @@ private fun AutoScrollingMiniText(
                                         0f to highlightedColor,
                                         1f to Color.Transparent
                                     ),
-                                    startX = solidHighlightRight,
-                                    endX = highlightRight
+                                    startX = solidHighlightRight + offsetPx,
+                                    endX = highlightRight + offsetPx
                                 ),
                                 topLeft = topLeft
                             )

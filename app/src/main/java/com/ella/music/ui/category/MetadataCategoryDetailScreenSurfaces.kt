@@ -8,6 +8,7 @@ import com.ella.music.R
 import com.ella.music.data.model.FAVORITES_PLAYLIST_ID
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.UserPlaylist
+import com.ella.music.ui.components.CreatePlaylistAndAddSheet
 import com.ella.music.ui.components.AddToPlaylistSheet
 import com.ella.music.ui.components.ConfirmDangerDialog
 import com.ella.music.ui.components.EllaMiuixBottomSheet
@@ -74,7 +75,7 @@ internal fun MetadataCategoryDetailScreenSurfaces(
     }
 
     createPlaylistSongs?.let { songsToAdd ->
-        CategoryCreatePlaylistAndAddSelectedSheet(
+        CreatePlaylistAndAddSheet(
             songCount = songsToAdd.size,
             onDismiss = { onCreatePlaylistSongsChange(null) },
             onCreate = { playlistName ->

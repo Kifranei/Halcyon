@@ -1020,6 +1020,8 @@
     <string name="settings_crossfade">التلاشي المتبادل</string>
     <string name="settings_crossfade_summary">خفت المقطع الحالي تدريجيًا بالتزامن مع رفع المقطع التالي؛ القيمة 0 ثانية توقفه</string>
     <string name="settings_crossfade_value">%1$.2f ثانية</string>
+    <string name="settings_crossfade_keep_outro">تشغيل الخاتمة كاملة</string>
+    <string name="settings_crossfade_keep_outro_summary">يبقى مستوى صوت الأغنية الحالية ثابتًا حتى النهاية. عند توفر كلمات متزامنة، يبدأ صوت الأغنية التالية تدريجيًا بعد آخر مقطع غنائي.</string>
     <string name="settings_crossfade_duration">مدة التلاشي المتبادل</string>
     <string name="settings_crossfade_curve">منحنى التلاشي</string>
     <string name="settings_crossfade_curve_summary">اختر كيفية تغير مستوى الصوت أثناء تداخل المقطعين</string>
@@ -2577,7 +2579,7 @@
     <string name="settings_player_cover_long_press_preview">اضغط مطولاً على الغلاف لعرض الصورة</string>
     <string name="settings_player_cover_long_press_preview_summary">يتحكم في معاينة الغلاف في كل من صفحات المشغل العمودية والأفقية</string>
     <string name="settings_lyric_word_seek">تقديم وتأخير دقيق للكلمات المتزامنة مع التوقيت</string>
-    <string name="settings_lyric_word_seek_summary">اضغط على كلمة محددة التوقيت للانتقال مباشرة إلى وقت بدئها المحدد</string>
+    <string name="settings_lyric_word_seek_summary">اضغط على كلمة موقّتة للانتقال إلى بدايتها. عند الضغط عدة مرات بسرعة، تُعتمد الضغطة الأخيرة.</string>
     <string name="settings_lyric_touch_feedback">تأثير لمس الكلمات</string>
     <string name="settings_lyric_touch_feedback_summary">إظهار توهج متوسع من نقطة اللمس عند الضغط أو النقر على الكلمات</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">مزامنة كلمات سطح المكتب مع لون محتوى الغلاف</string>
@@ -2739,7 +2741,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">شدة توهج الكلمات %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">اختر لونًا لحدود الكلمات والترجمة والنطق أو استخدم التباين التلقائي بين الأسود والأبيض.</string>
+    <string name="settings_desktop_lyric_outline_color">لون الحدود</string>
+    <string name="settings_desktop_lyric_outline_auto">تباين تلقائي</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
     <string name="settings_mcp_auth_token_copied">MCP bearer token copied</string>
     <string name="settings_mcp_auth_token_summary">Set the copied value as the Authorization header in your MCP client. LAN connections use unencrypted HTTP, so the token could be intercepted by someone monitoring the same network.</string>

@@ -43,6 +43,7 @@ private val manualSettingsSearchCatalog = listOf(
     SettingsSearchDefinition(R.string.video_tools_title, R.string.video_tools_summary, "视频 m3u m3u8 mp4 播放 下载 video player", SettingsSearchTarget.Page("video_player")),
     SettingsSearchDefinition(R.string.settings_other, null, "其他 视频 other", SettingsSearchTarget.Page("other_settings")),
     SettingsSearchDefinition(R.string.settings_experimental, R.string.settings_experimental_summary, "实验 测试 淡入淡出 experimental crossfade", SettingsSearchTarget.Page("experimental_settings")),
+    SettingsSearchDefinition(R.string.settings_crossfade_keep_outro, R.string.settings_crossfade_keep_outro_summary, "尾奏 交叉淡入淡出 outro crossfade", SettingsSearchTarget.Page("experimental_settings")),
     SettingsSearchDefinition(R.string.settings_setup_wizard, R.string.settings_setup_wizard_summary, "向导 引导 初始设置 新手 setup", SettingsSearchTarget.SetupWizard),
     SettingsSearchDefinition(R.string.settings_appearance_home, R.string.settings_appearance_home_summary, "主题 深色 浅色 跟随系统 语言 图标 壁纸 启动画面 底栏 沉浸 播放页 背景 theme language appearance", SettingsSearchTarget.AppearanceHub),
     SettingsSearchDefinition(R.string.settings_bottom_dock_items, R.string.settings_bottom_dock_items_summary, "底栏 底部导航 导航栏 入口 顺序 预览 搜索 dock navigation", SettingsSearchTarget.BottomNavigation),

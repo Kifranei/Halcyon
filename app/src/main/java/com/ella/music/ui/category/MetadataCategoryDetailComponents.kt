@@ -15,10 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,52 +31,10 @@ import com.ella.music.data.model.Album
 import com.ella.music.data.model.Song
 import com.ella.music.ui.components.ArtworkUsage
 import com.ella.music.ui.components.DefaultAlbumCover
-import com.ella.music.ui.components.EllaMiuixDialog
-import com.ella.music.ui.components.EllaMiuixDialogActions
-import top.yukonga.miuix.kmp.basic.TextField
 import com.ella.music.ui.components.SafeCoverImage
 import com.ella.music.ui.components.rememberSongArtworkState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-
-@Composable
-internal fun CategoryCreatePlaylistAndAddSelectedSheet(
-    songCount: Int,
-    onDismiss: () -> Unit,
-    onCreate: (String) -> Unit
-) {
-    var playlistName by remember { mutableStateOf("") }
-    EllaMiuixDialog(
-        show = true,
-        title = stringResource(R.string.playlist_create_title),
-        onDismissRequest = onDismiss
-    ) {
-        Column(
-            modifier = Modifier.padding(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.library_create_playlist_add_count, songCount),
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            TextField(
-                value = playlistName,
-                onValueChange = { playlistName = it },
-                label = stringResource(R.string.playlist_name_label),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-            )
-            EllaMiuixDialogActions(
-                cancelText = stringResource(R.string.common_cancel),
-                confirmText = stringResource(R.string.common_create),
-                onCancel = onDismiss,
-                onConfirm = { onCreate(playlistName) }
-            )
-        }
-    }
-}
 
 @Composable
 internal fun MetadataDetailLinkChip(

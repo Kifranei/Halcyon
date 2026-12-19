@@ -11,6 +11,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LyricIndexPolicyTest {
+    @Test
+    fun focusIntervalsMatchDirectLookupAcrossShortLinesGapsAndBackwardSeeks() {
+        val lyrics = listOf(
+            LyricLine(1_000L, "lead", endMs = 1_034L),
+            LyricLine(1_034L, "echo", endMs = 1_065L),
+            LyricLine(2_000L, "next", backgroundText = "intro", backgroundStartMs = 1_700L)
+        )
+        val boundaries = lyricFocusBoundaries(lyrics)
+        for (ms in 2_100L downTo 0L) {
+            assertEquals("position $ms", currentLyricIndexAt(ms, lyrics, false).index,
+                currentLyricIndexAt(boundaries.focusIntervalStart(ms), lyrics, false).index)
+        }
+    }
+
+    @Test
+    fun overlappingBackingVocalsUseActualStartInsteadOfParentRowOrder() {
+        val lyrics = listOf(
+            LyricLine(100L, "first", endMs = 500L, backgroundText = "late",
+                backgroundStartMs = 3_000L, backgroundEndMs = 4_000L, isTtml = true),
+            LyricLine(600L, "second", endMs = 900L, backgroundText = "early",
+                backgroundStartMs = 2_000L, backgroundEndMs = 5_000L, isTtml = true)
+        )
+        assertEquals(1, compactLyricIndexAt(2_999L, lyrics).index)
+        assertEquals(LyricIndexResult(0, false, CompactVocalRole.BACKGROUND),
+            compactLyricIndexAt(3_000L, lyrics))
+        assertEquals(1, compactLyricIndexAt(4_000L, lyrics).index)
+    }
+
 
     @Test
     fun crossLineBackgroundOverlapKeepsBothLinesActiveUntilBackgroundEnds() {

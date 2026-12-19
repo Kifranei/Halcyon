@@ -44,6 +44,7 @@ internal fun ExperimentalSettingsScreen(onBack: () -> Unit) {
     val connectedUsbDevice by usbAudioController.preferredUsbDevice.collectAsStateSeeded(initial = null)
     val usbExclusiveStatus by UsbExclusiveSession.status.collectAsState()
     val crossfadeEnabled by settingsManager.crossfadeEnabled.collectAsStateSeeded(initial = false)
+    val keepOutro by settingsManager.crossfadeKeepOutro.collectAsStateSeeded(initial = false)
     val crossfadeDurationMs by settingsManager.crossfadeDurationMs.collectAsStateSeeded(initial = 0)
     val crossfadeCurve by settingsManager.crossfadeCurve.collectAsState(
         initial = SettingsManager.CROSSFADE_CURVE_EQUAL_POWER
@@ -107,11 +108,22 @@ internal fun ExperimentalSettingsScreen(onBack: () -> Unit) {
                 }
 
                 if (crossfadeEnabled || SettingsSearchFocus.reveals(
+                        R.string.settings_crossfade_keep_outro,
                         R.string.settings_crossfade_duration,
                         R.string.settings_crossfade_curve
                     )
                 ) {
                     Column {
+                        SettingsSearchAnchor(R.string.settings_crossfade_keep_outro) {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_crossfade_keep_outro),
+                                summary = stringResource(R.string.settings_crossfade_keep_outro_summary),
+                                checked = keepOutro,
+                                onCheckedChange = { enabled ->
+                                    scope.launch { settingsManager.setCrossfadeKeepOutro(enabled) }
+                                }
+                            )
+                        }
                         SettingsSearchAnchor(R.string.settings_crossfade_duration) {
                             SettingsIntSliderPreference(
                                 title = stringResource(R.string.settings_crossfade_duration),

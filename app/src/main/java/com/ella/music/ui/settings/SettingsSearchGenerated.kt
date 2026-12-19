@@ -169,6 +169,7 @@ internal val generatedSettingsSearchCatalog = listOf(
     SettingsSearchDefinition(R.string.settings_desktop_lyric_glow, R.string.settings_desktop_lyric_glow_summary, target = SettingsSearchTarget.Lyrics(""), sheet = ""),
     SettingsSearchDefinition(R.string.settings_desktop_lyric_glow_radius, null, target = SettingsSearchTarget.Lyrics(""), sheet = ""),
     SettingsSearchDefinition(R.string.settings_desktop_lyric_outline, R.string.settings_desktop_lyric_outline_summary, target = SettingsSearchTarget.Lyrics(""), sheet = ""),
+    SettingsSearchDefinition(R.string.settings_desktop_lyric_outline_color, R.string.settings_desktop_lyric_outline_summary, target = SettingsSearchTarget.Lyrics(""), sheet = ""),
     SettingsSearchDefinition(R.string.settings_desktop_lyric_background, null, target = SettingsSearchTarget.Lyrics(""), sheet = ""),
     SettingsSearchDefinition(R.string.settings_desktop_lyric_background_opacity, R.string.settings_desktop_lyric_background_opacity_summary, target = SettingsSearchTarget.Lyrics(""), sheet = ""),
     SettingsSearchDefinition(R.string.settings_desktop_lyric_color, R.string.settings_desktop_lyric_color_summary, target = SettingsSearchTarget.Lyrics(""), sheet = ""),
