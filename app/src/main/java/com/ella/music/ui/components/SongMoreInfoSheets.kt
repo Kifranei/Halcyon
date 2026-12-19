@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -474,40 +473,41 @@ fun SongInfoSheet(
         title = modifiedLabel,
         onDismissRequest = { editingModifiedTime = false }
     ) {
-        TextField(
-            value = modifiedTimeDraft,
-            onValueChange = { modifiedTimeDraft = it },
-            label = "yyyy-MM-dd HH:mm:ss",
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(modifiedFocusRequester),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                imeAction = androidx.compose.ui.text.input.ImeAction.Done
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextField(
+                value = modifiedTimeDraft,
+                onValueChange = { modifiedTimeDraft = it },
+                label = "yyyy-MM-dd HH:mm:ss",
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(modifiedFocusRequester),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                )
             )
-        )
-        Spacer(modifier = Modifier.padding(top = 12.dp))
-        EllaMiuixDialogActions(
-            cancelText = stringResource(R.string.common_cancel),
-            confirmText = stringResource(R.string.common_save),
-            onCancel = { editingModifiedTime = false },
-            onConfirm = {
-                val parsed = parseSongDateTime(modifiedTimeDraft.text)
-                if (parsed == null) {
-                    context.toast(R.string.song_more_modified_time_invalid)
-                    return@EllaMiuixDialogActions
-                }
-                scope.launch {
-                    val ok = onUpdateModifiedTime?.invoke(parsed) ?: java.io.File(song.path).setLastModified(parsed)
-                    if (ok) {
-                        displayedModifiedMs = parsed
-                        editingModifiedTime = false
-                    } else {
-                        context.toast(R.string.song_more_modified_time_failed)
+            EllaMiuixDialogActions(
+                cancelText = stringResource(R.string.common_cancel),
+                confirmText = stringResource(R.string.common_save),
+                onCancel = { editingModifiedTime = false },
+                onConfirm = {
+                    val parsed = parseSongDateTime(modifiedTimeDraft.text)
+                    if (parsed == null) {
+                        context.toast(R.string.song_more_modified_time_invalid)
+                        return@EllaMiuixDialogActions
+                    }
+                    scope.launch {
+                        val ok = onUpdateModifiedTime?.invoke(parsed) ?: java.io.File(song.path).setLastModified(parsed)
+                        if (ok) {
+                            displayedModifiedMs = parsed
+                            editingModifiedTime = false
+                        } else {
+                            context.toast(R.string.song_more_modified_time_failed)
+                        }
                     }
                 }
-            }
-        )
+            )
+        }
     }
 }
 

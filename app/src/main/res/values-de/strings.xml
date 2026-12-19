@@ -1648,6 +1648,8 @@
     <string name="settings_crossfade">Überblendung</string>
     <string name="settings_crossfade_summary">Blendet den aktuellen Titel vor dem Ende aus und den nächsten ein; 0 Sekunden deaktiviert die Funktion</string>
     <string name="settings_crossfade_value">%1$.2f Sek.</string>
+    <string name="settings_crossfade_keep_outro">Outro vollständig abspielen</string>
+    <string name="settings_crossfade_keep_outro_summary">Den aktuellen Titel bis zum Ende mit unveränderter Lautstärke abspielen. Bei synchronisierten Texten beginnt die Überblendung erst nach dem letzten Gesang.</string>
     <string name="settings_crossfade_duration">Überblenddauer</string>
     <string name="settings_crossfade_curve">Überblendkurve</string>
     <string name="settings_crossfade_curve_summary">Lautstärkeverlauf beim Überlappen zweier Titel wählen</string>
@@ -2523,7 +2525,7 @@
     <string name="settings_player_cover_long_press_preview">Cover lange drücken, um das Bild anzuzeigen</string>
     <string name="settings_player_cover_long_press_preview_summary">Gilt für Hoch- und Querformat des Players</string>
     <string name="settings_lyric_word_seek">Wortgenaues Springen in Liedtexten</string>
-    <string name="settings_lyric_word_seek_summary">Auf ein zeitcodiertes Wort tippen, um zu dessen Beginn zu springen</string>
+    <string name="settings_lyric_word_seek_summary">Tippe auf ein Wort mit Zeitmarke, um zu seinem Anfang zu springen. Bei schnellem Tippen zählt das letzte Wort.</string>
     <string name="settings_lyric_touch_feedback">Berührungsrahmen für Liedtexte</string>
     <string name="settings_lyric_touch_feedback_summary">Beim Drücken oder Tippen einen sich ausbreitenden Leuchteffekt anzeigen</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">Desktop-Liedtext mit Cover-Inhaltsfarbe synchronisieren</string>
@@ -2779,7 +2781,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Liedtext-Glühstärke %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">Liedtext, Übersetzung und Aussprache in einer eigenen Farbe oder automatisch in Schwarz oder Weiß umranden.</string>
+    <string name="settings_desktop_lyric_outline_color">Konturfarbe</string>
+    <string name="settings_desktop_lyric_outline_auto">Automatisch</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
     <string name="settings_mcp_auth_token_copied">MCP bearer token copied</string>
     <string name="settings_mcp_auth_token_summary">Set the copied value as the Authorization header in your MCP client. LAN connections use unencrypted HTTP, so the token could be intercepted by someone monitoring the same network.</string>

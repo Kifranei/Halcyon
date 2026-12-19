@@ -391,27 +391,34 @@ internal fun ArtistPickerContent(
 @Composable
 fun CreatePlaylistAndAddSheet(
     onDismiss: () -> Unit,
+    songCount: Int? = null,
     onCreate: (String) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        delay(180L)
-        runCatching { focusRequester.requestFocus() }
-        keyboardController?.show()
-    }
     EllaMiuixDialog(
         show = true,
         title = stringResource(R.string.playlist_create_title),
         onDismissRequest = onDismiss
     ) {
+        val focusRequester = remember { FocusRequester() }
+        val keyboardController = LocalSoftwareKeyboardController.current
+        LaunchedEffect(Unit) {
+            delay(180L)
+            if (focusRequester.requestFocus()) keyboardController?.show()
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (songCount != null) {
+                Text(
+                    text = stringResource(R.string.library_create_playlist_add_count, songCount),
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
             TextField(
                 value = name,
                 onValueChange = { name = it },

@@ -103,6 +103,7 @@ class PosterLyricWordsTest {
         assertEquals(listOf("運命", "の", "扉"), tokens.map { it.text })
         assertTrue(tokens[0].hasExplicitRuby)
         assertEquals(rubyParts, tokens[0].words.single().ruby)
+        assertEquals(listOf("さだめ", "", ""), tokens.map(::posterTokenRuby))
         assertFalse(tokens[1].hasExplicitRuby)
         assertFalse(tokens[2].hasExplicitRuby)
         assertEquals(listOf("sadame", "no", "tobira"), tokens.map { it.pronunciation })

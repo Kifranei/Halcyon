@@ -8,17 +8,23 @@ import java.util.Locale
 import kotlin.math.*
 
 internal data class CinematicWord(val line: LyricLine, val glyphs: List<PosterTimedGlyph>,
-    val offsets: List<Float>, val width: Float)
+    val offsets: List<Float>, val width: Float, val ruby: String = "")
 internal data class CinematicLine(val source: LyricLine, val words: List<CinematicWord>)
 
+internal fun posterTokenRuby(token: LyricLine): String =
+    token.words.joinToString("") { it.rubyText }.ifBlank {
+        token.rubySegments.joinToString("") { it.rubyText }
+    }
+
 /** Split a lyric line into word tokens whose glyphs are measured with [paint]. */
-internal fun posterCinematicLine(line: LyricLine, next: LyricLine?, paint: android.graphics.Paint): CinematicLine {
+internal fun posterCinematicLine(line: LyricLine, next: LyricLine?, paint: android.graphics.Paint,
+    showRuby: Boolean = false): CinematicLine {
     val words = posterLyricWords(line, next).map { token ->
         val glyphs = posterTimedGlyphs(token)
         var prefix = ""
         val offsets = mutableListOf(0f)
         glyphs.forEach { prefix += it.text; offsets += paint.measureText(prefix) }
-        CinematicWord(token, glyphs, offsets, offsets.last())
+        CinematicWord(token, glyphs, offsets, offsets.last(), if (showRuby) posterTokenRuby(token) else "")
     }
     return CinematicLine(line, words)
 }

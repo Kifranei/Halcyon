@@ -33,7 +33,7 @@ internal fun PosterCinematicScene(
     style: PosterLyricStyle, lyrics: List<LyricLine>, currentIndex: Int, position: State<Long>, time: State<Float>,
     fallbackTitle: String, showTranslation: Boolean, showPronunciation: Boolean,
     fontFamily: FontFamily?, translationFontFamily: FontFamily?, fontWeight: FontWeight, fontScale: Float,
-    modifier: Modifier = Modifier
+    showRuby: Boolean, modifier: Modifier = Modifier
 ) {
     val resolvedTypeface by LocalFontFamilyResolver.current.resolve(fontFamily, fontWeight)
     val density = LocalDensity.current
@@ -47,10 +47,10 @@ internal fun PosterCinematicScene(
         textAlign = Paint.Align.LEFT
     } }
     val active = lyrics.getOrNull(currentIndex)
-    val window = remember(lyrics, currentIndex, paint, style) {
+    val window = remember(lyrics, currentIndex, paint, style, showRuby) {
         (currentIndex - (if (style == PosterLyricStyle.Glow) 6 else if (style == PosterLyricStyle.Orbit) 4 else 1)..currentIndex + (if (style == PosterLyricStyle.Orbit) 3 else 1)).mapNotNull { index ->
             val line = lyrics.getOrNull(index) ?: return@mapNotNull null
-            posterCinematicLine(line, lyrics.getOrNull(index + 1), paint)
+            posterCinematicLine(line, lyrics.getOrNull(index + 1), paint, showRuby)
         }
     }
     val accent = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary
@@ -107,9 +107,7 @@ internal fun PosterCinematicScene(
                             drawLitGlyph(native, paint, glyph, x, y, advance, position.value,
                                 Color.White, unlit = 0.27f, opacity = entrance)
                         }
-                        if (showPronunciation && !word.line.pronunciation.isNullOrBlank()) {
-                            drawReading(native, paint, word.line.pronunciation, -word.width / 2f, -fontPx * 0.67f)
-                        }
+                        drawPosterReading(native, paint, word, -word.width / 2f, baseline, showPronunciation)
                         native.restore()
                     }
                     native.restore()
@@ -205,11 +203,22 @@ internal fun cinematicInkRegion(size: Size, seconds: Float, seed: Int,
     }
 }
 
-private fun drawReading(canvas: android.graphics.Canvas, paint: Paint, text: String, x: Float, y: Float) {
+internal fun drawPosterReading(canvas: android.graphics.Canvas, paint: Paint, word: CinematicWord,
+    x: Float, baseline: Float, showPronunciation: Boolean) {
+    val text = word.ruby.ifBlank { if (showPronunciation) word.line.pronunciation.orEmpty() else "" }
+    if (text.isBlank() || word.width <= 0f) return
     val size = paint.textSize
+    val y = baseline + paint.ascent() - size * 0.06f
     paint.clearShadowLayer(); paint.style = Paint.Style.FILL
     paint.textSize = size * 0.27f; paint.color = Color.White.copy(alpha = 0.55f).toArgb()
-    canvas.drawText(text, x, y, paint); paint.textSize = size
+    val width = paint.measureText(text)
+    val fit = minOf(1f, word.width / width.coerceAtLeast(1f))
+    canvas.save()
+    canvas.translate(x + word.width / 2f, y)
+    canvas.scale(fit, fit)
+    canvas.drawText(text, -width / 2f, 0f, paint)
+    canvas.restore()
+    paint.textSize = size
 }
 
 internal fun drawLitGlyph(canvas: android.graphics.Canvas, paint: Paint, glyph: PosterTimedGlyph,
@@ -296,6 +305,7 @@ private fun DrawScope.drawOrbitElliptical(window: List<CinematicLine>, active: C
                     drawLitGlyph(canvas, paint, glyph, left + word.offsets[g], baseline,
                         advance, position, Color.White, unlit = 0.45f, glow = paint.textSize * 0.10f)
                 }
+                drawPosterReading(canvas, paint, word, left, baseline, showPronunciation = false)
                 left += word.width + paint.textSize * 0.12f
             }
         } else {
@@ -363,7 +373,7 @@ internal fun DrawScope.drawCinematicGlow(window: List<CinematicLine>, active: Ci
             val advance = word.offsets[g + 1] - word.offsets[g]
             drawLitGlyph(canvas, paint, glyph, 0f, baseline, advance, position, warm,
                 unlit = 0.18f, opacity = 1f, glow = paint.textSize * 0.22f, outline = true)
-            if (readings && g == 0 && !word.line.pronunciation.isNullOrBlank()) drawReading(canvas, paint, word.line.pronunciation, 0f, -paint.textSize * 0.67f)
+            if (g == 0) drawPosterReading(canvas, paint, word, 0f, baseline, readings)
             canvas.restore()
         }
     }
@@ -530,9 +540,7 @@ internal fun DrawScope.drawColorFieldShots(
                     if (pass == 1) Color(0xFF090909) else Color.White,
                     unlit = 0.45f, opacity = entrance)
             }
-            if (pass == 0 && readings && !word.line.pronunciation.isNullOrBlank()) {
-                drawReading(canvas, paint, word.line.pronunciation, -word.width / 2f, -fontPx * 0.67f)
-            }
+            if (pass == 0) drawPosterReading(canvas, paint, word, -word.width / 2f, baseline, readings)
             canvas.restore()
         }
         canvas.restore()
@@ -643,9 +651,7 @@ internal fun DrawScope.drawSonnetComposition(
                 unlit = 0.27f, opacity = entrance, glow = fontPx * 0.12f)
             canvas.restore()
         }
-        if (readings && !word.line.pronunciation.isNullOrBlank()) {
-            drawReading(canvas, paint, word.line.pronunciation, -word.width / 2f, -fontPx * 0.67f)
-        }
+        drawPosterReading(canvas, paint, word, -word.width / 2f, baseline, readings)
         canvas.restore()
     }
     canvas.restore()

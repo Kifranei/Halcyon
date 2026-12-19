@@ -64,12 +64,12 @@ internal fun PosterLyricScene(
             when (style) {
                 PosterLyricStyle.Clock -> PosterPendoloScene(lyrics, safeIndex, position, time,
                     fallbackTitle, showTranslation, fontFamily, translationFontFamily,
-                    fontWeight, fontScale, Modifier.fillMaxSize())
+                    fontWeight, fontScale, showRuby, showPronunciation, Modifier.fillMaxSize())
                 PosterLyricStyle.Flow -> PosterFlowLyrics(lyrics, safeIndex, position, time, fallbackTitle,
                     showTranslation, showPronunciation, fontFamily, translationFontFamily,
                     fontWeight, fontScale, wordLiftEnabled, showRuby = showRuby, modifier = Modifier.fillMaxSize())
                 else -> PosterCinematicScene(style, lyrics, safeIndex, position, time, fallbackTitle,
-                    showTranslation, showPronunciation, fontFamily, translationFontFamily, fontWeight, fontScale)
+                    showTranslation, showPronunciation, fontFamily, translationFontFamily, fontWeight, fontScale, showRuby)
             }
         }
     }

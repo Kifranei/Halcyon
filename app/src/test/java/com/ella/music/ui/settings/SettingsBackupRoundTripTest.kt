@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.datastore.preferences.core.edit
 import com.ella.music.data.dataStore
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.ActionMenuLayout
 import com.ella.music.data.ActionMenuIds
 import com.ella.music.data.netease.NeteaseLinks
@@ -28,6 +29,24 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class SettingsBackupRoundTripTest {
+    @Test fun desktopOutlineIsIndependentOfTextColorAndRestoresBothModes() = runBlocking {
+        val settings = SettingsManager.getInstance(RuntimeEnvironment.getApplication())
+        val custom = 0xff2369ba.toInt()
+        settings.setDesktopLyricTextColor(-1)
+        settings.setDesktopLyricOutlineColor(custom)
+        settings.setDesktopLyricOutlineEnabled(false)
+        settings.setDesktopLyricOutlineEnabled(true)
+        assertEquals(custom, settings.desktopLyricOutlineColor.first())
+        assertEquals(-1, settings.desktopLyricTextColor.first())
+        val manualBackup = settings.exportSettingsJson()
+        settings.setDesktopLyricOutlineColor(DesktopLyricSettings.AUTO_OUTLINE)
+        val autoBackup = settings.exportSettingsJson()
+        settings.restoreSettingsJson(manualBackup)
+        assertEquals(custom, settings.desktopLyricOutlineColor.first())
+        settings.restoreSettingsJson(autoBackup)
+        assertEquals(DesktopLyricSettings.AUTO_OUTLINE, settings.desktopLyricOutlineColor.first())
+    }
+
     @Before @After
     fun clearSettingsSingletonBetweenApplications() {
         SettingsManager::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)

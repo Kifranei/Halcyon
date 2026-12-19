@@ -9,6 +9,22 @@ import com.ella.music.data.model.primaryVocalEndMs
 
 internal const val LEADING_ZERO_LYRIC_SUPPRESSION_MS = 750L
 
+/** The focus policy can only change at these boundaries, not on every animation frame. */
+internal fun lyricFocusBoundaries(lyrics: List<LyricLine>): LongArray = buildSet<Long> {
+    lyrics.forEachIndexed { index, line ->
+        val next = lyrics.getOrNull(index + 1)
+        add(line.earliestStartMs())
+        add(line.timeMs)
+        add(line.primaryVocalEndMs(nextLine = next))
+        add(line.primaryEndMs(nextLine = next))
+    }
+}.toLongArray().apply { sort() }
+
+internal fun LongArray.focusIntervalStart(positionMs: Long): Long {
+    val result = binarySearch(positionMs)
+    return getOrNull(if (result >= 0) result else -result - 2) ?: Long.MIN_VALUE
+}
+
 internal enum class CompactVocalRole {
     PRIMARY,
     BACKGROUND
@@ -188,34 +204,31 @@ internal fun compactLyricIndexAt(
 ): LyricIndexResult {
     if (lyrics.isEmpty()) return LyricIndexResult(index = -1, suppressedLeadingZero = false)
 
-    val active = activeVocalsAt(positionMs, lyrics)
-    if (active.isNotEmpty()) {
-        val activePrimaryIndex = lyrics.indices.reversed().firstOrNull { i ->
-            active[i]?.primaryActive == true
+    // Background start order need not match the parent lines. Break equal starts by later row.
+    var chosen = -1
+    var role = CompactVocalRole.BACKGROUND
+    var latestStart = Long.MIN_VALUE
+    lyrics.forEachIndexed { i, line ->
+        val active = activeVocalWindowForLine(i, line, lyrics.getOrNull(i + 1), positionMs)
+            ?: return@forEachIndexed
+        if (active.primaryActive) {
+            if (role != CompactVocalRole.PRIMARY || line.timeMs >= latestStart) {
+                role = CompactVocalRole.PRIMARY
+                latestStart = line.timeMs
+                chosen = i
+            }
+        } else if (active.backgroundActive && role == CompactVocalRole.BACKGROUND) {
+            val start = line.backgroundVocalStartMs() ?: return@forEachIndexed
+            if (start >= latestStart) {
+                latestStart = start
+                chosen = i
+            }
         }
-        if (activePrimaryIndex != null) {
-            val shouldSuppressLeadingZero = suppressLeadingZero &&
-                lyrics.getOrNull(activePrimaryIndex)?.earliestStartMs() == 0L &&
-                positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
-            return LyricIndexResult(
-                index = if (shouldSuppressLeadingZero) -1 else activePrimaryIndex,
-                suppressedLeadingZero = shouldSuppressLeadingZero,
-                vocalRole = CompactVocalRole.PRIMARY
-            )
-        }
-        val activeBackgroundIndex = lyrics.indices.reversed().firstOrNull { i ->
-            active[i]?.backgroundActive == true
-        }
-        if (activeBackgroundIndex != null) {
-            val shouldSuppressLeadingZero = suppressLeadingZero &&
-                lyrics.getOrNull(activeBackgroundIndex)?.earliestStartMs() == 0L &&
-                positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
-            return LyricIndexResult(
-                index = if (shouldSuppressLeadingZero) -1 else activeBackgroundIndex,
-                suppressedLeadingZero = shouldSuppressLeadingZero,
-                vocalRole = CompactVocalRole.BACKGROUND
-            )
-        }
+    }
+    if (chosen >= 0) {
+        val suppress = suppressLeadingZero && lyrics[chosen].earliestStartMs() == 0L &&
+            positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
+        return LyricIndexResult(if (suppress) -1 else chosen, suppress, role)
     }
 
     return currentLyricIndexAt(

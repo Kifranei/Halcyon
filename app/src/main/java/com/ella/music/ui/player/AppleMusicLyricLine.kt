@@ -24,6 +24,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -444,6 +445,8 @@ internal fun AppleMusicLyricLine(
             paused = paused,
             unsungAlpha = unsungAlpha
         )
+        val readingClock = currentPositionState ?: rememberUpdatedState(currentPositionMs)
+        val readingAlpha = unsungAlpha ?: DefaultKaraokeDimAlphaFactor
         val renderBackgroundBlock: @Composable (Boolean) -> Unit = { abovePrimary ->
             val bgVocal = line.backgroundVocal
             val bgWords = bgVocal?.words?.ifEmpty { line.backgroundWords } ?: line.backgroundWords
@@ -494,12 +497,14 @@ internal fun AppleMusicLyricLine(
                     .padding(top = if (abovePrimary) 0.dp else 4.dp, bottom = if (abovePrimary) 4.dp else 0.dp)
             ) {
                 if (bgShowPronAbove) {
-                    BasicText(
+                    TimedReadingText(
                         text = bgPronunciation,
+                        words = bgPronWords,
+                        position = readingClock,
+                        active = backgroundActive,
+                        unsungAlpha = readingAlpha,
                         style = bgAuxTextStyle,
-                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                        softWrap = !singleLine,
-                        overflow = TextOverflow.Clip,
+                        singleLine = singleLine,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
                     )
                 }
@@ -531,17 +536,19 @@ internal fun AppleMusicLyricLine(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (bgShowPronBelow) {
-                    BasicText(
+                    TimedReadingText(
                         text = bgPronunciation,
+                        words = bgPronWords,
+                        position = readingClock,
+                        active = backgroundActive,
+                        unsungAlpha = readingAlpha,
                         style = bgAuxTextStyle,
-                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                        softWrap = !singleLine,
-                        overflow = TextOverflow.Clip,
+                        singleLine = singleLine,
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                     )
                 }
                 if (bgTranslation != null) {
-                    BasicText(
+                    LyricAuxiliaryText(
                         text = bgTranslation,
                         style = bgAuxTextStyle,
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
@@ -597,12 +604,14 @@ internal fun AppleMusicLyricLine(
         val showPronunciationAbove = pronPlacement == PronunciationPlacement.SEPARATE_ROW && !pronunciationBelow
         val showPronunciationBelow = pronPlacement == PronunciationPlacement.SEPARATE_ROW && pronunciationBelow
         if (showPronunciationAbove) {
-            BasicText(
+            TimedReadingText(
                 text = pronunciation,
+                words = line.pronunciationWords,
+                position = readingClock,
+                active = primaryActive,
+                unsungAlpha = readingAlpha,
                 style = effectiveSecondaryStyle,
-                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                softWrap = !singleLine,
-                overflow = TextOverflow.Clip,
+                singleLine = singleLine,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = true))
@@ -706,12 +715,14 @@ internal fun AppleMusicLyricLine(
             )
         }
         if (showPronunciationBelow) {
-            BasicText(
+            TimedReadingText(
                 text = pronunciation,
+                words = line.pronunciationWords,
+                position = readingClock,
+                active = primaryActive,
+                unsungAlpha = readingAlpha,
                 style = effectiveSecondaryStyle,
-                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                softWrap = !singleLine,
-                overflow = TextOverflow.Clip,
+                singleLine = singleLine,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = false))
@@ -726,7 +737,7 @@ internal fun AppleMusicLyricLine(
         val translationText = (line.translation ?: if (isBackgroundOnlyLine) line.backgroundTranslation else null)
             ?.takeIf { showTranslation && it.isNotBlank() }
         if (translationText != null) {
-            BasicText(
+            LyricAuxiliaryText(
                 text = translationText,
                 style = effectiveSecondaryStyle,
                 maxLines = if (singleLine) 1 else Int.MAX_VALUE,

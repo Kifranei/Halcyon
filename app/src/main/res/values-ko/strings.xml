@@ -1648,6 +1648,8 @@
     <string name="settings_crossfade">크로스페이드</string>
     <string name="settings_crossfade_summary">현재 곡이 끝나기 전에 페이드아웃하고 다음 곡을 페이드인합니다. 0초는 끄기</string>
     <string name="settings_crossfade_value">%1$.2f초</string>
+    <string name="settings_crossfade_keep_outro">아웃트로 끝까지 재생</string>
+    <string name="settings_crossfade_keep_outro_summary">현재 곡을 원래 음량으로 끝까지 재생합니다. 시간 정보가 있는 가사는 마지막 소절이 끝난 뒤 다음 곡이 서서히 시작됩니다.</string>
     <string name="settings_crossfade_duration">크로스페이드 시간</string>
     <string name="settings_crossfade_curve">페이드 곡선</string>
     <string name="settings_crossfade_curve_summary">두 곡이 겹칠 때의 볼륨 변화 곡선을 선택합니다</string>
@@ -2523,7 +2525,7 @@
     <string name="settings_player_cover_long_press_preview">커버를 길게 눌러 이미지 보기</string>
     <string name="settings_player_cover_long_press_preview_summary">세로 및 가로 플레이어 화면에 모두 적용됩니다</string>
     <string name="settings_lyric_word_seek">단어별 정확한 탐색</string>
-    <string name="settings_lyric_word_seek_summary">시간 정보가 있는 단어를 눌러 정확한 시작 위치로 이동합니다</string>
+    <string name="settings_lyric_word_seek_summary">시간 정보가 있는 단어를 누르면 해당 단어의 시작 위치로 이동합니다. 연달아 누르면 마지막으로 누른 단어로 이동합니다.</string>
     <string name="settings_lyric_touch_feedback">가사 터치 윤곽</string>
     <string name="settings_lyric_touch_feedback_summary">가사를 누르거나 탭할 때 터치 지점에서 퍼지는 빛 효과를 표시합니다</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">데스크톱 가사를 커버 콘텐츠 색상과 동기화</string>
@@ -2779,7 +2781,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">가사 글로우 강도 %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">가사, 번역 및 발음의 테두리 색상을 직접 선택하거나 흑백으로 자동 조정합니다.</string>
+    <string name="settings_desktop_lyric_outline_color">테두리 색상</string>
+    <string name="settings_desktop_lyric_outline_auto">자동 대비</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
     <string name="settings_mcp_auth_token_copied">MCP bearer token copied</string>
     <string name="settings_mcp_auth_token_summary">Set the copied value as the Authorization header in your MCP client. LAN connections use unencrypted HTTP, so the token could be intercepted by someone monitoring the same network.</string>

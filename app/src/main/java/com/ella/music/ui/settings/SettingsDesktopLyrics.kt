@@ -5,12 +5,16 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,12 +25,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.SettingsManager
 import com.ella.music.player.DesktopLyricService
+import com.ella.music.player.desktopLyricOutlineColor
 import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.player.LocalLyricTextOutline
+import com.ella.music.ui.player.LyricAuxiliaryText
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -89,6 +100,7 @@ internal fun SettingsDesktopLyricControls(
     val desktopLyricGlowRadiusTenths by settingsManager.desktopLyricGlowRadiusTenths
         .collectSettingsState(initialValue = 1000)
     val desktopLyricOutlineEnabled by settingsManager.desktopLyricOutlineEnabled.collectSettingsState(initialValue = false)
+    val outlineColor by settingsManager.desktopLyricOutlineColor.collectSettingsState(initialValue = DesktopLyricSettings.AUTO_OUTLINE)
     val desktopLyricBackgroundMode by settingsManager.desktopLyricBackgroundMode.collectSettingsState(initialValue = 0)
     val desktopLyricBackgroundOpacity by settingsManager.desktopLyricBackgroundOpacity.collectSettingsState(initialValue = 58)
     val desktopLyricSyncCoverContentColor by settingsManager.desktopLyricSyncCoverContentColor
@@ -137,6 +149,7 @@ internal fun SettingsDesktopLyricControls(
     val selectedDesktopLyricColorIndex =
         desktopLyricColorPresets.indexOfFirst { it.second == activeLyricTextColor }.takeIf { it >= 0 } ?: 0
     var showColorPickerSheet by remember { mutableStateOf(false) }
+    var editingOutline by remember { mutableStateOf(false) }
     val statusLyricPositionLeft = stringResource(R.string.settings_status_position_left)
     val statusLyricPositionCenter = stringResource(R.string.settings_status_position_center)
     val statusLyricPositionRight = stringResource(R.string.settings_status_position_right)
@@ -220,7 +233,7 @@ internal fun SettingsDesktopLyricControls(
 
     }
 
-    if (desktopLyricEnabled /* search-reveal */ || SettingsSearchFocus.reveals(R.string.settings_desktop_lyric_word_lift, R.string.settings_desktop_lyric_faux_word_timing, R.string.settings_desktop_lyric_style, R.string.desktop_lyric_status_bar_mode, R.string.settings_status_lyric_hide_when_paused, R.string.settings_status_lyric_hide_in_landscape, R.string.settings_status_lyric_top_offset_value, R.string.settings_status_bar_lyric_position, R.string.settings_status_lyric_width_value, R.string.settings_status_lyric_x_offset_value, R.string.settings_status_bar_lyric_text_align, R.string.settings_status_bar_lyric_vertical_align, R.string.settings_status_bar_lyric_secondary, R.string.settings_status_lyric_secondary_opacity_value, R.string.settings_status_lyric_merge_secondary, R.string.settings_floating_lyric_hide_when_paused, R.string.settings_desktop_lyric_hide_in_landscape, R.string.settings_desktop_lyric_width_value, R.string.settings_desktop_lyric_line_position, R.string.settings_desktop_lyric_unsung_opacity_override, R.string.settings_desktop_lyric_unsung_opacity, R.string.settings_lock_desktop_lyric, R.string.desktop_lyric_reset_position, R.string.settings_desktop_lyric_hide_on_player_page, R.string.settings_desktop_lyric_hide_on_lyrics_page, R.string.settings_desktop_lyric_sync_cover_content_color, R.string.settings_desktop_lyric_glow, R.string.settings_desktop_lyric_glow_radius, R.string.settings_desktop_lyric_outline, R.string.settings_desktop_lyric_background, R.string.settings_desktop_lyric_background_opacity, R.string.settings_desktop_lyric_color, R.string.common_custom)) {
+    if (desktopLyricEnabled /* search-reveal */ || SettingsSearchFocus.reveals(R.string.settings_desktop_lyric_word_lift, R.string.settings_desktop_lyric_faux_word_timing, R.string.settings_desktop_lyric_style, R.string.desktop_lyric_status_bar_mode, R.string.settings_status_lyric_hide_when_paused, R.string.settings_status_lyric_hide_in_landscape, R.string.settings_status_lyric_top_offset_value, R.string.settings_status_bar_lyric_position, R.string.settings_status_lyric_width_value, R.string.settings_status_lyric_x_offset_value, R.string.settings_status_bar_lyric_text_align, R.string.settings_status_bar_lyric_vertical_align, R.string.settings_status_bar_lyric_secondary, R.string.settings_status_lyric_secondary_opacity_value, R.string.settings_status_lyric_merge_secondary, R.string.settings_floating_lyric_hide_when_paused, R.string.settings_desktop_lyric_hide_in_landscape, R.string.settings_desktop_lyric_width_value, R.string.settings_desktop_lyric_line_position, R.string.settings_desktop_lyric_unsung_opacity_override, R.string.settings_desktop_lyric_unsung_opacity, R.string.settings_lock_desktop_lyric, R.string.desktop_lyric_reset_position, R.string.settings_desktop_lyric_hide_on_player_page, R.string.settings_desktop_lyric_hide_on_lyrics_page, R.string.settings_desktop_lyric_sync_cover_content_color, R.string.settings_desktop_lyric_glow, R.string.settings_desktop_lyric_glow_radius, R.string.settings_desktop_lyric_outline, R.string.settings_desktop_lyric_outline_color, R.string.settings_desktop_lyric_background, R.string.settings_desktop_lyric_background_opacity, R.string.settings_desktop_lyric_color, R.string.common_custom)) {
             // search-anchor:start
             SettingsSearchAnchor(R.string.settings_desktop_lyric_word_lift) {
             SwitchPreference(
@@ -723,7 +736,7 @@ internal fun SettingsDesktopLyricControls(
                 }
             )
 
-            if (!desktopLyricStatusBarMode /* search-reveal */ || SettingsSearchFocus.reveals(R.string.settings_desktop_lyric_glow, R.string.settings_desktop_lyric_glow_radius, R.string.settings_desktop_lyric_outline, R.string.settings_desktop_lyric_background, R.string.settings_desktop_lyric_background_opacity)) {
+            if (!desktopLyricStatusBarMode /* search-reveal */ || SettingsSearchFocus.reveals(R.string.settings_desktop_lyric_glow, R.string.settings_desktop_lyric_glow_radius, R.string.settings_desktop_lyric_outline, R.string.settings_desktop_lyric_outline_color, R.string.settings_desktop_lyric_background, R.string.settings_desktop_lyric_background_opacity)) {
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.settings_desktop_lyric_glow) {
                 SwitchPreference(
@@ -778,6 +791,21 @@ internal fun SettingsDesktopLyricControls(
                     }
                 )
                 } // search-anchor:end
+
+                if (desktopLyricOutlineEnabled || SettingsSearchFocus.reveals(R.string.settings_desktop_lyric_outline_color)) {
+                    SettingsSearchAnchor(R.string.settings_desktop_lyric_outline_color) {
+                        ArrowPreference(
+                            title = stringResource(R.string.settings_desktop_lyric_outline_color),
+                            summary = if (outlineColor == DesktopLyricSettings.AUTO_OUTLINE) {
+                                stringResource(R.string.settings_desktop_lyric_outline_auto)
+                            } else String.format("#%06X", 0xFFFFFF and outlineColor),
+                            onClick = {
+                                editingOutline = true
+                                showColorPickerSheet = true
+                            }
+                        )
+                    }
+                }
 
                 // search-anchor:start
                 SettingsSearchAnchor(R.string.settings_desktop_lyric_background) {
@@ -845,7 +873,10 @@ internal fun SettingsDesktopLyricControls(
                 ArrowPreference(
                     title = stringResource(R.string.common_custom),
                     summary = String.format("#%06X", 0xFFFFFF and activeLyricTextColor),
-                    onClick = { showColorPickerSheet = true }
+                    onClick = {
+                        editingOutline = false
+                        showColorPickerSheet = true
+                    }
                 )
                 } // search-anchor:end
 
@@ -854,35 +885,63 @@ internal fun SettingsDesktopLyricControls(
 
     EllaMiuixBottomSheet(
         show = showColorPickerSheet,
-        title = stringResource(R.string.settings_desktop_lyric_color),
+        title = stringResource(
+            if (editingOutline) R.string.settings_desktop_lyric_outline_color else R.string.settings_desktop_lyric_color
+        ),
         onDismissRequest = { showColorPickerSheet = false }
     ) {
-        var pickerColor by remember(showColorPickerSheet, activeLyricTextColor) {
-            mutableStateOf(Color(activeLyricTextColor))
+        var pickerColor by remember(showColorPickerSheet, editingOutline) {
+            mutableStateOf(
+                if (editingOutline) desktopLyricOutlineColor(activeLyricTextColor, outlineColor).copy(alpha = 1f)
+                else Color(activeLyricTextColor)
+            )
+        }
+        fun saveColor(color: Int) {
+            showColorPickerSheet = false
+            scope.launch {
+                if (editingOutline) settingsManager.setDesktopLyricOutlineColor(color)
+                else settingsManager.setDesktopLyricTextColor(color)
+                applyDesktopLyricSettings()
+            }
         }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
+            if (editingOutline) {
+                CompositionLocalProvider(LocalLyricTextOutline provides pickerColor) {
+                    LyricAuxiliaryText(
+                        text = stringResource(R.string.lyric_match_preview) + "  " +
+                            String.format("#%06X", pickerColor.toArgb() and 0xFFFFFF),
+                        style = TextStyle(
+                            color = Color(activeLyricTextColor), fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
+                        ),
+                        modifier = Modifier.fillMaxWidth().background(Color.Gray).padding(vertical = 10.dp)
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             ColorPicker(
                 color = pickerColor,
-                onColorChanged = { pickerColor = it },
+                onColorChanged = { pickerColor = if (editingOutline) it.copy(alpha = 1f) else it },
                 colorSpace = ColorSpace.HSV,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(16.dp))
-            Button(
-                onClick = {
-                    showColorPickerSheet = false
-                    scope.launch {
-                        settingsManager.setDesktopLyricTextColor(pickerColor.toArgb())
-                        applyDesktopLyricSettings()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (editingOutline) {
+                    Button(
+                        onClick = { saveColor(DesktopLyricSettings.AUTO_OUTLINE) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(text = stringResource(R.string.settings_desktop_lyric_outline_auto))
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(text = stringResource(R.string.common_confirm))
+                }
+                Button(onClick = { saveColor(pickerColor.toArgb()) }, modifier = Modifier.weight(1f)) {
+                    Text(text = stringResource(R.string.common_confirm))
+                }
             }
         }
     }

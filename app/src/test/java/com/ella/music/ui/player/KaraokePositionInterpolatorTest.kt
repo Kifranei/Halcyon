@@ -6,6 +6,12 @@ import org.junit.Test
 
 class KaraokePositionInterpolatorTest {
     @Test
+    fun backwardSeekLandsInOneFrameEvenWhenSampleAlreadyMatchesController() {
+        assertEquals(2_000L, lyricFramePositionMs(2_000L, 92_000L, 2_000L, 16L, true))
+        assertEquals(2_000L, lyricFramePositionMs(2_000L, 92_000L, 92_000L, 16L, true))
+    }
+
+    @Test
     fun playingKeepsFrameClockInsteadOfSnappingToASlightlyLateSample() {
         val display = 10_000L
         val lateSample = 9_950L

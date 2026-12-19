@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
@@ -50,6 +51,9 @@ import com.ella.music.data.model.backgroundVocalStartMs
 import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.model.primaryEndMs
 import com.ella.music.viewmodel.activeVocalWindowForLine
+import com.ella.music.viewmodel.currentLyricIndexAt
+import com.ella.music.viewmodel.focusIntervalStart
+import com.ella.music.viewmodel.lyricFocusBoundaries
 import com.ella.music.data.parser.needsPhoneticAnnotation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -322,10 +326,11 @@ internal fun AppleMusicLyricsView(
     }
 
     LaunchedEffect(currentIndex) {
-        if (!pageVisible || !renderIsPlaying) return@LaunchedEffect
+        // A delayed ViewModel row must never move the controller-backed frame clock.
+        if (!renderIsPlaying || latestLivePositionProvider != null) return@LaunchedEffect
         val line = renderedLyrics.getOrNull(currentIndex) ?: return@LaunchedEffect
         val nextLine = renderedLyrics.getOrNull(currentIndex + 1)
-        val sampled = latestLivePositionProvider?.invoke() ?: latestCurrentPositionMs
+        val sampled = latestCurrentPositionMs
         smoothPositionMs = resolveLyricIndexChangePositionMs(
             line = line,
             nextLine = nextLine,
@@ -378,7 +383,16 @@ internal fun AppleMusicLyricsView(
     val activeInterlude by remember(interludes) {
         derivedStateOf { interludes.firstOrNull { it.isActiveAt(smoothPositionMs) } }
     }
-    val activeIndex = currentIndex.coerceIn(0, renderedLyrics.lastIndex)
+    val activeIndex = if (renderIsPlaying && latestLivePositionProvider != null && linePresentation == null) {
+        // Only full timelines can resolve their own row. Filtered previews use source indices.
+        val boundaries = remember(lyrics) { lyricFocusBoundaries(lyrics) }
+        val interval by remember(boundaries) {
+            derivedStateOf(structuralEqualityPolicy()) { boundaries.focusIntervalStart(smoothPositionMs) }
+        }
+        remember(lyrics, interval) {
+            currentLyricIndexAt(interval, lyrics, suppressLeadingZero = false).index.coerceAtLeast(0)
+        }
+    } else initialActiveIndex
     val backgroundFocusIndex by remember(backingSpans, activeIndex, showBackgroundText, linePresentation) {
         derivedStateOf {
             activeBackingVocalIndex(backingSpans, activeIndex, smoothPositionMs)?.takeIf { hasVisibleBackground(it) }
@@ -894,19 +908,11 @@ internal fun lyricFramePositionMs(
     displayMs: Long,
     sampledMs: Long,
     frameDeltaMs: Long,
-    playing: Boolean,
-    seekThresholdMs: Long = 1_500L,
-    backwardToleranceMs: Long = PLAYER_POSITION_BACKWARD_DRIFT_TOLERANCE_MS
+    playing: Boolean
 ): Long {
-    val live = livePositionMs?.coerceAtLeast(0L)
-    if (live != null) {
-        if (!playing) return live
-        // Real seeks land far from the last authoritative sample; anything within the window
-        // is engine jitter. Clamp it so a stuttering live read cannot rewind the karaoke
-        // sweep by more than the drift tolerance (#727).
-        if (abs(live - sampledMs) > seekThresholdMs) return live
-        return live.coerceAtLeast(displayMs - backwardToleranceMs)
-    }
+    // The controller already accounts for speed, stalls and pending seeks. Interpolate only
+    // sampled sources: limiting a real backward seek per frame sweeps through unrelated lines.
+    if (livePositionMs != null) return livePositionMs.coerceAtLeast(0L)
     return nextSmoothLyricPositionMs(
         displayMs = displayMs,
         sampledMs = sampledMs,

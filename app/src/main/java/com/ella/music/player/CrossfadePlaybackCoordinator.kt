@@ -56,7 +56,7 @@ internal class CrossfadePlaybackCoordinator(
      * as soon as the source item enters the prefetch window; null or a slow result falls back
      * to the configured fixed fade window. Suspend so the loader may hit the lyric cache/DB.
      */
-    private val transitionHintLoader: (suspend (source: MediaItem, target: MediaItem, sourceDurationMs: Long, fadeMs: Long) -> TransitionHints?)? = null
+    private val transitionHintLoader: (suspend (source: MediaItem, target: MediaItem, sourceDurationMs: Long, fadeMs: Long, keepOutro: Boolean) -> TransitionHints?)? = null
 ) {
     private var audioAttributes: AudioAttributes = audioAttributes
     private data class ActiveTransition(
@@ -64,6 +64,7 @@ internal class CrossfadePlaybackCoordinator(
         val targetMediaId: String,
         val targetIndex: Int,
         val baseVolume: Float,
+        val keepOutro: Boolean,
         var incomingAudibleStartMs: Long? = null,
         var effectiveFadeDurationMs: Long = 0L,
         var presentationStarted: Boolean = false
@@ -75,6 +76,7 @@ internal class CrossfadePlaybackCoordinator(
     private var primaryGainProcessor = initialPrimaryGainProcessor
     private var secondaryGainProcessor = initialSecondaryGainProcessor
     private var crossfadeDurationMs = 0L
+    private var keepOutro = false
     /** Repeat mode reported by the MediaSession player (may differ from raw primary). */
     private var sessionRepeatMode: Int = Player.REPEAT_MODE_OFF
     private var crossfadeCurve = CrossfadeTransitionMath.CURVE_EQUAL_POWER
@@ -139,10 +141,18 @@ internal class CrossfadePlaybackCoordinator(
         onPlayerCreated(primary, primaryGainProcessor)
     }
 
+    fun setKeepOutro(enabled: Boolean) {
+        if (keepOutro == enabled) return
+        keepOutro = enabled
+        // Recompute a prefetched window without interrupting an already audible mix.
+        if (transition == null) cancelTransition()
+    }
+
     fun setDuration(durationMs: Int) {
         val normalized = durationMs.coerceIn(0, MAX_CROSSFADE_MS.toInt()).toLong()
         if (crossfadeDurationMs == normalized) return
         crossfadeDurationMs = normalized
+        if (normalized > 0L && transition == null) cancelTransition()
         if (normalized <= 0L) {
             monitorJob?.cancel()
             monitorJob = null
@@ -238,7 +248,7 @@ internal class CrossfadePlaybackCoordinator(
                 active.incomingAudibleStartMs = auxiliary.currentPosition
                 val remainingMs = (primary.duration - primary.currentPosition).coerceAtLeast(MIN_SMART_FADE_MS)
                 active.effectiveFadeDurationMs = minOf(fadeMs, remainingMs).coerceAtLeast(MIN_SMART_FADE_MS)
-                presentIncoming(active, auxiliary)
+                if (!active.keepOutro) presentIncoming(active, auxiliary)
             }
             val audibleStartMs = active.incomingAudibleStartMs
             val timelineProgress = if (audibleStartMs == null) {
@@ -258,10 +268,14 @@ internal class CrossfadePlaybackCoordinator(
                 progress = smartProgress,
                 curve = crossfadeCurve
             )
-            primaryGainProcessor.gain = gains.outgoing
+            primaryGainProcessor.gain = if (active.keepOutro) 1f else gains.outgoing
             secondaryGainProcessor.gain = gains.incoming
+            if (active.keepOutro && auxiliary.playbackState == Player.STATE_ENDED) {
+                cancelTransition()
+                return
+            }
             if (
-                gains.progress >= 1f ||
+                (!active.keepOutro && gains.progress >= 1f) ||
                 primary.playbackState == Player.STATE_ENDED ||
                 auxiliary.playbackState == Player.STATE_ENDED
             ) {
@@ -283,6 +297,7 @@ internal class CrossfadePlaybackCoordinator(
         val nextIndex = primary.nextMediaItemIndex
         if (nextIndex == C.INDEX_UNSET || nextIndex == currentIndex) return
         val target = primary.getMediaItemAt(nextIndex)
+        if (keepOutro && current.mediaId == target.mediaId) return
         val remainingMs = (primary.duration - primary.currentPosition).coerceAtLeast(0L)
 
         // Resolve the smart-fade recipe a beat before the prebuffer window so a cheap lyric
@@ -308,7 +323,8 @@ internal class CrossfadePlaybackCoordinator(
         if (
             resolvedHint?.keepSeamless != true &&
             primary.currentPosition >= fadeStartMs &&
-            (!hintPending || remainingMs <= MIN_SMART_FADE_MS) &&
+            (!hintPending || (!keepOutro && remainingMs <= MIN_SMART_FADE_MS)) &&
+            (!keepOutro || remainingMs >= MIN_SMART_FADE_MS) &&
             candidate?.playbackState == Player.STATE_READY &&
             candidate.currentMediaItem?.mediaId == target.mediaId &&
             preparedSourceMediaId == current.mediaId &&
@@ -324,14 +340,13 @@ internal class CrossfadePlaybackCoordinator(
                 targetMediaId = target.mediaId,
                 targetIndex = nextIndex,
                 baseVolume = baseVolume,
+                keepOutro = keepOutro,
                 effectiveFadeDurationMs = fadeMs
             )
             transition = startedTransition
             handoffStarted = false
-            // Publish the exact queue target when its decoder starts, rather than waiting for a
-            // waveform threshold or the final ownership swap. This keeps cover/title/lyrics in
-            // lock-step with the incoming transport throughout the complete crossfade window.
-            presentIncoming(startedTransition, candidate)
+            // Outro mode keeps the outgoing track's title and lyrics until natural handoff.
+            if (!keepOutro) presentIncoming(startedTransition, candidate)
         }
     }
 
@@ -349,9 +364,9 @@ internal class CrossfadePlaybackCoordinator(
         val sourceDurationMs = primary.duration.coerceAtLeast(0L)
         transitionHintJob = scope.launch {
             val hint = runCatching {
-                loader(source, target, sourceDurationMs, crossfadeDurationMs)
+                loader(source, target, sourceDurationMs, crossfadeDurationMs, keepOutro)
             }.onFailure { Log.w(TAG, "transition hint lookup failed", it) }.getOrNull()
-            if (transitionHintSourceMediaId == source.mediaId &&
+            if (isActive && transitionHintSourceMediaId == source.mediaId &&
                 transitionHintTargetMediaId == target.mediaId
             ) {
                 transitionHint = hint

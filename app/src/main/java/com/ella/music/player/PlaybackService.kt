@@ -38,7 +38,10 @@ import com.ella.music.data.MusicFreePluginConfig
 import com.ella.music.data.PlaylistStore
 import com.ella.music.data.decodeNeteaseKey
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.backgroundVocalEndMs
 import com.ella.music.data.model.primaryEndMs
+import com.ella.music.data.model.primaryVocalEndMs
 import com.ella.music.data.neteaseShareSongUrl
 import com.ella.music.data.netease.NETEASE_SCHEME
 import com.ella.music.data.netease.NeteasePlaybackProvider
@@ -87,6 +90,19 @@ internal fun neteasePlaybackReloadConfig(
     NeteasePlaybackProvider.Official -> NeteasePlaybackReloadConfig(provider, officialQuality)
     NeteasePlaybackProvider.Lx -> NeteasePlaybackReloadConfig(provider, onlineQuality, lxSource = lxSource)
     NeteasePlaybackProvider.MusicFree -> NeteasePlaybackReloadConfig(provider, onlineQuality, musicFreePlugin = musicFreePlugin)
+}
+
+internal fun outroTransitionHints(lyrics: List<LyricLine>, durationMs: Long, fadeMs: Long): TransitionHints {
+    var start = (durationMs - fadeMs).coerceAtLeast(0L)
+    lyrics.forEachIndexed { index, line ->
+        if (line.isOpeningMetadata) return@forEachIndexed
+        val next = lyrics.getOrNull(index + 1)
+        if (line.text.isNotBlank()) start = maxOf(start, line.primaryVocalEndMs(nextLine = next))
+        line.backgroundVocalEndMs(nextLine = next)?.let { start = maxOf(start, it) }
+    }
+    return if (durationMs - start < CrossfadeTransitionMath.MIN_SMART_FADE_MS) {
+        TransitionHints(keepSeamless = true)
+    } else TransitionHints(fadeStartMs = start)
 }
 
 @OptIn(UnstableApi::class)
@@ -573,8 +589,8 @@ class PlaybackService : MediaLibraryService() {
                 bindPlayerReplayGain(decoder, gain, settingsManager, musicRepository, serviceScope)
                 bindPlayerSongVolume(decoder, gain, settingsManager, serviceScope)
             },
-            transitionHintLoader = { source, target, sourceDurationMs, fadeMs ->
-                computeCrossfadeTransitionHints(source, target, sourceDurationMs, fadeMs)
+            transitionHintLoader = { source, target, sourceDurationMs, fadeMs, keepOutro ->
+                computeCrossfadeTransitionHints(source, target, sourceDurationMs, fadeMs, keepOutro)
             }
         )
         var currentCrossfadeDurationMs = 0
@@ -609,7 +625,8 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         serviceScope.launch {
-            combine(settingsManager.crossfadeEnabled, settingsManager.crossfadeDurationMs) { enabled, durationMs ->
+            combine(settingsManager.crossfadeEnabled, settingsManager.crossfadeDurationMs, settingsManager.crossfadeKeepOutro) { enabled, durationMs, keepOutro ->
+                crossfadePlaybackCoordinator?.setKeepOutro(keepOutro)
                 if (enabled) durationMs else 0
             }.collect { durationMs ->
                 currentCrossfadeDurationMs = durationMs
@@ -959,7 +976,8 @@ class PlaybackService : MediaLibraryService() {
         source: MediaItem,
         target: MediaItem,
         sourceDurationMs: Long,
-        fadeMs: Long
+        fadeMs: Long,
+        keepOutro: Boolean
     ): TransitionHints? {
         val sourceSong = source.toSongFromMediaItemExtras()
         val targetSong = target.toSongFromMediaItemExtras()
@@ -984,6 +1002,7 @@ class PlaybackService : MediaLibraryService() {
             ?.filter { (it.text.isNotBlank() || !it.backgroundText.isNullOrBlank()) && !it.isOpeningMetadata }
             ?.takeIf { it.isNotEmpty() }
             ?: return null
+        if (keepOutro) return outroTransitionHints(lyrics, sourceDurationMs, fadeMs)
         val plannedStart = (sourceDurationMs - fadeMs).coerceAtLeast(0L)
         for (index in lyrics.indices) {
             val line = lyrics[index]

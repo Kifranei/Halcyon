@@ -1057,6 +1057,8 @@
     <string name="settings_crossfade">交叉淡入淡出</string>
     <string name="settings_crossfade_summary">在当前歌曲结束前淡出，同时淡入下一首</string>
     <string name="settings_crossfade_value">%1$.2f 秒</string>
+    <string name="settings_crossfade_keep_outro">保留尾奏</string>
+    <string name="settings_crossfade_keep_outro_summary">当前歌曲保持原音量播放到结束。有歌词时间轴时，等最后一句唱完再淡入下一首。</string>
     <string name="settings_crossfade_duration">交叉淡入淡出时长</string>
     <string name="settings_crossfade_curve">淡入淡出曲线</string>
     <string name="settings_crossfade_curve_summary">选择两首歌重叠时的音量变化曲线</string>
@@ -1694,7 +1696,9 @@
     <string name="settings_desktop_lyric_glow_summary">为主歌词添加柔和光晕，提高复杂背景上的可读性</string>
     <string name="settings_desktop_lyric_glow_radius">歌词光晕程度 %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">歌词描边</string>
-    <string name="settings_desktop_lyric_outline_summary">在文字边缘添加深色描边</string>
+    <string name="settings_desktop_lyric_outline_summary">为歌词、译文和注音添加描边，可自定义颜色或自动匹配黑白描边。</string>
+    <string name="settings_desktop_lyric_outline_color">描边颜色</string>
+    <string name="settings_desktop_lyric_outline_auto">自动对比</string>
     <string name="settings_desktop_lyric_background">歌词背景</string>
     <string name="settings_desktop_lyric_background_off">关闭</string>
     <string name="settings_desktop_lyric_background_black">半透明黑色</string>
@@ -2693,7 +2697,7 @@
     <string name="settings_player_cover_long_press_preview">长按封面查看原图</string>
     <string name="settings_player_cover_long_press_preview_summary">同时控制竖屏与横屏播放页的封面长按预览</string>
     <string name="settings_lyric_word_seek">逐字歌词精确定位</string>
-    <string name="settings_lyric_word_seek_summary">点击逐字歌词中的某个字词时跳转到该字词的开始时间</string>
+    <string name="settings_lyric_word_seek_summary">点按逐字歌词中的字词，跳到该字词的开头。连续点按时以最后一次为准。</string>
     <string name="settings_lyric_touch_feedback">歌词点击轮廓</string>
     <string name="settings_lyric_touch_feedback_summary">按下或点击歌词时显示从触点扩散的泛光反馈</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">桌面歌词同步封面内容色</string>

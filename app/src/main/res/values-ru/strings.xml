@@ -1635,6 +1635,8 @@
     <string name="settings_crossfade">Перекрёстное затухание</string>
     <string name="settings_crossfade_summary">Плавно завершает текущий трек и начинает следующий до конца; 0 секунд отключает функцию</string>
     <string name="settings_crossfade_value">%1$.2f с</string>
+    <string name="settings_crossfade_keep_outro">Проигрывать концовку полностью</string>
+    <string name="settings_crossfade_keep_outro_summary">Громкость текущего трека не снижается до конца. Если текст синхронизирован, следующий трек плавно вступает после последней вокальной партии.</string>
     <string name="settings_crossfade_duration">Длительность перехода</string>
     <string name="settings_crossfade_curve">Кривая затухания</string>
     <string name="settings_crossfade_curve_summary">Выберите, как меняется громкость при наложении двух треков</string>
@@ -2510,7 +2512,7 @@
     <string name="settings_player_cover_long_press_preview">Долгое нажатие на обложку показывает изображение</string>
     <string name="settings_player_cover_long_press_preview_summary">Действует на экранах проигрывателя в обеих ориентациях</string>
     <string name="settings_lyric_word_seek">Точная перемотка по словам</string>
-    <string name="settings_lyric_word_seek_summary">Нажмите слово с таймингом, чтобы перейти к его началу</string>
+    <string name="settings_lyric_word_seek_summary">Нажмите слово с меткой времени, чтобы перейти к его началу. При быстрых нажатиях учитывается последнее.</string>
     <string name="settings_lyric_touch_feedback">Контур касания текста</string>
     <string name="settings_lyric_touch_feedback_summary">Показывать расходящееся свечение от точки касания строки текста</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">Синхронизировать текст с цветом обложки</string>
@@ -2766,7 +2768,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Интенсивность свечения %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">Выберите цвет обводки текста, перевода и произношения или используйте автоматическую чёрно-белую обводку.</string>
+    <string name="settings_desktop_lyric_outline_color">Цвет обводки</string>
+    <string name="settings_desktop_lyric_outline_auto">Автоконтраст</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
     <string name="settings_mcp_auth_token_copied">MCP bearer token copied</string>
     <string name="settings_mcp_auth_token_summary">Set the copied value as the Authorization header in your MCP client. LAN connections use unencrypted HTTP, so the token could be intercepted by someone monitoring the same network.</string>

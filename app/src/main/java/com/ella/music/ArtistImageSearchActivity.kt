@@ -204,6 +204,7 @@ private fun ArtistImageSearchScreen(initialArtist: String, initialSource: String
             query = query,
             onQueryChange = { query = it },
             onSearch = { submit() },
+            autoFocus = if (initialArtist.isNotBlank()) false else null,
             placeholder = stringResource(R.string.artist_image_search_hint),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
         )

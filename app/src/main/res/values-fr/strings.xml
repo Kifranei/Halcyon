@@ -1648,6 +1648,8 @@
     <string name="settings_crossfade">Fondu enchaîné</string>
     <string name="settings_crossfade_summary">Fait disparaître le titre en cours et apparaître le suivant avant la fin ; 0 seconde désactive l’option</string>
     <string name="settings_crossfade_value">%1$.2f s</string>
+    <string name="settings_crossfade_keep_outro">Conserver la fin du morceau</string>
+    <string name="settings_crossfade_keep_outro_summary">Le volume du morceau reste inchangé jusqu’à la fin. Avec les paroles synchronisées, le morceau suivant apparaît en fondu après la dernière phrase chantée.</string>
     <string name="settings_crossfade_duration">Durée du fondu enchaîné</string>
     <string name="settings_crossfade_curve">Courbe de fondu</string>
     <string name="settings_crossfade_curve_summary">Choisir la courbe de volume lorsque deux morceaux se chevauchent</string>
@@ -2523,7 +2525,7 @@
     <string name="settings_player_cover_long_press_preview">Appui long sur la pochette pour voir l’image</string>
     <string name="settings_player_cover_long_press_preview_summary">S’applique aux pages du lecteur en portrait et paysage</string>
     <string name="settings_lyric_word_seek">Recherche précise par mot</string>
-    <string name="settings_lyric_word_seek_summary">Toucher un mot temporisé pour atteindre son début exact</string>
+    <string name="settings_lyric_word_seek_summary">Touchez un mot synchronisé pour revenir à son début. En cas de pressions rapides, le dernier mot touché est retenu.</string>
     <string name="settings_lyric_touch_feedback">Contour tactile des paroles</string>
     <string name="settings_lyric_touch_feedback_summary">Afficher une lueur qui s’étend depuis le point touché lors d’un appui</string>
     <string name="settings_desktop_lyric_sync_cover_content_color">Synchroniser les paroles avec la couleur de la pochette</string>
@@ -2779,7 +2781,9 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Intensité du halo %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Add a dark outline around the lyric text</string>
+    <string name="settings_desktop_lyric_outline_summary">Choisissez une couleur de contour pour les paroles, les traductions et la prononciation, ou laissez le contraste automatique choisir entre noir et blanc.</string>
+    <string name="settings_desktop_lyric_outline_color">Couleur du contour</string>
+    <string name="settings_desktop_lyric_outline_auto">Contraste auto</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
     <string name="settings_mcp_auth_token_copied">MCP bearer token copied</string>
     <string name="settings_mcp_auth_token_summary">Set the copied value as the Authorization header in your MCP client. LAN connections use unencrypted HTTP, so the token could be intercepted by someone monitoring the same network.</string>

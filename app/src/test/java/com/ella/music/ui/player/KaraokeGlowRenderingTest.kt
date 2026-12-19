@@ -95,6 +95,34 @@ class KaraokeGlowRenderingTest {
         withTimeout(5_000L) { block() }
     }
 
+    @Test fun timedReadingHoldsItsFillInGapsAndRewindsWithTheClock() {
+        val clock = mutableLongStateOf(0L)
+        compose.setContent {
+            TimedReadingText(
+                text = "na na",
+                words = listOf(LyricWord("na", 100, 200), LyricWord("na", 400, 500)),
+                position = clock,
+                active = true,
+                style = TextStyle(color = Color.White, fontSize = 30.sp),
+                unsungAlpha = 0.25f,
+                modifier = Modifier.testTag("reading").background(Color.Black)
+            )
+        }
+        fun brightness(ms: Long): Long {
+            compose.runOnIdle { clock.longValue = ms }
+            val image = compose.onNodeWithTag("reading").captureToImage().asAndroidBitmap()
+            return (0 until image.height).sumOf { y ->
+                (0 until image.width).sumOf { x -> (image.getPixel(x, y) and 255).toLong() }
+            }
+        }
+        val before = brightness(0L)
+        val gap = brightness(210L)
+        assertTrue(gap > before)
+        assertEquals(gap, brightness(390L))
+        assertTrue(brightness(500L) > gap)
+        assertEquals(before, brightness(0L))
+    }
+
     @Test fun appBackgroundReadsOnlineArtworkAndChangesColorWithTheCover() {
         val context = RuntimeEnvironment.getApplication()
         val redCover = File.createTempFile("online-cover-red", ".png", context.cacheDir)
