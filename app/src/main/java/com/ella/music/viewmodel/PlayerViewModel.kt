@@ -1644,6 +1644,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _lyricsSongKey.value = null
             _currentLyricOffsetMs.value = 0L
             val prepared = preparePlaybackLyrics(
+                independentVocals = true,
                 loaded = _loadedLyrics.value,
                 song = null,
                 userOffsetMs = 0L,
@@ -1666,6 +1667,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val offsetMs = lyricOffsetOverrides[song.lyricIdentityKey()] ?: 0L
         _currentLyricOffsetMs.value = offsetMs
         val prepared = preparePlaybackLyrics(
+                independentVocals = true,
             loaded = _loadedLyrics.value,
             song = song,
             userOffsetMs = offsetMs,

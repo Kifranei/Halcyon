@@ -1,5 +1,7 @@
 package com.ella.music.viewmodel
 
+import com.ella.music.data.lyrics.timeline.LyricTimelines
+
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.backgroundVocalEndMs
 import com.ella.music.data.model.backgroundVocalStartMs
@@ -96,6 +98,15 @@ internal fun currentLyricIndexAt(
     lyrics: List<LyricLine>,
     suppressLeadingZero: Boolean
 ): LyricIndexResult {
+    if (lyrics.firstOrNull { !it.isOpeningMetadata }?.origin != null) {
+        val timeline = LyricTimelines.get(lyrics)
+        val frame = timeline.frameAt(positionMs)
+        val index = frame.contentFocus
+        val suppressed = suppressLeadingZero && lyrics.getOrNull(index)?.earliestStartMs() == 0L &&
+            positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
+        return LyricIndexResult(if (suppressed) -1 else index, suppressed,
+            if (index >= 0 && timeline.isBackground(index)) CompactVocalRole.BACKGROUND else CompactVocalRole.PRIMARY)
+    }
     if (lyrics.isEmpty()) return LyricIndexResult(index = -1, suppressedLeadingZero = false)
 
     var index = -1
@@ -202,6 +213,15 @@ internal fun compactLyricIndexAt(
     lyrics: List<LyricLine>,
     suppressLeadingZero: Boolean = false
 ): LyricIndexResult {
+    if (lyrics.firstOrNull { !it.isOpeningMetadata }?.origin != null) {
+        val timeline = LyricTimelines.get(lyrics)
+        val frame = timeline.frameAt(positionMs)
+        val index = frame.contentFocus
+        val suppressed = suppressLeadingZero && lyrics.getOrNull(index)?.earliestStartMs() == 0L &&
+            positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
+        return LyricIndexResult(if (suppressed) -1 else index, suppressed,
+            if (index >= 0 && timeline.isBackground(index)) CompactVocalRole.BACKGROUND else CompactVocalRole.PRIMARY)
+    }
     if (lyrics.isEmpty()) return LyricIndexResult(index = -1, suppressedLeadingZero = false)
 
     // Background start order need not match the parent lines. Break equal starts by later row.
