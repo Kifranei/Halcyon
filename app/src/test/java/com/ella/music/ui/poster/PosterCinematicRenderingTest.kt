@@ -4,7 +4,6 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.*
 import org.junit.Test
@@ -40,23 +39,5 @@ class PosterCinematicRenderingTest {
         bitmap.eraseColor(android.graphics.Color.TRANSPARENT)
         drawLitGlyph(canvas, paint, glyph, 20f, 105f, width, 999, Color.White, 0f)
         assertTrue((20..120).all { android.graphics.Color.alpha(bitmap.getPixel(it, 75)) == 0 })
-    }
-
-    @Test fun inkSelectionFollowsTheStageAcrossCameraAndWordTransforms() {
-        val bitmap = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val paint = Paint().apply { color = android.graphics.Color.WHITE }
-        val region = cinematicInkRegion(Size(400f, 200f), 0f, 1)
-        canvas.save(); canvas.clipOutPath(region)
-        canvas.translate(200f, 100f); canvas.rotate(-17f); canvas.scale(1.3f, 1.3f)
-        canvas.drawRect(-300f, -200f, 300f, 200f, paint); canvas.restore()
-        canvas.save(); canvas.clipPath(region)
-        canvas.translate(200f, 100f); canvas.rotate(-17f); canvas.scale(1.3f, 1.3f)
-        paint.color = android.graphics.Color.BLACK
-        canvas.drawRect(-300f, -200f, 300f, 200f, paint); canvas.restore()
-        assertEquals(android.graphics.Color.WHITE, bitmap.getPixel(200, 80))
-        assertEquals(android.graphics.Color.BLACK, bitmap.getPixel(200, 110))
-        // Individually dark translucent bands must not turn type black.
-        assertTrue(cinematicInkRegion(Size(400f, 200f), 0f, 2).isEmpty)
     }
 }

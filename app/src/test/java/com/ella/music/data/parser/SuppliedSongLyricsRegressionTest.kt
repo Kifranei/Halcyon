@@ -1,4 +1,5 @@
 package com.ella.music.data.parser
+import com.ella.music.data.lyrics.loadAndProjectLyrics
 
 import com.ella.music.data.model.primaryEndMs
 import com.ella.music.data.model.isSingingAt
@@ -11,7 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SuppliedSongLyricsRegressionTest {
-    private fun kissLines() = EllaLyricsParser.parse(
+    private fun kissLines() = loadAndProjectLyrics(
         javaClass.getResource("/lyrics/kiss-overlapping-bg.ttml")!!.readText()
     ).lyrics
 
@@ -43,26 +44,26 @@ class SuppliedSongLyricsRegressionTest {
 
     @Test fun ttmlHyphensJoinSyllablesWithoutChangingTheirTimings() {
         for(background in listOf(false, true)) {
-            val line = EllaLyricsParser.parse(syllableTtml(background)).lyrics.single()
+            val line = loadAndProjectLyrics(syllableTtml(background)).lyrics.single()
             val text = if(background) line.backgroundText else line.text
             val words = if(background) line.backgroundWords else line.words
             assertEquals("Me-e-e", text)
             assertEquals(listOf(1000L,2000L,3000L), words.map {it.startMs})
             assertEquals(listOf(2000L,3000L,4000L), words.map {it.endMs})
         }
-        assertEquals("Eeh-eeh-eeh", EllaLyricsParser.parse(syllableTtml(true).replace("Me-","Eeh-").replace(">e-<",">eeh-<").replace(">e<",">eeh<")).lyrics.single().backgroundText)
+        assertEquals("Eeh-eeh-eeh", loadAndProjectLyrics(syllableTtml(true).replace("Me-","Eeh-").replace(">e-<",">eeh-<").replace(">e<",">eeh<")).lyrics.single().backgroundText)
     }
 
     @Test fun elrcSyllablesStayJoinedWhileIndependentWordsStaySeparated() {
-        val line = EllaLyricsParser.parse("[00:01.000]<00:01.000>Me-<00:02.000>e-<00:03.000>e<00:04.000>").lyrics.single()
+        val line = loadAndProjectLyrics("[00:01.000]<00:01.000>Me-<00:02.000>e-<00:03.000>e<00:04.000>").lyrics.single()
         assertEquals("Me-e-e", line.text)
         assertEquals(listOf(1000L,2000L,3000L), line.words.map {it.startMs})
-        val separate = EllaLyricsParser.parse("[00:01.000]<00:01.000>Hello <00:02.000>world<00:03.000>").lyrics.single()
+        val separate = loadAndProjectLyrics("[00:01.000]<00:01.000>Hello <00:02.000>world<00:03.000>").lyrics.single()
         assertEquals("Hello world", separate.text)
     }
 
     @Test fun zeroDurationCreditPunctuationFromRamWireStaysVisibleInKaraoke() {
-        val lines = EllaLyricsParser.parse("""
+        val lines = loadAndProjectLyrics("""
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
               <body><div>
                 <p begin="0:06.575" end="0:07.166"><span begin="0:06.575" end="0:06.767">词</span><span begin="0:06.767" end="0:06.767">：</span><span begin="0:06.767" end="0:06.866">ユ</span><span begin="0:06.866" end="0:06.966">ー</span><span begin="0:06.966" end="0:07.166">ズ</span></p>

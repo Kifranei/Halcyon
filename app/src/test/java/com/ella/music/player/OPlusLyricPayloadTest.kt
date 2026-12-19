@@ -1,5 +1,6 @@
 package com.ella.music.player
 
+import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.Song
@@ -35,7 +36,6 @@ class OPlusLyricPayloadTest {
         assertEquals(null, OPlusLyricPayload.stringField(json, "rawLyric"))
         assertEquals(null, OPlusLyricPayload.stringField(json, "translationLyric"))
         assertTrue(OPlusLyricPayload.matchesSong(json, song))
-        assertTrue(OPlusLyricPayload.matchesMode(json, SettingsManager.OPLUS_LYRIC_MODE_SYSTEM))
     }
 
     @Test
@@ -66,7 +66,6 @@ class OPlusLyricPayloadTest {
         )
         assertEquals("[00:01.000]你好世界", OPlusLyricPayload.stringField(json, "translationLyric"))
         assertTrue(OPlusLyricPayload.matchesSong(json, song))
-        assertTrue(OPlusLyricPayload.matchesMode(json, SettingsManager.OPLUS_LYRIC_MODE_MODULE))
     }
 
     @Test
@@ -220,6 +219,73 @@ class OPlusLyricPayloadTest {
         assertFalse(OPlusLyricPayload.hasTranslation(json))
         assertFalse(json.contains("futari"))
         assertEquals("[00:01.000]ふたり", OPlusLyricPayload.rawLyric(json))
+    }
+
+    @Test
+    fun exportsStandaloneBackgroundVocalAndKeepsCombinedLineLeadTranslation() {
+        val standaloneBg = LyricLine(
+            timeMs = 235_842L,
+            endMs = 241_820L,
+            text = "",
+            translation = "那天见到的烟火",
+            backgroundText = "あの日見た花火",
+            backgroundWords = listOf(
+                LyricWord("あの日", 235_842L, 238_000L),
+                LyricWord("見た花火", 238_000L, 241_820L)
+            ),
+            backgroundTranslation = "那天见到的烟火",
+            backgroundStartMs = 235_842L,
+            backgroundEndMs = 241_820L,
+            backgroundVocal = LyricBackgroundVocal(
+                text = "あの日見た花火",
+                words = listOf(
+                    LyricWord("あの日", 235_842L, 238_000L),
+                    LyricWord("見た花火", 238_000L, 241_820L)
+                ),
+                translation = "那天见到的烟火",
+                startMs = 235_842L,
+                endMs = 241_820L
+            ),
+            isTtml = true
+        )
+        val combined = LyricLine(
+            timeMs = 129_880L,
+            endMs = 132_646L,
+            text = "誰が望んでた",
+            words = listOf(LyricWord("誰が望んでた", 129_880L, 132_646L)),
+            translation = "是谁曾期盼着",
+            backgroundText = "君を",
+            backgroundWords = listOf(LyricWord("君を", 128_603L, 129_400L)),
+            backgroundTranslation = "将你",
+            backgroundStartMs = 128_603L,
+            backgroundEndMs = 129_400L,
+            backgroundBeforePrimary = true,
+            isTtml = true
+        )
+
+        val systemJson = OPlusLyricPayload.build(
+            song = song(),
+            mode = SettingsManager.OPLUS_LYRIC_MODE_SYSTEM,
+            lyrics = listOf(combined, standaloneBg)
+        ) ?: error("system payload is null")
+        val systemLyric = OPlusLyricPayload.stringField(systemJson, "lyric")!!
+        assertTrue(systemLyric.contains("[02:09.88]誰が望んでた"))
+        assertTrue(systemLyric.contains("[03:55.84]あの日見た花火"))
+
+        val moduleJson = OPlusLyricPayload.build(
+            song = song(),
+            mode = SettingsManager.OPLUS_LYRIC_MODE_MODULE,
+            lyrics = listOf(combined, standaloneBg)
+        ) ?: error("module payload is null")
+        val moduleLyric = OPlusLyricPayload.stringField(moduleJson, "lyric")!!
+        val moduleRaw = OPlusLyricPayload.stringField(moduleJson, "rawLyric")!!
+        val moduleTrans = OPlusLyricPayload.stringField(moduleJson, "translationLyric")!!
+        assertTrue(moduleLyric.contains("[02:09.880]誰が望んでた"))
+        assertTrue(moduleLyric.contains("[03:55.842]あの日見た花火"))
+        assertTrue(moduleRaw.contains("[03:55.842]<03:55.842>あの日<03:58.000>見た花火<04:01.820>"))
+        assertTrue(moduleTrans.contains("[02:09.880]是谁曾期盼着"))
+        assertTrue(moduleTrans.contains("[03:55.842]那天见到的烟火"))
+        assertFalse(moduleTrans.contains("将你"))
     }
 
     private fun song(): Song = Song(

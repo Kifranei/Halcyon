@@ -5,7 +5,6 @@ import com.ella.music.data.LibraryNormalizer
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.looksLikeNeteaseKeyValue
 import com.ella.music.data.metadata.AudioTagInfo
-import com.ella.music.data.parser.LrcParser
 
 internal fun isMissingTag(value: String?, fileName: String? = null): Boolean {
     return LibraryNormalizer.isMissingTag(value, fileName)

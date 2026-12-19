@@ -1,8 +1,10 @@
 package com.ella.music.player
 
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
+import com.ella.music.viewmodel.CompactVocalRole
 
 internal const val LIVE_UPDATE_COMPACT_MAX_CODE_POINTS = 7
 private const val LIVE_UPDATE_TITLE_MAX_CODE_POINTS = 40
@@ -27,19 +29,21 @@ internal fun buildLiveLyricNotificationText(
     mode: Int,
     positionMs: Long
 ): LiveLyricNotificationText? {
-    val original = line.originalLiveLyricSource() ?: return null
+    val track = line.toExternalVocalTrack(CompactVocalRole.PRIMARY) ?: return null
+    val originalText = firstLiveLyricText(track.text) ?: return null
+    val original = LiveLyricSource(originalText, track.words)
     val selected = when (mode) {
         SettingsManager.LIVE_UPDATE_LYRIC_MODE_TRANSLATION -> {
-            val translation = firstLiveLyricText(line.translation, line.backgroundTranslation)
+            val translation = firstLiveLyricText(track.translation)
             LiveLyricSource(translation ?: original.text, emptyList())
         }
 
         SettingsManager.LIVE_UPDATE_LYRIC_MODE_PRONUNCIATION -> {
-            val pronunciation = firstLiveLyricText(line.pronunciation)
+            val pronunciation = firstLiveLyricText(track.pronunciation)
             if (pronunciation == null) {
                 LiveLyricSource(original.text, emptyList())
             } else {
-                LiveLyricSource(pronunciation, line.pronunciationWords)
+                LiveLyricSource(pronunciation, track.pronunciationWords)
             }
         }
 
@@ -91,12 +95,15 @@ internal fun buildLiveLyricNotificationText(
     )
 }
 
-internal fun buildLiveLyricSecondaryText(line: LyricLine, mode: Int): String? = when (mode) {
-    SettingsManager.LIVE_UPDATE_LYRIC_SECONDARY_MODE_TRANSLATION ->
-        firstLiveLyricText(line.translation, line.backgroundTranslation)
-    SettingsManager.LIVE_UPDATE_LYRIC_SECONDARY_MODE_PRONUNCIATION ->
-        firstLiveLyricText(line.pronunciation)
-    else -> null
+internal fun buildLiveLyricSecondaryText(line: LyricLine, mode: Int): String? {
+    val track = line.toExternalVocalTrack(CompactVocalRole.PRIMARY) ?: return null
+    return when (mode) {
+        SettingsManager.LIVE_UPDATE_LYRIC_SECONDARY_MODE_TRANSLATION ->
+            firstLiveLyricText(track.translation)
+        SettingsManager.LIVE_UPDATE_LYRIC_SECONDARY_MODE_PRONUNCIATION ->
+            firstLiveLyricText(track.pronunciation)
+        else -> null
+    }
 }
 
 /** Returns the active word, or -1 before/after a word and in a timing gap. */
@@ -188,13 +195,6 @@ private data class LiveLyricSource(
     val text: String,
     val words: List<LyricWord>
 )
-
-private fun LyricLine.originalLiveLyricSource(): LiveLyricSource? {
-    val mainText = firstLiveLyricText(text)
-    if (mainText != null) return LiveLyricSource(mainText, words)
-    val background = firstLiveLyricText(backgroundText) ?: return null
-    return LiveLyricSource(background, backgroundWords)
-}
 
 private fun firstLiveLyricText(vararg values: String?): String? =
     values.asSequence()

@@ -183,7 +183,12 @@ internal fun SongMoreTagActionSheets(
         // The timing workflow has dense word cells and fixed transport controls, so it lives in
         // a dedicated full-screen activity rather than a gesture-dismissable bottom sheet.
         LaunchedEffect(song.id, song.path) {
-            context.startActivity(LyricTimingEditorLauncher.createIntent(context, song))
+            val preferTtmlOverride = if (playerViewModel.currentSong.value?.let { it.id == song.id && it.path == song.path } == true) {
+                playerViewModel.preferTtmlLyrics.value
+            } else {
+                null
+            }
+            context.startActivity(LyricTimingEditorLauncher.createIntent(context, song, preferTtmlOverride))
             onLyricTimingEditorSongChange(null)
         }
     }

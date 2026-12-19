@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -626,11 +628,17 @@ internal fun SongMetadataEditorSheet(
     }
 
     if (showLyricoMatch) {
+        val matchSessionState by mainViewModel.lyricMatchSessionStore.state.collectAsState()
+        key(matchSessionState?.sheetRemountNonce ?: 0) {
         EllaMiuixBottomSheet(
             show = true,
             enableNestedScroll = false,
             title = stringResource(R.string.song_more_metadata_lyrico_title),
-            onDismissRequest = { showLyricoMatch = false }
+            onDismissRequest = {
+                mainViewModel.lyricMatchSessionStore.requestDismiss {
+                    showLyricoMatch = false
+                }
+            }
         ) {
             PluginLyricsMatchSheet(
                 song = song,
@@ -657,11 +665,11 @@ internal fun SongMetadataEditorSheet(
                         ttmlLyrics = match.lyrics
                     } else {
                         lyrics = match.lyrics
-                        ttmlLyrics = ""
                     }
                     showLyricoMatch = false
                 }
             )
+        }
         }
     }
     if (coverPreviewVisible) {

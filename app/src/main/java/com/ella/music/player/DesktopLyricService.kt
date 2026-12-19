@@ -271,7 +271,20 @@ class DesktopLyricService : Service() {
             interludeStartMs = intent.getLongExtra(EXTRA_INTERLUDE_START, -1L),
             interludeEndMs = intent.getLongExtra(EXTRA_INTERLUDE_END, -1L),
             songHasPronunciation = intent.getBooleanExtra(EXTRA_SET_HAS_PRONUNCIATION, false),
-            songHasTranslation = intent.getBooleanExtra(EXTRA_SET_HAS_TRANSLATION, false)
+            songHasTranslation = intent.getBooleanExtra(EXTRA_SET_HAS_TRANSLATION, false),
+            showRuby = intent.getBooleanExtra(EXTRA_SHOW_RUBY, true),
+            hasExplicitRuby = intent.getBooleanExtra(EXTRA_HAS_EXPLICIT_RUBY, false),
+            wordRubies = intent.getStringArrayExtra(EXTRA_WORD_RUBIES)?.toList().orEmpty(),
+            backgroundWordRubies = intent.getStringArrayExtra(EXTRA_BACKGROUND_WORD_RUBIES)?.toList().orEmpty(),
+            rubySegmentBases = intent.getStringArrayExtra(EXTRA_RUBY_SEGMENT_BASES)?.toList().orEmpty(),
+            rubySegmentRubies = intent.getStringArrayExtra(EXTRA_RUBY_SEGMENT_RUBIES)?.toList().orEmpty(),
+            backgroundRubySegmentBases = intent.getStringArrayExtra(EXTRA_BACKGROUND_RUBY_SEGMENT_BASES)?.toList().orEmpty(),
+            backgroundRubySegmentRubies = intent.getStringArrayExtra(EXTRA_BACKGROUND_RUBY_SEGMENT_RUBIES)?.toList().orEmpty(),
+            backgroundBeforePrimary = intent.getBooleanExtra(EXTRA_BACKGROUND_BEFORE_PRIMARY, false),
+            backgroundPronunciation = intent.getStringExtra(EXTRA_BACKGROUND_PRONUNCIATION).orEmpty(),
+            backgroundHasExplicitRuby = intent.getBooleanExtra(EXTRA_BACKGROUND_HAS_EXPLICIT_RUBY, false),
+            sourceLineId = intent.getStringExtra(EXTRA_SOURCE_LINE_ID).orEmpty().takeIf { it.isNotBlank() },
+            vocalId = intent.getStringExtra(EXTRA_VOCAL_ID).orEmpty().takeIf { it.isNotBlank() }
         )
         lyricView?.setPlaybackActive(controller?.isPlaying ?: true)
     }
@@ -1197,6 +1210,19 @@ class DesktopLyricService : Service() {
         // floating lyric can reserve the secondary slots and keep the original row fixed (#727).
         const val EXTRA_SET_HAS_PRONUNCIATION = "set_has_pronunciation"
         const val EXTRA_SET_HAS_TRANSLATION = "set_has_translation"
+        const val EXTRA_SHOW_RUBY = "show_ruby"
+        const val EXTRA_HAS_EXPLICIT_RUBY = "has_explicit_ruby"
+        const val EXTRA_WORD_RUBIES = "word_rubies"
+        const val EXTRA_BACKGROUND_WORD_RUBIES = "background_word_rubies"
+        const val EXTRA_RUBY_SEGMENT_BASES = "ruby_segment_bases"
+        const val EXTRA_RUBY_SEGMENT_RUBIES = "ruby_segment_rubies"
+        const val EXTRA_BACKGROUND_RUBY_SEGMENT_BASES = "background_ruby_segment_bases"
+        const val EXTRA_BACKGROUND_RUBY_SEGMENT_RUBIES = "background_ruby_segment_rubies"
+        const val EXTRA_BACKGROUND_BEFORE_PRIMARY = "background_before_primary"
+        const val EXTRA_BACKGROUND_PRONUNCIATION = "background_pronunciation"
+        const val EXTRA_BACKGROUND_HAS_EXPLICIT_RUBY = "background_has_explicit_ruby"
+        const val EXTRA_SOURCE_LINE_ID = "source_line_id"
+        const val EXTRA_VOCAL_ID = "vocal_id"
         const val EXTRA_HOST_PAGE = "host_page"
         const val HOST_PAGE_NONE = 0
         const val HOST_PAGE_PLAYER = 1

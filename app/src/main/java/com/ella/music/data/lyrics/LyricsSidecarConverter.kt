@@ -1,13 +1,11 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.model.LyricLine
-import com.ella.music.data.parser.LrcParser
-import com.ella.music.plugin.source.PluginLyricsRenderFormat
+import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.export.DocumentWriteOptions
+import com.ella.music.data.lyrics.export.ExportFormat
+import com.ella.music.data.lyrics.export.ExportPlanner
 import com.ella.music.plugin.source.PluginLyricsRenderOptions
-import com.ella.music.plugin.source.PluginLyricsResult
-import com.ella.music.plugin.source.exportLyricLines
-import com.ella.music.plugin.source.renderLyricsText
-import com.ella.music.plugin.source.toEmbeddedLyricsText
 
 /** External lyric file formats the online-lyrics match sheet can write next to a song. */
 enum class LyricsSidecarFormat(val extension: String) {
@@ -16,9 +14,11 @@ enum class LyricsSidecarFormat(val extension: String) {
 }
 
 /**
- * Pure conversions that produce the text of an external (sidecar) lyric file. Output is always
- * something the app's own [LrcParser] reads back: LRC translations/romanizations are emitted as
- * extra lines sharing the original line's timestamp, TTML companions as `ttm:role` spans.
+ * Pure conversions that produce the text of an external (sidecar) lyric file.
+ *
+ * All conversions operate strictly on [LyricDocument] through [ExportPlanner.generateAndVerify].
+ * Display-time heuristics (such as same-timestamp LRC role guessing or synthetic line end times)
+ * are never applied when generating files.
  */
 object LyricsSidecarConverter {
 
@@ -35,93 +35,70 @@ object LyricsSidecarConverter {
         if (trimmed.isEmpty()) return ""
         val sourceIsTtml = looksLikeTtml(trimmed)
         return when (target) {
-            LyricsSidecarFormat.TTML ->
-                if (sourceIsTtml) trimmed else linesToTtml(LrcParser.parse(trimmed).lyrics, options)
-            LyricsSidecarFormat.LRC ->
-                if (!sourceIsTtml) trimmed else linesToLrc(LrcParser.parse(trimmed).lyrics, options)
-        }
-    }
-
-    /** Word-timed lines become enhanced LRC (`[mm:ss.xx]<mm:ss.xx>word…`), others line LRC. */
-    fun linesToLrc(
-        lines: List<LyricLine>,
-        options: PluginLyricsRenderOptions = PluginLyricsRenderOptions()
-    ): String {
-        val usable = lines.filter { it.text.isNotBlank() }
-        if (usable.isEmpty()) return ""
-        val format = if (usable.any { it.words.size > 1 }) {
-            PluginLyricsRenderFormat.ENHANCED_LRC
-        } else {
-            PluginLyricsRenderFormat.PLAIN_LRC
-        }
-        return usable.renderLyricsText(format, options)
-    }
-
-    fun linesToTtml(
-        lines: List<LyricLine>,
-        options: PluginLyricsRenderOptions = PluginLyricsRenderOptions()
-    ): String {
-        val sorted = lines.filter { it.text.isNotBlank() }.sortedBy { it.timeMs }
-        if (sorted.isEmpty()) return ""
-        // Line-timed LRC has no end times; end each line where the next begins instead of the
-        // renderer's fixed 2 s fallback so the TTML paragraphs cover the whole song.
-        val withEnds = sorted.mapIndexed { index, line ->
-            if (line.endMs != null || line.words.isNotEmpty()) return@mapIndexed line
-            val nextStart = sorted.getOrNull(index + 1)?.timeMs?.takeIf { it > line.timeMs }
-            if (nextStart != null) line.copy(endMs = nextStart) else line
-        }
-        return withEnds.renderLyricsText(PluginLyricsRenderFormat.TTML, options)
-    }
-
-    /**
-     * Sidecar text for the online-lyrics match sheet.
-     *
-     * [previewText] is what the sheet currently shows (possibly hand-edited). When it already has
-     * the target's kind it is written verbatim. Otherwise an unedited [result] is re-rendered in
-     * the target format (a raw TTML source is written as is); edited text is converted.
-     */
-    fun fromMatchedLyrics(
-        target: LyricsSidecarFormat,
-        previewText: String,
-        result: PluginLyricsResult?,
-        options: PluginLyricsRenderOptions = PluginLyricsRenderOptions(),
-        previewEdited: Boolean = false
-    ): String {
-        val preview = previewText.trim()
-        if (preview.isNotEmpty()) {
-            val previewIsTtml = looksLikeTtml(preview)
-            if (target == LyricsSidecarFormat.TTML && previewIsTtml) return preview
-            if (target == LyricsSidecarFormat.LRC && !previewIsTtml) return preview
-        }
-        if (!previewEdited && result != null) {
-            val rendered = when (target) {
-                LyricsSidecarFormat.TTML -> result.rawTtml.trim()
-                    .takeIf {
-                        it.isNotEmpty() && looksLikeTtml(it) &&
-                            options.includeTranslation && options.includeRomanization
-                    }
-                    ?: linesToTtml(result.exportLyricLines(), options)
-                LyricsSidecarFormat.LRC -> {
-                    val wordTimed = result.exportLyricLines().any { it.words.size > 1 }
-                    result.toEmbeddedLyricsText(
-                        options.copy(
-                            format = if (wordTimed) {
-                                PluginLyricsRenderFormat.ENHANCED_LRC
-                            } else {
-                                PluginLyricsRenderFormat.PLAIN_LRC
-                            }
-                        )
-                    ).takeUnless { looksLikeTtml(it) }.orEmpty()
+            LyricsSidecarFormat.TTML -> {
+                if (sourceIsTtml) trimmed
+                else {
+                    val doc = LyricDocumentLoader.load(trimmed, LyricSource.Online("plugin"))?.document
+                        ?: return ""
+                    documentToTtml(doc, options)
                 }
             }
-            if (rendered.isNotBlank()) return rendered.trim()
+            LyricsSidecarFormat.LRC -> {
+                if (!sourceIsTtml) trimmed
+                else {
+                    val doc = LyricDocumentLoader.load(trimmed, LyricSource.Online("plugin"))?.document
+                        ?: return ""
+                    documentToLrc(doc, options)
+                }
+            }
         }
-        return convert(preview, target, options)
+    }
+
+    internal fun documentToLrc(
+        document: LyricDocument,
+        options: PluginLyricsRenderOptions = PluginLyricsRenderOptions()
+    ): String {
+        val hasWordTiming = document.lines.any { line ->
+            line.primary?.hasExplicitWordTiming() == true ||
+                line.backgrounds.any { it.hasExplicitWordTiming() }
+        }
+        val exportFormat = if (hasWordTiming) ExportFormat.ELRC else ExportFormat.LRC
+        return ExportPlanner.generateAndVerify(
+            document = document,
+            format = exportFormat,
+            options = DocumentWriteOptions(
+                includeTranslation = options.includeTranslation,
+                includeRomanization = options.includeRomanization,
+                stripCreditHeaders = true,
+                emitSameTimestampRomanization = options.includeRomanization
+            )
+        )?.text?.trim().orEmpty()
+    }
+
+    internal fun documentToTtml(
+        document: LyricDocument,
+        options: PluginLyricsRenderOptions = PluginLyricsRenderOptions()
+    ): String {
+        val docWithSpace = document.copy(xmlSpacePreserve = true)
+        return ExportPlanner.generateAndVerify(
+            document = docWithSpace,
+            format = ExportFormat.TTML,
+            options = DocumentWriteOptions(
+                includeTranslation = options.includeTranslation,
+                includeRomanization = options.includeRomanization,
+                stripCreditHeaders = true
+            )
+        )?.text?.trim().orEmpty()
     }
 }
 
 /** Pure document-id / file-name helpers for sidecar files (no Android framework calls). */
 object LyricsSidecarPaths {
+    internal fun candidateNames(audioFileName: String, preferTtml: Boolean): List<String> {
+        val base = audioFileName.substringBeforeLast('.')
+        if (base.isBlank()) return emptyList()
+        return if (preferTtml) listOf("$base.ttml") else listOf("$base.lrc", "$base.elrc")
+    }
 
     /** `song.flac` -> `song.lrc`; a name without extension just gets one appended. */
     fun sidecarFileName(audioFileName: String, format: LyricsSidecarFormat): String? {

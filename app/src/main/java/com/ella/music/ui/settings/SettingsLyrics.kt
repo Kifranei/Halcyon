@@ -683,7 +683,7 @@ internal fun PlayerLyricDisplayPreferences() {
     // search-anchor:start
     SettingsSearchAnchor(R.string.settings_player_lyric_focus_position) {
     SettingsFloatSliderPreference(
-        title = stringResource(R.string.settings_player_lyric_focus_position, previewFocusPosition),
+        title = stringResource(R.string.settings_player_lyric_focus_position),
         summary = stringResource(R.string.settings_player_lyric_focus_position_summary),
         value = previewFocusPosition,
         valueRange = 0f..100f,
@@ -716,7 +716,7 @@ internal fun PlayerLyricDisplayPreferences() {
     // search-anchor:start
     SettingsSearchAnchor(R.string.settings_player_lyric_unsung_opacity) {
     SettingsFloatSliderPreference(
-        title = stringResource(R.string.settings_player_lyric_unsung_opacity, previewUnsungOpacity),
+        title = stringResource(R.string.settings_player_lyric_unsung_opacity),
         summary = stringResource(R.string.settings_player_lyric_unsung_opacity_summary),
         value = previewUnsungOpacity,
         valueRange = 0f..100f,
@@ -732,7 +732,7 @@ internal fun PlayerLyricDisplayPreferences() {
     // search-anchor:start
     SettingsSearchAnchor(R.string.settings_player_lyric_dimmed_opacity) {
     SettingsFloatSliderPreference(
-        title = stringResource(R.string.settings_player_lyric_dimmed_opacity, previewDimmedOpacity),
+        title = stringResource(R.string.settings_player_lyric_dimmed_opacity),
         summary = stringResource(R.string.settings_player_lyric_dimmed_opacity_summary),
         value = previewDimmedOpacity,
         valueRange = 0f..100f,

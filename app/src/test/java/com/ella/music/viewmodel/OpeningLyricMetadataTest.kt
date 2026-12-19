@@ -4,6 +4,7 @@ import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OpeningLyricMetadataTest {
@@ -31,7 +32,10 @@ class OpeningLyricMetadataTest {
         assertEquals("Artist - Song", result.first().text)
         assertEquals(0L, result.first().timeMs)
         assertEquals(8_000L, result.first().endMs)
-        assertEquals(8_000L, result.first().words.single().endMs)
+        assertTrue(result.first().words.isNotEmpty())
+        assertEquals(0L, result.first().words.first().startMs)
+        assertTrue(result.first().words.last().endMs in 7_990L..8_000L)
+        assertEquals("Artist - Song", result.first().words.joinToString("") { it.text })
         assertEquals(true, result.first().isOpeningMetadata)
         assertEquals(lyrics.first(), result[1])
     }

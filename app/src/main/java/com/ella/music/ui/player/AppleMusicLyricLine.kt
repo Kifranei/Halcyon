@@ -51,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.display.PronunciationPlacement
+import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.parser.needsPhoneticAnnotation
@@ -77,6 +79,7 @@ internal fun AppleMusicSingleLyricLine(
     currentPositionMs: Long,
     showTranslation: Boolean,
     showPronunciation: Boolean,
+    showRuby: Boolean = true,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily? = fontFamily,
     fontWeight: FontWeight,
@@ -142,6 +145,7 @@ internal fun AppleMusicSingleLyricLine(
         currentPositionMs = currentPositionMs,
         showTranslation = showTranslation,
         showPronunciation = showPronunciation,
+        showRuby = showRuby,
         pronunciationBelow = pronunciationBelow,
         fontFamily = fontFamily,
         translationFontFamily = translationFontFamily,
@@ -195,6 +199,9 @@ internal fun AppleMusicLyricLine(
     currentPositionMs: Long,
     showTranslation: Boolean,
     showPronunciation: Boolean,
+    showRuby: Boolean = true,
+    primaryActive: Boolean = active,
+    backgroundActive: Boolean = active,
     pronunciationBelow: Boolean,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily?,
@@ -237,6 +244,7 @@ internal fun AppleMusicLyricLine(
     interactive: Boolean = true,
     showBackgroundText: Boolean = true,
     onClick: () -> Unit,
+    onBackgroundClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)?,
     onLongClick: () -> Unit,
     onWordClick: ((Long) -> Unit)? = null,
@@ -417,20 +425,181 @@ internal fun AppleMusicLyricLine(
             else -> Alignment.Start
         }
     ) {
+        val backgroundBlockText = (line.backgroundVocal?.text ?: line.backgroundText)?.trim().orEmpty()
+        val showBackgroundBlock = showBackgroundText &&
+            (active || backgroundActive) &&
+            backgroundBlockText.isNotBlank() &&
+            line.text.isNotBlank()
+        val bgAuxAlphaFactor = combinedVocalAuxiliaryAlphaFactor(
+            isCombinedRow = showBackgroundBlock,
+            lineActive = active,
+            vocalActive = backgroundActive,
+            paused = paused,
+            unsungAlpha = unsungAlpha
+        )
+        val primaryAuxAlphaFactor = combinedVocalAuxiliaryAlphaFactor(
+            isCombinedRow = showBackgroundBlock,
+            lineActive = active,
+            vocalActive = primaryActive,
+            paused = paused,
+            unsungAlpha = unsungAlpha
+        )
+        val renderBackgroundBlock: @Composable (Boolean) -> Unit = { abovePrimary ->
+            val bgVocal = line.backgroundVocal
+            val bgWords = bgVocal?.words?.ifEmpty { line.backgroundWords } ?: line.backgroundWords
+            val bgTranslation = (bgVocal?.translation ?: line.backgroundTranslation)
+                ?.takeIf { showTranslation && it.isNotBlank() }
+            val bgPronunciation = bgVocal?.pronunciation.orEmpty()
+            val bgPronWords = bgVocal?.pronunciationWords.orEmpty()
+            val bgHasExplicitRuby = bgVocal?.hasExplicitRuby == true
+            val bgRubySegments = bgVocal?.rubySegments.orEmpty()
+            val bgPlacement = resolvePronunciationPlacement(
+                baseText = backgroundBlockText,
+                primaryWords = bgWords,
+                pronunciation = bgPronunciation,
+                pronunciationWords = bgPronWords,
+                hasExplicitRuby = bgHasExplicitRuby,
+                showPronunciation = showPronunciation
+            )
+            val bgInlineRuby = bgPlacement == PronunciationPlacement.INLINE_RUBY
+            val bgShowPronAbove = bgPlacement == PronunciationPlacement.SEPARATE_ROW && !pronunciationBelow
+            val bgShowPronBelow = bgPlacement == PronunciationPlacement.SEPARATE_ROW && pronunciationBelow
+            val bgRubyFontSize = (secondaryTextSizeSp * fontScale * secondaryFontScale * 0.56f).coerceIn(8.5f, 11.5f)
+            val bgRubyStyle = rubyStyle.copy(
+                fontSize = bgRubyFontSize.sp,
+                lineHeight = (bgRubyFontSize * 1.15f).sp,
+                color = rubyStyle.color.copy(alpha = rubyStyle.color.alpha * bgAuxAlphaFactor)
+            )
+            val bgAuxTextStyle = secondaryStyle.copy(color = contentColor.copy(alpha = 0.62f * bgAuxAlphaFactor))
+            val bgPrimaryTextStyle = secondaryStyle.copy(
+                color = contentColor.copy(alpha = 0.72f * if (bgWords.isEmpty()) bgAuxAlphaFactor else 1f)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (interactive && onBackgroundClick != null && onTapFraction == null && onTapSeekFraction == null) {
+                            Modifier.appleMusicTouchRipple(
+                                key = "${line.timeMs}-bg-${line.backgroundVocal?.vocalId ?: backgroundBlockText}",
+                                color = contentColor,
+                                feedbackEnabled = touchFeedbackEnabled,
+                                onTap = { _, _ -> onBackgroundClick() },
+                                onDoubleTap = onDoubleClick,
+                                onLongPress = onLongClick
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(top = if (abovePrimary) 0.dp else 4.dp, bottom = if (abovePrimary) 4.dp else 0.dp)
+            ) {
+                if (bgShowPronAbove) {
+                    BasicText(
+                        text = bgPronunciation,
+                        style = bgAuxTextStyle,
+                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                        softWrap = !singleLine,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
+                    )
+                }
+                TimedLyricText(
+                    text = backgroundBlockText,
+                    words = bgWords,
+                    positionMs = currentPositionMs,
+                    positionClock = currentPositionState,
+                    active = backgroundActive,
+                    style = bgPrimaryTextStyle,
+                    contentColor = contentColor,
+                    wordLiftEnabled = wordLiftEnabled,
+                    sustainThresholdMs = sustainThresholdMs,
+                    wordLiftScale = wordLiftScale,
+                    sustainGlowScale = sustainGlowScale,
+                    unsungAlpha = unsungAlpha,
+                    pronunciation = if (bgInlineRuby) bgPronunciation else "",
+                    pronunciationWords = if (bgInlineRuby) bgPronWords else emptyList(),
+                    rubyStyle = if (bgInlineRuby || (bgHasExplicitRuby && showRuby)) bgRubyStyle else null,
+                    rubyBelow = if (bgHasExplicitRuby) false else (bgInlineRuby && pronunciationBelow),
+                    splitRubyByCharacter = bgInlineRuby && !bgHasExplicitRuby && (bgWords.isNotEmpty() || bgPronWords.isNotEmpty()),
+                    showRuby = showRuby,
+                    explicitRubySegments = bgRubySegments,
+                    outlineColor = primaryOutlineColor,
+                    outlineWidth = primaryOutlineWidth,
+                    singleLine = singleLine,
+                    onWordClick = onWordClick,
+                    onLongPress = onLongClick,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (bgShowPronBelow) {
+                    BasicText(
+                        text = bgPronunciation,
+                        style = bgAuxTextStyle,
+                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                        softWrap = !singleLine,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                    )
+                }
+                if (bgTranslation != null) {
+                    BasicText(
+                        text = bgTranslation,
+                        style = bgAuxTextStyle,
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                    )
+                }
+            }
+        }
+
+        if (showBackgroundBlock && line.backgroundBeforePrimary) {
+            renderBackgroundBlock(true)
+        }
+
+        val isBackgroundOnlyLine = line.text.isBlank() && !line.backgroundText.isNullOrBlank()
+        val effectivePrimaryStyle = if (isBackgroundOnlyLine) {
+            secondaryStyle.copy(
+                fontWeight = if (backgroundActive) fontWeight else FontWeight.SemiBold,
+                color = contentColor.copy(alpha = 0.72f)
+            )
+        } else if (primaryAuxAlphaFactor < 1f && line.words.isEmpty()) {
+            primaryStyle.copy(color = primaryStyle.color.copy(alpha = primaryStyle.color.alpha * primaryAuxAlphaFactor))
+        } else {
+            primaryStyle
+        }
+        val effectiveSecondaryStyle = if (isBackgroundOnlyLine) {
+            val bgSubSize = (secondaryTextSizeSp * fontScale * secondaryFontScale * 0.90f).coerceAtLeast(10f)
+            secondaryStyle.copy(
+                fontSize = bgSubSize.sp,
+                lineHeight = (bgSubSize * 1.24f).sp,
+                color = contentColor.copy(alpha = 0.62f)
+            )
+        } else if (primaryAuxAlphaFactor < 1f) {
+            secondaryStyle.copy(color = secondaryStyle.color.copy(alpha = secondaryStyle.color.alpha * primaryAuxAlphaFactor))
+        } else {
+            secondaryStyle
+        }
+        val effectiveRubyStyle = if (isBackgroundOnlyLine) {
+            val bgOnlyRubySize = (secondaryTextSizeSp * fontScale * secondaryFontScale * 0.56f).coerceIn(8.5f, 11.5f)
+            rubyStyle.copy(
+                fontSize = bgOnlyRubySize.sp,
+                lineHeight = (bgOnlyRubySize * 1.15f).sp
+            )
+        } else if (primaryAuxAlphaFactor < 1f) {
+            rubyStyle.copy(color = rubyStyle.color.copy(alpha = rubyStyle.color.alpha * primaryAuxAlphaFactor))
+        } else {
+            rubyStyle
+        }
         val pronunciation = line.pronunciation.orEmpty()
-        // Latin-script romanizations stay on their own row. Explicit timed kana readings can
-        // annotate English loanwords (e.g. "ライ" over "Lie,") just like Japanese words.
-        val annotatableBase = line.text.ifBlank { line.backgroundText.orEmpty() }.needsPhoneticAnnotation()
-        val timedKanaReading = line.pronunciationWords.any { it.endMs > it.startMs } &&
-            line.pronunciationWords.all { isInlineRubyPronunciation(it.text) }
-        val inlineRuby = showPronunciation && pronunciation.isNotBlank() && (annotatableBase || timedKanaReading) &&
-            (line.pronunciationWords.isNotEmpty() || isInlineRubyPronunciation(pronunciation))
-        val showPronunciationAbove = showPronunciation && pronunciation.isNotBlank() && !pronunciationBelow && !inlineRuby
-        val showPronunciationBelow = showPronunciation && pronunciation.isNotBlank() && pronunciationBelow && !inlineRuby
+        val pronPlacement = resolvePronunciationPlacement(
+            line = line,
+            showPronunciation = showPronunciation
+        )
+        val inlineRuby = pronPlacement == PronunciationPlacement.INLINE_RUBY
+        val showPronunciationAbove = pronPlacement == PronunciationPlacement.SEPARATE_ROW && !pronunciationBelow
+        val showPronunciationBelow = pronPlacement == PronunciationPlacement.SEPARATE_ROW && pronunciationBelow
         if (showPronunciationAbove) {
             BasicText(
                 text = pronunciation,
-                style = secondaryStyle,
+                style = effectiveSecondaryStyle,
                 maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                 softWrap = !singleLine,
                 overflow = TextOverflow.Clip,
@@ -459,6 +628,7 @@ internal fun AppleMusicLyricLine(
         } else {
             line.words.ifEmpty { if (line.text.isBlank()) line.backgroundWords else emptyList() }
         }
+        val effectivePrimaryActive = if (isBackgroundOnlyLine) backgroundActive else primaryActive
         val hasInlineSecondary = singleLine && inlineStaticSecondaryText.isNotBlank()
         if (showPrimaryText && hasInlineSecondary && mergeInlineSecondary) {
             // "Merge secondary into primary" is a presentation mode, not an end-of-line effect:
@@ -469,7 +639,7 @@ internal fun AppleMusicLyricLine(
                 secondaryText = inlineStaticSecondaryText,
                 positionMs = currentPositionMs,
                 positionClock = currentPositionState,
-                active = active,
+                active = effectivePrimaryActive,
                 primaryStyle = primaryStyle,
                 contentColor = contentColor,
                 secondaryAlpha = secondaryAlpha,
@@ -481,12 +651,12 @@ internal fun AppleMusicLyricLine(
         } else if (showPrimaryText && hasInlineSecondary) {
             StatusBarSeparatedTimedLyricLines(
                 primaryText = primaryText,
-                primaryWords = line.words,
+                primaryWords = primaryWords,
                 secondaryText = inlineStaticSecondaryText,
                 secondaryWords = inlineStaticSecondaryWords,
                 positionMs = currentPositionMs,
                 positionClock = currentPositionState,
-                active = active,
+                active = effectivePrimaryActive,
                 primaryStyle = primaryStyle,
                 secondaryStyle = secondaryStyle,
                 contentColor = contentColor,
@@ -502,8 +672,8 @@ internal fun AppleMusicLyricLine(
                 words = primaryWords,
                 positionMs = currentPositionMs,
                 positionClock = currentPositionState,
-                active = active,
-                style = primaryStyle,
+                active = effectivePrimaryActive,
+                style = effectivePrimaryStyle,
                 contentColor = contentColor,
                 wordLiftEnabled = wordLiftEnabled,
                 wordLiftScale = wordLiftScale,
@@ -521,9 +691,11 @@ internal fun AppleMusicLyricLine(
                     ?: (line.timeMs + 4_000L),
                 pronunciation = if (inlineRuby) pronunciation else "",
                 pronunciationWords = if (inlineRuby) line.pronunciationWords else emptyList(),
-                rubyStyle = if (inlineRuby) rubyStyle else null,
-                rubyBelow = inlineRuby && pronunciationBelow,
-                splitRubyByCharacter = inlineRuby && (line.words.isNotEmpty() || line.pronunciationWords.isNotEmpty()),
+                rubyStyle = if (inlineRuby || (line.hasExplicitRuby && showRuby)) effectiveRubyStyle else null,
+                rubyBelow = if (line.hasExplicitRuby) false else (inlineRuby && pronunciationBelow),
+                splitRubyByCharacter = inlineRuby && !line.hasExplicitRuby && (line.words.isNotEmpty() || line.pronunciationWords.isNotEmpty()),
+                showRuby = showRuby,
+                explicitRubySegments = line.rubySegments,
                 outlineColor = primaryOutlineColor,
                 outlineWidth = primaryOutlineWidth,
                 glowColor = primaryGlowColor,
@@ -536,7 +708,7 @@ internal fun AppleMusicLyricLine(
         if (showPronunciationBelow) {
             BasicText(
                 text = pronunciation,
-                style = secondaryStyle,
+                style = effectiveSecondaryStyle,
                 maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                 softWrap = !singleLine,
                 overflow = TextOverflow.Clip,
@@ -551,11 +723,12 @@ internal fun AppleMusicLyricLine(
         ) {
             ReservedSecondaryRow(secondaryStyle = secondaryStyle, aboveOriginal = false)
         }
-        val translationText = line.translation?.takeIf { showTranslation && it.isNotBlank() }
+        val translationText = (line.translation ?: if (isBackgroundOnlyLine) line.backgroundTranslation else null)
+            ?.takeIf { showTranslation && it.isNotBlank() }
         if (translationText != null) {
             BasicText(
                 text = translationText,
-                style = secondaryStyle,
+                style = effectiveSecondaryStyle,
                 maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                 softWrap = !singleLine,
                 overflow = TextOverflow.Clip,
@@ -569,38 +742,8 @@ internal fun AppleMusicLyricLine(
             // so its original text stays at the same height as on translated lines (#727).
             ReservedSecondaryRow(secondaryStyle = secondaryStyle, aboveOriginal = false)
         }
-        val showBackground = showBackgroundText && active
-        line.backgroundText?.trim()?.takeIf {
-            showBackground && it.isNotBlank() && line.text.isNotBlank()
-        }?.let { background ->
-            Column {
-                TimedLyricText(
-                    text = background,
-                    words = line.backgroundWords,
-                    positionMs = currentPositionMs,
-                    positionClock = currentPositionState,
-                    active = active,
-                    style = secondaryStyle.copy(color = contentColor.copy(alpha = 0.72f)),
-                    contentColor = contentColor,
-                    wordLiftEnabled = wordLiftEnabled,
-                    sustainThresholdMs = sustainThresholdMs,
-                    wordLiftScale = wordLiftScale,
-                    sustainGlowScale = sustainGlowScale,
-                    unsungAlpha = unsungAlpha,
-                    outlineColor = primaryOutlineColor,
-                    outlineWidth = primaryOutlineWidth,
-                    singleLine = singleLine,
-                    onLongPress = onLongClick,
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                )
-                line.backgroundTranslation?.takeIf { showTranslation && it.isNotBlank() }?.let { translation ->
-                    BasicText(
-                        text = translation,
-                        style = secondaryStyle.copy(color = contentColor.copy(alpha = 0.62f)),
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
-                    )
-                }
-            }
+        if (showBackgroundBlock && !line.backgroundBeforePrimary) {
+            renderBackgroundBlock(false)
         }
     }
     }
@@ -611,6 +754,18 @@ internal fun AppleMusicLyricLine(
  * lyric renders it on lines that lack pronunciation/translation while other lines in the same
  * song have them, so the original text keeps a fixed vertical position across lines (#727).
  */
+internal fun combinedVocalAuxiliaryAlphaFactor(
+    isCombinedRow: Boolean,
+    lineActive: Boolean,
+    vocalActive: Boolean,
+    paused: Boolean,
+    unsungAlpha: Float?
+): Float = if (isCombinedRow && lineActive && !paused && !vocalActive) {
+    (unsungAlpha ?: DefaultKaraokeDimAlphaFactor).coerceIn(0f, 1f)
+} else {
+    1f
+}
+
 @Composable
 private fun ReservedSecondaryRow(secondaryStyle: TextStyle, aboveOriginal: Boolean) {
     BasicText(

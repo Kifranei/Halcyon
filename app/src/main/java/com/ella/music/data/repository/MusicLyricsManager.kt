@@ -3,11 +3,28 @@ package com.ella.music.data.repository
 import android.content.Context
 import android.util.Log
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
+import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.LyricsSidecarPaths
+import com.ella.music.data.lyrics.LyricsSidecarStorage
+import com.ella.music.data.lyrics.document.DocumentLine
+import com.ella.music.data.lyrics.document.LoadedLyrics
+import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.document.LyricFormat
+import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.document.LyricTimingKind
+import com.ella.music.data.lyrics.document.TextUnit
+import com.ella.music.data.lyrics.document.Vocal
+import com.ella.music.data.lyrics.edit.TargetInspectionResult
+import com.ella.music.data.lyrics.edit.audioTagValuesDigest
+import com.ella.music.data.lyrics.edit.inspectAudioTagByKey
+import com.ella.music.data.metadata.AudioTagInfo
+import com.ella.music.data.metadata.AudioTagRepository
+import com.ella.music.data.metadata.EmbeddedLyricOrigin
+import com.ella.music.data.metadata.EmbeddedLyricSelection
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
-import com.ella.music.data.metadata.AudioTagRepository
-import com.ella.music.data.parser.EllaLyricsParser
-import com.ella.music.data.parser.LrcParser
 import com.ella.music.data.remote.NavidromeService
 import com.ella.music.data.remote.RemoteMusicProvider
 import com.ella.music.data.webdav.WebDavClient
@@ -30,39 +47,46 @@ internal class MusicLyricsManager(
     private val remoteAudioCacheDir: File,
     private val remoteMetadataHeaderCacheDir: File
 ) {
-    private val lyricsCache = ConcurrentHashMap<String, List<LyricLine>>()
+    private val loadedLyricsCache = ConcurrentHashMap<String, LoadedLyrics>()
+    private val loadedLyricsEmptyKeys = ConcurrentHashMap.newKeySet<String>()
     private val lyricFormatAvailabilityCache = ConcurrentHashMap<String, MusicRepository.LyricFormatAvailability>()
     private val remoteSidecarLyricsDir = File(remoteMetadataHeaderCacheDir, "sidecar_lyrics")
 
-    suspend fun getLyrics(
+    suspend fun getLoadedLyrics(
         song: Song,
         sourceMode: Int = SettingsManager.LYRIC_SOURCE_AUTO
-    ): List<LyricLine> = withContext(Dispatchers.IO) {
+    ): LoadedLyrics? = withContext(Dispatchers.IO) {
         val safeMode = sourceMode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
         val sourcePriority = settingsManager.lyricSourcePriority.first()
         val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
-        val cacheKey = "${song.metadataCacheKey()}:lyrics:$safeMode:$sourcePriority:$ignoreHeaderTags:${song.onlineLyrics.hashCode()}:${song.onlineLyricTranslation.hashCode()}:${song.onlineLyricPronunciation.hashCode()}"
-        lyricsCache[cacheKey]?.let { cached ->
-            // A WebDAV song can be requested before its cancellable metadata window arrives. Do
-            // not let that transient empty result suppress the later retry after hydration.
-            if (cached.isNotEmpty() || !song.isFileLibraryRemoteSong() || song.hasWebDavMetadataCache()) {
-                return@withContext cached
+        val cacheKey = lyricsCacheKey(song, safeMode, sourcePriority, ignoreHeaderTags)
+
+        loadedLyricsCache[cacheKey]?.let { return@withContext it }
+        if (cacheKey in loadedLyricsEmptyKeys) {
+            if (!song.isFileLibraryRemoteSong() || song.hasWebDavMetadataCache()) {
+                return@withContext null
             }
-            lyricsCache.remove(cacheKey)
+            loadedLyricsEmptyKeys.remove(cacheKey)
         }
 
-        val effectivePath = song.effectiveLocalPathForMetadataBlocking(settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir)
+        val effectivePath = song.effectiveLocalPathForMetadataBlocking(
+            settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir
+        )
         val orderedSources = orderedLyricSourceIds(sourcePriority, safeMode).let { ids ->
             if (safeMode == SettingsManager.LYRIC_SOURCE_AUTO &&
-                com.ella.music.data.lyrics.LyricsSidecarStorage.prefersSidecar(context, song)) {
+                LyricsSidecarStorage.prefersSidecar(context, song)) {
                 // The user saved an external file for this song: show it ahead of embedded tags.
-                ids.sortedBy { if (it == SettingsManager.LYRIC_SOURCE_EXTERNAL_TTML || it == SettingsManager.LYRIC_SOURCE_EXTERNAL_PLAIN) 0 else 1 }
+                ids.sortedBy {
+                    if (it == SettingsManager.LYRIC_SOURCE_EXTERNAL_TTML || it == SettingsManager.LYRIC_SOURCE_EXTERNAL_PLAIN) 0 else 1
+                }
             } else ids
         }
+
         for (sourceId in orderedSources) {
-            loadLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags)?.let { lyrics ->
-                lyricsCache[cacheKey] = lyrics
-                return@withContext lyrics
+            loadLoadedLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags)?.let { loaded ->
+                loadedLyricsCache[cacheKey] = loaded
+                loadedLyricsEmptyKeys.remove(cacheKey)
+                return@withContext loaded
             }
         }
 
@@ -70,28 +94,43 @@ internal class MusicLyricsManager(
         // used to return the Subsonic default plain text before embedded TTML (read through
         // the cached metadata header) or sidecar files were ever consulted (#remote-ttml).
         if (safeMode == SettingsManager.LYRIC_SOURCE_AUTO) {
-            fetchOnlineLyrics(song, ignoreHeaderTags)?.let { onlineLyrics ->
-                lyricsCache[cacheKey] = onlineLyrics
-                return@withContext onlineLyrics
+            fetchOnlineLoadedLyrics(song, ignoreHeaderTags)?.let { onlineLoaded ->
+                loadedLyricsCache[cacheKey] = onlineLoaded
+                loadedLyricsEmptyKeys.remove(cacheKey)
+                return@withContext onlineLoaded
             }
         }
 
         if (!song.isFileLibraryRemoteSong() || song.hasWebDavMetadataCache()) {
-            lyricsCache[cacheKey] = emptyList()
+            loadedLyricsEmptyKeys.add(cacheKey)
         }
-        emptyList()
+        null
     }
 
-    suspend fun reloadLyrics(song: Song, sourceMode: Int): List<LyricLine> = withContext(Dispatchers.IO) {
+    suspend fun getLyrics(
+        song: Song,
+        sourceMode: Int = SettingsManager.LYRIC_SOURCE_AUTO
+    ): List<LyricLine> = withContext(Dispatchers.IO) {
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val loaded = getLoadedLyrics(song, sourceMode) ?: return@withContext emptyList()
+        projectDocumentToLines(
+            document = loaded.document,
+            preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreHeaderTags)
+        )
+    }
+
+    suspend fun reloadLoadedLyrics(song: Song, sourceMode: Int): LoadedLyrics? = withContext(Dispatchers.IO) {
         val safeMode = sourceMode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
         val metadataPrefix = "${song.metadataCachePrefix()}:"
-        lyricsCache.removeKeysMatching { it.startsWith(metadataPrefix) }
+        loadedLyricsCache.removeKeysMatching { it.startsWith(metadataPrefix) }
+        loadedLyricsEmptyKeys.removeIf { it.startsWith(metadataPrefix) }
         lyricFormatAvailabilityCache.removeKeysMatching { it.startsWith(metadataPrefix) }
-        getLyrics(song, safeMode)
+        getLoadedLyrics(song, safeMode)
     }
 
     suspend fun getLyricFormatAvailability(song: Song): MusicRepository.LyricFormatAvailability = withContext(Dispatchers.IO) {
-        val cacheKey = "${song.metadataCacheKey()}:availability"
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val cacheKey = "${song.metadataCacheKey()}:availability:$ignoreHeaderTags"
         lyricFormatAvailabilityCache[cacheKey]?.let { cached ->
             // Do not retain a temporary "no lyrics" result for a WebDAV song while its
             // cancellable metadata header is still being hydrated.
@@ -101,27 +140,29 @@ internal class MusicLyricsManager(
             lyricFormatAvailabilityCache.remove(cacheKey)
         }
         val effectivePath = song.effectiveLocalPathForMetadataBlocking(settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir)
-        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
-        val ttml = loadExternalLyricsByFormat(song, effectivePath, preferTtml = true)
-            ?: loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
-        val plain = loadExternalLyricsByFormat(song, effectivePath, preferTtml = false)
-            ?: loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
-        MusicRepository.LyricFormatAvailability(hasTtml = !ttml.isNullOrEmpty(), hasPlain = !plain.isNullOrEmpty())
-            .also { availability ->
-                if (!song.isFileLibraryRemoteSong() || availability.hasAnyFormat() || song.hasWebDavMetadataCache()) {
-                    lyricFormatAvailabilityCache[cacheKey] = availability
-                }
+        val ttml = loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
+            ?: loadEmbeddedLoadedLyricsByFormat(effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
+        val plain = loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
+            ?: loadEmbeddedLoadedLyricsByFormat(effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
+        MusicRepository.LyricFormatAvailability(
+            hasTtml = ttml != null,
+            hasPlain = plain != null
+        ).also { availability ->
+            if (!song.isFileLibraryRemoteSong() || availability.hasAnyFormat() || song.hasWebDavMetadataCache()) {
+                lyricFormatAvailabilityCache[cacheKey] = availability
             }
+        }
     }
 
-    suspend fun reloadLyricsByFormat(song: Song, preferTtml: Boolean): List<LyricLine> = withContext(Dispatchers.IO) {
+    suspend fun reloadLoadedLyricsByFormat(song: Song, preferTtml: Boolean): LoadedLyrics? = withContext(Dispatchers.IO) {
         val sourcePriority = settingsManager.lyricSourcePriority.first()
         val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
         val cacheKey = "${song.metadataCacheKey()}:format:$preferTtml:$sourcePriority:$ignoreHeaderTags"
-        lyricsCache.remove(cacheKey)
+        loadedLyricsCache.remove(cacheKey)
+        loadedLyricsEmptyKeys.remove(cacheKey)
         lyricFormatAvailabilityCache.removeKeysMatching { it.startsWith("${song.metadataCachePrefix()}:") }
         val effectivePath = song.effectiveLocalPathForMetadataBlocking(settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir)
-        var lyrics: List<LyricLine>? = null
+        var loaded: LoadedLyrics? = null
         for (sourceId in orderedLyricSourceIds(sourcePriority, SettingsManager.LYRIC_SOURCE_AUTO).filter { id ->
                 if (preferTtml) {
                     id == SettingsManager.LYRIC_SOURCE_EMBEDDED_TTML || id == SettingsManager.LYRIC_SOURCE_EXTERNAL_TTML
@@ -129,27 +170,67 @@ internal class MusicLyricsManager(
                     id == SettingsManager.LYRIC_SOURCE_EMBEDDED_PLAIN || id == SettingsManager.LYRIC_SOURCE_EXTERNAL_PLAIN
                 }
             }) {
-            if (lyrics == null) {
-                lyrics = loadLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags)
+            if (loaded == null) {
+                loaded = loadLoadedLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags)
             }
         }
-        val resolvedLyrics = lyrics ?: emptyList()
-        if (!song.isFileLibraryRemoteSong() || resolvedLyrics.isNotEmpty() || song.hasWebDavMetadataCache()) {
-            lyricsCache[cacheKey] = resolvedLyrics
+        val playable = loaded != null
+        if (!song.isFileLibraryRemoteSong() || playable || song.hasWebDavMetadataCache()) {
+            if (loaded != null) {
+                loadedLyricsCache[cacheKey] = loaded
+            } else {
+                loadedLyricsEmptyKeys.add(cacheKey)
+            }
         }
-        resolvedLyrics
+        loaded
+    }
+
+    suspend fun listAvailableLocalLoadedLyrics(song: Song): List<LoadedLyrics> = withContext(Dispatchers.IO) {
+        val sourcePriority = settingsManager.lyricSourcePriority.first()
+        val ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags.first()
+        val effectivePath = song.effectiveLocalPathForMetadataBlocking(
+            settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir
+        )
+        val seenKeys = LinkedHashSet<String>()
+        val results = mutableListOf<LoadedLyrics>()
+        for (sourceId in orderedLyricSourceIds(sourcePriority, SettingsManager.LYRIC_SOURCE_AUTO)) {
+            val loaded = loadLoadedLyricsBySourceId(song, effectivePath, sourceId, ignoreHeaderTags) ?: continue
+            val dedupKey = when (val src = loaded.source) {
+                is LyricSource.ExternalFile -> "file:${src.path}"
+                is LyricSource.ExternalDocumentUri -> "uri:${src.uri}"
+                is LyricSource.EmbeddedTag -> "tag:${src.songPath}:${src.tagKey}:${src.valueIndex}"
+                is LyricSource.EmbeddedStpp -> "stpp:${src.songPath}"
+                is LyricSource.RemoteSidecarCache -> "remote:${src.remoteUrl}"
+                is LyricSource.Online -> "online:${src.provider}:${src.songId}"
+                LyricSource.InMemory -> "mem"
+            }
+            if (seenKeys.add(dedupKey)) {
+                results += loaded
+            }
+        }
+        results
     }
 
     fun clearCache() {
-        lyricsCache.clear()
+        loadedLyricsCache.clear()
+        loadedLyricsEmptyKeys.clear()
         lyricFormatAvailabilityCache.clear()
     }
 
     fun clearMetadataCache(song: Song) {
         val metadataPrefix = "${song.metadataCachePrefix()}:"
-        lyricsCache.removeKeysMatching { it.startsWith(metadataPrefix) || it.startsWith("${song.id}:") }
+        loadedLyricsCache.removeKeysMatching { it.startsWith(metadataPrefix) || it.startsWith("${song.id}:") }
+        loadedLyricsEmptyKeys.removeIf { it.startsWith(metadataPrefix) || it.startsWith("${song.id}:") }
         lyricFormatAvailabilityCache.removeKeysMatching { it.startsWith(metadataPrefix) || it.startsWith("${song.id}:") }
     }
+
+    private fun lyricsCacheKey(
+        song: Song,
+        safeMode: Int,
+        sourcePriority: String,
+        ignoreHeaderTags: Boolean
+    ): String =
+        "${song.metadataCacheKey()}:lyrics:$safeMode:$sourcePriority:$ignoreHeaderTags:${song.onlineLyrics.hashCode()}:${song.onlineLyricTranslation.hashCode()}:${song.onlineLyricPronunciation.hashCode()}"
 
     private fun orderedLyricSourceIds(priority: String, sourceMode: Int): List<String> {
         val ordered = SettingsManager.normalizeLyricSourcePriority(priority)
@@ -167,98 +248,164 @@ internal class MusicLyricsManager(
         }
     }
 
-    private suspend fun loadLyricsBySourceId(
-        song: Song, effectivePath: String, sourceId: String, ignoreHeaderTags: Boolean
-    ): List<LyricLine>? {
+    private suspend fun loadLoadedLyricsBySourceId(
+        song: Song,
+        effectivePath: String,
+        sourceId: String,
+        ignoreHeaderTags: Boolean
+    ): LoadedLyrics? {
         return when (sourceId) {
             SettingsManager.LYRIC_SOURCE_EMBEDDED_TTML ->
-                loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
+                loadEmbeddedLoadedLyricsByFormat(effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
             SettingsManager.LYRIC_SOURCE_EMBEDDED_PLAIN ->
-                loadEmbeddedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
+                loadEmbeddedLoadedLyricsByFormat(effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
             SettingsManager.LYRIC_SOURCE_EXTERNAL_TTML ->
-                loadExternalLyricsByFormat(song, effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
+                loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = true, ignoreHeaderTags = ignoreHeaderTags)
             SettingsManager.LYRIC_SOURCE_EXTERNAL_PLAIN ->
-                loadExternalLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
+                loadExternalLoadedLyricsByFormat(song, effectivePath, preferTtml = false, ignoreHeaderTags = ignoreHeaderTags)
             else -> null
         }
     }
 
-    private suspend fun loadExternalLyricsByFormat(song: Song, effectivePath: String, preferTtml: Boolean, ignoreHeaderTags: Boolean = false): List<LyricLine>? {
-        val content = findExternalLyricContentByFormat(effectivePath, preferTtml)
-            // Same-basename sidecars reachable only through SAF (USB trees, or picker-granted
-            // folders whose SAF-created files are hidden from raw paths without all-files access).
-            ?: com.ella.music.data.lyrics.LyricsSidecarStorage.readViaDocuments(context, effectivePath, preferTtml)
-            ?: findWebDavExternalLyricContent(song, preferTtml)
-            ?: return null
-        val parsed = LrcParser.parse(content, ignoreHeaderTags)
-        val lyrics = parsed.lyrics.takeIf { it.isNotEmpty() } ?: return null
-        return lyrics.takeIf { lines -> lines.any { it.isTtml } == preferTtml }
+    private suspend fun loadExternalLoadedLyricsByFormat(
+        song: Song,
+        effectivePath: String,
+        preferTtml: Boolean,
+        ignoreHeaderTags: Boolean = false
+    ): LoadedLyrics? {
+        selectPlayableExternalFileLyrics(effectivePath, preferTtml, ignoreHeaderTags)?.let { return it }
+
+        // Same-basename sidecars reachable only through SAF (USB trees, or picker-granted
+        // folders whose SAF-created files are hidden from raw paths without all-files access).
+        LyricsSidecarStorage.readCandidatesViaDocuments(context, effectivePath, preferTtml).forEach { saf ->
+            val source = LyricSource.ExternalDocumentUri(
+                uri = saf.uri,
+                displayName = saf.displayName,
+                formatHint = if (preferTtml) LyricFormat.TTML else null,
+                contentDigest = saf.rawBytesDigest
+            )
+            loadPlayableExternalLyricsByFormat(saf.content, source, preferTtml, ignoreHeaderTags)?.let { return it }
+        }
+
+        return loadWebDavExternalLyrics(song, preferTtml, ignoreHeaderTags)
     }
 
-    private suspend fun findWebDavExternalLyricContent(song: Song, preferTtml: Boolean): String? =
-        withContext(Dispatchers.IO) {
-            if (!song.isWebDavRemoteSong()) return@withContext null
-            val config = loadWebDavConfig(settingsManager) ?: return@withContext null
-            val parentUrl = runCatching {
-                val uri = URI(song.path)
-                val parentPath = uri.path.orEmpty().substringBeforeLast('/', missingDelimiterValue = "")
-                URI(uri.scheme, uri.userInfo, uri.host, uri.port, "$parentPath/", null, null).toString()
-            }.getOrNull() ?: return@withContext null
-            val extensions = if (preferTtml) listOf("ttml") else listOf("lrc", "elrc")
-            val songName = song.fileName.substringBeforeLast('.').ifBlank {
-                URI(song.path).path.orEmpty().substringAfterLast('/').substringBeforeLast('.')
-            }
-            val sidecar = runCatching {
-                WebDavClient.list(config, parentUrl, includeNonAudioFiles = true)
-                    .asSequence()
-                    .filter { !it.isDirectory && it.name.substringAfterLast('.', "").lowercase() in extensions }
-                    .sortedWith(compareBy<WebDavItem> { extensions.indexOf(it.name.substringAfterLast('.', "").lowercase()) }.thenBy { it.name })
-                    .firstOrNull {
-                        val sidecarStem = it.name.substringBeforeLast('.')
-                        sidecarStem.equals(songName, ignoreCase = true) ||
-                            sidecarStem.startsWith(songName, ignoreCase = true) ||
-                            songName.startsWith(sidecarStem, ignoreCase = true)
-                    }
-            }.getOrNull() ?: return@withContext null
-            val extension = sidecar.name.substringAfterLast('.', "txt").lowercase()
+    private suspend fun loadWebDavExternalLyrics(
+        song: Song,
+        preferTtml: Boolean,
+        ignoreHeaderTags: Boolean
+    ): LoadedLyrics? = withContext(Dispatchers.IO) {
+        if (!song.isWebDavRemoteSong()) return@withContext null
+        val config = loadWebDavConfig(settingsManager) ?: return@withContext null
+        val parentUrl = runCatching {
+            val uri = URI(song.path)
+            val parentPath = uri.path.orEmpty().substringBeforeLast('/', missingDelimiterValue = "")
+            URI(uri.scheme, uri.userInfo, uri.host, uri.port, "$parentPath/", null, null).toString()
+        }.getOrNull() ?: return@withContext null
+        val audioName = song.fileName.ifBlank { URI(song.path).path.orEmpty().substringAfterLast('/') }
+        val entries = runCatching {
+            WebDavClient.list(config, parentUrl, includeNonAudioFiles = true)
+        }.getOrNull() ?: return@withContext null
+        for (sidecar in matchingWebDavLyrics(entries, audioName, preferTtml)) {
+            val extension = sidecar.name.substringAfterLast('.').lowercase()
             val cacheFile = File(remoteSidecarLyricsDir, "${song.path.sha256()}_${sidecar.url.sha256()}.$extension")
             if (!cacheFile.exists() || cacheFile.length() <= 0L) {
-                runCatching { WebDavClient.downloadToFile(sidecar.url, config, cacheFile) }.getOrNull() ?: return@withContext null
+                runCatching { WebDavClient.downloadToFile(sidecar.url, config, cacheFile) }.getOrNull() ?: continue
             }
-            readTextIfExists(cacheFile.absolutePath)
-        }
-
-    private fun loadEmbeddedLyricsByFormat(
-        song: Song, effectivePath: String, preferTtml: Boolean, ignoreHeaderTags: Boolean
-    ): List<LyricLine>? {
-        val embedded = audioTagRepository.readTagsBlocking(effectivePath)
-            ?.embeddedLyricsContent(preferTtml = preferTtml) ?: return null
-        val parsed = parseEmbeddedLyrics(song, embedded, ignoreHeaderTags) ?: return null
-        return parsed.takeIf { lines -> lines.any { it.isTtml } == preferTtml }
-    }
-
-    private fun parseEmbeddedLyrics(song: Song, embedded: String, ignoreHeaderTags: Boolean): List<LyricLine>? {
-        val parsed = LrcParser.parse(embedded, ignoreHeaderTags)
-        if (parsed.lyrics.isNotEmpty()) {
-            return parsed.lyrics
-        }
-        val result = mutableListOf<LyricLine>()
-        var timeOffset = 0L
-        embedded.lines().forEach { line ->
-            val trimmed = line.trim()
-            if (trimmed.isNotEmpty() && (!ignoreHeaderTags || !EllaLyricsParser.isIgnorableRawLyricLine(trimmed))) {
-                result.add(LyricLine(timeMs = timeOffset, text = trimmed, words = emptyList()))
-                timeOffset += 3000L
+            val text = readTextIfExists(cacheFile.absolutePath) ?: continue
+            val source = LyricSource.RemoteSidecarCache(song.path, sidecar.url, sidecar.name)
+            loadPlayableExternalLyricsByFormat(text, source, preferTtml, ignoreHeaderTags)?.let {
+                return@withContext it
             }
         }
-        return result.takeIf { it.isNotEmpty() }
+        null
     }
 
-    private suspend fun fetchOnlineLyrics(song: Song, ignoreHeaderTags: Boolean): List<LyricLine>? {
+    private fun loadEmbeddedLoadedLyricsByFormat(
+        effectivePath: String,
+        preferTtml: Boolean,
+        ignoreHeaderTags: Boolean
+    ): LoadedLyrics? {
+        val info = audioTagRepository.readTagsBlocking(effectivePath) ?: return null
+        val selection = info.embeddedLyricsSelection(preferTtml = preferTtml) ?: return null
+        val source = selection.toLyricSource(effectivePath, info)
+        val loaded = LyricDocumentLoader.load(selection.content, source, ignoreHeaderTags)
+            ?: (if (!preferTtml) LyricDocumentLoader.loadPlainTextFallback(selection.content, source, ignoreHeaderTags) else null)
+            ?: return null
+        if (!loaded.isPlayableForSelection(ignoreHeaderTags)) return null
+        val isTtml = loaded.document.sourceFormat == LyricFormat.TTML
+        return loaded.takeIf { isTtml == preferTtml }
+    }
+
+    private fun EmbeddedLyricSelection.toLyricSource(songPath: String, info: AudioTagInfo): LyricSource {
+        fun keyInspection(resolvedTagKey: String): Pair<String, Int> {
+            val occupied = inspectAudioTagByKey(info, resolvedTagKey) as? TargetInspectionResult.Occupied
+            return if (occupied != null) {
+                occupied.digest to occupied.keyValueCount
+            } else {
+                audioTagValuesDigest(listOf(content)) to keyValueCount
+            }
+        }
+        return when (origin) {
+            EmbeddedLyricOrigin.STPP -> LyricSource.EmbeddedStpp(
+                songPath = songPath,
+                contentDigest = LyricDocumentLoader.sha256Hex(content)
+            )
+            EmbeddedLyricOrigin.DEDICATED_TAG -> {
+                val resolvedKey = tagKey ?: "TTMLLYRICS"
+                val (keyDigest, count) = keyInspection(resolvedKey)
+                LyricSource.EmbeddedTag(
+                    songPath = songPath,
+                    tagKey = resolvedKey,
+                    valueIndex = valueIndex,
+                    isDedicatedTtmlKey = true,
+                    isAmbiguousMergedValue = false,
+                    contentDigest = keyDigest,
+                    keyValueCount = count
+                )
+            }
+            EmbeddedLyricOrigin.STANDARD_TAG -> {
+                val resolvedKey = tagKey ?: "LYRICS"
+                val (keyDigest, count) = keyInspection(resolvedKey)
+                LyricSource.EmbeddedTag(
+                    songPath = songPath,
+                    tagKey = resolvedKey,
+                    valueIndex = valueIndex,
+                    isDedicatedTtmlKey = false,
+                    isAmbiguousMergedValue = false,
+                    contentDigest = keyDigest,
+                    keyValueCount = count
+                )
+            }
+            EmbeddedLyricOrigin.MERGED_STANDARD -> {
+                val resolvedKey = tagKey ?: "LYRICS"
+                val (keyDigest, count) = keyInspection(resolvedKey)
+                LyricSource.EmbeddedTag(
+                    songPath = songPath,
+                    tagKey = resolvedKey,
+                    valueIndex = valueIndex,
+                    isDedicatedTtmlKey = false,
+                    isAmbiguousMergedValue = true,
+                    contentDigest = keyDigest,
+                    keyValueCount = count
+                )
+            }
+        }
+    }
+
+    private suspend fun fetchOnlineLoadedLyrics(song: Song, ignoreHeaderTags: Boolean): LoadedLyrics? {
+        val onlineSource = LyricSource.Online(
+            provider = song.onlineSource.ifBlank { "online" },
+            songId = song.onlineId.takeIf { it.isNotBlank() }
+        )
         song.onlineLyrics.takeIf(String::isNotBlank)?.let { raw ->
-            parseRemoteLyrics(raw, ignoreHeaderTags)?.let {
-                return com.ella.music.data.netease.mergeOnlineLyricCompanions(it, song.onlineLyricTranslation, song.onlineLyricPronunciation)
-            }
+            LyricDocumentLoader.loadOnlineWithCompanions(
+                rawLyrics = raw,
+                onlineTranslation = song.onlineLyricTranslation,
+                onlinePronunciation = song.onlineLyricPronunciation,
+                source = onlineSource,
+                ignoreHeaderTags = ignoreHeaderTags
+            )?.takeIf { it.isPlayableForSelection(ignoreHeaderTags) }?.let { return it }
         }
         if (
             song.onlineSource == RemoteMusicProvider.Navidrome.id ||
@@ -272,7 +419,11 @@ internal class MusicLyricsManager(
             if (config.isConfigured && song.onlineId.isNotBlank()) {
                 runCatching { NavidromeService(context).getServerLyrics(config, song) }
                     .getOrNull()
-                    ?.let { raw -> parseRemoteLyrics(raw, ignoreHeaderTags) }
+                    ?.let { raw ->
+                        LyricDocumentLoader.load(raw, onlineSource, ignoreHeaderTags)
+                            ?: LyricDocumentLoader.loadPlainTextFallback(raw, onlineSource, ignoreHeaderTags)
+                    }
+                    ?.takeIf { it.isPlayableForSelection(ignoreHeaderTags) }
                     ?.let { return it }
             }
         }
@@ -289,7 +440,16 @@ internal class MusicLyricsManager(
             runCatching {
                 com.ella.music.data.lx.LxOnlineService(context).fetchLyrics(onlineSong, script)
             }.getOrNull()
-                ?.let { raw -> parseRemoteLyrics(raw, ignoreHeaderTags) }
+                ?.let { payload ->
+                    LyricDocumentLoader.loadOnlineWithCompanions(
+                        rawLyrics = payload.original,
+                        onlineTranslation = payload.translation.takeIf { it.isNotBlank() },
+                        onlinePronunciation = null,
+                        source = onlineSource,
+                        ignoreHeaderTags = ignoreHeaderTags
+                    )
+                }
+                ?.takeIf { it.isPlayableForSelection(ignoreHeaderTags) }
                 ?.let { return it }
         }
         if (song.onlineSource != "kw" || song.onlineId.isBlank()) return null
@@ -300,14 +460,8 @@ internal class MusicLyricsManager(
         return runCatching {
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
-                val root = JSONObject(response.body?.string().orEmpty())
-                val list = root.optJSONObject("data")?.optJSONArray("lrclist") ?: return@use null
-                val rawLines = List(list.length()) { index ->
-                    val item = list.getJSONObject(index)
-                    val timeMs = ((item.optString("time").toDoubleOrNull() ?: 0.0) * 1000).toLong()
-                    LyricLine(timeMs = timeMs, text = item.optString("lineLyric").trim())
-                }.filter { it.text.isNotBlank() }
-                rawLines.takeIf { it.isNotEmpty() }
+                parseKuwoJsonToLoadedLyrics(response.body.string(), onlineSource)
+                    ?.takeIf { it.isPlayableForSelection(ignoreHeaderTags) }
             }
         }.getOrElse {
             Log.w("MusicRepo", "Failed to fetch online lyrics for ${song.title}", it)
@@ -315,20 +469,94 @@ internal class MusicLyricsManager(
         }
     }
 
-    private fun parseRemoteLyrics(raw: String, ignoreHeaderTags: Boolean): List<LyricLine>? {
-        val timed = LrcParser.parse(raw, ignoreHeaderTags).lyrics
-        if (timed.isNotEmpty()) return timed
-        return raw.lineSequence()
-            .map(String::trim)
-            .filter(String::isNotBlank)
-            .filterNot { ignoreHeaderTags && EllaLyricsParser.isIgnorableRawLyricLine(it) }
-            .mapIndexed { index, text -> LyricLine(timeMs = index * 3000L, text = text, words = emptyList()) }
-            .toList()
-            .takeIf(List<LyricLine>::isNotEmpty)
-    }
-
     private fun Song.hasWebDavMetadataCache(): Boolean =
         effectiveLocalPathForMetadataBlocking(settingsManager, httpClient, remoteAudioCacheDir, remoteMetadataHeaderCacheDir) != path
 
     private fun MusicRepository.LyricFormatAvailability.hasAnyFormat(): Boolean = hasTtml || hasPlain
+}
+
+internal fun matchingWebDavLyrics(
+    entries: List<WebDavItem>,
+    audioName: String,
+    preferTtml: Boolean
+): Sequence<WebDavItem> =
+    LyricsSidecarPaths.candidateNames(audioName, preferTtml).asSequence().mapNotNull { name ->
+        entries.firstOrNull { !it.isDirectory && it.name.equals(name, ignoreCase = true) }
+    }
+
+internal fun selectPlayableExternalFileLyrics(
+    effectivePath: String,
+    preferTtml: Boolean,
+    ignoreHeaderTags: Boolean = false,
+    openStream: (File) -> java.io.InputStream = { it.inputStream() }
+): LoadedLyrics? {
+    findExternalLyricCandidatesByFormat(effectivePath, preferTtml, openStream).forEach { candidate ->
+        val source = LyricSource.ExternalFile(
+            path = candidate.path,
+            displayName = candidate.displayName,
+            formatHint = if (preferTtml) LyricFormat.TTML else null,
+            contentDigest = candidate.contentDigest
+        )
+        loadPlayableExternalLyricsByFormat(candidate.content, source, preferTtml, ignoreHeaderTags)?.let {
+            return it
+        }
+    }
+    return null
+}
+
+internal fun loadPlayableExternalLyricsByFormat(
+    content: String,
+    source: LyricSource,
+    preferTtml: Boolean,
+    ignoreHeaderTags: Boolean = false
+): LoadedLyrics? {
+    val loaded = LyricDocumentLoader.load(content, source, ignoreHeaderTags) ?: return null
+    if (!loaded.isPlayableForSelection(ignoreHeaderTags)) return null
+    val isTtml = loaded.document.sourceFormat == LyricFormat.TTML
+    return loaded.takeIf { isTtml == preferTtml }
+}
+
+internal fun LoadedLyrics.isPlayableForSelection(ignoreHeaderTags: Boolean): Boolean =
+    document.isPlayable(ignoreHeaderTags) &&
+        projectDocumentToLines(
+            document = document,
+            preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreHeaderTags)
+        ).isNotEmpty()
+
+internal fun parseKuwoJsonToLoadedLyrics(
+    jsonText: String,
+    source: LyricSource
+): LoadedLyrics? {
+    if (jsonText.isBlank()) return null
+    val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+    val list = root.optJSONObject("data")?.optJSONArray("lrclist") ?: return null
+    val docLines = buildList {
+        for (index in 0 until list.length()) {
+            val item = list.optJSONObject(index) ?: continue
+            val text = item.optString("lineLyric").trim()
+            if (text.isBlank()) continue
+            val timeMs = ((item.optString("time").toDoubleOrNull() ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+            val lineId = "kw-$size"
+            add(
+                DocumentLine(
+                    id = lineId,
+                    startMs = timeMs,
+                    primary = Vocal(
+                        id = "$lineId-p",
+                        startMs = timeMs,
+                        units = listOf(TextUnit(text = text, hasExplicitTiming = false))
+                    )
+                )
+            )
+        }
+    }
+    if (docLines.isEmpty()) return null
+    return LoadedLyrics(
+        document = LyricDocument(
+            sourceFormat = LyricFormat.LRC,
+            timingKind = LyricTimingKind.LINE,
+            lines = docLines
+        ),
+        source = source
+    )
 }

@@ -3,6 +3,9 @@ package com.ella.music.player
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import com.ella.music.data.lyrics.display.ExternalLyricLine
+import com.ella.music.data.lyrics.display.ExternalVocalTrack
+import com.ella.music.data.lyrics.display.toExternalLyricLine
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.hchen.superlyricapi.SuperLyricData
@@ -14,7 +17,7 @@ class SuperLyricBridge {
     private var enabled = false
     private var registered = false
     private var secondaryMode = SecondaryMode.Translation
-    private var lastKey: String? = null
+    private var lastKey: SuperLyricDedupKey? = null
     private var lastSongKey: String? = null
     private var lastSong: Song? = null
     private var consecutiveFailures = 0
@@ -54,13 +57,13 @@ class SuperLyricBridge {
 
     fun sendLyric(line: LyricLine?, positionMs: Long, showTranslation: Boolean, force: Boolean = false) {
         if (!enabled || line == null) return
+        val projected = line.toExternalLyricLine(fallbackDurationMs = 3_000L) ?: return
         val song = lastSong
-        val secondary = line.secondaryForSuperLyric(showTranslation)
-        val key = "${song?.id}:${line.timeMs}:${line.endMs}:$secondaryMode:$showTranslation:${secondary.orEmpty()}"
+        val key = buildDedupKey(song, projected, showTranslation)
         if (!force && key == lastKey) return
         if (!register()) return
         runCatching {
-            SuperLyricHelper.sendLyric(dataForLine(song, line, positionMs, showTranslation))
+            SuperLyricHelper.sendLyric(buildData(song, projected, positionMs, showTranslation))
             lastKey = key
             resetRetryState()
         }.onFailure {
@@ -93,15 +96,42 @@ class SuperLyricBridge {
     private fun Song.superLyricSongKey(): String =
         listOf(id, title, artist, album, duration, path).joinToString("|")
 
-    private fun LyricLine.secondaryForSuperLyric(showTranslation: Boolean): String? {
+    private fun ExternalLyricLine.secondaryTextForSuperLyric(showTranslation: Boolean): String? {
         return when (secondaryMode) {
             SecondaryMode.Off -> null
-            SecondaryMode.Translation -> {
-                if (showTranslation) translation ?: backgroundTranslation else null
-            }
-            SecondaryMode.Pronunciation -> pronunciation?.takeIf { it.isNotBlank() }
+            SecondaryMode.Translation -> if (showTranslation) primary.translation else null
+            SecondaryMode.Pronunciation -> primary.pronunciation
         }
     }
+
+    internal data class SuperLyricDedupKey(
+        val songId: Long?,
+        val projected: ExternalLyricLine,
+        val secondaryMode: SecondaryMode,
+        val showTranslation: Boolean,
+        val secondaryText: String?
+    )
+
+    internal fun dedupKeyFor(
+        song: Song?,
+        line: LyricLine,
+        showTranslation: Boolean
+    ): SuperLyricDedupKey? {
+        val projected = line.toExternalLyricLine(fallbackDurationMs = 3_000L) ?: return null
+        return buildDedupKey(song, projected, showTranslation)
+    }
+
+    private fun buildDedupKey(
+        song: Song?,
+        projected: ExternalLyricLine,
+        showTranslation: Boolean
+    ): SuperLyricDedupKey = SuperLyricDedupKey(
+        songId = song?.id,
+        projected = projected,
+        secondaryMode = secondaryMode,
+        showTranslation = showTranslation,
+        secondaryText = projected.secondaryTextForSuperLyric(showTranslation)
+    )
 
     internal fun dataForLine(
         song: Song?,
@@ -109,10 +139,36 @@ class SuperLyricBridge {
         positionMs: Long,
         showTranslation: Boolean
     ): SuperLyricData {
-        val end = line.endMs ?: (line.words.maxOfOrNull { it.endMs } ?: (line.timeMs + 3000L))
-        val secondary = line.secondaryForSuperLyric(showTranslation)
-        val pronunciation = line.pronunciation
-            ?.takeIf { secondaryMode == SecondaryMode.Pronunciation && it.isNotBlank() }
+        val projected = line.toExternalLyricLine(fallbackDurationMs = 3_000L)
+            ?: ExternalLyricLine(
+                primary = ExternalVocalTrack(
+                    text = "",
+                    words = emptyList(),
+                    startMs = line.timeMs,
+                    endMs = line.endMs ?: (line.timeMs + 3_000L),
+                    translation = null,
+                    pronunciation = null,
+                    pronunciationWords = emptyList()
+                ),
+                secondary = null,
+                agent = line.agent,
+                isTtml = line.isTtml,
+                isOpeningMetadata = line.isOpeningMetadata
+            )
+        return buildData(song, projected, positionMs, showTranslation)
+    }
+
+    private fun buildData(
+        song: Song?,
+        projected: ExternalLyricLine,
+        positionMs: Long,
+        showTranslation: Boolean
+    ): SuperLyricData {
+        val primary = projected.primary
+        val secondaryTrack = projected.secondary
+        val secondaryText = projected.secondaryTextForSuperLyric(showTranslation)
+        val pronunciation = primary.pronunciation
+            ?.takeIf { secondaryMode == SecondaryMode.Pronunciation }
         return SuperLyricData()
             .setTitle(song?.title)
             .setArtist(song?.artist)
@@ -122,18 +178,20 @@ class SuperLyricBridge {
             .setPosition(positionMs.coerceAtLeast(0L))
             .setLyric(
                 SuperLyricLine(
-                    line.text.ifBlank { line.backgroundText.orEmpty() },
-                    line.words.toSuperWords(line.text),
-                    line.timeMs,
-                    end
+                    primary.text,
+                    primary.toSuperWords(),
+                    primary.startMs,
+                    primary.endMs
                 )
             )
-            .setSecondary(line.backgroundText?.takeIf { it.isNotBlank() }?.let {
-                SuperLyricLine(it, line.backgroundWords.toSuperWords(it), line.timeMs, end)
-            })
+            .setSecondary(
+                secondaryTrack?.let { sec ->
+                    SuperLyricLine(sec.text, sec.toSuperWords(), sec.startMs, sec.endMs)
+                }
+            )
             .setTranslation(
-                secondary?.takeIf { it.isNotBlank() }?.let {
-                    SuperLyricLine(it, line.timeMs, end)
+                secondaryText?.let {
+                    SuperLyricLine(it, primary.startMs, primary.endMs)
                 }
             )
             .setExtra(pronunciation?.let {
@@ -196,41 +254,11 @@ class SuperLyricBridge {
         retryAfterElapsedMs = 0L
     }
 
-    private fun List<com.ella.music.data.model.LyricWord>.toSuperWords(lineText: String): Array<SuperLyricWord>? {
-        if (isEmpty()) return null
-        return withLineSpacing(lineText)
+    private fun ExternalVocalTrack.toSuperWords(): Array<SuperLyricWord>? {
+        if (words.isEmpty()) return null
+        return wordsWithLineSpacing()
             .map { SuperLyricWord(it.text, it.startMs, it.endMs) }
             .toTypedArray()
-    }
-
-    private fun List<com.ella.music.data.model.LyricWord>.withLineSpacing(
-        lineText: String
-    ): List<com.ella.music.data.model.LyricWord> {
-        if (isEmpty() || lineText.isBlank() || !lineText.any { it.isWhitespace() }) return this
-
-        val result = mutableListOf<com.ella.music.data.model.LyricWord>()
-        var cursor = 0
-
-        forEachIndexed { index, word ->
-            val start = lineText.indexOf(word.text, startIndex = cursor)
-            if (start < 0) {
-                result += word
-                return@forEachIndexed
-            }
-
-            val end = start + word.text.length
-            val nextText = getOrNull(index + 1)?.text
-            val nextStart = if (nextText != null) lineText.indexOf(nextText, startIndex = end) else -1
-            val suffix = when {
-                nextStart > end -> lineText.substring(end, nextStart)
-                nextText == null && end < lineText.length -> lineText.substring(end)
-                else -> ""
-            }
-            result += word.copy(text = word.text + suffix)
-            cursor = end + suffix.length
-        }
-
-        return result.takeIf { it.size == size } ?: this
     }
 
     private companion object {

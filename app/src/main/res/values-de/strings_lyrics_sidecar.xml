@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyric_sidecar_destination_title">Speichern unter</string>
-    <string name="lyric_sidecar_destination_embedded">In Songdatei schreiben</string>
-    <string name="lyric_sidecar_destination_lrc">Als externe .LRC speichern</string>
-    <string name="lyric_sidecar_destination_ttml">Als externe .TTML speichern</string>
-    <string name="lyric_sidecar_destination_hint">Wird als gleichnamige Songtextdatei im Ordner des Songs gespeichert. Die Audiodatei bleibt unverändert, das Änderungsdatum bleibt erhalten.</string>
+    <string name="lyric_sidecar_destination_embedded">Eingebettet</string>
+    <string name="lyric_sidecar_destination_lrc">LRC-Datei</string>
+    <string name="lyric_sidecar_destination_ttml">TTML-Datei</string>
+    <string name="lyric_sidecar_destination_hint">Im Song-Ordner gespeichert; Audiodatei unverändert</string>
     <string name="lyric_sidecar_save_lrc">.LRC-Songtextdatei speichern</string>
     <string name="lyric_sidecar_save_ttml">.TTML-Songtextdatei speichern</string>
     <string name="lyric_sidecar_saved">Gespeichert: %1$s</string>

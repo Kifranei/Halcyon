@@ -1,9 +1,11 @@
 package com.ella.music.player
 
-import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
-import com.ella.music.data.model.Song
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.display.ExternalVocalTrack
+import com.ella.music.data.lyrics.display.toExternalLyricLine
+import com.ella.music.data.lyrics.display.withLineSpacing
+import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.Song
 import java.util.Locale
 
 internal object OPlusLyricPayload {
@@ -59,11 +61,13 @@ internal object OPlusLyricPayload {
     }
 
     private fun LyricLine.isOplusPreambleLine(song: Song): Boolean {
-        val primary = primaryOplusTextOrNull() ?: return false
-        val startMs = rawLyricStartMs()
+        val primary = toExternalLyricLine()?.primary ?: return false
+        val primaryText = primary.text.toOplusLrcTextOrNull() ?: return false
+        val startMs = primary.words.minOfOrNull { it.startMs }?.coerceAtLeast(0L)
+            ?: primary.startMs.coerceAtLeast(0L)
         if (startMs > OPLUS_PREAMBLE_MAX_TIME_MS) return false
 
-        val normalized = primary.trim()
+        val normalized = primaryText.trim()
         val lower = normalized.lowercase(Locale.ROOT)
         if (preambleCreditPattern.containsMatchIn(normalized)) return true
         if (
@@ -124,8 +128,9 @@ internal object OPlusLyricPayload {
 
     private fun List<LyricLine>.toOplusLrc(precision: TimestampPrecision = TimestampPrecision.Centi): String {
         return mapNotNull { line ->
-            val primaryText = line.primaryOplusTextOrNull() ?: return@mapNotNull null
-            line.timeMs.coerceAtLeast(0L) to primaryText
+            val primary = line.toExternalLyricLine()?.primary ?: return@mapNotNull null
+            val primaryText = primary.text.toOplusLrcTextOrNull() ?: return@mapNotNull null
+            primary.startMs.coerceAtLeast(0L) to primaryText
         }
             .sortedBy { it.first }
             .joinToString("\n") { (timeMs, text) ->
@@ -135,10 +140,12 @@ internal object OPlusLyricPayload {
 
     private fun List<LyricLine>.toOplusTranslationLyric(): String {
         return mapNotNull { line ->
-            val translation = line.translation.toOplusLrcTextOrNull()
-                ?.takeIf { it != line.primaryOplusTextOrNull() }
+            val primary = line.toExternalLyricLine()?.primary ?: return@mapNotNull null
+            val primaryText = primary.text.toOplusLrcTextOrNull() ?: return@mapNotNull null
+            val translation = primary.translation.toOplusLrcTextOrNull()
+                ?.takeIf { it != primaryText }
                 ?: return@mapNotNull null
-            line.timeMs.coerceAtLeast(0L) to translation
+            primary.startMs.coerceAtLeast(0L) to translation
         }
             .sortedBy { it.first }
             .joinToString("\n") { (timeMs, text) ->
@@ -149,14 +156,23 @@ internal object OPlusLyricPayload {
     private fun List<LyricLine>.toOplusRawLyric(): String {
         // Bridge 4.4 consumes translations from translationLyric. Repeating them in rawLyric
         // creates a second row at the same timestamp and can confuse line/translation matching.
-        return sortedBy { it.timeMs }.mapNotNull { it.toOplusRawMainLine() }
-            .joinToString("\n")
+        return mapNotNull { line ->
+            val primary = line.toExternalLyricLine()?.primary ?: return@mapNotNull null
+            val rawLine = line.toOplusRawMainLine(primary) ?: return@mapNotNull null
+            primary.startMs.coerceAtLeast(0L) to rawLine
+        }
+            .sortedBy { it.first }
+            .joinToString("\n") { it.second }
     }
 
-    private fun LyricLine.toOplusRawMainLine(): String? {
-        val primaryText = primaryOplusTextOrNull() ?: return null
-        val rawWords = primaryOplusWords()
-            .withLineSpacing(primaryText)
+    private fun LyricLine.toOplusRawMainLine(primary: ExternalVocalTrack): String? {
+        val primaryText = primary.text.toOplusLrcTextOrNull() ?: return null
+        val spacedWords = if (primaryText == primary.text) {
+            primary.wordsWithLineSpacing()
+        } else {
+            primary.words.withLineSpacing(primaryText)
+        }
+        val rawWords = spacedWords
             .asSequence()
             .mapNotNull { word ->
                 val text = word.text.toOplusRawWordTextOrNull() ?: return@mapNotNull null
@@ -169,17 +185,21 @@ internal object OPlusLyricPayload {
         if (rawWords.isEmpty()) {
             // Keep a real line-timed lane: the stable 4.4 renderer also uses rawLyric to enter
             // its styling/translation path. No word markers or synthetic word timing are added.
-            return "${timeMs.coerceAtLeast(0L).toOplusLrcTimestamp(precision = TimestampPrecision.Milli)}$primaryText"
+            return "${primary.startMs.coerceAtLeast(0L).toOplusLrcTimestamp(precision = TimestampPrecision.Milli)}$primaryText"
         }
 
         val builder = StringBuilder(primaryText.length + rawWords.size * 14)
-        builder.append(timeMs.coerceAtLeast(0L).toOplusLrcTimestamp(precision = TimestampPrecision.Milli))
+        builder.append(primary.startMs.coerceAtLeast(0L).toOplusLrcTimestamp(precision = TimestampPrecision.Milli))
         rawWords.forEach { word ->
             builder
                 .append(word.startMs.toOplusWordTimestamp())
                 .append(word.text)
         }
-        val lineEndMs = listOfNotNull(endMs, rawWords.maxOfOrNull { it.endMs })
+        val lineEndMs = listOfNotNull(
+            endMs.takeIf { text.isNotBlank() },
+            primary.endMs,
+            rawWords.maxOfOrNull { it.endMs }
+        )
             .maxOrNull()
             ?.takeIf { it > rawWords.last().startMs }
         if (lineEndMs != null) {
@@ -187,16 +207,6 @@ internal object OPlusLyricPayload {
         }
         return builder.toString()
     }
-
-    private fun LyricLine.rawLyricStartMs(): Long =
-        primaryOplusWords().minOfOrNull { it.startMs }?.coerceAtLeast(0L) ?: timeMs.coerceAtLeast(0L)
-
-    private fun LyricLine.primaryOplusTextOrNull(): String? =
-        text.toOplusLrcTextOrNull()
-            ?: backgroundText.toOplusLrcTextOrNull()
-
-    private fun LyricLine.primaryOplusWords(): List<LyricWord> =
-        if (text.toOplusLrcTextOrNull() != null) words else backgroundWords
 
     private fun String?.toOplusLrcTextOrNull(): String? {
         return this
@@ -248,34 +258,6 @@ internal object OPlusLyricPayload {
 
     private fun Long.toOplusWordTimestamp(): String =
         toOplusLrcTimestamp(TimestampPrecision.Milli).replace('[', '<').replace(']', '>')
-
-    private fun List<LyricWord>.withLineSpacing(lineText: String): List<LyricWord> {
-        if (isEmpty() || lineText.isBlank() || !lineText.any { it.isWhitespace() }) return this
-
-        val result = mutableListOf<LyricWord>()
-        var cursor = 0
-
-        forEachIndexed { index, word ->
-            val start = lineText.indexOf(word.text, startIndex = cursor)
-            if (start < 0) {
-                result += word
-                return@forEachIndexed
-            }
-
-            val end = start + word.text.length
-            val nextText = getOrNull(index + 1)?.text
-            val nextStart = if (nextText != null) lineText.indexOf(nextText, startIndex = end) else -1
-            val suffix = when {
-                nextStart > end -> lineText.substring(end, nextStart)
-                nextText == null && end < lineText.length -> lineText.substring(end)
-                else -> ""
-            }
-            result += word.copy(text = word.text + suffix)
-            cursor = end + suffix.length
-        }
-
-        return result.takeIf { it.size == size } ?: this
-    }
 
     private fun Song.oplusLyricSongId(): String = when {
         onlineSource.isNotBlank() && onlineId.isNotBlank() -> "$onlineSource:$onlineId"

@@ -81,7 +81,8 @@ class DesktopLyricBridge(private val context: Context) {
         interlude: com.ella.music.ui.player.AppleMusicInterlude? = null,
         /** Whether any line of the current lyric set carries secondary rows (#727). */
         songHasPronunciation: Boolean = false,
-        songHasTranslation: Boolean = false
+        songHasTranslation: Boolean = false,
+        showRuby: Boolean = true
     ) {
         val lyricLine = line ?: if (interlude != null) LyricLine(interlude.startMs, "", endMs = interlude.endMs) else return
         val payload = Intent(context, DesktopLyricService::class.java)
@@ -111,9 +112,47 @@ class DesktopLyricBridge(private val context: Context) {
             .putExtra(DesktopLyricService.EXTRA_BACKGROUND_WORD_TEXTS, lyricLine.backgroundWords.map { it.text }.toTypedArray())
             .putExtra(DesktopLyricService.EXTRA_BACKGROUND_WORD_STARTS, lyricLine.backgroundWords.map { it.startMs }.toLongArray())
             .putExtra(DesktopLyricService.EXTRA_BACKGROUND_WORD_ENDS, lyricLine.backgroundWords.map { it.endMs }.toLongArray())
+            .putExtra(DesktopLyricService.EXTRA_SHOW_RUBY, showRuby)
+            .putExtra(DesktopLyricService.EXTRA_HAS_EXPLICIT_RUBY, lyricLine.hasExplicitRuby)
+            .putExtra(
+                DesktopLyricService.EXTRA_WORD_RUBIES,
+                lyricLine.words.map { w -> w.ruby.joinToString("") { it.text } }.toTypedArray()
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_BACKGROUND_WORD_RUBIES,
+                lyricLine.backgroundWords.map { w -> w.ruby.joinToString("") { it.text } }.toTypedArray()
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_RUBY_SEGMENT_BASES,
+                lyricLine.rubySegments.map { it.baseText }.toTypedArray()
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_RUBY_SEGMENT_RUBIES,
+                lyricLine.rubySegments.map { it.rubyText }.toTypedArray()
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_BACKGROUND_RUBY_SEGMENT_BASES,
+                lyricLine.backgroundVocal?.rubySegments.orEmpty().map { it.baseText }.toTypedArray()
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_BACKGROUND_RUBY_SEGMENT_RUBIES,
+                lyricLine.backgroundVocal?.rubySegments.orEmpty().map { it.rubyText }.toTypedArray()
+            )
+            .putExtra(DesktopLyricService.EXTRA_BACKGROUND_BEFORE_PRIMARY, lyricLine.backgroundBeforePrimary)
+            .putExtra(
+                DesktopLyricService.EXTRA_BACKGROUND_PRONUNCIATION,
+                if (showPronunciation) lyricLine.backgroundVocal?.pronunciation.orEmpty() else ""
+            )
+            .putExtra(
+                DesktopLyricService.EXTRA_BACKGROUND_HAS_EXPLICIT_RUBY,
+                lyricLine.backgroundVocal?.hasExplicitRuby == true
+            )
+            .putExtra(DesktopLyricService.EXTRA_SOURCE_LINE_ID, lyricLine.sourceLineId.orEmpty())
+            .putExtra(DesktopLyricService.EXTRA_VOCAL_ID, lyricLine.vocalId.orEmpty())
         cacheLatestLyric(payload)
         if (!enabled || !canDrawOverlay() || DesktopLyricService.userHidden) return
-        val key = "${interlude?.startMs}:${lyricLine.timeMs}:${positionMs / POSITION_ANCHOR_INTERVAL_MS}:$showTranslation:$showPronunciation"
+        val stableId = "${lyricLine.sourceLineId.orEmpty()}:${lyricLine.vocalId.orEmpty()}:${lyricLine.text.hashCode()}:${lyricLine.backgroundText.orEmpty().hashCode()}"
+        val key = "${interlude?.startMs}:${lyricLine.timeMs}:$stableId:${positionMs / POSITION_ANCHOR_INTERVAL_MS}:$showTranslation:$showPronunciation:$showRuby"
         if (key == lastLineKey) return
         lastLineKey = key
         dispatchLyric(payload)

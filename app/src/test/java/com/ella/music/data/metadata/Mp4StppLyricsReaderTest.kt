@@ -1,9 +1,9 @@
 package com.ella.music.data.metadata
+import com.ella.music.data.lyrics.loadAndProjectTtml
 
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.hasLyricMetadata
 import com.ella.music.data.model.hasTtmlLyricMetadata
-import com.ella.music.data.parser.parseTtml
 import com.ella.music.data.repository.embeddedLyricsContent
 import com.ella.music.data.repository.looksLikeTtmlLyrics
 import com.ella.music.data.repository.toSongTagInfo
@@ -150,17 +150,17 @@ class Mp4StppLyricsReaderTest {
         val wrongRoot = """<ttx><body><p begin="1s">Not TTML</p></body></ttx>"""
         assertFalse(TtmlContentValidator.isValidTtmlLyrics(wrongRoot))
         assertFalse(wrongRoot.looksLikeTtmlLyrics())
-        assertNull(parseTtml(wrongRoot))
+        assertNull(loadAndProjectTtml(wrongRoot))
 
         val noBodyParagraph = """<tt><body></body></tt>"""
         assertFalse(TtmlContentValidator.isValidTtmlLyrics(noBodyParagraph))
         assertFalse(noBodyParagraph.looksLikeTtmlLyrics())
-        assertNull(parseTtml(noBodyParagraph))
+        assertNull(loadAndProjectTtml(noBodyParagraph))
 
         val namespacedNoDecl = """<tt itunes:timing="Line"><body><p begin="00:01.000">Hi</p></body></tt>"""
         assertTrue(TtmlContentValidator.isValidTtmlLyrics(namespacedNoDecl))
         assertTrue(namespacedNoDecl.looksLikeTtmlLyrics())
-        assertNotNull(parseTtml(namespacedNoDecl))
+        assertNotNull(loadAndProjectTtml(namespacedNoDecl))
     }
 
     @Test
@@ -170,7 +170,7 @@ class Mp4StppLyricsReaderTest {
         withTempFile(bytes, ".m4a") { file ->
             val extracted = Mp4StppLyricsReader.read(file)
             assertEquals(xml, extracted)
-            assertEquals("Hi", parseTtml(extracted!!)!!.lyrics.single().text)
+            assertEquals("Hi", loadAndProjectTtml(extracted!!)!!.lyrics.single().text)
         }
     }
 
@@ -373,7 +373,7 @@ class Mp4StppLyricsReaderTest {
         }
         assertEquals(1, reads)
         assertEquals(sampleTtml, result.ttmlLyrics)
-        val line = parseTtml(result.ttmlLyrics!!)!!.lyrics.single()
+        val line = loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single()
         assertEquals("Hello STPP", line.text)
         assertEquals(1000L, line.timeMs)
     }
@@ -386,7 +386,7 @@ class Mp4StppLyricsReaderTest {
                 error("Playable tag must skip STPP")
             }
             assertEquals(tag, result.ttmlLyrics)
-            val line = parseTtml(result.ttmlLyrics!!)!!.lyrics.single()
+            val line = loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single()
             assertEquals("Child", line.text)
             assertEquals(2000L, line.timeMs)
         }
@@ -403,7 +403,7 @@ class Mp4StppLyricsReaderTest {
         ) { error("Playable standard tag must skip STPP") }
         assertNull(result.lyrics)
         assertEquals(sampleTtml, result.ttmlLyrics)
-        assertEquals(1000L, parseTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
+        assertEquals(1000L, loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
     }
 
     @Test
@@ -419,7 +419,7 @@ class Mp4StppLyricsReaderTest {
             assertEquals(1, reads)
             assertEquals(lrc, result.lyrics)
             assertEquals(sampleTtml, result.ttmlLyrics)
-            assertEquals(1000L, parseTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
+            assertEquals(1000L, loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
         }
     }
 
@@ -431,7 +431,7 @@ class Mp4StppLyricsReaderTest {
             ttmlLyrics = "<tt><body><p>Untimed</p></body></tt>"
         ) { error("Playable tag must skip STPP") }
         assertEquals(sampleTtml, result.ttmlLyrics)
-        assertEquals(1000L, parseTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
+        assertEquals(1000L, loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
     }
 
     @Test
@@ -460,7 +460,7 @@ class Mp4StppLyricsReaderTest {
             null
         ) { error("Playable tag must skip STPP") }
         assertEquals(sampleTtml, result.ttmlLyrics)
-        assertEquals(1000L, parseTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
+        assertEquals(1000L, loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single().timeMs)
     }
 
     @Test
@@ -480,7 +480,7 @@ class Mp4StppLyricsReaderTest {
                 withTempFile(bytes, ".m4a") { file ->
                     val result = Mp4StppLyricsReader.read(file)
                     assertEquals(fallbackTtml, result)
-                    val line = parseTtml(result!!)!!.lyrics.single()
+                    val line = loadAndProjectTtml(result!!)!!.lyrics.single()
                     assertEquals("Valid Fallback", line.text)
                     assertEquals(2000L, line.timeMs)
                 }
@@ -516,7 +516,7 @@ class Mp4StppLyricsReaderTest {
         for (xml in listOf(untimed, invalidTime)) {
             assertFalse(TtmlContentValidator.isValidTtmlLyrics(xml))
             assertFalse(xml.looksLikeTtmlLyrics())
-            assertNull(parseTtml(xml))
+            assertNull(loadAndProjectTtml(xml))
         }
     }
 
@@ -527,7 +527,7 @@ class Mp4StppLyricsReaderTest {
             error("Partially playable tag must skip STPP")
         }
         assertEquals(tag, result.ttmlLyrics)
-        val line = parseTtml(result.ttmlLyrics!!)!!.lyrics.single()
+        val line = loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single()
         assertEquals("Playable", line.text)
         assertEquals(3000L, line.timeMs)
     }
@@ -539,7 +539,7 @@ class Mp4StppLyricsReaderTest {
             error("Timed background must skip STPP")
         }
         assertEquals(tag, result.ttmlLyrics)
-        val line = parseTtml(result.ttmlLyrics!!)!!.lyrics.single()
+        val line = loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single()
         assertEquals("Background", line.backgroundText)
         assertEquals(4000L, line.timeMs)
     }
@@ -684,7 +684,7 @@ class Mp4StppLyricsReaderTest {
             val extracted = Mp4StppLyricsReader.read(file)
             assertEquals(sampleTtml, extracted)
 
-            val parsed = parseTtml(extracted!!)
+            val parsed = loadAndProjectTtml(extracted!!)
             assertNotNull(parsed)
             assertEquals(1, parsed!!.lyrics.size)
             assertEquals("Hello STPP", parsed.lyrics.first().text)

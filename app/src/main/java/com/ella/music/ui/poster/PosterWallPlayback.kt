@@ -46,6 +46,7 @@ internal fun PosterPlayerLyrics(
     val playWhenReady by playerViewModel.playWhenReady.collectAsState()
     val translation by playerViewModel.showLyricTranslation.collectAsState()
     val pronunciation by playerViewModel.showLyricPronunciation.collectAsState()
+    val showRuby by playerViewModel.showLyricRuby.collectAsState()
     val hasLyrics = remember(lyrics) { lyrics.any { it.hasMiniLyric() } }
     val openLyrics = {
         playerViewModel.setShowLyrics(true)
@@ -61,6 +62,7 @@ internal fun PosterPlayerLyrics(
                 currentIndex = index,
                 showTranslation = translation,
                 showPronunciation = pronunciation,
+                showRuby = showRuby,
                 currentPositionMs = position,
                 isPlaying = playing,
                 isPaused = !playing && !playWhenReady,

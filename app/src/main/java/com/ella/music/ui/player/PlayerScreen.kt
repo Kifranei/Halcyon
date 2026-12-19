@@ -215,6 +215,8 @@ fun PlayerScreen(
     val showLyrics by playerViewModel.showLyrics.collectAsState()
     val showLyricTranslation by playerViewModel.showLyricTranslation.collectAsState()
     val showLyricPronunciation by playerViewModel.showLyricPronunciation.collectAsState()
+    val showLyricRuby by playerViewModel.showLyricRuby.collectAsState()
+    val songHasLyricRuby by playerViewModel.songHasLyricRuby.collectAsState()
     val lyricPageKeepScreenOn = playerSettings.lyricPageKeepScreenOn
     val appleMusicLyricsWordLift = playerSettings.appleMusicLyricsWordLift
     val lyricPerspectiveEffect = playerSettings.lyricPerspectiveEffect
@@ -792,6 +794,8 @@ fun PlayerScreen(
                         miniLyricLine = miniLyricLine,
                         showLyricTranslation = showLyricTranslation,
                         showLyricPronunciation = showLyricPronunciation,
+                        showLyricRuby = showLyricRuby,
+                        songHasLyricRuby = songHasLyricRuby,
                         lyricPageKeepScreenOn = lyricPageKeepScreenOn,
                         appleMusicLyricsWordLift = appleMusicLyricsWordLift,
                         lyricFormatAvailability = lyricFormatAvailability,
@@ -914,6 +918,8 @@ fun PlayerScreen(
                         currentPosition = currentPosition,
                         showLyricTranslation = showLyricTranslation,
                         showLyricPronunciation = showLyricPronunciation,
+                        showLyricRuby = showLyricRuby,
+                        songHasLyricRuby = songHasLyricRuby,
                         lyricPageKeepScreenOn = lyricPageKeepScreenOn,
                         appleMusicLyricsWordLift = appleMusicLyricsWordLift,
                         lyricFormatAvailability = lyricFormatAvailability,
@@ -1039,6 +1045,7 @@ fun PlayerScreen(
                 currentLyricIndex = currentLyricIndex,
                 showTranslation = showLyricTranslation,
                 showPronunciation = showLyricPronunciation,
+                showRuby = showLyricRuby,
                 fontFamily = lyricFontFamily,
                 translationFontFamily = lyricTranslationFontFamily,
                 fontPath = effectiveLyricFontPath,

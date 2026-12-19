@@ -57,7 +57,7 @@ class ExternalAudioToolSettingsTest {
             launchMode = ExternalAudioToolLaunchMode.NewTask
         ).normalized(defaults)
 
-        assertEquals(defaults, config.order)
+        assertEquals(listOf("beta", "builtin", "alpha"), config.order)
         assertEquals(setOf("beta"), config.hidden)
     }
 

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lyric_sidecar_destination_title">الحفظ في</string>
-    <string name="lyric_sidecar_destination_embedded">الكتابة في ملف الأغنية</string>
-    <string name="lyric_sidecar_destination_lrc">حفظ كملف ‎.LRC خارجي</string>
-    <string name="lyric_sidecar_destination_ttml">حفظ كملف ‎.TTML خارجي</string>
-    <string name="lyric_sidecar_destination_hint">يُحفظ كملف كلمات بالاسم نفسه في مجلد الأغنية. لا يتم تعديل الملف الصوتي، لذا يبقى تاريخ التعديل كما هو.</string>
+    <string name="lyric_sidecar_destination_embedded">مضمّن</string>
+    <string name="lyric_sidecar_destination_lrc">ملف LRC</string>
+    <string name="lyric_sidecar_destination_ttml">ملف TTML</string>
+    <string name="lyric_sidecar_destination_hint">يُحفظ بجانب الأغنية دون تعديل الملف الصوتي</string>
     <string name="lyric_sidecar_save_lrc">حفظ ملف كلمات ‎.LRC</string>
     <string name="lyric_sidecar_save_ttml">حفظ ملف كلمات ‎.TTML</string>
     <string name="lyric_sidecar_saved">تم الحفظ: %1$s</string>

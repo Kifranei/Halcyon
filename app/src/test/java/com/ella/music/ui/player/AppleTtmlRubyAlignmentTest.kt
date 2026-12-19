@@ -1,8 +1,8 @@
 package com.ella.music.ui.player
+import com.ella.music.data.lyrics.loadAndProjectTtml
 
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
-import com.ella.music.data.parser.parseTtml
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -13,7 +13,7 @@ class AppleTtmlRubyAlignmentTest {
     private val ttml = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word" xml:lang="ja"><head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="ja-Latn"><text for="L2"><span begin="25.165" end="26.056" xmlns="http://www.w3.org/ns/ttml">nan</span><span begin="26.056" end="26.917" xmlns="http://www.w3.org/ns/ttml">te</span> <span begin="26.917" end="27.840" xmlns="http://www.w3.org/ns/ttml">suko</span><span begin="27.840" end="28.365" xmlns="http://www.w3.org/ns/ttml">shi</span></text></transliteration></transliterations></iTunesMetadata></metadata></head><body><div><p begin="25.165" end="28.365" itunes:key="L2" ttm:agent="v1"><span begin="25.165" end="26.056">なん</span><span begin="26.056" end="26.917">て</span><span begin="26.917" end="27.840">少</span><span begin="27.840" end="28.365">し</span></p></div></body></tt>"""
 
     @Test fun wholeWordReadingsStayOnTheirWords() {
-        val line = parseTtml(ttml)!!.lyrics.single { it.words.isNotEmpty() }
+        val line = loadAndProjectTtml(ttml)!!.lyrics.single { it.words.isNotEmpty() }
         assertEquals(listOf("なん", "て", "少", "し"), line.words.map { it.text.trim() })
         assertTrue(rubySpansAlignWithWords(line.words, line.pronunciationWords))
         val rubies = rubiesForTimedWords(line.words, line.pronunciationWords, "")
@@ -21,7 +21,7 @@ class AppleTtmlRubyAlignmentTest {
     }
 
     @Test fun splitCharactersStillUsedWhenReadingsDoNotAlign() {
-        val line = parseTtml(ttml)!!.lyrics.single { it.words.isNotEmpty() }
+        val line = loadAndProjectTtml(ttml)!!.lyrics.single { it.words.isNotEmpty() }
         val single = listOf(line.pronunciationWords.first().copy(endMs = line.words.last().endMs, text = "nantesukoshi"))
         assertTrue(!rubySpansAlignWithWords(line.words, single))
     }
@@ -43,7 +43,7 @@ class AppleTtmlRubyAlignmentTest {
     }
 
     // Exact word and reading spans from the supplied Hallelujah FLAC, including Latin "So".
-    private fun hallelujahLine() = parseTtml("""
+    private fun hallelujahLine() = loadAndProjectTtml("""
         <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
           <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
             <transliterations><transliteration xml:lang="en-Latn"><text for="L19">
@@ -156,7 +156,7 @@ internal fun punctuatedLatinRubyLines(inlinePronunciation: Boolean = false): Lis
         val reading = if (inlinePronunciation) "<span ttm:role=\"x-roman\">${readings[index]}</span>" else ""
         "<p begin=\"${words.first().startMs}ms\" end=\"${words.last().endMs}ms\" itunes:key=\"L$index\">$spans$reading</p>"
     }.joinToString("")
-    return parseTtml("<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\" " +
+    return loadAndProjectTtml("<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\" " +
         "xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\" itunes:timing=\"Word\">" +
         "$metadata<body><div>$paragraphs</div></body></tt>")!!.lyrics
 }

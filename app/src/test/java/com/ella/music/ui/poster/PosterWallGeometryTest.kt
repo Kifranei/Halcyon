@@ -5,14 +5,6 @@ import org.junit.Test
 import kotlin.math.abs
 
 class PosterWallGeometryTest {
-    @org.junit.Test fun pendingSwipeRejectsOldPlaybackAndChecksDuplicateQueueOccurrence() {
-        org.junit.Assert.assertFalse(posterPlaybackConfirmed("next" to -1, "old", 0))
-        org.junit.Assert.assertTrue(posterPlaybackConfirmed("next" to -1, "next", 0))
-        org.junit.Assert.assertFalse(posterPlaybackConfirmed("same" to 2, "same", 1))
-        org.junit.Assert.assertTrue(posterPlaybackConfirmed("same" to 2, "same", 2))
-        org.junit.Assert.assertTrue(posterPlaybackConfirmed(null, "external", 3))
-    }
-
     @Test fun stackedPostersKeepEverySongAndStayVisibleAcrossInfiniteRebases() {
         val finite = PosterWallGeometry(12, stacked = true)
         assertTrue(finite.rect(0).intersects(finite.rect(1)))

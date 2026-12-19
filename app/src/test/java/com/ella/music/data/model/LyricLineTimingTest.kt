@@ -34,18 +34,24 @@ class LyricLineTimingTest {
         assertEquals(2_800L, line.primaryEndMs(nextLineStartMs = 3_000L))
     }
 
+    /**
+     * explicit-end TTML background-only lines (e.g. split multi-background vocals
+     * that span across the start of the next line) must retain their explicit end timestamp rather
+     * than being truncated at `nextLineStartMs`.
+     */
     @Test
-    fun primaryEndClampsBackgroundOnlyLineToNextLineStartWhenItOverlaps() {
+    fun primaryEndPreservesExplicitEndForBackgroundOnlyTtmlLineWhenItOverlapsNextLine() {
         val line = LyricLine(
             timeMs = 0L,
             text = "",
             backgroundText = "ah",
+            backgroundStartMs = 0L,
             backgroundEndMs = 5_000L,
             endMs = 5_000L,
             isTtml = true
         )
 
-        assertEquals(3_000L, line.primaryEndMs(nextLineStartMs = 3_000L))
+        assertEquals(5_000L, line.primaryEndMs(nextLineStartMs = 3_000L))
     }
 
     @Test

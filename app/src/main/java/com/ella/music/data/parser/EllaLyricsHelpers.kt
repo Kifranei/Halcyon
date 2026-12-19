@@ -45,7 +45,7 @@ internal fun String.cleanLyricSecondaryText(): String =
         .trim()
 
 internal fun String.isIgnorableLyricText(): Boolean =
-    isBlank() || isMusicSymbolOnly() || EllaLyricsParser.isPlaceholderOnlyLine(this) || lrcGenericMetaPattern.matches(cleanLyricText())
+    isBlank() || isMusicSymbolOnly() || LyricTextFilters.isPlaceholderOnlyLine(this) || lrcGenericMetaPattern.matches(cleanLyricText())
 
 internal fun String.decodeHtmlCompat(): String =
     // Html.fromHtml drops leading/standalone whitespace even for plain text. Timed words

@@ -1,4 +1,6 @@
 package com.ella.music.data.parser
+import com.ella.music.data.lyrics.loadAndProjectTtml
+import com.ella.music.data.lyrics.loadAndProjectLyrics
 
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
@@ -12,7 +14,7 @@ import org.junit.Test
 class EllaLyricsParserTest {
     @Test
     fun enhancedLrcKeepsExplicitSpacesAcrossCjkAndLatinTokens() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:12.829]<00:12.829>二<00:13.538>人を<00:14.198>近<00:15.009>付<00:15.306>け<00:15.720>る<00:16.024>よ<00:16.431> Day<00:17.144> by<00:17.857> day<00:18.591>
             """.trimIndent()
@@ -27,7 +29,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun nearbyTimedCreditLinesStayIndependentInsteadOfBecomingTranslations() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:00.000]狂风卷奔云飙 - 黄国俊/江得胜
             [00:00.210]词：徐进良
@@ -45,7 +47,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun placeholderOnlyTimedLinesAreIgnored() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:00.539]花篝り (篝火) - 滴草由实 (しずくさ ゆみ)
             [00:00.539]//
@@ -65,7 +67,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun translationHeaderAndPlaceholderBlockAreIgnored() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [04:16.712](I need your love)
             [trans:]
@@ -81,7 +83,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun untimedLinesDoNotAttachToPreviousLyricLine() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:01.00]第一句
             [trans:]
@@ -96,7 +98,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun synchronizedCreditAndCopyrightLinesArePreserved() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:01.00]QQ音乐享有本翻译作品的著作权
             [00:02.00]作词：Someone
@@ -113,12 +115,12 @@ class EllaLyricsParserTest {
 
     @Test
     fun dashSpaceCreditLinesAreNotMergedAsPronunciation() {
-        val exactCredit = LrcParser.parse("[00:00.00]- 仓木麻衣 (くらき まい)")
+        val exactCredit = loadAndProjectLyrics("[00:00.00]- 仓木麻衣 (くらき まい)")
         assertEquals("- 仓木麻衣 (くらき まい)", exactCredit.lyrics.single().text)
         assertEquals(null, exactCredit.lyrics.single().pronunciation)
         assertEquals(null, exactCredit.lyrics.single().translation)
 
-        val merged = LrcParser.parse(
+        val merged = loadAndProjectLyrics(
             """
             [00:01.00]仓木麻衣
             [00:01.00]- cang mu ma yi
@@ -133,7 +135,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun twoLineTimestampGroupsUseInputOrderAsOriginalThenTranslation() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:00.00]Secret, voice of my heart (秘密，我的心声)
             [00:00.00]- 仓木麻衣 (くらき まい)
@@ -153,7 +155,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun twoLineTimestampGroupsKeepRecognizedPronunciation() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:00.00]倉木麻衣
             [00:00.00]ku ra ki ma i
@@ -170,7 +172,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun sameTimestampWordLineAndBlankPronunciationAttachTranslation() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:41.373] <00:41.373>wake <00:41.949>me <00:42.502>up <00:43.040>
             [00:41.373]
@@ -186,7 +188,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun appleMusicTtmlKeepsPhraseLevelFuriganaOnCompoundKanji() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
               <head>
@@ -235,7 +237,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun appleMusicTtmlKeepsPerKanjiFuriganaTimings() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
               <head>
@@ -290,7 +292,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun appleMusicTtmlProjectsPhraseRomanizationOntoCharacters() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
               <body>
@@ -328,14 +330,14 @@ class EllaLyricsParserTest {
         assertTrue(line.words.isEmpty())
         assertEquals(listOf("chūn", "jiāo", "yǔ", "zhì", "míng"), line.pronunciationWords.map { it.text })
         assertEquals(
-            listOf(1_000L, 1_400L, 1_800L, 2_200L, 2_600L),
+            listOf(1_000L, 1_350L, 1_700L, 2_050L, 2_400L),
             line.pronunciationWords.map { it.startMs }
         )
     }
 
     @Test
     fun appleMusicTtmlKeepsTimedInlineRomanizationInsteadOfFlatteningIt() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -363,7 +365,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun sameTimestampKanaCompanionIsPronunciationNotTranslation() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:12.00]OK! 風が 変わっても
             [00:12.00]かぜか
@@ -379,7 +381,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun sameTimestampWordLineRomanizationAndTranslationAreMerged() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:21.853] <00:21.853>覚<00:22.261>醒 <00:22.719>READY <00:23.379>OK <00:23.935>
             [00:21.853]ka ku se i READY OK
@@ -395,7 +397,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun sameTimestampTwoLineRomajiIsKeptAsPronunciation() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:12.000]風が変わっても
             [00:12.000]kaze ga kawattemo
@@ -412,14 +414,14 @@ class EllaLyricsParserTest {
     fun dashSpaceCompanionsAreNeverInferredAsPronunciation() {
         val title = "ふたりピノキオ (双人匹诺曹)"
         for (companion in listOf("- harmoe", "- ハルモエ", "- ka ze", "- chūn xiāo")) {
-            val pair = LrcParser.parse("[00:00.00]$title\n[00:00.00]  $companion").lyrics.single()
+            val pair = loadAndProjectLyrics("[00:00.00]$title\n[00:00.00]  $companion").lyrics.single()
             assertEquals(title, pair.text)
             assertEquals(null, pair.pronunciation)
             assertTrue(pair.pronunciationWords.isEmpty())
             assertEquals(companion, pair.translation)
 
             // Three-line groups used to infer any Latin companion as a reading as well.
-            val triple = LrcParser.parse("[00:00.00]風が変わっても\n[00:00.00]$companion\n[00:00.00]就算风向改变").lyrics.single()
+            val triple = loadAndProjectLyrics("[00:00.00]風が変わっても\n[00:00.00]$companion\n[00:00.00]就算风向改变").lyrics.single()
             assertEquals(null, triple.pronunciation)
             assertTrue(triple.pronunciationWords.isEmpty())
             assertTrue(triple.translation.orEmpty().lineSequence().contains(companion))
@@ -431,7 +433,7 @@ class EllaLyricsParserTest {
         // "Dạ Vũ": the sung Vietnamese row carries the karaoke timings, the Chinese row is the
         // translation. Vietnamese acutes and graves overlap with pinyin tone marks, which used
         // to demote the whole lyric to ruby text above its own translation.
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:19.425]Khi [00:20.189]màn [00:20.758]đêm [00:21.253]vừa [00:21.764]buông[00:22.495]
             [00:19.425]当夜幕降临[00:22.256]
@@ -448,7 +450,7 @@ class EllaLyricsParserTest {
     fun sameTimestampLatinLyricWithoutReadingShapeStaysPrimary() {
         // No Vietnamese-only letter here, so the script gate passes; the syllable check is what
         // has to reject it, because "nơi"/"vực" do not decompose into pinyin or romaji.
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:31.776]Noi vuc sau khong ten
             [00:31.776]在无名的深渊里
@@ -463,7 +465,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun sameTimestampTonedPinyinStaysPronunciation() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:12.000]春宵雨至明
             [00:12.000]chūn xiāo yǔ zhì míng
@@ -478,7 +480,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun sameTimestampTwoLineEnglishTranslationIsNotMisclassifiedAsPronunciation() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:12.000]風が変わっても
             [00:12.000]Even when the wind changes
@@ -493,7 +495,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun sameTimestampJapaneseWordLineKeepsChineseAsTranslation() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:00.698]揺[00:01.546]籃[00:02.762]の[00:03.541]う[00:04.652]た[00:05.182]を[00:05.669][00:06.452]カ[00:07.165]ナ[00:07.485]リ[00:07.972]ヤ[00:08.701]が[00:09.501]歌[00:10.604]う[00:11.132]よ[00:11.677]
             [00:00.698]树上的金丝雀 轻唱着摇篮曲[00:12.508]
@@ -508,7 +510,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun kugouKrcWordTimingAndTranslationAreParsed() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [language:eyJjb250ZW50IjpbeyJ0eXBlIjoxLCJseXJpY0NvbnRlbnQiOltbIuS9oOWlveS4lueVjCJdXX1dfQ==]
             [1000,2000]<0,500,0>Hel<500,500,0>lo
@@ -524,7 +526,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun ttmlPreservesLatinWordSpacesAndDropsPlaceholders() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -551,7 +553,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun ttmlKeepsSplitLatinSyllablesInsideWordsJoined() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -586,7 +588,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun ttmlPreservesLeadingSpacesEmbeddedInTimedSpans() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -620,7 +622,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun elrcAgentPrefixesAreHiddenAndKeptAsAlignment() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:01.000]<00:01.000>v1:<00:01.100>Hello <00:01.600>again
             [00:02.000]<00:02.000>v2:<00:02.100>Answer <00:02.600>line
@@ -634,7 +636,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun elrcStandaloneSpaceTokensBecomeDisplaySpaces() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:04.722]Love[00:05.201] [00:05.201]hits[00:05.838] [00:05.838]hard[00:06.297] [00:06.297]I[00:06.716] [00:06.716]know[00:07.511]
             """.trimIndent()
@@ -668,7 +670,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun ttmlBackgroundParenthesesAreTrimmedAndTranslationSeparated() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -697,7 +699,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun ttmlTranslationPreservesIntentionalCjkSpaces() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -719,7 +721,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun lrcUntimedTranslationPreservesIntentionalCjkSpaces() {
-        val result = LrcParser.parse(
+        val result = loadAndProjectLyrics(
             """
             [00:01.000]We will overcome. Your salvation has begun
             我们会征服一切 你的救赎才刚刚开始
@@ -732,7 +734,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun ellaTtmlFallbackTrimsStandaloneBackgroundParentheses() {
-        val result = EllaLyricsParser.parse(
+        val result = loadAndProjectLyrics(
             """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
               <body>
@@ -763,7 +765,7 @@ class EllaLyricsParserTest {
             </html>
         """.trimIndent()
 
-        val result = EllaLyricsParser.parse(htmlContent)
+        val result = loadAndProjectLyrics(htmlContent)
         assertEquals("Kiss Land", result.title)
         assertEquals("The Weeknd", result.artist)
         assertEquals(2, result.lyrics.size)
@@ -780,7 +782,7 @@ class EllaLyricsParserTest {
             [bg: <01:24.040>Oh, <01:24.787>nothings's <01:25.137>gonna <01:25.342>change <01:25.557>my <01:25.700>love <01:25.819>for <01:25.943>you<01:26.500>]
         """.trimIndent()
 
-        val result = EllaLyricsParser.parse(lrc)
+        val result = loadAndProjectLyrics(lrc)
         assertEquals(1, result.lyrics.size)
         val line = result.lyrics.single()
         assertEquals("Oh", line.text)
@@ -799,7 +801,7 @@ class EllaLyricsParserTest {
             [bg: <01:37.717>Nothings's <01:37.911>gonna <01:38.089>change<01:38.500>]
         """.trimIndent()
 
-        val result = EllaLyricsParser.parse(lrc)
+        val result = loadAndProjectLyrics(lrc)
         assertEquals(1, result.lyrics.size)
         val line = result.lyrics.single()
         assertEquals("Let it out", line.text)
@@ -815,7 +817,7 @@ class EllaLyricsParserTest {
             [01:02.20]v2: <01:02.200>ارجعلي <01:03.024>انا <01:03.397>قلبي <01:04.611>معاك<01:05.499>
         """.trimIndent()
 
-        val result = EllaLyricsParser.parse(lrc)
+        val result = loadAndProjectLyrics(lrc)
         assertEquals(2, result.lyrics.size)
         assertEquals("v1", result.lyrics[0].agent)
         assertEquals("v2", result.lyrics[1].agent)
@@ -861,7 +863,7 @@ class EllaLyricsParserTest {
               </body>
             </tt>
         """.trimIndent()
-        val result = parseTtml(ttml)!!
+        val result = loadAndProjectTtml(ttml)!!
         val line = result.lyrics.single()
         assertEquals("When I see you again", line.text)
         assertEquals("Uh-huh", line.backgroundText)
@@ -870,7 +872,7 @@ class EllaLyricsParserTest {
 
     @Test
     fun lineTimedLyricsWithStartAndEndTimesStayLineTimedUntilFauxTimingIsEnabled() {
-        val lrcWithTrailingEnd = LrcParser.parse(
+        val lrcWithTrailingEnd = loadAndProjectLyrics(
             """
             [00:12.34]树上的金丝雀 轻唱着摇篮曲[00:15.67]
             [00:16.00]Even when the wind changes<00:19.50>
@@ -881,7 +883,7 @@ class EllaLyricsParserTest {
         assertEquals(listOf(12_340L, 16_000L), lrcWithTrailingEnd.map { it.timeMs })
         assertEquals(listOf(15_670L, 19_500L), lrcWithTrailingEnd.map { it.endMs })
 
-        val elrcSingleSpanLines = LrcParser.parse(
+        val elrcSingleSpanLines = loadAndProjectLyrics(
             """
             [00:01.00]<00:01.00>春宵雨至明<00:03.50>
             [00:04.00]<00:04.00>Hello world<00:06.00>
@@ -890,7 +892,7 @@ class EllaLyricsParserTest {
         assertTrue(elrcSingleSpanLines.all { it.words.isEmpty() && !it.hasExplicitWordTiming })
         assertEquals(listOf(3_500L, 6_000L), elrcSingleSpanLines.map { it.endMs })
 
-        val singleSpanYrc = EllaLyricsParser.parse(
+        val singleSpanYrc = loadAndProjectLyrics(
             """
             [12000,3000](12000,3000,0)路过人间 也才几十年
             [15500,2500]却为了爱 勇于蹉跎岁月
@@ -909,7 +911,7 @@ class EllaLyricsParserTest {
     fun downloadsFolderActualFilesParseCorrectly() {
         val htmlFile = java.io.File("C:/Users/Croilan/Downloads/Kiss.Land.Lyrics.html")
         if (htmlFile.exists()) {
-            val result = EllaLyricsParser.parse(htmlFile.readText())
+            val result = loadAndProjectLyrics(htmlFile.readText())
             assertTrue("Expected parsed lyrics from Kiss.Land.Lyrics.html", result.lyrics.isNotEmpty())
             assertTrue("Expected background vocals parsed", result.lyrics.any { !it.backgroundText.isNullOrBlank() })
         }

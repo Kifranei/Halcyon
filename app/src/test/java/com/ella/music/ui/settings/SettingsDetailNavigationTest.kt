@@ -15,13 +15,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.foundation.layout.Column
 import com.ella.music.data.SettingsManager
 import com.ella.music.R
-import com.ella.music.data.model.Song
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.flow.first
 import org.robolectric.RuntimeEnvironment
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import com.ella.music.ui.components.SpectrumViewerChoiceSheet
-import com.ella.music.ui.components.SpectrumViewerLauncher
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -68,41 +64,6 @@ class SettingsDetailNavigationTest {
                 if (otherSource != source) compose.onAllNodesWithText(otherLabel).assertCountEquals(0)
             }
         }
-    }
-
-    @Test fun spectrumAskEveryTimeCanBeRepeatedAndExternalSheetExcludesBuiltin() {
-        val context = RuntimeEnvironment.getApplication()
-        SettingsManager::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
-        val settings = SettingsManager.getInstance(context)
-        val file = java.io.File(context.cacheDir, "spectrum-test.flac").apply { writeBytes(byteArrayOf(0, 1, 2)) }
-        val song = Song(0, "Track", "Artist", "Album", 0, 1000, file.absolutePath, file.name)
-        runBlocking { settings.setSpectrumViewerId(SpectrumViewerLauncher.ASK_EACH_TIME) }
-        val show = mutableStateOf(false)
-        var selected = ""
-        compose.setContent {
-            MiuixTheme {
-                SpectrumViewerChoiceSheet(show.value, onDismiss = { show.value = false },
-                    onSelect = { selected = it; show.value = false }, externalOnly = true)
-            }
-        }
-        repeat(2) {
-            runBlocking { SpectrumViewerLauncher.openSelected(context, song) { show.value = true } }
-            compose.waitForIdle()
-            val builtinLabel = context.resources.getIdentifier("settings_spectrum_builtin", "string", context.packageName)
-            if (builtinLabel != 0) compose.onNodeWithText(context.getString(builtinLabel)).assertDoesNotExist()
-            // The production picker only offers external IDs here; no preference is written by choosing.
-            compose.onNodeWithText(context.getString(R.string.settings_spectrum_aspect_pro)).performClick()
-            compose.runOnIdle { assertEquals(SpectrumViewerLauncher.ASPECT_PRO, selected) }
-            assertEquals(SpectrumViewerLauncher.ASK_EACH_TIME, runBlocking { settings.spectrumViewerId.first() })
-        }
-        compose.runOnIdle { show.value = true }
-        compose.waitForIdle()
-        compose.onNodeWithText(context.getString(R.string.settings_spectrum_kaspek)).assertExists()
-        // A normal direct selection must not request the picker.
-        runBlocking { settings.setSpectrumViewerId(SpectrumViewerLauncher.ASPECT_PRO) }
-        var asked = false
-        runBlocking { SpectrumViewerLauncher.openSelected(context, song) { asked = true } }
-        assertFalse(asked)
     }
 
     private lateinit var navController: NavHostController

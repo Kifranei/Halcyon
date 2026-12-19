@@ -34,7 +34,7 @@ internal class MainViewModelAiCoordinator(
         val lyricSourceMode = settingsManager.lyricSourceMode.first()
         val tagInfo = repository.getSongTagInfo(song)
         val audioInfo = runCatching { repository.getAudioInfo(song) }.getOrNull()
-        val lyrics = repository.getLyrics(song, lyricSourceMode)
+        val loadedLyrics = repository.getLoadedLyrics(song, lyricSourceMode)
         songInterpreter.interpret(
             config = openAiConfig(),
             input = OpenAiSongInterpretationInput(
@@ -42,7 +42,7 @@ internal class MainViewModelAiCoordinator(
                 tagInfo = tagInfo,
                 audioInfo = audioInfo,
                 audioInfoText = audioInfo?.let { detailedAudioInfo(it) }.orEmpty(),
-                lyrics = lyrics
+                lyricDocument = loadedLyrics?.document
             )
         )
     }

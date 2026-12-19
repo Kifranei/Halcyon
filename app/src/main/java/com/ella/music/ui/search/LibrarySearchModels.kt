@@ -5,9 +5,14 @@ import androidx.compose.runtime.saveable.Saver
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.decodeNeteaseKey
+import com.ella.music.data.lyrics.document.LoadedLyrics
+import com.ella.music.data.lyrics.document.LyricDocument
+import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.model.Album
 import com.ella.music.data.model.Artist
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.parser.cleanLyricSecondaryText
+import com.ella.music.data.parser.cleanLyricText
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.SongTagInfo
 import com.ella.music.data.model.UserPlaylist
@@ -344,6 +349,43 @@ private fun MutableList<SongSearchMatch>.addMatch(type: SearchSongMatchType, val
     val trimmed = value.trim()
     if (trimmed.isNotBlank() && trimmed.contains(query, ignoreCase = true)) {
         add(SongSearchMatch(type, type.labelRes, trimmed))
+    }
+}
+
+internal fun LoadedLyrics.firstMatchingLyricSnippet(query: String): String? =
+    document.firstMatchingLyricSnippet(query)
+
+internal fun LyricDocument.firstMatchingLyricSnippet(query: String): String? {
+    val target = query.trim()
+    if (target.isBlank()) return null
+    return lines.asSequence()
+        .flatMap { line ->
+            sequence {
+                line.primary?.let { yieldAll(it.searchableTexts()) }
+                line.backgrounds.forEach { bg -> yieldAll(bg.searchableTexts()) }
+            }
+        }
+        .map { it.trim() }
+        .filter { it.isNotBlank() && it.contains(target, ignoreCase = true) }
+        .firstOrNull()
+        ?.compactSearchSnippet(target)
+}
+
+private fun Vocal.searchableTexts(): Sequence<String> = sequence {
+    yield(fullText().cleanLyricText())
+    translations.forEach { track ->
+        yield(track.fullText().cleanLyricSecondaryText())
+    }
+    transliterations.forEach { track ->
+        yield(track.fullText().cleanLyricSecondaryText())
+    }
+    if (hasRuby()) {
+        val rubyText = units.asSequence()
+            .flatMap { it.rubies.asSequence() }
+            .map { it.text }
+            .joinToString("")
+            .cleanLyricSecondaryText()
+        if (rubyText.isNotBlank()) yield(rubyText)
     }
 }
 

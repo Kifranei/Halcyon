@@ -589,6 +589,8 @@
 
     .lyric-line.is-background { font-size: clamp(16px, 1.8vw, 22px); font-weight: 600; }
     .lyric-main, .lyric-secondary, .lyric-pronunciation { display: block; }
+    .lyric-word ruby { ruby-position: over; }
+    .lyric-word rt { font-size: .48em; font-weight: 500; color: #b8b9c6; -webkit-text-fill-color: #b8b9c6; }
     .lyric-secondary { margin-top: 4px; color: #b8b9c6; font-size: .57em; font-weight: 500; }
     .lyric-pronunciation { margin-top: 3px; color: #9092a3; font-size: .5em; font-weight: 500; }
     .lyrics-empty {
@@ -1173,7 +1175,16 @@ function renderLyrics(lines) {
         wordSpan.className = 'lyric-word';
         wordSpan.dataset.start = String(word.startMs);
         wordSpan.dataset.end = String(word.endMs);
-        wordSpan.textContent = word.text;
+        if (word.ruby) {
+          const rubyEl = document.createElement('ruby');
+          rubyEl.append(document.createTextNode(word.text));
+          const rtEl = document.createElement('rt');
+          rtEl.textContent = word.ruby;
+          rubyEl.append(rtEl);
+          wordSpan.append(rubyEl);
+        } else {
+          wordSpan.textContent = word.text;
+        }
         main.append(wordSpan);
       });
     } else {
@@ -1186,6 +1197,12 @@ function renderLyrics(lines) {
       background.className = 'lyric-secondary';
       background.textContent = line.backgroundText;
       row.append(background);
+    }
+    if (line.text && line.backgroundTranslation) {
+      const bgTranslation = document.createElement('span');
+      bgTranslation.className = 'lyric-secondary';
+      bgTranslation.textContent = line.backgroundTranslation;
+      row.append(bgTranslation);
     }
     if (line.translation) {
       const translation = document.createElement('span');

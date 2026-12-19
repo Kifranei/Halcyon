@@ -48,6 +48,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Remove1
 import top.yukonga.miuix.kmp.icon.symbol.RemoveContact
 import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.icon.symbol.Save
 import top.yukonga.miuix.kmp.icon.symbol.ScreenMirroring
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.SearchDevice
@@ -119,6 +120,7 @@ object EllaIcons {
     val Remove: ImageVector get() = imageVector(MiuixIcons.Symbol.Remove1)
     val RemoveContact: ImageVector get() = imageVector(MiuixIcons.Symbol.RemoveContact)
     val Reset: ImageVector get() = imageVector(MiuixIcons.Symbol.Reset)
+    val Save: ImageVector get() = imageVector(MiuixIcons.Symbol.Save)
     val ScreenMirroring: ImageVector get() = imageVector(MiuixIcons.Symbol.ScreenMirroring)
     val Search: ImageVector get() = imageVector(MiuixIcons.Symbol.Search)
     val SearchDevice: ImageVector get() = imageVector(MiuixIcons.Symbol.SearchDevice)

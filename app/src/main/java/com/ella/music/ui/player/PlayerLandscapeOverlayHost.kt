@@ -47,6 +47,7 @@ internal fun PlayerLandscapeOverlayHost(
     currentLyricIndex: Int,
     showTranslation: Boolean,
     showPronunciation: Boolean,
+    showRuby: Boolean = true,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily? = fontFamily,
     fontPath: String,
@@ -144,7 +145,7 @@ internal fun PlayerLandscapeOverlayHost(
     if (layoutStyle == SettingsManager.PLAYER_LANDSCAPE_STYLE_CLASSIC_SPLIT) {
         ClassicSplitLandscapePlayer(song, embeddedCover, paletteBitmap, beautifulLyricsBackground, landscapeDynamicCoverSource,
             isPlaying, currentPosition, palette, lyrics, currentLyricIndex,
-            showTranslation, showPronunciation, fontFamily, translationFontFamily, fontWeight, fontScale,
+            showTranslation, showPronunciation, showRuby, fontFamily, translationFontFamily, fontWeight, fontScale,
             secondaryFontScale, primaryTextSizeSp, secondaryTextSizeSp, isFavorite,
             onToggleFavorite, onLyricLineClick, onLyricLineLongClick,
             onPrevious, onPlayPause, onNext, onArtist, onDismiss, onDynamicCoverFailed)
@@ -167,6 +168,7 @@ internal fun PlayerLandscapeOverlayHost(
         currentLyricIndex = currentLyricIndex,
         showTranslation = showTranslation,
         showPronunciation = showPronunciation,
+        showRuby = showRuby,
         fontFamily = fontFamily,
         translationFontFamily = translationFontFamily,
         fontPath = fontPath,

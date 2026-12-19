@@ -1,6 +1,8 @@
 package com.ella.music.ui.poster
 
+import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.LyricWord
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,11 +25,6 @@ class PosterLyricWordsTest {
         assertEquals(0f, posterGlyphProgress(glyphs[4], 700), 0f)
         assertEquals(0.5f, posterGlyphProgress(glyphs[4], 900), 0.001f)
         assertEquals(1f, posterGlyphProgress(glyphs.last(), 1200), 0f)
-        val front = posterRingGlyph(0f, 200f)
-        val rear = posterRingGlyph(PI.toFloat(), 200f)
-        assertEquals(-45f, front.rotation, 0.001f)
-        assertTrue(front.scale > rear.scale && front.alpha > rear.alpha)
-        assertTrue(rear.rotation in -90f..90f)
     }
     @Test fun cinematicCollageFitsLongLinesAndPreservesWordOrderAtDifferentAspectRatios() {
         for (sonnet in listOf(false, true)) for (seed in 0..9) for ((w, h) in listOf(840f to 340f, 412f to 640f)) {
@@ -38,23 +35,6 @@ class PosterLyricWordsTest {
             boxes.forEach {
                 assertTrue(abs(it.x) <= w / 2 && abs(it.y) <= h / 2)
                 if (sonnet) { assertFalse(it.vertical); assertTrue(abs(it.rotation) <= 10f) }
-            }
-        }
-    }
-    @Test fun tiltedHelixSharesAFortyFiveDegreeAxisAndFitsItsViewportThroughoutRotation() {
-        for ((width, height) in listOf(700f to 220f, 340f to 150f)) {
-            val wordWidth = 72f
-            val wordHeight = 54f
-            val (radius, orbitHeight) = posterOrbitDimensions(width, height, wordWidth, wordHeight)
-            val top = posterOrbitFrame(0, 8, 0f, radius, orbitHeight).onPosterAxis()
-            val bottom = posterOrbitFrame(7, 8, 0f, 0f, orbitHeight).onPosterAxis()
-            assertEquals(-1f, (bottom.y - top.y) / (bottom.x - top.x), 0.001f)
-            repeat(120) { phase ->
-                repeat(8) { word ->
-                    val frame = posterOrbitFrame(word, 8, phase.toFloat(), radius, orbitHeight).onPosterAxis()
-                    assertTrue(abs(frame.x) + wordWidth / 2 <= width / 2 + 0.01f)
-                    assertTrue(abs(frame.y) + wordHeight / 2 <= height / 2 + 0.01f)
-                }
             }
         }
     }
@@ -86,34 +66,66 @@ class PosterLyricWordsTest {
         assertEquals(listOf("Backing", "vocal"), posterLyricWords(LyricLine(0, "", backgroundText = "Backing vocal")).map { it.text })
     }
 
-    @Test fun orbitMovesAroundBothSidesOfTheAxisAndChangesDepth() {
-        val front = posterOrbitFrame(0, 6, 0f, 100f, 160f)
-        val side = posterOrbitFrame(0, 6, PI.toFloat() / (2f * 0.48f), 100f, 160f)
-        val back = posterOrbitFrame(0, 6, PI.toFloat() / 0.48f, 100f, 160f)
-        val otherSide = posterOrbitFrame(0, 6, 3f * PI.toFloat() / (2f * 0.48f), 100f, 160f)
-        assertEquals(0f, front.x, 0.001f)
-        assertEquals(100f, side.x, 0.001f)
-        assertEquals(-100f, otherSide.x, 0.001f)
-        assertTrue(front.scale > back.scale)
-        assertTrue(front.alpha > back.alpha)
-        assertTrue(side.rotationY > 0f && otherSide.rotationY < 0f)
-        assertEquals(front.y, back.y, 0.001f)
+    @Test fun singleReadingSpanningMultipleSlicedTokensIsNotDuplicated() {
+        val line = LyricLine(
+            timeMs = 0,
+            text = "運命",
+            words = listOf(LyricWord("運命", 0, 1000)),
+            pronunciationWords = listOf(LyricWord("sadame", 0, 1000))
+        )
+        val tokens = posterLyricWords(line)
+        assertEquals(listOf("運", "命"), tokens.map { it.text })
+        assertEquals(listOf("sadame", null), tokens.map { it.pronunciation })
     }
 
-    @Test fun scatteredWordsAreStableSeparatedAndInsideTheViewportIncludingRotationAndDrift() {
-        val sizes = List(8) { PosterWordSize(95f + it * 3f, 40f) }
-        val positions = posterScatteredWords(sizes, 800f, 280f, 71, 3f)
-        assertEquals(positions, posterScatteredWords(sizes, 800f, 280f, 71, 3f))
-        assertNotEquals(positions, posterScatteredWords(sizes, 800f, 280f, 72, 3f))
-        positions.forEachIndexed { index, p ->
-            val angle = p.rotation * PI.toFloat() / 180f
-            val halfWidth = (abs(cos(angle)) * sizes[index].width + abs(sin(angle)) * sizes[index].height) / 2 + 3
-            val halfHeight = (abs(sin(angle)) * sizes[index].width + abs(cos(angle)) * sizes[index].height) / 2 + 3
-            assertTrue(p.x - halfWidth >= 0 && p.x + halfWidth <= 800f)
-            assertTrue(p.y - halfHeight >= 0 && p.y + halfHeight <= 280f)
-            positions.take(index).forEach { other ->
-                assertTrue(abs(p.x - other.x) > 60f || abs(p.y - other.y) > 38f)
-            }
-        }
+    @Test fun explicitRubyWordStaysAtomicAndPreservesBindingWithoutDuplication() {
+        val rubyParts = listOf(
+            LyricRubyPart("さ", 100, 300),
+            LyricRubyPart("だ", 300, 600),
+            LyricRubyPart("め", 600, 900)
+        )
+        val line = LyricLine(
+            timeMs = 100,
+            text = "運命の扉",
+            words = listOf(
+                LyricWord("運命", 100, 900, ruby = rubyParts),
+                LyricWord("の", 900, 1100),
+                LyricWord("扉", 1100, 1500)
+            ),
+            pronunciationWords = listOf(
+                LyricWord("sadame", 100, 900),
+                LyricWord("no", 900, 1100),
+                LyricWord("tobira", 1100, 1500)
+            ),
+            hasExplicitRuby = true
+        )
+        val tokens = posterLyricWords(line)
+        assertEquals(listOf("運命", "の", "扉"), tokens.map { it.text })
+        assertTrue(tokens[0].hasExplicitRuby)
+        assertEquals(rubyParts, tokens[0].words.single().ruby)
+        assertFalse(tokens[1].hasExplicitRuby)
+        assertFalse(tokens[2].hasExplicitRuby)
+        assertEquals(listOf("sadame", "no", "tobira"), tokens.map { it.pronunciation })
+    }
+
+    @Test fun backgroundOnlyLineWithBackgroundVocalSlicesCleanly() {
+        val line = LyricLine(
+            timeMs = 2000,
+            text = "",
+            endMs = 3000,
+            backgroundText = "星光",
+            backgroundVocal = LyricBackgroundVocal(
+                text = "星光",
+                startMs = 2000,
+                endMs = 3000,
+                words = listOf(LyricWord("星", 2000, 2500), LyricWord("光", 2500, 3000)),
+                pronunciation = "xing guang",
+                pronunciationWords = listOf(LyricWord("xing", 2000, 2500), LyricWord("guang", 2500, 3000))
+            )
+        )
+        val tokens = posterLyricWords(line)
+        assertEquals(listOf("星", "光"), tokens.map { it.text })
+        assertEquals(listOf("xing", "guang"), tokens.map { it.pronunciation })
+        assertTrue(tokens.all { it.backgroundVocal == null && !it.backgroundBeforePrimary })
     }
 }

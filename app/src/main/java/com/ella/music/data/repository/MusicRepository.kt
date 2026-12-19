@@ -115,6 +115,7 @@ class MusicRepository(private val context: Context) {
     private val audioTagRepository = AudioTagRepository(
         primary = LyricoAudioTagReaderWriter(context)
     )
+    internal val tagRepository: AudioTagRepository get() = audioTagRepository
     private val settingsManager = SettingsManager.getInstance(context)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -830,16 +831,31 @@ class MusicRepository(private val context: Context) {
         return song
     }
 
+    internal suspend fun getLoadedLyrics(
+        song: Song,
+        sourceMode: Int = SettingsManager.LYRIC_SOURCE_AUTO
+    ): com.ella.music.data.lyrics.document.LoadedLyrics? = lyricsManager.getLoadedLyrics(neteaseLyricsSong(song), sourceMode)
+
     suspend fun getLyrics(
         song: Song,
         sourceMode: Int = SettingsManager.LYRIC_SOURCE_AUTO
     ): List<LyricLine> = lyricsManager.getLyrics(neteaseLyricsSong(song), sourceMode)
 
-    suspend fun reloadLyrics(song: Song, sourceMode: Int): List<LyricLine> = lyricsManager.reloadLyrics(neteaseLyricsSong(song), sourceMode)
+    internal suspend fun reloadLoadedLyrics(
+        song: Song,
+        sourceMode: Int
+    ): com.ella.music.data.lyrics.document.LoadedLyrics? = lyricsManager.reloadLoadedLyrics(neteaseLyricsSong(song), sourceMode)
 
     suspend fun getLyricFormatAvailability(song: Song): LyricFormatAvailability = lyricsManager.getLyricFormatAvailability(song)
 
-    suspend fun reloadLyricsByFormat(song: Song, preferTtml: Boolean): List<LyricLine> = lyricsManager.reloadLyricsByFormat(song, preferTtml)
+    internal suspend fun reloadLoadedLyricsByFormat(
+        song: Song,
+        preferTtml: Boolean
+    ): com.ella.music.data.lyrics.document.LoadedLyrics? = lyricsManager.reloadLoadedLyricsByFormat(neteaseLyricsSong(song), preferTtml)
+
+    internal suspend fun listAvailableLocalLoadedLyrics(
+        song: Song
+    ): List<com.ella.music.data.lyrics.document.LoadedLyrics> = lyricsManager.listAvailableLocalLoadedLyrics(neteaseLyricsSong(song))
 
     fun getReplayGain(song: Song, mode: Int = SettingsManager.REPLAY_GAIN_AUTO): Float? =
         audioInfoProvider.getReplayGain(song, mode)
