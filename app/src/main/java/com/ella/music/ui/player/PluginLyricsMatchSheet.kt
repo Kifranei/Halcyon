@@ -61,7 +61,7 @@ import com.ella.music.data.lyrics.PluginWritePlan
 import com.ella.music.data.lyrics.PluginWritePrepareOutcome
 import com.ella.music.data.lyrics.PluginWriteTarget
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
-import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.edit.TargetInspectionResult
 import com.ella.music.data.lyrics.edit.TargetVerificationOutcome
@@ -76,7 +76,7 @@ import com.ella.music.data.lyrics.export.ExportFormat
 import com.ella.music.data.lyrics.export.ReadablePosition
 import com.ella.music.data.metadata.AudioTagInfo
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricRubySegment
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.Song
 import com.ella.music.plugin.source.LyricoPluginManager
 import com.ella.music.plugin.source.PluginLyricsRenderFormat
@@ -207,7 +207,7 @@ internal fun PluginLyricsMatchSheet(
     }
     val previewLines: List<LyricLine> = remember(previewDocForDisplay) {
         previewDocForDisplay?.let { doc ->
-            projectDocumentToLines(doc, PlaybackDisplayPreferences())
+            projectDocumentToVocals(doc, PlaybackDisplayPreferences()).lines
         }.orEmpty()
     }
     val isTtmlPreview = previewOutput?.format == ExportFormat.TTML ||
@@ -785,7 +785,7 @@ internal fun PluginLyricsMatchSheet(
         var showTargetPreview by remember(plan) { mutableStateOf(false) }
         val convertedPreviewLines = remember(plan, showTargetPreview) {
             if (showTargetPreview) {
-                plan.reparsedDocument?.let { projectDocumentToLines(it, PlaybackDisplayPreferences()) }.orEmpty()
+                plan.reparsedDocument?.let { projectDocumentToVocals(it, PlaybackDisplayPreferences()).lines }.orEmpty()
             } else {
                 emptyList()
             }
@@ -895,69 +895,44 @@ private fun ReadableLyricsPreviewBox(
 
 @Composable
 private fun ReadableLyricPreviewLineItem(line: LyricLine) {
-    val mainDisplay = remember(line.text, line.hasExplicitRuby, line.rubySegments) {
-        formatLineWithInlineRuby(line.text, line.hasExplicitRuby, line.rubySegments)
+    val mainDisplay = remember(line.text, line.hasExplicitRuby, line.parts) {
+        formatLineWithInlineRuby(line.text, line.hasExplicitRuby, line.parts)
     }
-    val bgText = remember(line.backgroundVocal, line.backgroundText) {
-        val bg = line.backgroundVocal
-        if (bg != null) {
-            formatLineWithInlineRuby(bg.text, bg.hasExplicitRuby, bg.rubySegments)
-        } else {
-            line.backgroundText.orEmpty()
-        }
-    }
-    val bgTranslation = line.backgroundVocal?.translation ?: line.backgroundTranslation
-    val bgPronunciation = line.backgroundVocal?.pronunciation
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (mainDisplay.isNotBlank()) {
-            Text(
-                text = mainDisplay,
-                color = MiuixTheme.colorScheme.onSurface,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.Medium
-            )
+            if (line.isBackground) {
+                Text(
+                    text = "($mainDisplay)",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+            } else {
+                Text(
+                    text = mainDisplay,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
         line.pronunciation?.takeIf { it.isNotBlank() }?.let { pron ->
             Text(
                 text = pron,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 12.sp,
-                lineHeight = 16.sp
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = if (line.isBackground) 0.85f else 1f),
+                fontSize = if (line.isBackground) 11.sp else 12.sp,
+                lineHeight = if (line.isBackground) 15.sp else 16.sp
             )
         }
         line.translation?.takeIf { it.isNotBlank() }?.let { tr ->
             Text(
                 text = tr,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = if (line.isBackground) 0.85f else 1f),
+                fontSize = if (line.isBackground) 11.sp else 12.sp,
+                lineHeight = if (line.isBackground) 15.sp else 17.sp
             )
-        }
-        if (bgText.isNotBlank()) {
-            Text(
-                text = "($bgText)",
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
-            bgPronunciation?.takeIf { it.isNotBlank() }?.let { pron ->
-                Text(
-                    text = pron,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                )
-            }
-            bgTranslation?.takeIf { it.isNotBlank() }?.let { tr ->
-                Text(
-                    text = tr,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.85f),
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                )
-            }
         }
     }
 }
@@ -965,13 +940,13 @@ private fun ReadableLyricPreviewLineItem(line: LyricLine) {
 internal fun formatLineWithInlineRuby(
     text: String,
     hasExplicitRuby: Boolean,
-    rubySegments: List<LyricRubySegment>
+    parts: List<TimedTextPart>
 ): String {
-    if (!hasExplicitRuby || rubySegments.isEmpty()) return text
+    if (!hasExplicitRuby || parts.isEmpty()) return text
     return buildString {
-        rubySegments.forEach { seg ->
-            append(seg.baseText)
-            val ruby = seg.rubyText.trim()
+        parts.forEach { part ->
+            append(part.text)
+            val ruby = part.ruby.joinToString("") { it.text }.trim()
             if (ruby.isNotEmpty()) {
                 append('(')
                 append(ruby)

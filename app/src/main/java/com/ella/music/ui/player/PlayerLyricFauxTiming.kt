@@ -3,6 +3,7 @@ package com.ella.music.ui.player
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.primaryEndMs
+import com.ella.music.data.model.toTimedTextParts
 
 /**
  * #781 「逐行歌词逐字化」: synthesize karaoke timings for line-timed lyrics so the player can
@@ -40,7 +41,7 @@ internal fun LyricLine.withPlayerFauxWordTiming(nextLine: LyricLine? = null): Ly
     }
     // Synthesized words count as explicit timing so the line renders through the karaoke path
     // instead of the line-timed whole-line alpha.
-    return copy(words = words, hasExplicitWordTiming = true)
+    return copy(parts = words.toTimedTextParts(preserveSourceTiming = false), hasExplicitWordTiming = true)
 }
 
 /**

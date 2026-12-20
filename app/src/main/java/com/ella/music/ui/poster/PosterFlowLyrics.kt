@@ -68,8 +68,18 @@ internal fun PosterFlowLyrics(
     modifier: Modifier = Modifier
 ) {
     val timeline = remember(lyrics) { com.ella.music.data.lyrics.timeline.LyricTimelines.get(lyrics) }
-    val frame by remember(timeline, position) { androidx.compose.runtime.derivedStateOf { timeline.frameAt(position.value) } }
-    val safeIndex = frame.contentFocus.takeIf { it in lyrics.indices } ?: currentIndex.takeIf { it in lyrics.indices }
+    val displayState by remember(lyrics, timeline, position) {
+        androidx.compose.runtime.derivedStateOf {
+            com.ella.music.ui.player.LyricDisplayResolver.resolve(
+                lines = lyrics,
+                positionMs = position.value,
+                timeline = timeline
+            )
+        }
+    }
+    val frame = displayState.timelineFrame
+    val safeIndex = displayState.displayFocusIndex.takeIf { it in lyrics.indices }
+        ?: currentIndex.takeIf { it in lyrics.indices }
         ?: lyrics.indexOfFirst { it.hasMiniLyric() }
     CompositionLocalProvider(LocalKaraokeRainbowOverride provides false) {
         BoxWithConstraints(
@@ -129,7 +139,7 @@ internal fun PosterFlowLyrics(
                     val line = lyrics[index]
                     val distance = abs(index - safeIndex)
                     val past = index < safeIndex
-                    val active = index in frame.illuminated
+                    val active = index in displayState.illuminatedIndices
                     val alpha = when {
                         active -> 1f
                         past -> (0.40f - 0.055f * distance).coerceAtLeast(0.08f)
@@ -167,6 +177,7 @@ internal fun PosterFlowLyrics(
                             reserveExtraLyricSpace = false, singleLine = false,
                             onClick = {}, onLongClick = {}, onDoubleClick = null, interactive = false,
                             primaryGlowColor = Color.White.copy(alpha = 0.22f), primaryGlowRadius = 10f,
+                            backgroundTextSizeSp = neighbourSp * 0.72f * fontScale * 0.62f,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

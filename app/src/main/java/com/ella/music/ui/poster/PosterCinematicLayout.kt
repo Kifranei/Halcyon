@@ -3,6 +3,7 @@ package com.ella.music.ui.poster
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.primaryEndMs
+import com.ella.music.data.model.toDisplayWords
 import java.text.BreakIterator
 import java.util.Locale
 import kotlin.math.*
@@ -12,9 +13,7 @@ internal data class CinematicWord(val line: LyricLine, val glyphs: List<PosterTi
 internal data class CinematicLine(val source: LyricLine, val words: List<CinematicWord>)
 
 internal fun posterTokenRuby(token: LyricLine): String =
-    token.words.joinToString("") { it.rubyText }.ifBlank {
-        token.rubySegments.joinToString("") { it.rubyText }
-    }
+    token.parts.joinToString("") { part -> part.ruby.joinToString("") { it.text } }
 
 /** Split a lyric line into word tokens whose glyphs are measured with [paint]. */
 internal fun posterCinematicLine(line: LyricLine, next: LyricLine?, paint: android.graphics.Paint,
@@ -33,9 +32,8 @@ internal data class PosterTimedGlyph(val text: String, val startMs: Long, val en
 
 /** Keep the source's sung intervals, whitespace, punctuation and grapheme clusters. */
 internal fun posterTimedGlyphs(line: LyricLine, next: LyricLine? = null): List<PosterTimedGlyph> {
-    val words = line.words.ifEmpty {
-        if (line.text.isBlank() && line.backgroundWords.isNotEmpty()) line.backgroundWords
-        else listOf(LyricWord(line.text.ifBlank { line.backgroundText.orEmpty() }, line.timeMs, line.primaryEndMs(next)))
+    val words = line.toDisplayWords().ifEmpty {
+        listOf(LyricWord(line.text, line.timeMs, line.primaryEndMs(next)))
     }
     val glyphs = buildList {
         words.forEachIndexed { index, word ->
@@ -52,7 +50,7 @@ internal fun posterTimedGlyphs(line: LyricLine, next: LyricLine? = null): List<P
     }
     // Some lyric formats store word timing without the spaces present in the full line.
     // Recover only whitespace, without guessing word boundaries or altering sung intervals.
-    val text = line.text.ifBlank { line.backgroundText.orEmpty() }
+    val text = line.text
     if (text.filterNot(Char::isWhitespace) != glyphs.joinToString("") { it.text }.filterNot(Char::isWhitespace)) return glyphs
     var cursor = 0
     return buildList {

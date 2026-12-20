@@ -118,7 +118,7 @@ internal fun PosterLyricOverlayLine(
     val particles = remember {
         Random(615).let { r -> List(100) { Triple(r.nextFloat(), r.nextFloat(), r.nextFloat()) } }
     }
-    val text = line.text.ifBlank { line.backgroundText.orEmpty() }
+    val text = line.text
     Box(
         modifier = modifier
             .fillMaxWidth()

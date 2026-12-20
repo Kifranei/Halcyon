@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.toPronunciationWords
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.*
 import kotlin.random.Random
@@ -124,15 +125,14 @@ internal fun PosterCinematicScene(
         }
         if (active != null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.8f)
             .padding(bottom = with(density) { (viewport.height * 0.11f).toDp() }), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (showPronunciation && active.pronunciationWords.isEmpty() && !active.pronunciation.isNullOrBlank())
-                Text(active.pronunciation, color = Color.White.copy(alpha = 0.42f), fontFamily = translationFontFamily,
+            val activePron = active.pronunciation
+            if (showPronunciation && active.toPronunciationWords().isEmpty() && !activePron.isNullOrBlank())
+                Text(activePron, color = Color.White.copy(alpha = 0.42f), fontFamily = translationFontFamily,
                     fontSize = 13.sp * fontScale, maxLines = 2, textAlign = TextAlign.Center)
-            if (showTranslation && !active.translation.isNullOrBlank())
-                Text(active.translation, color = Color.White.copy(alpha = 0.58f), fontFamily = translationFontFamily,
+            val activeTrans = active.translation
+            if (showTranslation && !activeTrans.isNullOrBlank())
+                Text(activeTrans, color = Color.White.copy(alpha = 0.58f), fontFamily = translationFontFamily,
                     fontSize = 16.sp * fontScale, maxLines = 2, textAlign = TextAlign.Center)
-            if (!active.backgroundText.isNullOrBlank())
-                Text(active.backgroundText, color = Color.White.copy(alpha = 0.36f), fontFamily = fontFamily,
-                    fontSize = 12.sp * fontScale, maxLines = 1, textAlign = TextAlign.Center)
         }
     }
 }

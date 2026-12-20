@@ -339,9 +339,7 @@ internal fun MiniNoLyricsPreview(
 internal fun LyricLine.hasMiniLyric(): Boolean {
     return !pronunciation.isNullOrBlank() ||
         text.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() } != null ||
-        !translation.isNullOrBlank() ||
-        backgroundText?.takeIf { it.isNotBlank() && !it.isMusicSymbolOnly() } != null ||
-        !backgroundTranslation.isNullOrBlank()
+        !translation.isNullOrBlank()
 }
 
 internal fun LyricLine.miniVisiblePartCount(
@@ -352,8 +350,6 @@ internal fun LyricLine.miniVisiblePartCount(
     if (showPronunciation && !pronunciation.isNullOrBlank()) count++
     if (text.isNotBlank() && !text.isMusicSymbolOnly()) count++
     if (showTranslation && !translation.isNullOrBlank()) count++
-    if (!backgroundText.isNullOrBlank() && !backgroundText.isMusicSymbolOnly()) count++
-    if (showTranslation && !backgroundTranslation.isNullOrBlank()) count++
     return count
 }
 

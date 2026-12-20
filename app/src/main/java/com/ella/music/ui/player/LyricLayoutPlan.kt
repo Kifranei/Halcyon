@@ -1,7 +1,540 @@
 package com.ella.music.ui.player
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.TimedTextPart
+import com.ella.music.data.model.toDisplayWords
+import com.ella.music.data.model.toPronunciationWords
+import com.ella.music.data.parser.isRtlText
+import kotlin.math.ceil
+import kotlin.math.max
+
 /** Shared row breaks for measured words, readings, static text and hit targets. */
 internal data class LayoutPlan(val rows: List<IntRange>, val widths: List<Int>, val baselines: List<Int> = emptyList())
+
+/** Platform-neutral text measurement descriptor shared by Compose (PR2) and Canvas/Poster (PR3). */
+internal data class MeasuredTextStyle(
+    val fontSizeSp: Float,
+    val lineHeightSp: Float = fontSizeSp * 1.18f,
+    val isBold: Boolean = false,
+    val letterSpacingSp: Float = 0f
+)
+
+/** Platform measurement abstraction: Compose uses [ComposeLyricTextMeasurer], Canvas/Poster uses TextPaint. */
+internal interface LyricTextMeasurer {
+    fun measureRun(text: String, style: MeasuredTextStyle): MeasuredRun
+}
+
+internal data class MeasuredRun(
+    val widthPx: Float,
+    val heightPx: Float,
+    val baselinePx: Float,
+    val isRtl: Boolean
+)
+
+/** Drawable annotation box (explicit Ruby syllable or inline aligned pronunciation) inside a word block. */
+internal data class PlacedAnnotationRun(
+    val text: String,
+    val bounds: Rect,
+    val baselinePx: Float,
+    val isRtl: Boolean,
+    val startMs: Long?,
+    val endMs: Long?
+)
+
+/**
+ * Single visual word block (one primary word/grapheme segment + optional explicit Ruby + optional
+ * inline pronunciation). Word lift and sustain glow are computed per block in the draw phase so
+ * Ruby lifts together with its owning primary word block.
+ */
+internal data class PlacedWordBlock(
+    val partIndex: Int,
+    val rowIndex: Int,
+    val text: String,
+    val bounds: Rect,
+    val baselinePx: Float,
+    val isRtl: Boolean,
+    val startMs: Long?,
+    val endMs: Long?,
+    val sustainEligible: Boolean,
+    val rubyRuns: List<PlacedAnnotationRun> = emptyList(),
+    val inlinePronunciationRuns: List<PlacedAnnotationRun> = emptyList()
+)
+
+/** Single visual row geometry for scroll anchoring, tall-line tracking, static multi-line, and single-line scroll. */
+internal data class VisualRow(
+    val rowIndex: Int,
+    val topPx: Float,
+    val bottomPx: Float,
+    val baselinePx: Float,
+    val widthPx: Float,
+    val textRange: IntRange,
+    val blockIndices: IntRange
+)
+
+internal data class WordHitTarget(
+    val partIndex: Int,
+    val rowIndex: Int,
+    val startMs: Long,
+    val bounds: Rect
+)
+
+/** Cached layout result rebuilt only when width, font, size, or layout toggles change. */
+internal data class VocalLayoutPlan(
+    val lineId: String,
+    val totalWidthPx: Float,
+    val totalHeightPx: Float,
+    val primaryTopPx: Float,
+    val primaryBottomPx: Float,
+    val rows: List<VisualRow>,
+    val blocks: List<PlacedWordBlock>,
+    val wordTargets: List<WordHitTarget>,
+    val pronunciationInlineAligned: Boolean
+) {
+    /** Returns the (topPx, bottomPx) of the visual row containing the active word at [positionMs]. */
+    fun activeRowVerticalBounds(positionMs: Long): Pair<Float, Float>? {
+        if (rows.isEmpty()) return null
+        val timedBlocks = blocks.filter { it.startMs != null }
+        if (timedBlocks.isEmpty()) {
+            val first = rows.first()
+            return first.topPx to first.bottomPx
+        }
+        val activeBlock = timedBlocks.firstOrNull { block ->
+            val start = block.startMs ?: return@firstOrNull false
+            val end = block.endMs?.coerceAtLeast(start + 1L) ?: (start + 1L)
+            positionMs in start until end
+        } ?: timedBlocks.lastOrNull { (it.startMs ?: Long.MAX_VALUE) <= positionMs }
+            ?: timedBlocks.first()
+        val row = rows.getOrNull(activeBlock.rowIndex) ?: return null
+        return row.topPx to row.bottomPx
+    }
+}
+
+/** Compose-backed [LyricTextMeasurer] with run memoization so steady playback performs 0 re-measures. */
+internal class ComposeLyricTextMeasurer(
+    private val textMeasurer: TextMeasurer,
+    private val baseStyle: TextStyle,
+    private val rubyStyle: TextStyle? = null
+) : LyricTextMeasurer {
+    private val cache = HashMap<Pair<String, MeasuredTextStyle>, MeasuredRun>()
+
+    override fun measureRun(text: String, style: MeasuredTextStyle): MeasuredRun {
+        val key = text to style
+        cache[key]?.let { return it }
+        com.ella.music.player.LyricRenderMetrics.measured()
+        val targetStyle = if (rubyStyle != null && style.fontSizeSp <= rubyStyle.fontSize.value + 0.5f) {
+            rubyStyle
+        } else {
+            baseStyle
+        }
+        val result = textMeasurer.measure(
+            text = text,
+            style = targetStyle.copy(color = androidx.compose.ui.graphics.Color.Unspecified, shadow = null),
+            softWrap = false,
+            maxLines = 1
+        )
+        val run = MeasuredRun(
+            widthPx = result.size.width.toFloat(),
+            heightPx = result.size.height.toFloat(),
+            baselinePx = result.firstBaseline,
+            isRtl = text.isRtlText()
+        )
+        cache[key] = run
+        return run
+    }
+}
+
+internal object LyricLayoutEngine {
+    /**
+     * Computes balanced visual row strings for static multi-line lyrics so each row is rendered
+     * as a single shaped text run (preserving ligatures, accessibility semantics, and RTL word order).
+     */
+    fun layoutStaticRows(
+        text: String,
+        maxWidthPx: Float,
+        style: MeasuredTextStyle,
+        measurer: LyricTextMeasurer
+    ): List<String> {
+        if (text.isEmpty()) return emptyList()
+        val units = staticLyricLayoutUnits(text)
+        if (units.isEmpty()) return listOf(text)
+        val widths = IntArray(units.size) { index ->
+            ceil(measurer.measureRun(units[index].trimEnd('\r', '\n'), style).widthPx).toInt().coerceAtLeast(0)
+        }
+        val breakBefore = lyricUnitBreakAllowedBefore(units)
+        val availableWidth = maxWidthPx.toInt().coerceAtLeast(1)
+        val rowRanges = balancedLyricRows(
+            widths = widths,
+            breakBefore = breakBefore,
+            availableWidth = availableWidth,
+            texts = units
+        )
+        return rowRanges.map { range ->
+            units.subList(range.first, range.last + 1)
+                .joinToString(separator = "")
+                .trimEnd('\r', '\n')
+        }
+    }
+
+    fun layoutVocal(
+        line: LyricLine,
+        maxWidthPx: Float,
+        style: LyricRenderStyle,
+        measurer: LyricTextMeasurer,
+        singleLine: Boolean = false,
+        textAlign: TextAlign = TextAlign.Start
+    ): VocalLayoutPlan {
+        val effectivePrimarySp = if (line.isBackground) {
+            style.backgroundSizeSp
+        } else {
+            style.primarySizeSp * style.fontScale
+        }
+        val primaryMeasuredStyle = MeasuredTextStyle(
+            fontSizeSp = effectivePrimarySp,
+            lineHeightSp = effectivePrimarySp * 1.18f,
+            isBold = true
+        )
+        val rubySizeSp = (effectivePrimarySp * style.rubyScale).coerceIn(8.5f, 13.5f)
+        val rubyMeasuredStyle = MeasuredTextStyle(
+            fontSizeSp = rubySizeSp,
+            lineHeightSp = rubySizeSp * 1.15f,
+            isBold = false,
+            letterSpacingSp = -0.25f
+        )
+
+        val parts: List<TimedTextPart> = if (line.parts.isNotEmpty()) {
+            line.parts
+        } else {
+            val units = staticLyricLayoutUnits(line.text)
+            var cursor = 0
+            units.map { unit ->
+                val start = cursor
+                cursor += unit.length
+                TimedTextPart(
+                    from = start,
+                    until = cursor,
+                    text = unit,
+                    startMs = null,
+                    endMs = null
+                )
+            }
+        }
+        if (parts.isEmpty()) {
+            return VocalLayoutPlan(
+                lineId = line.id,
+                totalWidthPx = 0f,
+                totalHeightPx = 0f,
+                primaryTopPx = 0f,
+                primaryBottomPx = 0f,
+                rows = emptyList(),
+                blocks = emptyList(),
+                wordTargets = emptyList(),
+                pronunciationInlineAligned = false
+            )
+        }
+
+        val lineRtl = line.text.isRtlText()
+        val displayWords = line.toDisplayWords()
+        val pronWords = line.toPronunciationWords()
+        val alignedInlinePron = if (style.showPronunciation && style.pronunciationAligned &&
+            !line.hasExplicitRuby && displayWords.isNotEmpty() && pronWords.isNotEmpty()
+        ) {
+            alignedRubyWords(displayWords, pronWords, 25L)
+        } else {
+            null
+        }
+
+        val primaryRuns = parts.map { part ->
+            measurer.measureRun(part.text.trimEnd('\r', '\n'), primaryMeasuredStyle)
+        }
+        val rubyMeasurements = parts.map { part ->
+            if (style.showRuby && part.ruby.isNotEmpty()) {
+                part.ruby.map { rubyPart ->
+                    rubyPart to measurer.measureRun(rubyPart.text, rubyMeasuredStyle)
+                }
+            } else {
+                emptyList()
+            }
+        }
+        val inlinePronMeasurements = parts.mapIndexed { index, _ ->
+            val matched = alignedInlinePron?.getOrNull(index).orEmpty()
+            if (matched.isNotEmpty()) {
+                matched.map { word ->
+                    word to measurer.measureRun(word.text, rubyMeasuredStyle)
+                }
+            } else {
+                emptyList()
+            }
+        }
+
+        val unitWidths = IntArray(parts.size) { index ->
+            val bodyW = primaryRuns[index].widthPx
+            val rubyW = rubyMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
+            val pronW = inlinePronMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
+            ceil(maxOf(bodyW, rubyW, pronW)).toInt().coerceAtLeast(0)
+        }
+        val texts = parts.map { it.text }
+        val rowRanges = if (singleLine || maxWidthPx <= 0f) {
+            listOf(parts.indices)
+        } else {
+            balancedLyricRows(
+                widths = unitWidths,
+                breakBefore = lyricUnitBreakAllowedBefore(texts),
+                availableWidth = maxWidthPx.toInt().coerceAtLeast(1),
+                texts = texts
+            )
+        }
+
+        val rows = mutableListOf<VisualRow>()
+        val blocks = mutableListOf<PlacedWordBlock>()
+        val hitTargets = mutableListOf<WordHitTarget>()
+        var yCursor = 0f
+        var maxRowWidth = 0f
+
+        rowRanges.forEachIndexed { rowIndex, range ->
+            val rowUnits = range.toList()
+            val rowWidth = rowUnits.sumOf { unitWidths[it] }.toFloat()
+            maxRowWidth = max(maxRowWidth, rowWidth)
+
+            val maxRubyHeight = rowUnits.maxOfOrNull { idx ->
+                rubyMeasurements[idx].maxOfOrNull { it.second.heightPx } ?: 0f
+            } ?: 0f
+            val maxInlinePronHeight = rowUnits.maxOfOrNull { idx ->
+                inlinePronMeasurements[idx].maxOfOrNull { it.second.heightPx } ?: 0f
+            } ?: 0f
+            val maxBodyHeight = rowUnits.maxOfOrNull { idx -> primaryRuns[idx].heightPx } ?: 0f
+            val maxBodyBaseline = rowUnits.maxOfOrNull { idx -> primaryRuns[idx].baselinePx } ?: maxBodyHeight
+
+            val aboveHeight = maxRubyHeight + if (!style.pronunciationBelow) maxInlinePronHeight else 0f
+            val belowHeight = if (style.pronunciationBelow) maxInlinePronHeight else 0f
+            val rowHeight = aboveHeight + maxBodyHeight + belowHeight
+
+            val effectiveRowContainerWidth = if (singleLine || maxWidthPx <= 0f) rowWidth else maxWidthPx
+            val rowStartX = when (textAlign) {
+                TextAlign.Center -> ((effectiveRowContainerWidth - rowWidth) / 2f).coerceAtLeast(0f)
+                TextAlign.End -> (effectiveRowContainerWidth - rowWidth).coerceAtLeast(0f)
+                else -> 0f
+            }
+
+            // Place blocks in visual order: RTL rows lay units from right to left.
+            val orderedUnits = if (lineRtl) rowUnits.asReversed() else rowUnits
+            var xCursor = rowStartX
+            val firstBlockIndex = blocks.size
+            val bodyTop = yCursor + aboveHeight
+
+            orderedUnits.forEach { partIndex ->
+                val part = parts[partIndex]
+                val run = primaryRuns[partIndex]
+                val cellWidth = unitWidths[partIndex].toFloat()
+                val bodyLeft = xCursor + (cellWidth - run.widthPx) / 2f
+                val bodyBounds = Rect(
+                    left = bodyLeft,
+                    top = bodyTop,
+                    right = bodyLeft + run.widthPx,
+                    bottom = bodyTop + run.heightPx
+                )
+
+                // Place explicit Ruby runs above the primary word block.
+                val rubyList = rubyMeasurements[partIndex]
+                val placedRuby = if (rubyList.isNotEmpty()) {
+                    val totalRubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
+                    var rx = xCursor + (cellWidth - totalRubyW) / 2f
+                    rubyList.map { (rubyPart, rRun) ->
+                        val rTop = yCursor + (maxRubyHeight - rRun.heightPx)
+                        val rBounds = Rect(rx, rTop, rx + rRun.widthPx, rTop + rRun.heightPx)
+                        rx += rRun.widthPx
+                        PlacedAnnotationRun(
+                            text = rubyPart.text,
+                            bounds = rBounds,
+                            baselinePx = rTop + rRun.baselinePx,
+                            isRtl = rRun.isRtl,
+                            startMs = rubyPart.startMs,
+                            endMs = rubyPart.endMs
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+
+                // Place inline pronunciation runs above (under Ruby) or below body.
+                val pronList = inlinePronMeasurements[partIndex]
+                val placedPron = if (pronList.isNotEmpty()) {
+                    val totalPronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
+                    var px = xCursor + (cellWidth - totalPronW) / 2f
+                    val pronBaseTop = if (style.pronunciationBelow) {
+                        bodyTop + maxBodyHeight
+                    } else {
+                        yCursor + maxRubyHeight
+                    }
+                    pronList.map { (pWord, pRun) ->
+                        val pBounds = Rect(px, pronBaseTop, px + pRun.widthPx, pronBaseTop + pRun.heightPx)
+                        px += pRun.widthPx
+                        PlacedAnnotationRun(
+                            text = pWord.text,
+                            bounds = pBounds,
+                            baselinePx = pronBaseTop + pRun.baselinePx,
+                            isRtl = pRun.isRtl,
+                            startMs = pWord.startMs,
+                            endMs = pWord.endMs
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
+
+                val startMs = part.startMs
+                val endMs = part.endMs
+                val durationMs = if (startMs != null && endMs != null) (endMs - startMs).coerceAtLeast(0L) else 0L
+                val sustainEligible = startMs != null && durationMs >= style.sustainThresholdMs
+
+                blocks += PlacedWordBlock(
+                    partIndex = partIndex,
+                    rowIndex = rowIndex,
+                    text = part.text.trimEnd('\r', '\n'),
+                    bounds = bodyBounds,
+                    baselinePx = bodyTop + run.baselinePx,
+                    isRtl = run.isRtl,
+                    startMs = startMs,
+                    endMs = endMs,
+                    sustainEligible = sustainEligible,
+                    rubyRuns = placedRuby,
+                    inlinePronunciationRuns = placedPron
+                )
+
+                if (startMs != null && !line.isOpeningMetadata) {
+                    hitTargets += WordHitTarget(
+                        partIndex = partIndex,
+                        rowIndex = rowIndex,
+                        startMs = startMs,
+                        bounds = Rect(
+                            left = xCursor,
+                            top = yCursor,
+                            right = xCursor + cellWidth,
+                            bottom = yCursor + rowHeight
+                        )
+                    )
+                }
+
+                xCursor += cellWidth
+            }
+
+            val lastBlockIndex = (blocks.size - 1).coerceAtLeast(firstBlockIndex)
+            val charStart = parts[range.first].from
+            val charEnd = (parts[range.last].until - 1).coerceAtLeast(charStart)
+            rows += VisualRow(
+                rowIndex = rowIndex,
+                topPx = yCursor,
+                bottomPx = yCursor + rowHeight,
+                baselinePx = bodyTop + maxBodyBaseline,
+                widthPx = rowWidth,
+                textRange = charStart..charEnd,
+                blockIndices = firstBlockIndex..lastBlockIndex
+            )
+            yCursor += rowHeight
+        }
+
+        val totalWidth = if (singleLine || maxWidthPx <= 0f) maxRowWidth else maxWidthPx
+        return VocalLayoutPlan(
+            lineId = line.id,
+            totalWidthPx = totalWidth,
+            totalHeightPx = yCursor,
+            primaryTopPx = 0f,
+            primaryBottomPx = yCursor,
+            rows = rows,
+            blocks = blocks,
+            wordTargets = hitTargets,
+            pronunciationInlineAligned = alignedInlinePron != null
+        )
+    }
+
+    fun buildSweepPlan(
+        line: LyricLine,
+        layout: VocalLayoutPlan,
+        fauxWordTimingEnabled: Boolean
+    ): VocalSweepPlan {
+        com.ella.music.player.LyricRenderMetrics.trajectoryBuilt()
+        val effectiveLine = if (fauxWordTimingEnabled && !line.hasExplicitWordTiming && line.hasTiming) {
+            line.withPlayerFauxWordTiming()
+        } else {
+            line
+        }
+        val fauxParts = effectiveLine.parts
+
+        val bodySegments = mutableListOf<SweepSegment>()
+        val bodyStatic = mutableListOf<Rect>()
+        val rubySegments = mutableListOf<SweepSegment>()
+        val rubyStatic = mutableListOf<Rect>()
+        val pronSegments = mutableListOf<SweepSegment>()
+        val pronStatic = mutableListOf<Rect>()
+
+        layout.blocks.forEachIndexed { blockIndex, block ->
+            val startMs = block.startMs ?: fauxParts.getOrNull(block.partIndex)?.startMs
+            val endMs = block.endMs ?: fauxParts.getOrNull(block.partIndex)?.endMs
+            if (startMs != null && endMs != null && endMs > startMs) {
+                bodySegments += SweepSegment(
+                    bounds = block.bounds,
+                    rtl = block.isRtl,
+                    fromMs = startMs.toDouble(),
+                    untilMs = endMs.toDouble(),
+                    blockIndex = blockIndex,
+                    rowIndex = block.rowIndex
+                )
+            } else {
+                bodyStatic += block.bounds
+            }
+
+            block.rubyRuns.forEach { ruby ->
+                val rStart = ruby.startMs ?: startMs
+                val rEnd = ruby.endMs ?: endMs
+                if (rStart != null && rEnd != null && rEnd > rStart) {
+                    rubySegments += SweepSegment(
+                        bounds = ruby.bounds,
+                        rtl = ruby.isRtl,
+                        fromMs = rStart.toDouble(),
+                        untilMs = rEnd.toDouble(),
+                        blockIndex = blockIndex,
+                        rowIndex = block.rowIndex
+                    )
+                } else {
+                    rubyStatic += ruby.bounds
+                }
+            }
+
+            block.inlinePronunciationRuns.forEach { pron ->
+                val pStart = pron.startMs ?: startMs
+                val pEnd = pron.endMs ?: endMs
+                if (pStart != null && pEnd != null && pEnd > pStart) {
+                    pronSegments += SweepSegment(
+                        bounds = pron.bounds,
+                        rtl = pron.isRtl,
+                        fromMs = pStart.toDouble(),
+                        untilMs = pEnd.toDouble(),
+                        blockIndex = blockIndex,
+                        rowIndex = block.rowIndex
+                    )
+                } else {
+                    pronStatic += pron.bounds
+                }
+            }
+        }
+
+        val rubyTrack = if (rubySegments.isNotEmpty() || rubyStatic.isNotEmpty()) {
+            SweepTrack(rubySegments, rubyStatic)
+        } else null
+        val pronTrack = if (pronSegments.isNotEmpty() || pronStatic.isNotEmpty()) {
+            SweepTrack(pronSegments, pronStatic)
+        } else null
+
+        return VocalSweepPlan(
+            body = SweepTrack(bodySegments, bodyStatic),
+            ruby = rubyTrack,
+            pronunciation = pronTrack
+        )
+    }
+}
 
 /** Keep shaped words together, expose CJK breaks, and never split a grapheme cluster. */
 internal fun staticLyricLayoutUnits(text: String): List<String> {
