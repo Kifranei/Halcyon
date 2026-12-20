@@ -14,48 +14,196 @@ import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],application=Application::class)
+@Config(sdk = [35], application = Application::class)
 class ServicePlaybackClockTest {
     @Test fun sinkProbeRejectsInvalidSamplesAndPrebufferPlayerCannotReplaceActiveSample() {
-        var position=42_000L
-        val sink=Proxy.newProxyInstance(AudioSink::class.java.classLoader,arrayOf(AudioSink::class.java)) { _,method,_ ->
-            if (method.name=="getCurrentPositionUs") position else null
+        var position = 42_000L
+        val sink = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->
+            if (method.name == "getCurrentPositionUs") position else null
         } as AudioSink
-        val a=AudioClockProbe(); val b=AudioClockProbe()
-        val wrapped=ClockAudioSink(sink,a)
-        assertEquals(42_000L,wrapped.getCurrentPositionUs(false))
-        val sequence=a.sample.sequence
-        ClockAudioSink(sink,b).getCurrentPositionUs(false)
-        assertEquals(sequence,a.sample.sequence)
-        position=AudioSink.CURRENT_POSITION_NOT_SET
+        val a = AudioClockProbe(); val b = AudioClockProbe()
+        val wrapped = ClockAudioSink(sink, a)
+        assertEquals(42_000L, wrapped.getCurrentPositionUs(false))
+        val sequence = a.sample.sequence
+        ClockAudioSink(sink, b).getCurrentPositionUs(false)
+        assertEquals(sequence, a.sample.sequence)
+        position = AudioSink.CURRENT_POSITION_NOT_SET
         wrapped.getCurrentPositionUs(false)
-        assertEquals(sequence,a.sample.sequence)
+        assertEquals(sequence, a.sample.sequence)
     }
+
     @Test fun serviceValidatesInstanceDeduplicatesRequestAndConfirmsPausedSeek() {
-        val player=TestPlayer()
-        val clock=ServicePlaybackClock(player,{null},{player})
+        val player = TestPlayer()
+        val clock = ServicePlaybackClock(player, { null }, { player })
         try {
-            val instance=PlaybackClockSource.snapshot!!.instance
-            assertFalse(clock.seek(1,instance-1,1,2_000))
-            assertEquals(0,player.seeks)
-            assertTrue(clock.seek(1,instance,1,2_000))
-            assertEquals(1,player.seeks)
-            assertTrue(clock.seek(1,instance,1,2_000))
-            assertEquals(1,player.seeks)
-            assertEquals(SeekStage.POSITIONED,PlaybackClockSource.snapshot!!.seekStage)
+            val instance = PlaybackClockSource.snapshot!!.instance
+            assertFalse(clock.seek(1, instance - 1, 1, 2_000))
+            assertEquals(0, player.seeks)
+            assertTrue(clock.seek(1, instance, 1, 2_000))
+            assertEquals(1, player.seeks)
+            assertTrue(clock.seek(1, instance, 1, 2_000))
+            assertEquals(1, player.seeks)
+            assertEquals(SeekState.SETTLED, PlaybackClockSource.snapshot!!.seekState)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun playingSeekSettlesEvenWhenFirstTrustedReadExceedsTargetByMoreThan100MsAndNoNewGeneration() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val probe = AudioClockProbe()
+        var output: Any = "out-1"
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 10_000L)
+        var fallbackAction: Runnable? = null
+        val clock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { probe },
+            outputIdentity = { output },
+            clockMs = { nowMs },
+            onPublish = { published += it },
+            scheduleFallback = { _, action -> fallbackAction = action },
+            cancelFallback = { fallbackAction = null },
+            checkLooper = false
+        )
+        try {
+            val instance = published.last().instance
+            // Seek to 2000ms while playing
+            assertTrue(clock.seek(1, instance, 1, 2_000L))
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+
+            // AudioSink does NOT increment generation, and first trusted read lands 180ms past target (2180ms)
+            nowMs += 40L
+            player.setPosition(2_180L)
+            probe.record(nowMs)
+            clock.publish()
+
+            // Next advancing trusted read settles immediately without deadlocking on +/-100ms or generation bump!
+            nowMs += 20L
+            player.setPosition(2_200L)
+            probe.record(nowMs)
+            clock.publish()
+
+            assertEquals(SeekState.SETTLED, published.last().seekState)
+            assertTrue(published.last().canExtrapolate)
+            assertEquals(2_200L, published.last().positionMs)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun playingSeekFallbackRecheckSettlesWhenBufferingClearsOrTrackChanges() {
+        var nowMs = 2_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val probe = AudioClockProbe()
+        var output: Any = "out-1"
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_BUFFERING, initialPosMs = 10_000L)
+        var fallbackAction: Runnable? = null
+        val clock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { probe },
+            outputIdentity = { output },
+            clockMs = { nowMs },
+            onPublish = { published += it },
+            scheduleFallback = { _, action -> fallbackAction = action },
+            cancelFallback = { fallbackAction = null },
+            checkLooper = false
+        )
+        try {
+            val instance = published.last().instance
+            assertTrue(clock.seek(1, instance, 1, 4_000L))
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertNotNull(fallbackAction)
+
+            // Long buffering ends and playback advances without extra callback
+            nowMs += 650L
+            player.setPlaybackState(Player.STATE_READY)
+            player.setPosition(4_080L)
+            probe.record(nowMs)
+            fallbackAction!!.run()
+
+            assertEquals(SeekState.SETTLED, published.last().seekState)
+            assertTrue(published.last().canExtrapolate)
+
+            // Resetting instance cancels any pending seek and fallback timer
+            assertTrue(clock.seek(1, instance, 2, 6_000L))
+            assertNotNull(fallbackAction)
+            output = "out-2"
+            clock.publish()
+            assertNull(fallbackAction)
+            assertEquals(SeekState.IDLE, published.last().seekState)
+            assertNotEquals(instance, published.last().instance)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun lyricClockBusCancelPreviewIsScopedToInstanceAndRequestId() {
+        val player = TestPlayer()
+        val clock = ServicePlaybackClock(player, { null }, { player })
+        try {
+        val first = PlaybackClockSource.beginSeekPreview(5_000L)
+        assertNotNull(first)
+        assertEquals(5_000L, PlaybackClockSource.preview.value?.targetMs)
+
+        val second = PlaybackClockSource.beginSeekPreview(8_000L)
+        assertNotNull(second)
+        assertEquals(8_000L, PlaybackClockSource.preview.value?.targetMs)
+
+        // Late failure of first request must NOT cancel second preview
+        PlaybackClockSource.cancelSeekPreview(first!!.instance, first.requestId)
+        assertEquals(8_000L, PlaybackClockSource.preview.value?.targetMs)
+
+        // Failure of second request clears preview immediately
+        PlaybackClockSource.cancelSeekPreview(second!!.instance, second.requestId)
+        assertNull(PlaybackClockSource.preview.value)
         } finally { clock.release(); player.release() }
     }
-    private class TestPlayer: SimpleBasePlayer(Looper.getMainLooper()) {
-        var seeks=0
-        private var state=State.Builder().setAvailableCommands(Player.Commands.Builder().addAllCommands().build())
-            .setPlaylist(listOf(MediaItemData.Builder("song").setMediaItem(MediaItem.fromUri("file:///song.mp3")).setDurationUs(10_000_000).build()))
-            .setCurrentMediaItemIndex(0).setContentPositionMs(1_000).setPlaybackState(Player.STATE_READY).build()
-        override fun getState()=state
-        override fun handleSeek(mediaItemIndex:Int,positionMs:Long,seekCommand:Int):ListenableFuture<*> {
+
+    private class TestPlayer(
+        playWhenReady: Boolean = false,
+        playbackState: Int = Player.STATE_READY,
+        initialPosMs: Long = 1_000L
+    ) : SimpleBasePlayer(Looper.getMainLooper()) {
+        var seeks = 0
+        private var state = State.Builder()
+            .setAvailableCommands(Player.Commands.Builder().addAllCommands().build())
+            .setPlaylist(
+                listOf(
+                    MediaItemData.Builder("song")
+                        .setMediaItem(MediaItem.fromUri("file:///song.mp3"))
+                        .setDurationUs(30_000_000)
+                        .build()
+                )
+            )
+            .setCurrentMediaItemIndex(0)
+            .setContentPositionMs(initialPosMs)
+            .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackState(playbackState)
+            .build()
+
+        override fun getState() = state
+
+        fun setPosition(positionMs: Long) {
+            state = state.buildUpon().setContentPositionMs(positionMs).build()
+            invalidateState()
+        }
+
+        fun setPlaybackState(playbackState: Int) {
+            state = state.buildUpon().setPlaybackState(playbackState).build()
+            invalidateState()
+        }
+
+        override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
             seeks++
-            state=state.buildUpon().setContentPositionMs(positionMs).build()
+            state = state.buildUpon().setContentPositionMs(positionMs).build()
             return Futures.immediateVoidFuture()
         }
-        override fun handleRelease():ListenableFuture<*> = Futures.immediateVoidFuture()
+
+        override fun handleRelease(): ListenableFuture<*> = Futures.immediateVoidFuture()
     }
 }

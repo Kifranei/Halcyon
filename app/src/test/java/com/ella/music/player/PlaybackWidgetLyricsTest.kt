@@ -1,8 +1,10 @@
 package com.ella.music.player
 
-import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.VocalRole
+import com.ella.music.data.model.toTimedTextParts
 import com.ella.music.viewmodel.compactLyricLineAt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -14,35 +16,36 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PlaybackWidgetLyricsTest {
-    private fun worldsPainCombinedLine(): LyricLine {
-        val leadWords = listOf(
-            LyricWord("誰が", 129_880L, 130_900L),
-            LyricWord("望んでた", 130_900L, 132_646L)
-        )
+    private fun worldsPainLines(): List<LyricLine> {
         val bgWords = listOf(
             LyricWord("君", 128_603L, 129_020L),
             LyricWord("を", 129_020L, 129_400L)
         )
-        return LyricLine(
-            timeMs = 129_880L,
-            endMs = 132_646L,
-            text = "誰が望んでた",
-            words = leadWords,
-            translation = "是谁曾期望的",
-            backgroundText = "君を",
-            backgroundWords = bgWords,
-            backgroundTranslation = "((对你))",
-            backgroundStartMs = 128_603L,
-            backgroundEndMs = 129_400L,
-            backgroundBeforePrimary = true,
-            backgroundVocal = LyricBackgroundVocal(
+        val leadWords = listOf(
+            LyricWord("誰が", 129_880L, 130_900L),
+            LyricWord("望んでた", 130_900L, 132_646L)
+        )
+        return listOf(
+            LyricLine(
+                timeMs = 128_603L,
+                endMs = 129_400L,
                 text = "君を",
-                words = bgWords,
-                translation = "((对你))",
-                startMs = 128_603L,
-                endMs = 129_400L
+                parts = bgWords.toTimedTextParts(),
+                translationTrack = SelectedCompanionTrack(text = "((对你))"),
+                role = VocalRole.BACKGROUND,
+                groupId = "g0",
+                isTtml = true
             ),
-            isTtml = true
+            LyricLine(
+                timeMs = 129_880L,
+                endMs = 132_646L,
+                text = "誰が望んでた",
+                parts = leadWords.toTimedTextParts(),
+                translationTrack = SelectedCompanionTrack(text = "是谁曾期望的"),
+                role = VocalRole.PRIMARY,
+                groupId = "g0",
+                isTtml = true
+            )
         )
     }
 
@@ -61,19 +64,10 @@ class PlaybackWidgetLyricsTest {
         return LyricLine(
             timeMs = 235_842L,
             endMs = 241_820L,
-            text = "",
-            backgroundText = "あの日見た花火の光",
-            backgroundWords = bgWords,
-            backgroundTranslation = "那天见到的烟火光芒",
-            backgroundStartMs = 235_842L,
-            backgroundEndMs = 241_820L,
-            backgroundVocal = LyricBackgroundVocal(
-                text = "あの日見た花火の光",
-                words = bgWords,
-                translation = "那天见到的烟火光芒",
-                startMs = 235_842L,
-                endMs = 241_820L
-            ),
+            text = "あの日見た花火の光",
+            parts = bgWords.toTimedTextParts(),
+            translationTrack = SelectedCompanionTrack(text = "那天见到的烟火光芒"),
+            role = VocalRole.BACKGROUND,
             isTtml = true
         )
     }
@@ -83,10 +77,10 @@ class PlaybackWidgetLyricsTest {
         val line = LyricLine(
             timeMs = 0L,
             text = "hello world",
-            words = listOf(
+            parts = listOf(
                 LyricWord("hello", 0L, 500L),
                 LyricWord("world", 500L, 1_000L)
-            )
+            ).toTimedTextParts()
         )
 
         assertEquals(0, PlaybackWidgetUpdater.activeLyricWordIndex(line, 0L))
@@ -107,9 +101,8 @@ class PlaybackWidgetLyricsTest {
 
     @Test
     fun compactSelectionSwitchesBetweenPreLeadBackgroundAndLeadAndSupportsBackwardSeek() {
-        val lyrics = listOf(worldsPainCombinedLine())
+        val lyrics = worldsPainLines()
 
-        // 1. Pre-lead background vocal active at 129_000L
         val bgLine = compactLyricLineAt(129_000L, lyrics)
         assertEquals(
             PlaybackWidgetUpdater.WidgetLyricSnapshot(
@@ -120,7 +113,6 @@ class PlaybackWidgetLyricsTest {
             PlaybackWidgetUpdater.resolveWidgetLyricSnapshot(bgLine, 129_000L)
         )
 
-        // 2. Switches to lead vocal at 129_880L
         val leadLine = compactLyricLineAt(129_880L, lyrics)
         assertEquals(
             PlaybackWidgetUpdater.WidgetLyricSnapshot(
@@ -131,7 +123,6 @@ class PlaybackWidgetLyricsTest {
             PlaybackWidgetUpdater.resolveWidgetLyricSnapshot(leadLine, 129_880L)
         )
 
-        // 3. Seeking backward from 129_880L to 129_000L returns to background vocal and its word index
         val seekBackLine = compactLyricLineAt(129_000L, lyrics)
         assertEquals(
             PlaybackWidgetUpdater.WidgetLyricSnapshot(
@@ -160,37 +151,34 @@ class PlaybackWidgetLyricsTest {
 
     @Test
     fun overlappingLeadAndBackgroundPrioritizesLeadVocal() {
-        val overlapping = LyricLine(
-            timeMs = 10_000L,
-            endMs = 12_000L,
-            text = "Lead line",
-            words = listOf(
-                LyricWord("Lead", 10_000L, 11_000L),
-                LyricWord("line", 11_000L, 12_000L)
-            ),
-            translation = "主唱翻译",
-            backgroundText = "Background harmony",
-            backgroundWords = listOf(
-                LyricWord("Background", 9_500L, 10_500L),
-                LyricWord("harmony", 10_500L, 12_500L)
-            ),
-            backgroundTranslation = "伴唱翻译",
-            backgroundStartMs = 9_500L,
-            backgroundEndMs = 12_500L,
-            backgroundBeforePrimary = true,
-            backgroundVocal = LyricBackgroundVocal(
+        val lyrics = listOf(
+            LyricLine(
+                timeMs = 9_500L,
+                endMs = 12_500L,
                 text = "Background harmony",
-                words = listOf(
+                parts = listOf(
                     LyricWord("Background", 9_500L, 10_500L),
                     LyricWord("harmony", 10_500L, 12_500L)
-                ),
-                translation = "伴唱翻译",
-                startMs = 9_500L,
-                endMs = 12_500L
+                ).toTimedTextParts(),
+                translationTrack = SelectedCompanionTrack(text = "伴唱翻译"),
+                role = VocalRole.BACKGROUND,
+                groupId = "g0",
+                isTtml = true
             ),
-            isTtml = true
+            LyricLine(
+                timeMs = 10_000L,
+                endMs = 12_000L,
+                text = "Lead line",
+                parts = listOf(
+                    LyricWord("Lead", 10_000L, 11_000L),
+                    LyricWord("line", 11_000L, 12_000L)
+                ).toTimedTextParts(),
+                translationTrack = SelectedCompanionTrack(text = "主唱翻译"),
+                role = VocalRole.PRIMARY,
+                groupId = "g0",
+                isTtml = true
+            )
         )
-        val lyrics = listOf(overlapping)
         val resolved = compactLyricLineAt(11_200L, lyrics)
 
         assertEquals(
