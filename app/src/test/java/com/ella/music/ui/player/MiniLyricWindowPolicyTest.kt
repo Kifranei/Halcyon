@@ -1,5 +1,7 @@
 package com.ella.music.ui.player
 
+import com.ella.music.data.model.SelectedCompanionTrack
+
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import org.junit.Assert.assertEquals
@@ -14,9 +16,8 @@ class MiniLyricWindowPolicyTest {
             LyricLine(
                 timeMs = index * 1_000L,
                 text = "line $index",
-                translation = if (withTranslation) "translation $index" else null,
-                pronunciation = if (withPronunciation) "pronunciation $index" else null
-            )
+                translationTrack = (if (withTranslation) "translation $index" else null)?.let { SelectedCompanionTrack(text = it) },
+                pronunciationTrack = (if (withPronunciation) "pronunciation $index" else null)?.let { SelectedCompanionTrack(text = it) })
         }
 
     @Test
@@ -85,9 +86,8 @@ class MiniLyricWindowPolicyTest {
         val threeParts = LyricLine(
             timeMs = 0L,
             text = "line",
-            translation = "translation",
-            pronunciation = "pronunciation"
-        )
+            translationTrack = ("translation")?.let { SelectedCompanionTrack(text = it) },
+            pronunciationTrack = ("pronunciation")?.let { SelectedCompanionTrack(text = it) })
 
         assertEquals(
             186.dp,

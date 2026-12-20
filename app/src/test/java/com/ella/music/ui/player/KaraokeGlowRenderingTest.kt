@@ -1,5 +1,7 @@
 package com.ella.music.ui.player
 
+import com.ella.music.data.model.toTimedTextParts
+
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -97,7 +99,7 @@ class KaraokeGlowRenderingTest {
 
     @Test fun stableClockFramesDoNotRecomposeOrRemeasureTheWholeLine() {
         val clock = mutableLongStateOf(1_100L)
-        val line = LyricLine(1_000,"stable sweep",words=listOf(LyricWord("stable ",1_000,2_000),LyricWord("sweep",2_000,3_000)),endMs=3_000)
+        val line = LyricLine(1_000,"stable sweep",parts = (listOf(LyricWord("stable ",1_000,2_000),LyricWord("sweep",2_000,3_000))).toTimedTextParts(),endMs=3_000)
         compose.setContent {
             AppleMusicSingleLyricLine(line, Long.MIN_VALUE, false, false,
                 fontFamily=FontFamily.SansSerif, fontWeight=FontWeight.Bold,
@@ -410,8 +412,12 @@ class KaraokeGlowRenderingTest {
             output.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
         // A timed Latin reading of a Latin lyric still uses a normal, separate secondary row.
-        val latinReading = lines.first().copy(pronunciation = "lie lie lie lie",
-            pronunciationWords = lines.first().pronunciationWords.map { it.copy(text = "lie") })
+        val latinReading = lines.first().copy(
+            pronunciationTrack = com.ella.music.data.model.SelectedCompanionTrack(
+                text = "lie lie lie lie",
+                parts = lines.first().pronunciationWords.map { it.copy(text = "lie") }.toTimedTextParts()
+            )
+        )
         compose.runOnIdle { line.value = latinReading }
         compose.onNodeWithText("lie lie lie lie").assertExists()
         compose.onAllNodesWithText("lie").assertCountEquals(0)
@@ -481,9 +487,9 @@ class KaraokeGlowRenderingTest {
         val style = mutableStateOf(PosterLyricStyle.Glow)
         val position = mutableLongStateOf(1000L)
         val time = mutableFloatStateOf(0f)
-        val line = LyricLine(0, "Weave that prosaic poem", words = listOf(
+        val line = LyricLine(0, "Weave that prosaic poem", parts = (listOf(
             LyricWord("Weave ", 0, 800), LyricWord("that ", 800, 1500),
-            LyricWord("prosaic ", 1500, 2500), LyricWord("poem", 2500, 3500)), endMs = 3500)
+            LyricWord("prosaic ", 1500, 2500), LyricWord("poem", 2500, 3500))).toTimedTextParts(), endMs = 3500)
         fun rainbow(enabled: Boolean) {
             println("theater palette scene=${style.value} rainbow=$enabled: begin")
             boundedSettings {

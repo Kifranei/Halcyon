@@ -1,5 +1,9 @@
 package com.ella.music.player
 
+import com.ella.music.data.model.toTimedTextParts
+
+import com.ella.music.data.model.SelectedCompanionTrack
+
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.Song
@@ -31,10 +35,9 @@ class SuperLyricRetryPolicyTest {
             LyricLine(
                 timeMs = 1_000L,
                 text = "Hello world",
-                words = listOf(LyricWord("Hello", 1_000L, 1_500L), LyricWord("world", 1_500L, 2_000L)),
+                parts = (listOf(LyricWord("Hello", 1_000L, 1_500L), LyricWord("world", 1_500L, 2_000L))).toTimedTextParts(),
                 endMs = 2_000L,
-                translation = "你好世界"
-            ),
+                translationTrack = ("你好世界")?.let { SelectedCompanionTrack(text = it) }),
             positionMs = 1_750L,
             showTranslation = true
         )
@@ -51,7 +54,7 @@ class SuperLyricRetryPolicyTest {
     fun `translation toggle stays effective in new api payload`() {
         val payload = SuperLyricBridge().dataForLine(
             song(),
-            LyricLine(timeMs = 1_000L, text = "Hello", translation = "你好"),
+            LyricLine(timeMs = 1_000L, text = "Hello", translationTrack = ("你好")?.let { SelectedCompanionTrack(text = it) }),
             positionMs = 1_500L,
             showTranslation = false
         )
@@ -67,7 +70,7 @@ class SuperLyricRetryPolicyTest {
         }
         val payload = bridge.dataForLine(
             null,
-            LyricLine(timeMs = 1_000L, text = "ふたり", pronunciation = "futari"),
+            LyricLine(timeMs = 1_000L, text = "ふたり", pronunciationTrack = ("futari")?.let { SelectedCompanionTrack(text = it) }),
             positionMs = -1L,
             showTranslation = false
         )

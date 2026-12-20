@@ -4,10 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackClockTest {
-    private fun sample(position: Long = 1_000, at: Long = 0, segment: Long = 0, playing: Boolean = true,
-                       buffering: Boolean = false, request: Long = 0, stage: SeekStage = SeekStage.NONE,
-                       instance: Long = 1, speed: Float = 1f) = PlaybackClockSnapshot(
-        instance, segment, "song", position, at, speed, playing, buffering, requestId = request, seekStage = stage)
+    private fun sample(
+        position: Long = 1_000,
+        at: Long = 0,
+        segment: Long = 0,
+        playing: Boolean = true,
+        buffering: Boolean = false,
+        request: Long = 0,
+        state: SeekState = SeekState.IDLE,
+        instance: Long = 1,
+        speed: Float = 1f,
+        canExtrapolate: Boolean = playing && !buffering && state != SeekState.PENDING
+    ) = PlaybackClockSnapshot(
+        instance = instance,
+        segment = segment,
+        mediaId = "song",
+        positionMs = position,
+        sampledAtMs = at,
+        speed = speed,
+        playing = playing,
+        buffering = buffering,
+        canExtrapolate = canExtrapolate,
+        probeTrusted = true,
+        seekRequestId = request,
+        seekTargetMs = if (request > 0L) position else -1L,
+        seekState = state
+    )
 
     @Test fun seekBackwardsLandsBeforeTheServiceRespondsAndWaitsForAdvancement() {
         val clock = PlaybackClock()
@@ -15,11 +37,9 @@ class PlaybackClockTest {
         clock.position(0)
         clock.request(1, 1, 2_000, 10)
         assertEquals(2_000L, clock.position(16))
-        clock.update(sample(2_000, 20, 1, request = 1, stage = SeekStage.ACCEPTED))
+        clock.update(sample(2_000, 20, 1, request = 1, state = SeekState.PENDING))
         assertEquals(2_000L, clock.position(32))
-        clock.update(sample(2_000, 40, 1, request = 1, stage = SeekStage.POSITIONED))
-        assertEquals(2_000L, clock.position(48))
-        clock.update(sample(2_020, 60, 1, request = 1, stage = SeekStage.ADVANCING))
+        clock.update(sample(2_020, 60, 1, request = 1, state = SeekState.SETTLED))
         assertEquals(2_024L, clock.position(64))
     }
 
@@ -28,11 +48,11 @@ class PlaybackClockTest {
         clock.update(sample())
         clock.request(1, 1, 2_000, 10)
         clock.request(1, 2, 5_000, 20)
-        clock.update(sample(2_100, 100, 1, request = 1, stage = SeekStage.ADVANCING))
+        clock.update(sample(2_100, 100, 1, request = 1, state = SeekState.SETTLED))
         assertEquals(5_000L, clock.position(116))
-        clock.update(sample(5_010, 120, 2, request = 2, stage = SeekStage.ADVANCING))
+        clock.update(sample(5_010, 120, 2, request = 2, state = SeekState.SETTLED))
         assertEquals(5_026L, clock.position(136))
-        clock.update(sample(2_500, 500, 1, request = 1, stage = SeekStage.ADVANCING))
+        clock.update(sample(2_500, 500, 1, request = 1, state = SeekState.SETTLED))
         assertTrue(clock.position(150)!! > 5_026)
     }
 
@@ -40,7 +60,7 @@ class PlaybackClockTest {
         val clock = PlaybackClock()
         clock.update(sample(playing = false))
         clock.request(1, 1, 5_000, 10)
-        clock.update(sample(5_000, 20, 1, playing = false, request = 1, stage = SeekStage.POSITIONED))
+        clock.update(sample(5_000, 20, 1, playing = false, request = 1, state = SeekState.SETTLED))
         assertEquals(5_000L, clock.position(32))
         assertEquals(5_000L, clock.position(10_000))
     }
@@ -49,9 +69,9 @@ class PlaybackClockTest {
         val clock = PlaybackClock()
         clock.update(sample())
         clock.request(1, 1, 5_000, 10)
-        clock.update(sample(1_000, 20, 1, playing = false, buffering = true, request = 1, stage = SeekStage.ACCEPTED))
+        clock.update(sample(1_000, 20, 1, playing = false, buffering = true, request = 1, state = SeekState.PENDING))
         assertEquals(5_000L, clock.position(5_000))
-        clock.update(sample(1_000, 5_020, 1, playing = false, request = 1, stage = SeekStage.ACCEPTED))
+        clock.update(sample(1_000, 5_020, 1, playing = false, request = 1, state = SeekState.FAILED))
         assertEquals(1_000L, clock.position(5_032))
     }
 
@@ -84,12 +104,16 @@ class PlaybackClockTest {
         }
     }
 
-    @Test fun cancellingAnUnconfirmedSeekReturnsToTheActualServicePosition() {
+    @Test fun cancellingAnUnconfirmedSeekReturnsToTheActualServicePositionAndStaleFailureDoesNotCancelNewPreview() {
         val clock = PlaybackClock()
         clock.update(sample(1_000, playing = false))
         clock.request(1, 1, 5_000, 10)
         assertEquals(5_000L, clock.position(16))
-        clock.cancelRequest()
+        // Stale request failure (requestId=99) must not cancel active request 1
+        clock.cancelRequest(instance = 1, requestId = 99)
+        assertEquals(5_000L, clock.position(20))
+        // Matching request failure immediately cancels preview and returns to 1_000ms
+        clock.cancelRequest(instance = 1, requestId = 1)
         assertEquals(1_000L, clock.position(32))
     }
 

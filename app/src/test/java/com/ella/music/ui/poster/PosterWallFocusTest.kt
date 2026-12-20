@@ -1,5 +1,7 @@
 package com.ella.music.ui.poster
 
+import com.ella.music.data.model.SelectedCompanionTrack
+
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
@@ -66,7 +68,7 @@ class PosterWallFocusTest {
                     PosterExpandedCard(ExpandedPoster(song, 0, PosterRect(20f, 30f, 185f, 185f)), PosterRect(0f, 0f, width, height), current,
                         artwork = { _, modifier -> Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF49365F), Color(0xFF225F74))))) },
                         lyrics = { modifier -> CompositionLocalProvider(LocalKaraokeRainbowOverride provides false) { MiniLyricsPreview(
-                            lyrics = listOf(LyricLine(0, "Shared lyric line", translation = "Translated lyric line", pronunciation = "Pronunciation line")),
+                            lyrics = listOf(LyricLine(0, "Shared lyric line", translationTrack = ("Translated lyric line")?.let { SelectedCompanionTrack(text = it) }, pronunciationTrack = ("Pronunciation line")?.let { SelectedCompanionTrack(text = it) })),
                             currentIndex = 0, showTranslation = true, showPronunciation = true,
                             currentPositionMs = 5000, isPlaying = false, legacyWindow = true,
                             blurEnabled = false, edgeFeatherEnabled = true, primaryTextSizeOverrideSp = 28f,

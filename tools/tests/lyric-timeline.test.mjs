@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LyricTimeline, sweepFractions } from '../../app/src/main/assets/web_player/lyric-timeline.mjs';
+import { LyricTimeline, sweepFractions, ActiveVocalSweepScheduler } from '../../app/src/main/assets/web_player/lyric-timeline.mjs';
+
 const lines = [
   {id:'p:0:v:0',groupId:'p:0',role:'primary',timeMs:1000,endMs:4000},
   {id:'p:0:v:1',groupId:'p:0',role:'background',timeMs:2000,endMs:3000},
 ];
+
 test('same Kotlin/HTML media-time matrix and half-open boundaries', () => {
   const timeline = new LyricTimeline(lines);
   assert.deepEqual([1500,2500,3500,4500].map(ms => timeline.frameAt(ms).singing), [[0],[0,1],[0],[]]);
@@ -13,6 +15,7 @@ test('same Kotlin/HTML media-time matrix and half-open boundaries', () => {
   assert.deepEqual(timeline.frameAt(2500),timeline.frameAt(2500));
   assert.deepEqual(timeline.frameAt(1500).singing,[0]);
 });
+
 test('absolute random seeks match independent interval scan, including 80ms overlaps', () => {
   const source = Array.from({length:120},(_,i) => ({id:String(i),groupId:String(i),role:i%3?'primary':'background',timeMs:i*500,endMs:i*500+580}));
   const timeline = new LyricTimeline(source);
@@ -20,9 +23,32 @@ test('absolute random seeks match independent interval scan, including 80ms over
     assert.deepEqual(timeline.frameAt(ms).singing,source.flatMap((v,i) => ms>=v.timeMs && ms<v.endMs?[i]:[]));
   }
 });
+
 test('sweep follows visual distance, preserves pauses and nullable timing', () => {
   assert.deepEqual(sweepFractions(100,500,300,[10,30]),[1,1/3]);
   assert.deepEqual(sweepFractions(100,500,0,[10,30]),[0,0]);
   assert.deepEqual(sweepFractions(null,500,300,[10,30]),[null,null]);
   assert.deepEqual(sweepFractions(100,500,600,[10,30]),[1,1]);
+});
+
+test('active vocal scheduler updates only illuminated plus just-exited vocals on forward frames', () => {
+  const scheduler = new ActiveVocalSweepScheduler();
+  assert.deepEqual(scheduler.selectVocalsToUpdate([0], 1200), [0]);
+  assert.deepEqual(scheduler.selectVocalsToUpdate([0], 1250), [0]);
+  assert.deepEqual(scheduler.selectVocalsToUpdate([0, 1], 2100).sort((a, b) => a - b), [0, 1]);
+  // Vocal 1 exits illuminated: updated once on transition, then dropped on steady frame
+  assert.deepEqual(scheduler.selectVocalsToUpdate([0], 3900).sort((a, b) => a - b), [0, 1]);
+  assert.deepEqual(scheduler.selectVocalsToUpdate([0], 3950), [0]);
+});
+
+test('active vocal scheduler resets all previously touched vocals on backward seek', () => {
+  const scheduler = new ActiveVocalSweepScheduler();
+  scheduler.selectVocalsToUpdate([0], 1000);
+  scheduler.selectVocalsToUpdate([1], 5000);
+  scheduler.selectVocalsToUpdate([2], 9000);
+  // Seek backward from 9000ms to 1200ms: vocals 0, 1, 2 must all be updated to clear stale highlights
+  const resetIndices = scheduler.selectVocalsToUpdate([0], 1200).sort((a, b) => a - b);
+  assert.deepEqual(resetIndices, [0, 1, 2]);
+  // Next forward frame only updates active vocal 0 again
+  assert.deepEqual(scheduler.selectVocalsToUpdate([0], 1250), [0]);
 });
