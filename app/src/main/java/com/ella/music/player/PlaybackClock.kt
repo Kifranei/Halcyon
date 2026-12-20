@@ -28,6 +28,7 @@ internal class PlaybackClock {
     private var display = 0.0
     private var renderedAt = Long.MIN_VALUE
     private var pending: Pending? = null
+    private var wasStale = false
     private data class Pending(val instance: Long, val id: Long, val target: Long, val issuedAt: Long)
 
     fun request(instance: Long, id: Long, target: Long, nowMs: Long) {
@@ -36,7 +37,14 @@ internal class PlaybackClock {
         renderedAt = nowMs
     }
 
-    fun cancelRequest() { pending = null }
+    fun cancelRequest() {
+        if (pending != null) {
+            display = snapshot?.positionMs?.toDouble() ?: 0.0
+            renderedAt = snapshot?.sampledAtMs ?: Long.MIN_VALUE
+            wasStale = false
+        }
+        pending = null
+    }
 
     fun update(next: PlaybackClockSnapshot) {
         val old = snapshot
@@ -71,17 +79,23 @@ internal class PlaybackClock {
         }
         val age = (nowMs - sample.sampledAtMs).coerceAtLeast(0)
         val advancing = sample.playing && !sample.buffering && sample.canExtrapolate
-        val target = sample.positionMs + if (advancing) minOf(age, MAX_EXTRAPOLATION_MS) * sample.speed.toDouble() else 0.0
+        val extrapolationWindow = MAX_EXTRAPOLATION_MS
+        val target = sample.positionMs + if (advancing) minOf(age, extrapolationWindow) * sample.speed.toDouble() else 0.0
         val dt = if (renderedAt == Long.MIN_VALUE) 0L else (nowMs - renderedAt).coerceAtLeast(0)
-        if (!advancing) {
-            display = if (sample.playing) maxOf(display, sample.positionMs.toDouble()) else sample.positionMs.toDouble()
-        } else if (age <= MAX_EXTRAPOLATION_MS) {
-            val step = minOf(dt, MAX_EXTRAPOLATION_MS - age + dt).coerceAtLeast(0)
+        if (wasStale && advancing && age <= extrapolationWindow) {
+            display = maxOf(display, target)
+        } else if (!advancing) {
+            display = maxOf(display, sample.positionMs.toDouble())
+        } else if (dt > MAX_EXTRAPOLATION_MS && age <= extrapolationWindow) {
+            display = maxOf(display, target)
+        } else if (age <= extrapolationWindow) {
+            val step = minOf(dt, extrapolationWindow - age + dt).coerceAtLeast(0)
             val predicted = display + step * sample.speed.toDouble()
             // Correct at <=10% of playback rate. Late samples cannot turn a normal sweep backwards.
             val correction = (target - predicted).coerceIn(-dt * sample.speed * .1, dt * sample.speed * .1)
             display = maxOf(display, predicted + correction)
         }
+        wasStale = !advancing || age > extrapolationWindow
         renderedAt = nowMs
         display = display.coerceIn(0.0, sample.durationMs.coerceAtLeast(0).toDouble())
         return display.toLong()

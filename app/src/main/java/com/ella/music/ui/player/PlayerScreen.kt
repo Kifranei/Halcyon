@@ -171,7 +171,7 @@ fun PlayerScreen(
         positionFlow = playerViewModel.currentPosition,
         isPlaying = isPlaying,
         anchorKey = currentSongKey,
-        livePositionProvider = playerViewModel::lyricPositionMs
+        livePositionProvider = playerViewModel::livePositionMs
     )
     val duration by playerViewModel.duration.collectAsState()
     val shuffleEnabled by playerViewModel.shuffleEnabled.collectAsState()

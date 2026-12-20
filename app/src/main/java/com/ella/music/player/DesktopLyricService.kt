@@ -197,6 +197,7 @@ class DesktopLyricService : Service() {
         when (intent?.action) {
             ACTION_ENABLE -> {
                 userHidden = false
+                if (canDrawOverlay()) showOrUpdate(Intent(this, DesktopLyricService::class.java).setAction(ACTION_UPDATE))
             }
             ACTION_SHOW, ACTION_UPDATE -> showOrUpdate(intent)
             ACTION_SET_HOST_PAGE -> {
@@ -251,46 +252,6 @@ class DesktopLyricService : Service() {
         }
         if (rootView == null) addLyricView()
         updateStatusBarModeVisibility()
-        lyricView?.setLyric(
-            text = intent.getStringExtra(EXTRA_TEXT).orEmpty(),
-            pronunciation = intent.getStringExtra(EXTRA_PRONUNCIATION).orEmpty(),
-            translation = intent.getStringExtra(EXTRA_TRANSLATION).orEmpty(),
-            positionMs = intent.getLongExtra(EXTRA_POSITION, 0L),
-            lineStartMs = intent.getLongExtra(EXTRA_LINE_START, -1L),
-            lineEndMs = intent.getLongExtra(EXTRA_LINE_END, -1L).takeIf { it >= 0L },
-            agent = intent.getStringExtra(EXTRA_AGENT).orEmpty(),
-            isTtml = intent.getBooleanExtra(EXTRA_IS_TTML, false),
-            backgroundText = intent.getStringExtra(EXTRA_BACKGROUND_TEXT).orEmpty(),
-            backgroundTranslation = intent.getStringExtra(EXTRA_BACKGROUND_TRANSLATION).orEmpty(),
-            backgroundStartMs = intent.getLongExtra(EXTRA_BACKGROUND_START, -1L).takeIf { it >= 0L },
-            backgroundEndMs = intent.getLongExtra(EXTRA_BACKGROUND_END, -1L).takeIf { it >= 0L },
-            wordTexts = intent.getStringArrayExtra(EXTRA_WORD_TEXTS)?.toList().orEmpty(),
-            wordStarts = intent.getLongArrayExtra(EXTRA_WORD_STARTS) ?: LongArray(0),
-            wordEnds = intent.getLongArrayExtra(EXTRA_WORD_ENDS) ?: LongArray(0),
-            pronunciationWordTexts = intent.getStringArrayExtra(EXTRA_PRONUNCIATION_WORD_TEXTS)?.toList().orEmpty(),
-            pronunciationWordStarts = intent.getLongArrayExtra(EXTRA_PRONUNCIATION_WORD_STARTS) ?: LongArray(0),
-            pronunciationWordEnds = intent.getLongArrayExtra(EXTRA_PRONUNCIATION_WORD_ENDS) ?: LongArray(0),
-            backgroundWordTexts = intent.getStringArrayExtra(EXTRA_BACKGROUND_WORD_TEXTS)?.toList().orEmpty(),
-            backgroundWordStarts = intent.getLongArrayExtra(EXTRA_BACKGROUND_WORD_STARTS) ?: LongArray(0),
-            backgroundWordEnds = intent.getLongArrayExtra(EXTRA_BACKGROUND_WORD_ENDS) ?: LongArray(0),
-            interludeStartMs = intent.getLongExtra(EXTRA_INTERLUDE_START, -1L),
-            interludeEndMs = intent.getLongExtra(EXTRA_INTERLUDE_END, -1L),
-            songHasPronunciation = intent.getBooleanExtra(EXTRA_SET_HAS_PRONUNCIATION, false),
-            songHasTranslation = intent.getBooleanExtra(EXTRA_SET_HAS_TRANSLATION, false),
-            showRuby = intent.getBooleanExtra(EXTRA_SHOW_RUBY, true),
-            hasExplicitRuby = intent.getBooleanExtra(EXTRA_HAS_EXPLICIT_RUBY, false),
-            wordRubies = intent.getStringArrayExtra(EXTRA_WORD_RUBIES)?.toList().orEmpty(),
-            backgroundWordRubies = intent.getStringArrayExtra(EXTRA_BACKGROUND_WORD_RUBIES)?.toList().orEmpty(),
-            rubySegmentBases = intent.getStringArrayExtra(EXTRA_RUBY_SEGMENT_BASES)?.toList().orEmpty(),
-            rubySegmentRubies = intent.getStringArrayExtra(EXTRA_RUBY_SEGMENT_RUBIES)?.toList().orEmpty(),
-            backgroundRubySegmentBases = intent.getStringArrayExtra(EXTRA_BACKGROUND_RUBY_SEGMENT_BASES)?.toList().orEmpty(),
-            backgroundRubySegmentRubies = intent.getStringArrayExtra(EXTRA_BACKGROUND_RUBY_SEGMENT_RUBIES)?.toList().orEmpty(),
-            backgroundBeforePrimary = intent.getBooleanExtra(EXTRA_BACKGROUND_BEFORE_PRIMARY, false),
-            backgroundPronunciation = intent.getStringExtra(EXTRA_BACKGROUND_PRONUNCIATION).orEmpty(),
-            backgroundHasExplicitRuby = intent.getBooleanExtra(EXTRA_BACKGROUND_HAS_EXPLICIT_RUBY, false),
-            sourceLineId = intent.getStringExtra(EXTRA_SOURCE_LINE_ID).orEmpty().takeIf { it.isNotBlank() },
-            vocalId = intent.getStringExtra(EXTRA_VOCAL_ID).orEmpty().takeIf { it.isNotBlank() }
-        )
         lyricView?.setPlaybackActive(controller?.isPlaying ?: true)
     }
 
@@ -307,7 +268,7 @@ class DesktopLyricService : Service() {
             desktopLyricHeight()
         }
         val lyric = DesktopComposeLyricView(this).apply {
-            livePositionProvider = { controller?.currentPosition?.coerceAtLeast(0L) }
+            livePositionProvider = PlaybackClockSource::position
             windowTouchHandler = ::onDrag
             setBackgroundColor(Color.TRANSPARENT)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1192,46 +1153,6 @@ class DesktopLyricService : Service() {
         const val ACTION_RESET_POSITION = "com.ella.music.action.RESET_DESKTOP_LYRIC_POSITION"
         const val ACTION_FONT_SMALLER = "com.ella.music.action.DESKTOP_LYRIC_FONT_SMALLER"
         const val ACTION_FONT_LARGER = "com.ella.music.action.DESKTOP_LYRIC_FONT_LARGER"
-        const val EXTRA_TEXT = "text"
-        const val EXTRA_PRONUNCIATION = "pronunciation"
-        const val EXTRA_TRANSLATION = "translation"
-        const val EXTRA_POSITION = "position"
-        const val EXTRA_LINE_START = "line_start"
-        const val EXTRA_LINE_END = "line_end"
-        const val EXTRA_AGENT = "agent"
-        const val EXTRA_IS_TTML = "is_ttml"
-        const val EXTRA_INTERLUDE_START = "interlude_start"
-        const val EXTRA_INTERLUDE_END = "interlude_end"
-        const val EXTRA_BACKGROUND_TEXT = "background_text"
-        const val EXTRA_BACKGROUND_TRANSLATION = "background_translation"
-        const val EXTRA_BACKGROUND_START = "background_start"
-        const val EXTRA_BACKGROUND_END = "background_end"
-        const val EXTRA_WORD_TEXTS = "word_texts"
-        const val EXTRA_WORD_STARTS = "word_starts"
-        const val EXTRA_WORD_ENDS = "word_ends"
-        const val EXTRA_PRONUNCIATION_WORD_TEXTS = "pronunciation_word_texts"
-        const val EXTRA_PRONUNCIATION_WORD_STARTS = "pronunciation_word_starts"
-        const val EXTRA_PRONUNCIATION_WORD_ENDS = "pronunciation_word_ends"
-        const val EXTRA_BACKGROUND_WORD_TEXTS = "background_word_texts"
-        const val EXTRA_BACKGROUND_WORD_STARTS = "background_word_starts"
-        const val EXTRA_BACKGROUND_WORD_ENDS = "background_word_ends"
-        // Whether any line in the current lyric set carries pronunciation/translation, so the
-        // floating lyric can reserve the secondary slots and keep the original row fixed (#727).
-        const val EXTRA_SET_HAS_PRONUNCIATION = "set_has_pronunciation"
-        const val EXTRA_SET_HAS_TRANSLATION = "set_has_translation"
-        const val EXTRA_SHOW_RUBY = "show_ruby"
-        const val EXTRA_HAS_EXPLICIT_RUBY = "has_explicit_ruby"
-        const val EXTRA_WORD_RUBIES = "word_rubies"
-        const val EXTRA_BACKGROUND_WORD_RUBIES = "background_word_rubies"
-        const val EXTRA_RUBY_SEGMENT_BASES = "ruby_segment_bases"
-        const val EXTRA_RUBY_SEGMENT_RUBIES = "ruby_segment_rubies"
-        const val EXTRA_BACKGROUND_RUBY_SEGMENT_BASES = "background_ruby_segment_bases"
-        const val EXTRA_BACKGROUND_RUBY_SEGMENT_RUBIES = "background_ruby_segment_rubies"
-        const val EXTRA_BACKGROUND_BEFORE_PRIMARY = "background_before_primary"
-        const val EXTRA_BACKGROUND_PRONUNCIATION = "background_pronunciation"
-        const val EXTRA_BACKGROUND_HAS_EXPLICIT_RUBY = "background_has_explicit_ruby"
-        const val EXTRA_SOURCE_LINE_ID = "source_line_id"
-        const val EXTRA_VOCAL_ID = "vocal_id"
         const val EXTRA_HOST_PAGE = "host_page"
         const val HOST_PAGE_NONE = 0
         const val HOST_PAGE_PLAYER = 1

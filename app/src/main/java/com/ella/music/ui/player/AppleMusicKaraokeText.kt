@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -163,8 +165,24 @@ internal fun TimedLyricText(
             } else source
         }
     }
-    val timedWords = remember(text, sourceWords, sustainThresholdMs) {
-        sourceWords.toAppleMusicRenderWords(text, sustainThresholdMs)
+    val advanceMeasurer = rememberTextMeasurer()
+    val advanceStyle = style.copy(color = Color.Unspecified, shadow = null)
+    val advanceDensity = LocalDensity.current
+    val advanceResolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
+    val advanceFont = remember(advanceResolver, advanceStyle.fontFamily, advanceStyle.fontWeight, advanceStyle.fontStyle, advanceStyle.fontSynthesis) {
+        advanceResolver.resolve(advanceStyle.fontFamily, advanceStyle.fontWeight ?: androidx.compose.ui.text.font.FontWeight.Normal,
+            advanceStyle.fontStyle ?: androidx.compose.ui.text.font.FontStyle.Normal,
+            advanceStyle.fontSynthesis ?: androidx.compose.ui.text.font.FontSynthesis.All)
+    }.value
+    val advances = remember(advanceStyle, advanceDensity, advanceFont) { mutableMapOf<String, Double>() }
+    val measureAdvance: (String) -> Double = { token ->
+        advances.getOrPut(token) {
+            com.ella.music.player.LyricRenderMetrics.measured()
+            advanceMeasurer.measure(token, advanceStyle, softWrap = false).size.width.toDouble().coerceAtLeast(1.0)
+        }
+    }
+    val timedWords = remember(text, sourceWords, sustainThresholdMs, advances) {
+        sourceWords.toAppleMusicRenderWords(text, sustainThresholdMs, measureAdvance)
     }
     val hasExplicitRuby = remember(words, explicitRubySegments) {
         words.any { it.ruby.isNotEmpty() } || explicitRubySegments.any { it.ruby.isNotEmpty() }
@@ -292,6 +310,29 @@ internal fun TimedLyricText(
                 blurRadius = glowRadius
             )
         } else null
+        if (!singleLine) {
+            val units = remember(text) { staticLyricLayoutUnits(text) }
+            AppleMusicTimedWordRows(
+                textAlign = style.textAlign,
+                breakBefore = lyricUnitBreakAllowedBefore(units),
+                texts = units,
+                modifier = modifier.clearAndSetSemantics { this.text = androidx.compose.ui.text.AnnotatedString(text) }
+            ) {
+                units.forEach { unit ->
+                    val visibleText = unit.trimEnd('\r', '\n')
+                    Box {
+                        if (outlineColor != null && outlineWidth > 0f) {
+                            BasicText(
+                                text = visibleText,
+                                style = style.copy(color = outlineColor, drawStyle = Stroke(width = outlineWidth), shadow = null)
+                            )
+                        }
+                        BasicText(text = visibleText, style = style.copy(shadow = textGlow))
+                    }
+                }
+            }
+            return
+        }
         if (outlineColor != null && outlineWidth > 0f) {
             Box(modifier = modifier) {
                 BasicText(
@@ -868,7 +909,7 @@ private fun AppleMusicKaraokeWord(
                 if (onWordClick != null) {
                     Modifier.pointerInput(word.startMs, onWordClick, onLongPress) {
                         detectTapGestures(
-                            onTap = { onWordClick(word.startMs) },
+                            onTap = { onWordClick(renderWord.seekStartMs) },
                             onLongPress = onLongPress?.let { press -> { press() } }
                         )
                     }
@@ -997,6 +1038,7 @@ private class KaraokeGlyphLayout {
     var value: TextLayoutResult? = null
     var sweep: SweepTrack? = null
     var segmented: Boolean = false
+    var fontIdentity: Any? = null
 }
 
 /**
@@ -1030,6 +1072,8 @@ private fun AppleMusicKaraokeGlyphs(
     val referenceMotion = LocalReferenceLyricMotion.current
     val sustainTailExtended = LocalLyricSustainTailExtended.current
     val word = renderWord.word
+    // The parent layout owns hard row breaks; the glyph leaf must not add an empty row.
+    val glyphText = word.text.trimEnd('\r', '\n')
     val measurer = rememberTextMeasurer()
     val cache = layoutCache
     val baseAlpha = baseStyle.color.alpha
@@ -1051,16 +1095,13 @@ private fun AppleMusicKaraokeGlyphs(
     val hdrHalo = remember { HdrGlyphHalo() }
     val fontFamilyResolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
     // The HDR halo draws the real glyphs natively, so it needs the same typeface as the text.
-    val hdrTypeface = remember(fontFamilyResolver, baseStyle.fontFamily, baseStyle.fontWeight, baseStyle.fontStyle, baseStyle.fontSynthesis) {
-        runCatching {
-            fontFamilyResolver.resolve(
-                baseStyle.fontFamily,
-                baseStyle.fontWeight ?: androidx.compose.ui.text.font.FontWeight.Normal,
-                baseStyle.fontStyle ?: androidx.compose.ui.text.font.FontStyle.Normal,
-                baseStyle.fontSynthesis ?: androidx.compose.ui.text.font.FontSynthesis.All
-            ).value as? android.graphics.Typeface
-        }.getOrNull()
-    }
+    val resolvedTypeface = remember(fontFamilyResolver, baseStyle.fontFamily, baseStyle.fontWeight, baseStyle.fontStyle, baseStyle.fontSynthesis) {
+        fontFamilyResolver.resolve(baseStyle.fontFamily,
+            baseStyle.fontWeight ?: androidx.compose.ui.text.font.FontWeight.Normal,
+            baseStyle.fontStyle ?: androidx.compose.ui.text.font.FontStyle.Normal,
+            baseStyle.fontSynthesis ?: androidx.compose.ui.text.font.FontSynthesis.All)
+    }.value
+    val hdrTypeface = resolvedTypeface as? android.graphics.Typeface
 
     // Body of one full-word karaoke draw; reused per letter by the Flamingo sustain wave below.
     val drawKaraokeWord: androidx.compose.ui.graphics.drawscope.DrawScope.(androidx.compose.ui.text.TextLayoutResult) -> Unit = { layout ->
@@ -1317,7 +1358,7 @@ private fun AppleMusicKaraokeGlyphs(
         val cached = cache.value
         val layout = if (
             cached != null &&
-            cached.layoutInput.text.text == word.text &&
+            cached.layoutInput.text.text == glyphText && cache.fontIdentity === resolvedTypeface &&
             cached.layoutInput.style == baseStyle &&
             cached.layoutInput.constraints == constraints &&
             cached.layoutInput.layoutDirection == layoutDirection &&
@@ -1328,7 +1369,7 @@ private fun AppleMusicKaraokeGlyphs(
         } else {
             com.ella.music.player.LyricRenderMetrics.measured()
             measurer.measure(
-                text = word.text,
+                text = glyphText,
                 style = baseStyle,
                 overflow = TextOverflow.Clip,
                 constraints = constraints,
@@ -1336,7 +1377,8 @@ private fun AppleMusicKaraokeGlyphs(
                 density = this
             ).also {
                 cache.value = it
-                cache.sweep = buildSweepTrack(it, listOf(ReadingSpan(0, word.text.length, 0, 1_000_000)))
+                cache.fontIdentity = resolvedTypeface
+                cache.sweep = buildSweepTrack(it, listOf(ReadingSpan(0, glyphText.length, 0, 1_000_000)))
                 cache.segmented = it.lineCount > 1 || cache.sweep!!.segments.map { segment -> segment.rtl }.distinct().size > 1
             }
         }
@@ -1554,7 +1596,9 @@ internal fun groupRubySpansByWord(
     ?.map { group -> group.joinToString(" ") { it.text } }
 
 internal fun List<LyricRubyPart>.timedReadingWords(): List<LyricWord> = map { part ->
-    LyricWord(part.text, part.startMs ?: 0L, part.endMs ?: part.startMs ?: 0L)
+    val from = part.startMs ?: 0L
+    val until = if (part.startMs != null && part.endMs != null) part.endMs else from
+    LyricWord(part.text, from, until)
 }
 
 private fun alignedRubyWords(
@@ -1905,7 +1949,8 @@ private fun AppleMusicRenderWord.sustainGlowAlpha(positionMs: Long, active: Bool
 
 internal data class AppleMusicRenderWord(
     val word: LyricWord,
-    val sustainEndMs: Long? = null
+    val sustainEndMs: Long? = null,
+    val seekStartMs: Long = word.startMs
 ) {
     val sustainDurationMs: Long get() = (sustainEndMs ?: word.endMs) - word.startMs
 }
@@ -1913,6 +1958,12 @@ internal data class AppleMusicRenderWord(
 internal fun List<LyricWord>.toAppleMusicRenderWords(
     lineText: String,
     sustainThresholdMs: Int
+): List<AppleMusicRenderWord> = toAppleMusicRenderWords(lineText, sustainThresholdMs, null)
+
+internal fun List<LyricWord>.toAppleMusicRenderWords(
+    lineText: String,
+    sustainThresholdMs: Int,
+    measureAdvance: ((String) -> Double)?
 ): List<AppleMusicRenderWord> {
     if (isEmpty() || lineText.isBlank()) return emptyList()
     val result = mutableListOf<AppleMusicRenderWord>()
@@ -1933,22 +1984,18 @@ internal fun List<LyricWord>.toAppleMusicRenderWords(
         val duration = word.endMs - word.startMs
         val splitForCharacters = word.shouldSplitForAppleMusicCharacters(sustainThresholdMs)
         if (splitForCharacters) {
-            val chars = word.text.toCharArray()
-            val segmentDuration = duration / chars.size
+            val chars = staticLyricLayoutUnits(word.text)
+            val weights = chars.map { measureAdvance?.invoke(it) ?: 1.0 }
+            val totalWeight = weights.sum().coerceAtLeast(1.0)
+            var elapsed = 0.0
             chars.forEachIndexed { charIndex, char ->
-                val segmentStart = word.startMs + segmentDuration * charIndex
-                val segmentEnd = if (charIndex == chars.lastIndex) {
-                    word.endMs
-                } else {
-                    segmentStart + segmentDuration
-                }
+                val segmentStart = word.startMs + (duration * elapsed / totalWeight).toLong()
+                elapsed += weights[charIndex]
+                val segmentEnd = if (charIndex == chars.lastIndex) word.endMs
+                    else word.startMs + (duration * elapsed / totalWeight).toLong()
                 result += AppleMusicRenderWord(
-                    word = LyricWord(
-                        text = char.toString() + if (charIndex == chars.lastIndex) suffix else "",
-                        startMs = segmentStart,
-                        endMs = segmentEnd
-                    ),
-                    sustainEndMs = word.endMs
+                    word = LyricWord(char + if (charIndex == chars.lastIndex) suffix else "", segmentStart, segmentEnd),
+                    sustainEndMs = word.endMs, seekStartMs = word.startMs
                 )
             }
         } else {
@@ -1958,7 +2005,7 @@ internal fun List<LyricWord>.toAppleMusicRenderWords(
                 word = word.copy(text = word.text + suffix),
                 sustainEndMs = word.endMs.takeIf { duration >= sustainThresholdMs.coerceAtLeast(0) }
             )
-                .splitEnglishPhraseForAppleMusic()
+                .splitEnglishPhraseForAppleMusic(measureAdvance)
         }
         cursor = end + suffix.length
     }
@@ -2029,7 +2076,7 @@ private fun Char.isAppleMusicCjkCharacter(): Boolean {
         block == Character.UnicodeBlock.HANGUL_SYLLABLES
 }
 
-private fun AppleMusicRenderWord.splitEnglishPhraseForAppleMusic(): List<AppleMusicRenderWord> {
+private fun AppleMusicRenderWord.splitEnglishPhraseForAppleMusic(measureAdvance: ((String) -> Double)? = null): List<AppleMusicRenderWord> {
     if (word.ruby.isNotEmpty()) return listOf(this)
     val sourceText = word.text
     if (!sourceText.any { it in 'a'..'z' || it in 'A'..'Z' } || !sourceText.any(Char::isWhitespace)) {
@@ -2038,26 +2085,17 @@ private fun AppleMusicRenderWord.splitEnglishPhraseForAppleMusic(): List<AppleMu
     val segments = Regex("\\S+\\s*").findAll(sourceText).map { it.value }.toList()
     if (segments.size < 2) return listOf(this)
 
-    val totalWeight = segments.sumOf { segment ->
-        segment.count { it.isLetterOrDigit() }.coerceAtLeast(1)
-    }.coerceAtLeast(1)
-    val duration = (word.endMs - word.startMs).coerceAtLeast(1L)
-    var elapsed = 0L
+    val weights = segments.map { segment -> measureAdvance?.invoke(segment) ?: segment.count { it.isLetterOrDigit() }.coerceAtLeast(1).toDouble() }
+    val totalWeight = weights.sum().coerceAtLeast(1.0)
+    val duration = (word.endMs - word.startMs).coerceAtLeast(0L)
+    var elapsed = 0.0
     return segments.mapIndexed { index, segment ->
-        val weight = segment.count { it.isLetterOrDigit() }.coerceAtLeast(1)
-        val startMs = word.startMs + elapsed
-        val endMs = if (index == segments.lastIndex) {
-            word.endMs
-        } else {
-            (word.startMs + (duration * (elapsed + weight) / totalWeight)).coerceAtLeast(startMs + 1L)
-        }
-        elapsed += weight
-        AppleMusicRenderWord(
-            word = LyricWord(text = segment, startMs = startMs, endMs = endMs),
-            // A sustained source span is represented by a glow on the final sung word; this
-            // avoids every word in a phrase receiving the same permanent halo.
-            sustainEndMs = sustainEndMs?.takeIf { index == segments.lastIndex }
-        )
+        val startMs = word.startMs + (duration * elapsed / totalWeight).toLong()
+        elapsed += weights[index]
+        val endMs = if (index == segments.lastIndex) word.endMs
+            else word.startMs + (duration * elapsed / totalWeight).toLong()
+        AppleMusicRenderWord(LyricWord(segment, startMs, endMs),
+            sustainEndMs = sustainEndMs?.takeIf { index == segments.lastIndex }, seekStartMs = seekStartMs)
     }
 }
 

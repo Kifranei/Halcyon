@@ -1434,7 +1434,21 @@ class ExoPlayerManager(private val context: Context) {
      * thread (the controller's looper). The [currentPosition] StateFlow is only sampled
      * periodically, so remote readers (MCP) get a stale value mid-track without this.
      */
-    fun lyricPositionMs(): Long = PlaybackClockSource.position() ?: _currentPosition.value
+    private var lastLyricClockDiagnosticAt = 0L
+    fun lyricPositionMs(): Long {
+        val display = PlaybackClockSource.position() ?: _currentPosition.value
+        if (com.ella.music.BuildConfig.DEBUG) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastLyricClockDiagnosticAt >= 250) {
+                lastLyricClockDiagnosticAt = now
+                val clock = PlaybackClockSource.snapshot
+                Log.d("LyricClock", "controller=${mediaController?.currentPosition} service=${clock?.positionMs} " +
+                    "instance=${clock?.instance} segment=${clock?.segment} request=${clock?.requestId} stage=${clock?.seekStage} " +
+                    "display=$display sinkAge=${clock?.sinkAgeMs} retries=${clock?.pairingRetries} readMs=${clock?.readDurationMs}")
+            }
+        }
+        return display
+    }
 
     fun livePositionMs(): Long =
         pendingSeekTargetMs ?: mediaController?.currentPosition?.coerceAtLeast(0) ?: _currentPosition.value

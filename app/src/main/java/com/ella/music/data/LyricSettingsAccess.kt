@@ -3,7 +3,10 @@ package com.ella.music.data
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 import android.content.Context
@@ -397,15 +400,18 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
         )
     }
     private val vocalStylePreferences = context.dataStore.data.onStart {
-        context.dataStore.edit { prefs ->
-            val scale = (prefs[KEY_LYRIC_SECONDARY_FONT_SCALE] ?: 100) / 100f
-            if (prefs[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] == null) {
-                prefs[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] = ((prefs[KEY_LYRIC_COMPACT_SECONDARY_TEXT_SIZE]
-                    ?: LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP) * scale).roundToInt().coerceIn(8, 96)
-            }
-            if (prefs[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] == null) {
-                prefs[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] = ((prefs[KEY_LYRIC_WIDE_SECONDARY_TEXT_SIZE]
-                    ?: LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP) * scale).roundToInt().coerceIn(8, 96)
+        withContext(Dispatchers.IO) {
+            val current = context.dataStore.data.first()
+            if (current[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] == null || current[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] == null) context.dataStore.edit { prefs ->
+                val scale = (prefs[KEY_LYRIC_SECONDARY_FONT_SCALE] ?: 100) / 100f
+                if (prefs[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] == null) {
+                    prefs[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] = ((prefs[KEY_LYRIC_COMPACT_SECONDARY_TEXT_SIZE]
+                        ?: LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP) * scale).roundToInt().coerceIn(8, 96)
+                }
+                if (prefs[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] == null) {
+                    prefs[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] = ((prefs[KEY_LYRIC_WIDE_SECONDARY_TEXT_SIZE]
+                        ?: LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP) * scale).roundToInt().coerceIn(8, 96)
+                }
             }
         }
     }

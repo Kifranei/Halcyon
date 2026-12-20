@@ -20,6 +20,7 @@ class AppleTtmlRubyAlignmentTest {
         assertTrue(readingSpans("na", parts.timedReadingWords()).isEmpty())
         assertEquals(2, readingSpans("na na na", (parts + LyricRubyPart("na")).timedReadingWords()).size)
         assertTrue(readingSpans("na na", parts.reversed().timedReadingWords()).isEmpty())
+        assertTrue(readingSpans("na", listOf(LyricRubyPart("na", endMs = 500)).timedReadingWords()).isEmpty())
     }
 
     private val ttml = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word" xml:lang="ja"><head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="ja-Latn"><text for="L2"><span begin="25.165" end="26.056" xmlns="http://www.w3.org/ns/ttml">nan</span><span begin="26.056" end="26.917" xmlns="http://www.w3.org/ns/ttml">te</span> <span begin="26.917" end="27.840" xmlns="http://www.w3.org/ns/ttml">suko</span><span begin="27.840" end="28.365" xmlns="http://www.w3.org/ns/ttml">shi</span></text></transliteration></transliterations></iTunesMetadata></metadata></head><body><div><p begin="25.165" end="28.365" itunes:key="L2" ttm:agent="v1"><span begin="25.165" end="26.056">なん</span><span begin="26.056" end="26.917">て</span><span begin="26.917" end="27.840">少</span><span begin="27.840" end="28.365">し</span></p></div></body></tt>"""

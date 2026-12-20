@@ -792,8 +792,10 @@ internal fun SettingsDesktopLyricControls(
                 )
                 } // search-anchor:end
 
-                if (desktopLyricOutlineEnabled || SettingsSearchFocus.reveals(R.string.settings_desktop_lyric_outline_color)) {
+                if (desktopLyricOutlineEnabled || SettingsSearchFocus.reveals(R.string.settings_desktop_lyric_outline_color) /* search-reveal */ || SettingsSearchFocus.reveals(R.string.settings_desktop_lyric_outline_color)) {
                     SettingsSearchAnchor(R.string.settings_desktop_lyric_outline_color) {
+                        // search-anchor:start
+                        SettingsSearchAnchor(R.string.settings_desktop_lyric_outline_color) {
                         ArrowPreference(
                             title = stringResource(R.string.settings_desktop_lyric_outline_color),
                             summary = if (outlineColor == DesktopLyricSettings.AUTO_OUTLINE) {
@@ -804,6 +806,7 @@ internal fun SettingsDesktopLyricControls(
                                 showColorPickerSheet = true
                             }
                         )
+                        } // search-anchor:end
                     }
                 }
 

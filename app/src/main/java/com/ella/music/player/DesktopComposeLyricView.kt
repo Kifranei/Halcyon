@@ -1,5 +1,10 @@
 package com.ella.music.player
 
+import com.ella.music.ui.player.interludes
+
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+
 import com.ella.music.data.parser.excludesPronunciationInference
 import com.ella.music.data.parser.needsPhoneticAnnotation
 
@@ -55,11 +60,9 @@ import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.lyrics.display.PronunciationPlacement
 import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
-import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.LyricRubySegment
-import com.ella.music.data.model.LyricWord
 import com.ella.music.ui.components.loadAndroidTypeface
 import com.ella.music.ui.player.AppleMusicLyricSecondaryRowSpacing
 import com.ella.music.ui.player.AppleMusicSingleLyricLine
@@ -69,13 +72,6 @@ import com.ella.music.ui.player.LocalReferenceLyricMotion
 import com.ella.music.ui.player.isInlineRubyPronunciation
 import com.ella.music.ui.player.withPlayerFauxWordTiming
 import kotlin.math.roundToInt
-
-/**
- * #781 三.3: lead applied to the first timed word of a line when it opens at the line's own
- * timestamp (the opening-metadata case). Matches the bridge's ~250 ms position-anchor
- * cadence, so a sample landing just under the boundary still counts as inside the word.
- */
-private const val OPENING_WORD_LEAD_MS = 250L
 
 /** Compose-backed renderer for the system overlay and status-bar lyric surfaces. */
 internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) {
@@ -100,17 +96,12 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
     // Keep the two possible status-bar secondary sources independently.  The selected source is
     // resolved during composition, so changing the status-bar preference never leaves the prior
     // line's secondary text attached to the overlay until the next playback tick arrives.
-    private var statusBarTranslationText by mutableStateOf("")
-    private var statusBarPronunciationText by mutableStateOf("")
-    private var statusBarPronunciationWords by mutableStateOf(emptyList<LyricWord>())
     private var statusBarTextAlign by mutableIntStateOf(SettingsManager.DESKTOP_LYRIC_STATUS_ALIGN_LEFT)
     private var statusBarVerticalAlign by mutableIntStateOf(SettingsManager.DESKTOP_LYRIC_STATUS_VERTICAL_TOP)
     private var currentLinePosition by mutableIntStateOf(SettingsManager.DESKTOP_LYRIC_LINE_POSITION_CENTER)
     /** Tenths of a percent, or -1 to follow the shared lyric unsung opacity (#727). */
     private var unsungOpacityTenths by mutableIntStateOf(-1)
     /** Whether any line of the current lyric set carries pronunciation/translation (#727). */
-    private var songHasPronunciation by mutableStateOf(false)
-    private var songHasTranslation by mutableStateOf(false)
     private var showRuby by mutableStateOf(true)
     private var lyricFontPath by mutableStateOf("")
     private var lyricFontWeight by mutableIntStateOf(800)
@@ -126,7 +117,6 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
     /** #815 ⑥-③: selected visual style, [DesktopLyricSettings.STYLE_CLASSIC] or a poster-wall scene. */
     private var styleMode by mutableIntStateOf(DesktopLyricSettings.STYLE_CLASSIC)
     /** The line exactly as the bridge delivered it, kept so toggling [fauxWordTimingEnabled] can re-derive it. */
-    private var sourceLine: LyricLine? = null
 
     init {
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -263,230 +253,13 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         refreshCurrentLyricRendering()
     }
 
-    /**
-     * #815.4: toggle 「逐行歌词逐字化」 for the overlay. Re-derives the current line from the
-     * untouched [sourceLine] so a line-timed row gains (or loses) its synthesized word timings
-     * immediately instead of on the next line change. Real word-timed rows are unaffected.
-     */
-    fun setFauxWordTiming(enabled: Boolean) {
-        if (fauxWordTimingEnabled == enabled) return
-        fauxWordTimingEnabled = enabled
-        sourceLine?.let(::applySourceLine)
-    }
-
-    /** Builds [currentLine] from a freshly delivered line, applying faux word timing when enabled. */
-    private fun applySourceLine(line: LyricLine) {
-        sourceLine = line
-        currentLine = if (fauxWordTimingEnabled) line.withPlayerFauxWordTiming() else line
-    }
+    fun setFauxWordTiming(enabled: Boolean) { fauxWordTimingEnabled = enabled }
 
     private fun refreshCurrentLyricRendering() {
         currentLine = currentLine.copy()
         requestLayout()
         postInvalidateOnAnimation()
     }
-
-    fun setLyric(
-        text: String,
-        pronunciation: String,
-        translation: String,
-        positionMs: Long,
-        lineStartMs: Long,
-        lineEndMs: Long?,
-        agent: String,
-        isTtml: Boolean,
-        backgroundText: String,
-        backgroundTranslation: String,
-        backgroundStartMs: Long?,
-        backgroundEndMs: Long?,
-        wordTexts: List<String>,
-        wordStarts: LongArray,
-        wordEnds: LongArray,
-        pronunciationWordTexts: List<String>,
-        pronunciationWordStarts: LongArray,
-        pronunciationWordEnds: LongArray,
-        backgroundWordTexts: List<String>,
-        backgroundWordStarts: LongArray,
-        backgroundWordEnds: LongArray,
-        interludeStartMs: Long = -1L,
-        interludeEndMs: Long = -1L,
-        songHasPronunciation: Boolean = false,
-        songHasTranslation: Boolean = false,
-        showRuby: Boolean = true,
-        hasExplicitRuby: Boolean = false,
-        wordRubies: List<String> = emptyList(),
-        backgroundWordRubies: List<String> = emptyList(),
-        rubySegmentBases: List<String> = emptyList(),
-        rubySegmentRubies: List<String> = emptyList(),
-        backgroundRubySegmentBases: List<String> = emptyList(),
-        backgroundRubySegmentRubies: List<String> = emptyList(),
-        backgroundBeforePrimary: Boolean = false,
-        backgroundPronunciation: String = "",
-        backgroundHasExplicitRuby: Boolean = false,
-        sourceLineId: String? = null,
-        vocalId: String? = null
-    ) {
-        this.songHasPronunciation = songHasPronunciation
-        this.songHasTranslation = songHasTranslation
-        this.showRuby = showRuby
-        currentPositionMs = positionMs
-        currentInterlude = if (interludeStartMs >= 0L && interludeEndMs > interludeStartMs)
-            com.ella.music.ui.player.AppleMusicInterlude(interludeStartMs, interludeEndMs, 0) else null
-        val rawWords = buildLyricWords(wordTexts, wordStarts, wordEnds).mapIndexed { index, word ->
-            val rubyText = wordRubies.getOrNull(index).orEmpty()
-            if (rubyText.isNotBlank()) {
-                word.copy(ruby = listOf(LyricRubyPart(rubyText, word.startMs, word.endMs)))
-            } else {
-                word
-            }
-        }
-        val pronunciationWords = buildLyricWords(
-            pronunciationWordTexts,
-            pronunciationWordStarts,
-            pronunciationWordEnds
-        )
-        val backgroundWords = buildLyricWords(
-            backgroundWordTexts,
-            backgroundWordStarts,
-            backgroundWordEnds
-        ).mapIndexed { index, word ->
-            val rubyText = backgroundWordRubies.getOrNull(index).orEmpty()
-            if (rubyText.isNotBlank()) {
-                word.copy(ruby = listOf(LyricRubyPart(rubyText, word.startMs, word.endMs)))
-            } else {
-                word
-            }
-        }
-        val inferredStart = sequenceOf(
-            lineStartMs.takeIf { it >= 0L },
-            rawWords.minOfOrNull { it.startMs },
-            pronunciationWords.minOfOrNull { it.startMs },
-            backgroundStartMs,
-            backgroundWords.minOfOrNull { it.startMs },
-            positionMs
-        ).filterNotNull().first()
-        // #781 三.3: an opening-metadata line's first timed word starts exactly at the line's
-        // own timestamp (word.startMs == line.timeMs). A sampled position sitting at — or a
-        // hair below — that timestamp left the word at the unsung alpha for its whole window:
-        // "the first word stays fully dark". Lead the first word's sweep window by one anchor
-        // interval so positions at `line.timeMs - epsilon` already count as inside it;
-        // progressive timing over the word's duration is unchanged.
-        val words = rawWords.mapIndexed { index, word ->
-            if (index == 0 && word.startMs - inferredStart <= OPENING_WORD_LEAD_MS) {
-                word.copy(startMs = minOf(word.startMs, inferredStart) - OPENING_WORD_LEAD_MS)
-            } else {
-                word
-            }
-        }
-        val inferredEnd = sequenceOf(
-            lineEndMs,
-            words.maxOfOrNull { it.endMs },
-            pronunciationWords.maxOfOrNull { it.endMs },
-            backgroundEndMs,
-            backgroundWords.maxOfOrNull { it.endMs },
-            inferredStart + 4_000L
-        ).filterNotNull().first().coerceAtLeast(inferredStart + 1L)
-
-        val inferredPronunciation = pronunciation.ifBlank {
-            when {
-                isLikelyRomanizationSecondary(text, translation) -> translation
-                isLikelyRomanizationSecondary(backgroundText.ifBlank { text }, backgroundTranslation) -> {
-                    backgroundTranslation
-                }
-                else -> ""
-            }
-        }
-        val displayTranslation = if (
-            pronunciation.isBlank() && isLikelyRomanizationSecondary(text, translation)
-        ) "" else translation
-        val displayBackgroundTranslation = if (
-            pronunciation.isBlank() &&
-            isLikelyRomanizationSecondary(backgroundText.ifBlank { text }, backgroundTranslation)
-        ) "" else backgroundTranslation
-
-        statusBarTranslationText = displayTranslation.normalizeDesktopStatusBarSecondaryText()
-        statusBarPronunciationText = inferredPronunciation.normalizeDesktopStatusBarSecondaryText()
-        statusBarPronunciationWords = pronunciationWords
-
-        val rebuiltRubySegments = buildDesktopLyricRubySegments(rubySegmentBases, rubySegmentRubies)
-        val rebuiltBackgroundRubySegments = buildDesktopLyricRubySegments(
-            backgroundRubySegmentBases,
-            backgroundRubySegmentRubies
-        )
-        val resolvedHasExplicitRuby = hasExplicitRuby ||
-            words.any { it.ruby.isNotEmpty() } ||
-            rebuiltRubySegments.any { it.ruby.isNotEmpty() }
-        val resolvedBackgroundHasExplicitRuby = backgroundHasExplicitRuby ||
-            backgroundWords.any { it.ruby.isNotEmpty() } ||
-            rebuiltBackgroundRubySegments.any { it.ruby.isNotEmpty() }
-
-        val mainText = text.ifBlank { backgroundText }.ifBlank { "♪" }
-        val rebuilt = if (statusBarMode) {
-            val useBackgroundAsMain = text.isBlank() && backgroundText.isNotBlank()
-            LyricLine(
-                timeMs = inferredStart,
-                text = mainText,
-                words = if (useBackgroundAsMain) backgroundWords else words,
-                // The status-bar renderer owns its selected secondary line.  Keeping it out of
-                // LyricLine prevents Compose from rendering it twice when the merge preference
-                // changes while this lyric is still active.
-                translation = null,
-                pronunciation = null,
-                pronunciationWords = emptyList(),
-                isTtml = isTtml,
-                endMs = inferredEnd,
-                hasExplicitRuby = if (useBackgroundAsMain) resolvedBackgroundHasExplicitRuby else resolvedHasExplicitRuby,
-                rubySegments = if (useBackgroundAsMain) rebuiltBackgroundRubySegments else rebuiltRubySegments
-            )
-        } else {
-            val bgVocal = if (backgroundText.isNotBlank()) {
-                LyricBackgroundVocal(
-                    text = backgroundText,
-                    words = backgroundWords,
-                    rubySegments = rebuiltBackgroundRubySegments,
-                    translation = displayBackgroundTranslation.takeIf { it.isNotBlank() },
-                    pronunciation = backgroundPronunciation.takeIf { it.isNotBlank() },
-                    startMs = backgroundStartMs ?: inferredStart,
-                    endMs = backgroundEndMs ?: inferredEnd,
-                    hasExplicitRuby = resolvedBackgroundHasExplicitRuby
-                )
-            } else null
-            LyricLine(
-                timeMs = inferredStart,
-                text = text,
-                words = words,
-                translation = displayTranslation,
-                pronunciation = inferredPronunciation,
-                pronunciationWords = pronunciationWords,
-                agent = agent,
-                backgroundText = backgroundText,
-                backgroundWords = backgroundWords,
-                backgroundTranslation = displayBackgroundTranslation,
-                backgroundStartMs = backgroundStartMs,
-                backgroundEndMs = backgroundEndMs,
-                isTtml = isTtml,
-                endMs = inferredEnd,
-                sourceLineId = sourceLineId,
-                vocalId = vocalId,
-                hasExplicitRuby = resolvedHasExplicitRuby,
-                rubySegments = rebuiltRubySegments,
-                backgroundBeforePrimary = backgroundBeforePrimary,
-                backgroundVocal = bgVocal
-            )
-        }
-        // #815 ⑥-①: the bridge re-sends the same line every ~250 ms as a position anchor. Only
-        // swap the line object when its content actually changed, so the karaoke word tree
-        // (identical to the player page's) keeps its measured glyphs and per-word layers across
-        // anchors instead of being rebuilt four times a second mid-animation.
-        // #815.4: compare against the untouched source line — with faux word timing on, the
-        // rendered [currentLine] carries synthesized words the bridge never sent.
-        if (rebuilt != sourceLine || statusBarMode != lastSetLyricStatusBarMode) {
-            applySourceLine(rebuilt)
-            lastSetLyricStatusBarMode = statusBarMode
-        }
-    }
-
-    private var lastSetLyricStatusBarMode: Boolean? = null
 
     @Composable
     private fun DesktopLyricContent() {
@@ -500,22 +273,36 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         val sustainTailMode by remember(context) {
             SettingsManager.getInstance(context).appleMusicLyricsSustainTailMode
         }.collectAsState(initial = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_TAIL_MODE)
-        val line = currentLine
+        val shared by PlaybackLyricStore.state.collectAsState()
+        val presentation by DesktopLyricPresentation.value.collectAsState()
+        val running by remember { PlaybackClockSource.snapshots.map { it?.playing }.distinctUntilChanged() }.collectAsState(initial = playbackRunning)
+        val position = com.ella.music.ui.player.rememberLyricFramePosition(
+            currentPositionMs, running ?: playbackRunning, provider = livePositionProvider)
+        val sharedIndex by remember(shared, position) { androidx.compose.runtime.derivedStateOf {
+            shared.timeline.frameAt(position.value).contentFocus
+        } }
+        val line = remember(shared, sharedIndex, presentation, currentLine, fauxWordTimingEnabled) {
+            val selected = if (shared.instance != 0L) shared.desktopLine(sharedIndex, presentation.first, presentation.second)
+                ?: LyricLine(0, "") else currentLine
+            if (fauxWordTimingEnabled) selected.withPlayerFauxWordTiming() else selected
+        }
         val statusBarSecondaryText = when (statusBarSecondaryMode) {
-            SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION -> statusBarTranslationText
-            SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION -> statusBarPronunciationText
+            SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION -> line.translation.orEmpty()
+            SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION -> line.pronunciation.orEmpty()
             else -> ""
         }
         val statusBarSecondaryWords = if (
             statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION
         ) {
-            statusBarPronunciationWords
+            line.pronunciationWords
         } else {
             emptyList()
         }
-        val position = com.ella.music.ui.player.rememberLyricFramePosition(
-            currentPositionMs, playbackRunning, provider = livePositionProvider)
-        val waiting = currentInterlude
+
+        val sharedInterludes = remember(shared) { shared.prepared.lines.interludes() }
+        val waiting by remember(shared, sharedInterludes, position, currentInterlude) { androidx.compose.runtime.derivedStateOf {
+            if (shared.instance != 0L) sharedInterludes.firstOrNull { it.isActiveAt(position.value) } else currentInterlude
+        } }
         val waitingActive by remember(waiting, position) {
             androidx.compose.runtime.derivedStateOf { waiting?.isActiveAt(position.value) == true }
         }
@@ -566,10 +353,10 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
             val placement = resolvePronunciationPlacement(line = line, showPronunciation = true)
             val inlineRuby = placement == PronunciationPlacement.INLINE_RUBY
             var aboveSlotPx = if (!inlineRuby &&
-                (placement == PronunciationPlacement.SEPARATE_ROW || songHasPronunciation)) {
+                (placement == PronunciationPlacement.SEPARATE_ROW || shared.prepared.songHasPronunciation)) {
                 secondaryRowPx + rowGapPx
             } else 0f
-            var belowSlotPx = if (!line.translation.isNullOrBlank() || songHasTranslation) {
+            var belowSlotPx = if (!line.translation.isNullOrBlank() || shared.prepared.songHasTranslation) {
                 secondaryRowPx + rowGapPx
             } else 0f
             if (!line.backgroundText.isNullOrBlank() && line.text.isNotBlank()) {
@@ -603,7 +390,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         ) {
             if (waiting != null && waitingActive) {
                 com.ella.music.ui.player.AppleMusicInterlude(
-                    interlude = waiting, positionMs = currentPositionMs, positionState = position,
+                    interlude = requireNotNull(waiting), positionMs = currentPositionMs, positionState = position,
                     contentColor = Color(textColor).copy(alpha = opacityPercent / 100f),
                     textAlign = when (effectiveAlign) {
                         SettingsManager.PLAYER_LYRIC_ALIGN_RIGHT -> androidx.compose.ui.text.style.TextAlign.End
@@ -648,7 +435,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                     // for the desktop floating-window renderer.
                     showTranslation = !statusBarMode,
                     showPronunciation = !statusBarMode,
-                    showRuby = showRuby && !statusBarMode,
+                    showRuby = presentation.third && !statusBarMode,
                     fontFamily = fontFamily,
                     fontWeight = FontWeight(lyricFontWeight),
                     fontScale = fontScale,
@@ -676,8 +463,8 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                     singleLine = statusBarMode || compactLayout,
                     wordFocusScroll = false,
                     unsungAlpha = unsungOpacityTenths.takeIf { it >= 0 }?.let { it / 1000f },
-                    reservePronunciationRow = !statusBarMode && songHasPronunciation,
-                    reserveTranslationRow = !statusBarMode && songHasTranslation,
+                    reservePronunciationRow = !statusBarMode && presentation.second && shared.prepared.songHasPronunciation,
+                    reserveTranslationRow = !statusBarMode && presentation.first && shared.prepared.songHasTranslation,
                     forcePronunciationAbove = !statusBarMode,
                     // #781 三.2: the overlay window intercepts every touch itself (window drag
                     // / double-tap controls), so the lyric row has no fraction-scrub path and
@@ -705,19 +492,6 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         }
     }
 
-    private fun buildLyricWords(
-        texts: List<String>,
-        starts: LongArray,
-        ends: LongArray
-    ): List<LyricWord> = texts.mapIndexedNotNull { index, text ->
-        val start = starts.getOrNull(index) ?: return@mapIndexedNotNull null
-        val end = ends.getOrNull(index) ?: return@mapIndexedNotNull null
-        if (text.isBlank()) return@mapIndexedNotNull null
-        // #815 ⑥-①: keep zero-duration units (TTML credit punctuation, begin == end) exactly
-        // as the player page does; the shared karaoke renderer reveals them at their timestamp.
-        if (end < start) return@mapIndexedNotNull null
-        LyricWord(text = text, startMs = start, endMs = end)
-    }
 
 }
 

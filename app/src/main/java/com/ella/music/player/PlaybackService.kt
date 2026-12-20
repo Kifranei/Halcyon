@@ -2,6 +2,14 @@ package com.ella.music.player
 
 import android.app.ActivityManager
 import android.app.PendingIntent
+import com.ella.music.viewmodel.lyricIdentityKey
+import com.ella.music.viewmodel.LyricBlacklistRule
+import com.ella.music.data.lyrics.display.preparePlaybackLyrics
+import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import android.os.SystemClock
 import android.content.Intent
 import android.media.audiofx.AudioEffect
@@ -95,7 +103,7 @@ internal fun neteasePlaybackReloadConfig(
 internal fun outroTransitionHints(lyrics: List<LyricLine>, durationMs: Long, fadeMs: Long): TransitionHints {
     var start = (durationMs - fadeMs).coerceAtLeast(0L)
     lyrics.forEachIndexed { index, line ->
-        if (line.isOpeningMetadata) return@forEachIndexed
+        if (line.isOpeningMetadata || line.origin?.let { it.startMs == null && it.words.none { part -> part.startMs != null } } == true) return@forEachIndexed
         val next = lyrics.getOrNull(index + 1)
         if (line.text.isNotBlank()) start = maxOf(start, line.primaryVocalEndMs(nextLine = next))
         line.backgroundVocalEndMs(nextLine = next)?.let { start = maxOf(start, it) }
@@ -495,11 +503,37 @@ class PlaybackService : MediaLibraryService() {
             AppLogStore.warn(this, TAG, "Chromecast unavailable; using local player: ${error.message}")
             localPlayer
         }
+        fun audibleLyricPlayer(): Player = if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE)
+            sessionPlayer else crossfadePlaybackCoordinator?.lyricPlayer ?: localPlayer.activePlayer
         lyricClock = ServicePlaybackClock(
             sessionPlayer,
-            probe = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) null else clockProbes[localPlayer.activePlayer] },
-            outputIdentity = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) sessionPlayer else localPlayer.activePlayer }
+            probe = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) null else clockProbes[audibleLyricPlayer()] },
+            outputIdentity = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) sessionPlayer else audibleLyricPlayer() },
+            currentPlayer = ::audibleLyricPlayer
         )
+        serviceScope.launch {
+            combine(
+                PlaybackClockSource.snapshots.map { it?.instance to lyricClock?.currentMediaItem()?.toSongFromMediaItemExtras()?.lyricIdentityKey() }.distinctUntilChanged(),
+                settingsManager.lyricOffsetOverrides, settingsManager.lyricLineBlacklist,
+                settingsManager.hideLyricExtraInfo, settingsManager.ignoreLyricHeaderTags
+            ) { instance, offsets, blacklist, hideExtra, ignoreHeader ->
+                ServiceLyricPreparation(instance.first, offsets, blacklist, hideExtra, ignoreHeader)
+            }.collectLatest { options ->
+                val instance = options.instance
+                val song = lyricClock?.currentMediaItem()?.toSongFromMediaItemExtras()
+                val key = song?.lyricIdentityKey()
+                val version = PlaybackLyricStore.begin(instance ?: 0, key)
+                if (instance == null || song == null || key == null) return@collectLatest
+                val loaded = withContext(Dispatchers.IO) { musicRepository.getLoadedLyrics(song) }
+                val prepared = withContext(Dispatchers.Default) {
+                    preparePlaybackLyrics(loaded, userOffsetMs = options.offsets[key] ?: 0,
+                        blacklistRules = options.blacklist.map(::LyricBlacklistRule), hideExtraInfo = options.hideExtra,
+                        preferences = PlaybackDisplayPreferences(ignoreHeaderTags = options.ignoreHeader), independentVocals = true)
+                }
+                if (PlaybackClockSource.snapshot?.instance == instance)
+                    PlaybackLyricStore.publish(instance, key, prepared, version)
+            }
+        }
         serviceScope.launch {
             settingsManager.openPlayerFromNotification.collect { enabled ->
                 openPlayerFromNotification = enabled
@@ -537,6 +571,7 @@ class PlaybackService : MediaLibraryService() {
             onPrimaryPromoted = { promotedPlayer ->
                 val promotedMediaId = promotedPlayer.currentMediaItem?.mediaId
                 localPlayer.promote(promotedPlayer)
+                lyricClock?.publish()
                 PlaybackAudioSession.update(promotedPlayer.audioSessionId)
                 audioEffectController.bind(promotedPlayer.audioSessionId)
                 crossfadePresentationSettlementJob?.cancel()
@@ -581,6 +616,7 @@ class PlaybackService : MediaLibraryService() {
                 }
             },
             onIncomingAudible = { targetIndex, positionMs, playbackSpeed ->
+                lyricClock?.publish()
                 sessionPresentationPlayer?.presentCrossfadeTarget(
                     targetIndex = targetIndex,
                     positionMs = positionMs,
@@ -588,6 +624,7 @@ class PlaybackService : MediaLibraryService() {
                 )
             },
             onIncomingFinished = {
+                lyricClock?.publish()
                 crossfadePresentationSettlementJob?.cancel()
                 crossfadePresentationSettlementJob = null
                 sessionPresentationPlayer?.clearCrossfadePresentation()
@@ -1005,7 +1042,7 @@ class PlaybackService : MediaLibraryService() {
         val lyrics = runCatching {
             com.ella.music.data.lyrics.display.preparePlaybackLyrics(
                 loaded = musicRepository.getLoadedLyrics(sourceSong),
-                song = sourceSong
+                song = sourceSong, independentVocals = true
             ).lines
         }.getOrNull()
             ?.filter { (it.text.isNotBlank() || !it.backgroundText.isNullOrBlank()) && !it.isOpeningMetadata }
@@ -1081,6 +1118,8 @@ class PlaybackService : MediaLibraryService() {
         if ((player?.mediaItemCount ?: 0) > 0) publishExternalPlaybackSnapshot(player)
     }
 
+    internal fun onExternalSeek() { lyricClock?.externalSeek() }
+
     internal fun seekFromApp(caller: Int, args: Bundle): Boolean = lyricClock?.seek(
         caller, args.getLong("instance"), args.getLong("request"), args.getLong("position")
     ) == true
@@ -1106,6 +1145,7 @@ class PlaybackService : MediaLibraryService() {
         originOsMediaIslandController?.close()
         originOsMediaIslandController = null
         lyricClock?.release()
+        PlaybackLyricStore.begin(-1, null)
         lyricClock = null
         crossfadePlaybackCoordinator?.release()
         crossfadePlaybackCoordinator = null
@@ -1330,9 +1370,6 @@ class PlaybackService : MediaLibraryService() {
                     } else {
                         settingsManager.setDesktopLyricEnabled(nextEnabled)
                         desktopLyricBridge.setEnabled(nextEnabled)
-                        if (nextEnabled) {
-                            PlaybackTickerState.current()?.text?.let(desktopLyricBridge::sendLyric)
-                        }
                     }
                     updateMediaButtonPreferences()
                     notificationProvider.refresh()
@@ -1760,3 +1797,6 @@ class PlaybackService : MediaLibraryService() {
     }
 
 }
+
+private data class ServiceLyricPreparation(val instance: Long?, val offsets: Map<String, Long>,
+    val blacklist: List<String>, val hideExtra: Boolean, val ignoreHeader: Boolean)

@@ -36,6 +36,8 @@ import com.ella.music.data.repository.MusicRepository
 import com.ella.music.data.repository.isWebDavRemoteSong
 import com.ella.music.data.repository.isFileLibraryRemoteSong
 import com.ella.music.player.DesktopLyricBridge
+import com.ella.music.player.PlaybackClockSource
+import com.ella.music.player.PlaybackLyricStore
 import com.ella.music.player.ExoPlayerManager
 import com.ella.music.player.LyricGetterBridge
 import com.ella.music.player.LiveLyricNotificationBridge
@@ -74,7 +76,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val LYRIC_POSITION_BACKWARD_DRIFT_TOLERANCE_MS = 600L
 // Compose lyrics interpolate between position samples on the display clock. 10 Hz is therefore
 // visually smooth while avoiding a 20 Hz controller query / bridge dispatch loop all day.
 private const val PLAYBACK_POSITION_UPDATE_INTERVAL_MS = 100L
@@ -1004,7 +1005,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     if (lyriconBridge.isEnabled()) {
                         lyriconBridge.sendPosition(playerManager.currentPosition.value)
                     }
-                    updateDesktopLyricFrame()
                 }.onFailure { error ->
                     AppLogStore.warn(
                         getApplication(),
@@ -1289,17 +1289,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val position = playerManager.currentPosition.value
+        val position = playerManager.lyricPositionMs()
         val previousPosition = if (lastLyricPositionSongKey == songKey) lastLyricPositionMs else position
-        val effectivePosition = if (
-            isPlaying.value &&
-            previousPosition > position &&
-            previousPosition - position <= LYRIC_POSITION_BACKWARD_DRIFT_TOLERANCE_MS
-        ) {
-            previousPosition
-        } else {
-            position
-        }
+        val effectivePosition = position
         val loopedToStart = playerManager.repeatMode.value == Player.REPEAT_MODE_ONE &&
             previousPosition > 1_500L &&
             effectivePosition <= 750L &&
@@ -1522,70 +1514,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private var desktopInterludeLyrics: List<LyricLine>? = null
-    private var desktopInterludeWindows = emptyList<com.ella.music.ui.player.AppleMusicInterlude>()
-
-    private fun desktopInterludeAt(lyrics: List<LyricLine>, position: Long): com.ella.music.ui.player.AppleMusicInterlude? {
-        if (desktopInterludeLyrics !== lyrics) {
-            desktopInterludeLyrics = lyrics
-            desktopInterludeWindows = lyrics.interludes()
-        }
-        return desktopInterludeWindows.firstOrNull { it.isActiveAt(position) }
-    }
-
     private fun resendDesktopLyric() {
-        if (!desktopLyricBridge.isEnabled()) return
-        if (activeDesktopLyricHideWhenPaused() && !isPlaying.value) return
-        val currentLyrics = loadedLyricsForCurrentSong()
-        if (currentLyrics.isEmpty()) return
-        val position = effectiveLyricPositionMs()
-        val index = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric).index
-        desktopLyricBridge.sendLyric(
-            line = currentLyrics.getOrNull(index),
-            positionMs = position,
-            showTranslation = _showLyricTranslation.value,
-            showPronunciation = _showLyricPronunciation.value,
-            interlude = desktopInterludeAt(currentLyrics, position),
-            songHasPronunciation = desktopLyricSetHasPronunciation(currentLyrics),
-            songHasTranslation = desktopLyricSetHasTranslation(currentLyrics),
-            showRuby = _showLyricRuby.value
-        )
+        desktopLyricBridge.updatePresentation(_showLyricTranslation.value, _showLyricPronunciation.value, _showLyricRuby.value)
     }
 
-    private fun updateDesktopLyricFrame() {
-        if (!desktopLyricBridge.isEnabled()) return
-        if (activeDesktopLyricHideWhenPaused() && !isPlaying.value) return
-        val currentLyrics = loadedLyricsForCurrentSong()
-        val position = effectiveLyricPositionMs()
-        val index = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric).index
-        desktopLyricBridge.sendLyric(
-            line = currentLyrics.getOrNull(index),
-            positionMs = position,
-            showTranslation = _showLyricTranslation.value,
-            showPronunciation = _showLyricPronunciation.value,
-            interlude = desktopInterludeAt(currentLyrics, position),
-            songHasPronunciation = desktopLyricSetHasPronunciation(currentLyrics),
-            songHasTranslation = desktopLyricSetHasTranslation(currentLyrics),
-            showRuby = _showLyricRuby.value
-        )
-    }
-
-    // The floating desktop lyric reserves secondary rows so the original text never shifts when
-    // a line lacks a row other lines have (#727). Only report presence the user opted to display:
-    // the view reserves slots unconditionally once a flag says the song has them.
-    private fun desktopLyricSetHasPronunciation(lyrics: List<LyricLine>): Boolean =
-        lyrics.any { !it.pronunciation.isNullOrBlank() || it.pronunciationWords.isNotEmpty() }
-
-    private fun desktopLyricSetHasTranslation(lyrics: List<LyricLine>): Boolean =
-        lyrics.any { !it.translation.isNullOrBlank() }
-
-    /**
-     * The lyric page and Live Update already use [lastLyricPositionMs], which filters the small
-     * backwards samples emitted by the player position ticker.  Desktop lyrics animate from each
-     * received position anchor, so feeding them the raw value makes a single backwards sample
-     * visibly replay the current words. Keep all lyric surfaces on the same effective position;
-     * a real seek updates this value immediately in [applySeekSideEffects].
-     */
+    /** Compact outlets use the same service time as visible lyric windows. */
     private fun effectiveLyricPositionMs(): Long {
         val songKey = currentSong.value?.lyricIdentityKey()
         return if (songKey != null && songKey == lastLyricPositionSongKey) {
@@ -1678,6 +1611,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreLyricHeaderTags)
         )
         _preparedLyrics.value = prepared
+        PlaybackClockSource.snapshot?.let { clock -> PlaybackLyricStore.publish(clock.instance, song.lyricIdentityKey(), prepared) }
         val nextLyrics = prepared.lines
         val lyricsChanged = _lyrics.value != nextLyrics
         if (lyricsChanged) {

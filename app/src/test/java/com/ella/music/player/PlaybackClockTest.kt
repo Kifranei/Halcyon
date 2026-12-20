@@ -84,6 +84,15 @@ class PlaybackClockTest {
         }
     }
 
+    @Test fun cancellingAnUnconfirmedSeekReturnsToTheActualServicePosition() {
+        val clock = PlaybackClock()
+        clock.update(sample(1_000, playing = false))
+        clock.request(1, 1, 5_000, 10)
+        assertEquals(5_000L, clock.position(16))
+        clock.cancelRequest()
+        assertEquals(1_000L, clock.position(32))
+    }
+
     @Test fun staleSampleStopsExtrapolatingAndSharedReadersDoNotAdvanceTwice() {
         val clock = PlaybackClock()
         clock.update(sample())

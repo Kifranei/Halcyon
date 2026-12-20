@@ -4,12 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LyricLayoutPlanTest {
+    @Test fun staticUnitsPreserveShapingGraphemesAndHardBreaks() {
+        val text = "生命👨‍👩‍👧‍👦\nsing together مرحبا"
+        val units = staticLyricLayoutUnits(text)
+        assertEquals(text, units.joinToString(""))
+        assertEquals(listOf("生", "命", "👨‍👩‍👧‍👦\n", "sing ", "together ", "مرحبا"), units)
+        val rows = balancedLyricRows(IntArray(units.size) { 1 }, lyricUnitBreakAllowedBefore(units), 100, units)
+        assertEquals(listOf(0..2, 3..5), rows)
+    }
     @Test fun prefersBalancedRowsAndPreservesLatinSyllablesAndPunctuation() {
         assertEquals(listOf(0..3, 4..6), balancedLyricRows(IntArray(7){1}, BooleanArray(7){true}, 6, "春风吹过山谷里".map { it.toString() }))
         val texts = listOf("今", "夜", "sing", "ing", "吧")
         assertEquals(listOf(0..1, 2..4), balancedLyricRows(intArrayOf(1,1,2,2,1), lyricUnitBreakAllowedBefore(texts),5,texts))
         assertFalse(lyricUnitBreakAllowedBefore(listOf("风","，"))[1])
         assertEquals(listOf(0..0,1..2), balancedLyricRows(intArrayOf(1,1,1),booleanArrayOf(true,true,true),10,listOf("a\n","b","c")))
+    }
+    @Test fun phraseFragmentsUseMeasuredDistanceAndKeepSourceSeekTimeAndGraphemes() {
+        val word = com.ella.music.data.model.LyricWord("iii WWW", 1_000, 5_000)
+        val parts = listOf(word).toAppleMusicRenderWords(word.text, 100) { if(it.trim()=="iii") 10.0 else 30.0 }
+        assertEquals(2, parts.size)
+        assertEquals(2_000L, parts[0].word.endMs)
+        assertEquals(2_000L, parts[1].word.startMs)
+        assertTrue(parts.all { it.seekStartMs == 1_000L })
+        val family = "生命👨‍👩‍👧‍👦"
+        val clusters = listOf(com.ella.music.data.model.LyricWord(family, 0, 4_000)).toAppleMusicRenderWords(family,100)
+        assertEquals(3,clusters.size)
+        assertEquals(family,clusters.joinToString("") { it.word.text })
     }
     @Test fun candidateBudgetHandlesLongLinesAndReportsCost() {
         val began = System.nanoTime()

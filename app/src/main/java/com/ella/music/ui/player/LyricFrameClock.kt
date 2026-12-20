@@ -2,7 +2,7 @@ package com.ella.music.ui.player
 
 import androidx.compose.runtime.*
 
-/** Live controller time stays continuous across low-frequency UI/overlay payload updates.
+/** All lyric windows read the same service clock across low-frequency content updates.
  * Consumers read this state during drawing, rather than remeasuring text every frame.
  */
 @Composable
@@ -17,16 +17,13 @@ internal fun rememberLyricFramePosition(
     val latestSample by rememberUpdatedState(sampledMs)
     val latestProvider by rememberUpdatedState(provider)
     val latestOffset by rememberUpdatedState(offsetMs)
-    SideEffect { if (!playing || !active) position.longValue = sampledMs.coerceAtLeast(0L) }
+    SideEffect { if (!playing || !active) position.longValue = (provider?.invoke() ?: sampledMs).coerceAtLeast(0L) }
     LaunchedEffect(playing, active) {
         if (!playing || !active) return@LaunchedEffect
-        var previousFrame = 0L
         while (true) {
-            val frame = withFrameNanos { it }
-            val live = latestProvider?.invoke()?.let { (it - latestOffset).coerceAtLeast(0L) }
-            position.longValue = lyricFramePositionMs(live, position.longValue, latestSample,
-                if (previousFrame == 0L) 0L else (frame - previousFrame) / 1_000_000L, playing)
-            previousFrame = frame
+            withFrameNanos { com.ella.music.player.LyricRenderMetrics.frame(it) }
+            position.longValue = latestProvider?.invoke()?.let { (it - latestOffset).coerceAtLeast(0L) }
+                ?: latestSample.coerceAtLeast(0L)
         }
     }
     return position

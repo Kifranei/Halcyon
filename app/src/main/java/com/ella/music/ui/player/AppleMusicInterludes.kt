@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.primaryEndMs
+import com.ella.music.data.model.earliestStartMs
 import kotlin.math.PI
 
 /** Apple Music-style instrumental marker, reduced slightly for compact lyric surfaces. */
@@ -188,6 +189,22 @@ internal data class AppleMusicInterlude(
 internal fun List<LyricLine>.interludes(): List<AppleMusicInterlude> {
     if (isEmpty()) return emptyList()
     val lines = this
+    if (lines.any { it.origin != null }) {
+        val intervals = lines.mapIndexedNotNull { index, line ->
+            val source = line.origin
+            if (!line.isOpeningMetadata && source != null && source.startMs == null && source.words.none { it.startMs != null }) return@mapIndexedNotNull null
+            if (!line.isOpeningMetadata && line.text.isBlank() && line.backgroundText.isNullOrBlank()) return@mapIndexedNotNull null
+            Triple(line.earliestStartMs(), line.primaryEndMs(), index)
+        }.sortedWith(compareBy<Triple<Long, Long, Int>> { it.first }.thenBy { it.third })
+        return buildList {
+            var coveredUntil = 0L
+            for ((start, end, index) in intervals) {
+                if (start - coveredUntil >= INTERLUDE_MIN_GAP_MS)
+                    add(AppleMusicInterlude(coveredUntil, start, index))
+                coveredUntil = maxOf(coveredUntil, end)
+            }
+        }
+    }
     return buildList {
         lines.first().takeIf { it.timeMs >= INTERLUDE_MIN_GAP_MS }?.let { firstLine ->
             add(AppleMusicInterlude(startMs = 0L, endMs = firstLine.timeMs, nextLineIndex = 0))

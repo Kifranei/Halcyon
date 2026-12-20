@@ -3,6 +3,39 @@ package com.ella.music.ui.player
 /** Shared row breaks for measured words, readings, static text and hit targets. */
 internal data class LayoutPlan(val rows: List<IntRange>, val widths: List<Int>, val baselines: List<Int> = emptyList())
 
+/** Keep shaped words together, expose CJK breaks, and never split a grapheme cluster. */
+internal fun staticLyricLayoutUnits(text: String): List<String> {
+    val units = mutableListOf<String>()
+    val pending = StringBuilder()
+    fun flush() {
+        if (pending.isNotEmpty()) {
+            units += pending.toString()
+            pending.clear()
+        }
+    }
+    Regex("\\X").findAll(text).forEach { match ->
+        val cluster = match.value
+        val script = Character.UnicodeScript.of(cluster.codePointAt(0))
+        val cjk = script in setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
+            Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL)
+        when {
+            cluster.all { it.isWhitespace() } -> {
+                if (pending.isNotEmpty()) pending.append(cluster)
+                else if (units.isNotEmpty()) units[units.lastIndex] += cluster
+                else pending.append(cluster)
+                if ('\n' in cluster) flush()
+            }
+            cjk -> { flush(); units += cluster }
+            else -> {
+                if (pending.lastOrNull()?.isWhitespace() == true) flush()
+                pending.append(cluster)
+            }
+        }
+    }
+    flush()
+    return units
+}
+
 internal fun balancedLyricRows(
     widths: IntArray,
     breakBefore: BooleanArray,

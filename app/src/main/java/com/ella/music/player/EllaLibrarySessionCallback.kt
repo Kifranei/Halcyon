@@ -59,6 +59,13 @@ internal class EllaLibrarySessionCallback(
             .build()
     }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onPlayerCommandRequest(session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int): Int {
+        if (playerCommand == Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM || playerCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM ||
+            playerCommand == Player.COMMAND_SEEK_BACK || playerCommand == Player.COMMAND_SEEK_FORWARD) service.onExternalSeek()
+        return SessionResult.RESULT_SUCCESS
+    }
+
     override fun onCustomCommand(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,

@@ -28,7 +28,7 @@ internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L,
         lines.forEachIndexed { i, line ->
             if (line.isOpeningMetadata || line.text.isBlank() && line.backgroundText.isNullOrBlank()) return@forEachIndexed
             val origin = line.origin
-            if (origin != null && origin.startMs == null && origin.endMs == null && origin.words.none { it.startMs != null }) return@forEachIndexed
+            if (origin != null && origin.startMs == null && origin.words.none { it.startMs != null }) return@forEachIndexed
             val end = line.primaryEndMs(nextLine = lines.getOrNull(i + 1))
             fun interval(start: Long, stop: Long, track: Int) {
                 if (stop <= start) return

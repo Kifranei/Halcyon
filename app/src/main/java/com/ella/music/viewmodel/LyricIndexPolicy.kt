@@ -101,7 +101,8 @@ internal fun currentLyricIndexAt(
     if (lyrics.firstOrNull { !it.isOpeningMetadata }?.origin != null) {
         val timeline = LyricTimelines.get(lyrics)
         val frame = timeline.frameAt(positionMs)
-        val index = frame.contentFocus
+        val index = if (frame.contentFocus >= 0) frame.contentFocus else
+            lyrics.indexOfFirst { line -> !line.isOpeningMetadata && line.origin?.let { it.startMs == null && it.words.none { part -> part.startMs != null } } == true }
         val suppressed = suppressLeadingZero && lyrics.getOrNull(index)?.earliestStartMs() == 0L &&
             positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
         return LyricIndexResult(if (suppressed) -1 else index, suppressed,
@@ -216,7 +217,8 @@ internal fun compactLyricIndexAt(
     if (lyrics.firstOrNull { !it.isOpeningMetadata }?.origin != null) {
         val timeline = LyricTimelines.get(lyrics)
         val frame = timeline.frameAt(positionMs)
-        val index = frame.contentFocus
+        val index = if (frame.contentFocus >= 0) frame.contentFocus else
+            lyrics.indexOfFirst { line -> !line.isOpeningMetadata && line.origin?.let { it.startMs == null && it.words.none { part -> part.startMs != null } } == true }
         val suppressed = suppressLeadingZero && lyrics.getOrNull(index)?.earliestStartMs() == 0L &&
             positionMs in 0L until LEADING_ZERO_LYRIC_SUPPRESSION_MS
         return LyricIndexResult(if (suppressed) -1 else index, suppressed,

@@ -67,7 +67,9 @@ internal fun PosterFlowLyrics(
     showRuby: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val safeIndex = currentIndex.takeIf { it in lyrics.indices }
+    val timeline = remember(lyrics) { com.ella.music.data.lyrics.timeline.LyricTimelines.get(lyrics) }
+    val frame by remember(timeline, position) { androidx.compose.runtime.derivedStateOf { timeline.frameAt(position.value) } }
+    val safeIndex = frame.contentFocus.takeIf { it in lyrics.indices } ?: currentIndex.takeIf { it in lyrics.indices }
         ?: lyrics.indexOfFirst { it.hasMiniLyric() }
     CompositionLocalProvider(LocalKaraokeRainbowOverride provides false) {
         BoxWithConstraints(
@@ -121,13 +123,13 @@ internal fun PosterFlowLyrics(
 
             val first = (safeIndex - 7).coerceAtLeast(0)
             val last = (safeIndex + 12).coerceAtMost(lyrics.lastIndex)
-            val indices = (first..last).filter { lyrics.getOrNull(it)?.hasMiniLyric() == true }
+            val indices = ((first..last).toSet() + frame.singing + frame.visual).sorted().filter { lyrics.getOrNull(it)?.hasMiniLyric() == true }
             Box(Modifier.align(Alignment.TopStart).width(columnWidth).padding(start = viewportWidth * 0.11f)) {
                 indices.forEach { index ->
                     val line = lyrics[index]
                     val distance = abs(index - safeIndex)
                     val past = index < safeIndex
-                    val active = index == safeIndex
+                    val active = index in frame.illuminated
                     val alpha = when {
                         active -> 1f
                         past -> (0.40f - 0.055f * distance).coerceAtLeast(0.08f)
@@ -148,42 +150,25 @@ internal fun PosterFlowLyrics(
                             }
                             .then(if (blurPx > 0.5f) Modifier.blur(blurPx.dp) else Modifier)
                     ) {
-                        if (active) {
-                            AppleMusicSingleLyricLine(
-                                line = line,
-                                currentPositionMs = position.value,
-                                currentPositionState = position,
-                                showTranslation = showTranslation,
-                                showPronunciation = showPronunciation,
-                                showRuby = showRuby,
-                                fontFamily = fontFamily,
-                                translationFontFamily = translationFontFamily,
-                                fontWeight = fontWeight,
-                                fontScale = fontScale,
-                                secondaryFontScale = 0.62f,
-                                primaryTextSizeSp = primarySp,
-                                secondaryTextSizeSp = neighbourSp * 0.72f,
-                                lyricTextAlign = SettingsManager.PLAYER_LYRIC_ALIGN_LEFT,
-                                contentColor = Color.White,
-                                wordLiftEnabled = wordLiftEnabled,
-                                singleLine = false,
-                                interactive = false,
-                                primaryGlowColor = Color.White.copy(alpha = 0.22f),
-                                primaryGlowRadius = 10f,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            Text(
-                                line.text.ifBlank { line.backgroundVocal?.text ?: line.backgroundText.orEmpty() },
-                                color = Color.White,
-                                fontSize = neighbourSp.sp,
-                                fontFamily = fontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 3,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                        com.ella.music.ui.player.AppleMusicLyricLine(
+                            line = line, active = active,
+                            primaryActive = active && !timeline.isBackground(index),
+                            backgroundActive = active && timeline.isBackground(index),
+                            paused = false, distance = 0, userScrolling = true,
+                            nonCurrentLineBlurEnabled = false, inactiveOpacityBase = 1f,
+                            currentPositionMs = Long.MIN_VALUE, currentPositionState = position.takeIf { active },
+                            showTranslation = showTranslation, showPronunciation = showPronunciation, showRuby = showRuby, pronunciationBelow = false,
+                            fontFamily = fontFamily, translationFontFamily = translationFontFamily, fontWeight = fontWeight,
+                            fontScale = fontScale, secondaryFontScale = 0.62f,
+                            primaryTextSizeSp = if (active) primarySp else neighbourSp,
+                            secondaryTextSizeSp = neighbourSp * 0.72f, defaultTextAlign = TextAlign.Start,
+                            contentColor = Color.White, wordLiftEnabled = wordLiftEnabled,
+                            sustainThresholdMs = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS,
+                            reserveExtraLyricSpace = false, singleLine = false,
+                            onClick = {}, onLongClick = {}, onDoubleClick = null, interactive = false,
+                            primaryGlowColor = Color.White.copy(alpha = 0.22f), primaryGlowRadius = 10f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }

@@ -95,6 +95,28 @@ class KaraokeGlowRenderingTest {
         withTimeout(5_000L) { block() }
     }
 
+    @Test fun stableClockFramesDoNotRecomposeOrRemeasureTheWholeLine() {
+        val clock = mutableLongStateOf(1_100L)
+        val line = LyricLine(1_000,"stable sweep",words=listOf(LyricWord("stable ",1_000,2_000),LyricWord("sweep",2_000,3_000)),endMs=3_000)
+        compose.setContent {
+            AppleMusicSingleLyricLine(line, Long.MIN_VALUE, false, false,
+                fontFamily=FontFamily.SansSerif, fontWeight=FontWeight.Bold,
+                fontScale=1f, secondaryFontScale=1f, primaryTextSizeSp=32f,
+                secondaryTextSizeSp=SettingsManager.LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP.toFloat(),
+                lyricTextAlign=SettingsManager.PLAYER_LYRIC_ALIGN_LEFT,contentColor=Color.White,
+                wordLiftEnabled=false,singleLine=false,currentPositionState=clock,
+                modifier=Modifier.testTag("stable-line"))
+        }
+        compose.onNodeWithTag("stable-line").captureToImage()
+        val metrics=com.ella.music.player.LyricRenderMetrics
+        val before=Triple(metrics.compositions,metrics.measurements,metrics.trajectories)
+        for(ms in listOf(1_200L,1_400L,1_600L,1_800L)) {
+            compose.runOnIdle { clock.longValue=ms }
+            compose.onNodeWithTag("stable-line").captureToImage()
+        }
+        assertEquals(before,Triple(metrics.compositions,metrics.measurements,metrics.trajectories))
+    }
+
     @Test fun timedReadingHoldsItsFillInGapsAndRewindsWithTheClock() {
         val clock = mutableLongStateOf(0L)
         compose.setContent {
@@ -358,7 +380,10 @@ class KaraokeGlowRenderingTest {
         assertEquals(Color(0xFFD3D3D3), landscapeClockTint(accent, 2))
     }
 
-    @Test fun latinWordsWithPunctuationRenderSeparateKanaInTheSharedLyricLine() {
+    @Test fun wordAlignedLatinWordsWithPunctuationRenderSeparateKanaInTheSharedLyricLine() {
+        boundedSettings {
+            SettingsManager.getInstance(RuntimeEnvironment.getApplication()).setLyricPronunciationWordAligned(true)
+        }
         val lines = punctuatedLatinRubyLines()
         val line = mutableStateOf(lines.first())
         compose.setContent {
@@ -460,11 +485,13 @@ class KaraokeGlowRenderingTest {
             LyricWord("Weave ", 0, 800), LyricWord("that ", 800, 1500),
             LyricWord("prosaic ", 1500, 2500), LyricWord("poem", 2500, 3500)), endMs = 3500)
         fun rainbow(enabled: Boolean) {
+            println("theater palette scene=${style.value} rainbow=$enabled: begin")
             boundedSettings {
                 settings.setLyricRainbowEnabled(enabled)
                 settings.lyricRainbowEnabled.first { it == enabled }
             }
             compose.waitForIdle()
+            println("theater palette scene=${style.value} rainbow=$enabled: done")
         }
         compose.setContent {
             Box(Modifier.size(640.dp, 360.dp).testTag("theater-palette")) {

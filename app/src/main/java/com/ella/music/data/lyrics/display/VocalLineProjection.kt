@@ -24,7 +24,7 @@ internal fun projectDocumentToVocalLines(
                     unit.rubies.map { LyricRubyPart(it.text, it.startMs, it.endMs) })
             }
             origins[key] = LyricLineOrigin(group, key, p, v, line.sourceXmlId ?: line.id,
-                sourceXmlId ?: id, background, agentIds, fullText(), startMs, endMs, words,
+                sourceXmlId ?: id, background, agentIds, fullText(), startMs.takeUnless { document.isPlainTextFallback }, endMs.takeUnless { document.isPlainTextFallback }, words,
                 (translations + transliterations).map { track ->
                     var trackOffset = 0
                     LyricSourceTrack(track.kind.name, track.language, track.fullText(), track.parts.map { part ->

@@ -12,6 +12,16 @@ class VocalLineProjectionTest {
     private fun vocal(id: String, start: Long? = 1_000, end: Long? = 4_000) =
         Vocal(id, startMs = start, endMs = end, units = listOf(TextUnit(id, start, end)))
 
+    @Test fun plainTextFallbackKeepsSourceTimingUnknownAndDoesNotCreateSingingEvents() {
+        val loaded = LyricDocumentLoader.loadPlainTextFallback("first line\nsecond line", LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded, independentVocals = true)
+        assertEquals(2,prepared.lines.size)
+        assertTrue(prepared.lines.all { it.origin!!.startMs == null && it.origin!!.endMs == null })
+        val timeline = com.ella.music.data.lyrics.timeline.LyricTimeline(prepared.lines)
+        assertTrue(timeline.frameAt(1_500).singing.isEmpty())
+        assertEquals(0,com.ella.music.viewmodel.compactLyricIndexAt(1_500,prepared.lines).index)
+    }
+
     @Test fun singleBackgroundIsIndependentAndKeepsItsSourceIdentityAfterSortingAndOffsets() {
         val document = LyricDocument(LyricFormat.TTML, fileOffsetMs = 100,
             lines = listOf(DocumentLine("duplicate", primary = vocal("duplicate"),

@@ -197,6 +197,9 @@ internal class CrossfadePlaybackCoordinator(
         secondary?.setAudioAttributes(attributes, false)
     }
 
+    /** The same audible source that owns the song presentation, including the fade handoff. */
+    val lyricPlayer: ExoPlayer get() = if (transition?.presentationStarted == true) secondary ?: primary else primary
+
     /** True while the pre-buffered player is carrying the audible transport. */
     fun isIncomingAudible(): Boolean =
         transition?.presentationStarted == true && secondary?.isPlaying == true
