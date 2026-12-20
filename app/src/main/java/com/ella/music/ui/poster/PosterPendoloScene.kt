@@ -165,13 +165,14 @@ internal fun PosterPendoloScene(
                             drawPosterReading(native, paint, word, x, baseline, showPronunciation)
                             x += word.width + paint.textSize * 0.12f
                         }
-                        if (showTranslation && !line.source.translation.isNullOrBlank()) {
+                        val sourceTranslation = line.source.translation
+                        if (showTranslation && !sourceTranslation.isNullOrBlank()) {
                             paint.clearShadowLayer(); paint.style = Paint.Style.FILL
                             val original = paint.textSize
                             paint.textSize = original * 0.42f
                             paint.color = tint.copy(alpha = 0.62f * k).toArgb()
-                            native.drawText(line.source.translation.trim(),
-                                -paint.measureText(line.source.translation.trim()) / 2f,
+                            native.drawText(sourceTranslation.trim(),
+                                -paint.measureText(sourceTranslation.trim()) / 2f,
                                 fontPx * 0.98f, paint)
                             paint.textSize = original
                         }

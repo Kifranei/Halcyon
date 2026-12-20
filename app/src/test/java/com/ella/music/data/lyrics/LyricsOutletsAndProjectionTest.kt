@@ -1,8 +1,10 @@
 package com.ella.music.data.lyrics
 
+import com.ella.music.data.lyrics.display.projectDocumentToLines
+
 import com.ella.music.data.ai.toAiPromptLyrics
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
-import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.CompanionKind
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.CompanionTrack
@@ -188,7 +190,7 @@ class LyricsOutletsAndProjectionTest {
                 )
             )
         )
-        val singleLines = projectDocumentToLines(singleBgDoc)
+        val singleLines = projectDocumentToVocals(singleBgDoc).lines
         val singleJson = JSONArray(buildWebLyricsJson(singleLines))
         assertEquals(1, singleJson.length())
         val combinedObj = singleJson.getJSONObject(0)

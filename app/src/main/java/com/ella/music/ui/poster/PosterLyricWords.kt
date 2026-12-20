@@ -1,9 +1,12 @@
 package com.ella.music.ui.poster
 
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricRubySegment
 import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.primaryEndMs
+import com.ella.music.data.model.toDisplayWords
+import com.ella.music.data.model.toPronunciationWords
+import com.ella.music.data.model.toTimedTextParts
 import java.text.BreakIterator
 import java.util.Locale
 
@@ -16,28 +19,11 @@ private data class IndexedWordRange(
 
 /** Split visual words without losing the timing of syllables inside an English word. */
 internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): List<LyricLine> {
-    val isBackgroundOnly = line.text.isBlank()
-    val bgVocal = line.backgroundVocal
-    val sourceText = line.text.ifBlank {
-        bgVocal?.text?.ifBlank { null } ?: line.backgroundText.orEmpty().ifBlank { "♪" }
-    }
-    val sourceWords = line.words.ifEmpty {
-        if (isBackgroundOnly) {
-            bgVocal?.words?.ifEmpty { line.backgroundWords } ?: line.backgroundWords
-        } else {
-            emptyList()
-        }
-    }
-    val sourcePronunciationWords = if (isBackgroundOnly) {
-        bgVocal?.pronunciationWords?.ifEmpty { line.pronunciationWords } ?: line.pronunciationWords
-    } else {
-        line.pronunciationWords
-    }
-    val sourceRubySegments = if (isBackgroundOnly) {
-        bgVocal?.rubySegments.orEmpty()
-    } else {
-        line.rubySegments
-    }
+    val sourceText = line.text.ifBlank { "♪" }
+    val sourceWords = line.toDisplayWords()
+    val sourcePronunciationWords = line.toPronunciationWords()
+    val sourceRubyParts = line.parts.filter { it.ruby.isNotEmpty() }
+
     val words = sourceWords.ifEmpty {
         listOf(LyricWord(sourceText, line.timeMs, line.primaryEndMs(nextLine)))
     }
@@ -54,20 +40,16 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
                 add(range.start until range.end)
             }
         }
-        if (sourceWords.isEmpty() && sourceRubySegments.isNotEmpty()) {
-            var segOffset = 0
-            sourceRubySegments.forEach { segment ->
-                val segEnd = segOffset + segment.baseText.length
-                if (segment.ruby.isNotEmpty() && segEnd > segOffset) {
-                    add(segOffset until segEnd)
-                }
-                segOffset = segEnd
+        if (sourceWords.isEmpty() && sourceRubyParts.isNotEmpty()) {
+            sourceRubyParts.forEach { part ->
+                val from = part.from.coerceIn(0, text.length)
+                val until = part.until.coerceIn(from, text.length)
+                if (until > from) add(from until until)
             }
         }
     }
     val ranges = posterWordRanges(text, atomicRubyIntervals)
 
-    // Pre-compute each token's sliced LyricWords and preserved Ruby bindings.
     val claimedRubySourceWords = HashSet<Int>()
     val tokenTimedWords = ranges.map { range ->
         timedRanges.mapNotNull { indexed ->
@@ -76,8 +58,6 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
             if (from >= to) return@mapNotNull null
             val word = indexed.word
             val duration = (word.endMs - word.startMs).coerceAtLeast(0L)
-            // Count code points rather than UTF-16 units, so supplementary characters don't
-            // take twice the share of the source word's duration.
             val length = word.text.codePointCount(0, word.text.length).coerceAtLeast(1)
             fun at(offset: Int) = word.startMs + duration * word.text.codePointCount(0, offset) / length
             val preservedRuby = if (word.ruby.isNotEmpty() && claimedRubySourceWords.add(indexed.sourceWordIndex)) {
@@ -94,8 +74,6 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
         }
     }
 
-    // Assign each pronunciation reading to at most one token (maximum time overlap, earliest tie-break)
-    // so a reading spanning multiple sliced characters/words is never duplicated.
     val readingsByToken = Array(ranges.size) { mutableListOf<LyricWord>() }
     sourcePronunciationWords.forEach { reading ->
         var bestToken = -1
@@ -116,20 +94,15 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
         }
     }
 
-    // Map line-level rubySegments (for untimed lines) by character offset without duplication.
-    val rubySegmentsByToken = Array(ranges.size) { mutableListOf<LyricRubySegment>() }
-    if (sourceWords.isEmpty() && sourceRubySegments.isNotEmpty()) {
-        var segOffset = 0
-        sourceRubySegments.forEach { segment ->
-            val segStart = segOffset
-            val segEnd = segOffset + segment.baseText.length
-            segOffset = segEnd
-            if (segment.ruby.isEmpty() || segEnd <= segStart) return@forEach
+    // Attach untimed Ruby parts to the first overlapping token when source has no word timing.
+    val untimedRubyByToken = Array(ranges.size) { mutableListOf<com.ella.music.data.model.LyricRubyPart>() }
+    if (sourceWords.isEmpty() && sourceRubyParts.isNotEmpty()) {
+        sourceRubyParts.forEach { part ->
             val targetToken = ranges.indexOfFirst { range ->
-                segStart <= range.last && segEnd > range.first
+                part.from <= range.last && part.until > range.first
             }
             if (targetToken >= 0) {
-                rubySegmentsByToken[targetToken] += segment
+                untimedRubyByToken[targetToken] += part.ruby
             }
         }
     }
@@ -137,25 +110,32 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
     return ranges.mapIndexed { index, range ->
         val timed = tokenTimedWords[index]
         val readings = readingsByToken[index]
-        val tokenRubySegments = rubySegmentsByToken[index]
-        val tokenHasExplicitRuby = timed.any { it.ruby.isNotEmpty() } || tokenRubySegments.any { it.ruby.isNotEmpty() }
+        val extraRuby = untimedRubyByToken[index]
+        val enrichedTimed = if (extraRuby.isNotEmpty() && timed.isNotEmpty() && timed.none { it.ruby.isNotEmpty() }) {
+            listOf(timed.first().copy(ruby = extraRuby)) + timed.drop(1)
+        } else {
+            timed
+        }
+        val tokenParts = enrichedTimed.toTimedTextParts()
+        val tokenHasExplicitRuby = tokenParts.any { it.ruby.isNotEmpty() }
+        val pronTrack = if (readings.isNotEmpty()) {
+            SelectedCompanionTrack(
+                text = readings.joinToString("") { it.text },
+                language = line.pronunciationTrack?.language,
+                parts = readings.toTimedTextParts()
+            )
+        } else {
+            null
+        }
         line.copy(
-            timeMs = timed.minOf { it.startMs },
+            timeMs = enrichedTimed.minOf { it.startMs },
             text = text.substring(range),
-            words = timed,
-            endMs = timed.maxOf { it.endMs },
-            translation = null,
-            pronunciation = readings.joinToString("") { it.text }.ifBlank { null },
-            pronunciationWords = readings,
-            backgroundText = null,
-            backgroundWords = emptyList(),
-            backgroundTranslation = null,
-            backgroundStartMs = null,
-            backgroundEndMs = null,
+            endMs = enrichedTimed.maxOf { it.endMs },
+            parts = tokenParts,
+            hasExplicitWordTiming = enrichedTimed.isNotEmpty(),
             hasExplicitRuby = tokenHasExplicitRuby,
-            rubySegments = tokenRubySegments,
-            backgroundBeforePrimary = false,
-            backgroundVocal = null
+            pronunciationTrack = pronTrack,
+            translationTrack = null
         )
     }
 }

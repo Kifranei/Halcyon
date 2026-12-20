@@ -131,7 +131,7 @@ class OnlineLyricsLoadingTest {
         val loadedLrc = LyricDocumentLoader.load(lrcWithSecondValidBg, LyricSource.InMemory)!!
         assertTrue(loadedLrc.document.isPlayable())
         val projectedLrc = projectDocumentForTest(loadedLrc.document)!!
-        assertEquals("Echo", projectedLrc.lyrics.single().backgroundText)
+        assertTrue(projectedLrc.lyrics.single().isBackground); assertEquals("Echo", projectedLrc.lyrics.single().text)
 
         val ttmlWithSecondValidBg = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
@@ -142,7 +142,7 @@ class OnlineLyricsLoadingTest {
         """.trimIndent()
         val loadedTtml = TtmlReader.read(ttmlWithSecondValidBg, LyricSource.InMemory)!!
         assertTrue(loadedTtml.document.isPlayable())
-        assertEquals("Echo", projectDocumentForTest(loadedTtml.document)!!.lyrics.single().backgroundText)
+        assertEquals("Echo", projectDocumentForTest(loadedTtml.document)!!.lyrics.single().also { assertTrue(it.isBackground) }.text)
 
         val allUnplayableLrc = """
             [00:01.00]♪

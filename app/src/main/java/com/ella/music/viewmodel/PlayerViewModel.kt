@@ -37,6 +37,7 @@ import com.ella.music.data.repository.isWebDavRemoteSong
 import com.ella.music.data.repository.isFileLibraryRemoteSong
 import com.ella.music.player.DesktopLyricBridge
 import com.ella.music.player.PlaybackClockSource
+import com.ella.music.player.LyricPreparationIntent
 import com.ella.music.player.PlaybackLyricStore
 import com.ella.music.player.ExoPlayerManager
 import com.ella.music.player.LyricGetterBridge
@@ -484,6 +485,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playbackSettingsBridge.initAudioFocusMode()
         playbackSettingsBridge.initPlaybackOutputSettings()
         playbackSettingsBridge.initReplayGain()
+        initServiceLyricCoordinator()
         initLyricSourceMode()
         initLyricLineBlacklist()
         initLyricExtraInfoFilter()
@@ -835,6 +837,58 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 playerManager.recreatePlaybackService()
                 AppLogStore.info(getApplication(), "PlayerDecoder", "Decoder mode changed to $mode")
+            }
+        }
+    }
+
+    private fun initServiceLyricCoordinator() {
+        viewModelScope.launch {
+            PlaybackLyricStore.state.collect { published ->
+                if (published.instance <= 0L) return@collect
+                val activeSong = currentSong.value
+                val expectedKey = activeSong?.lyricIdentityKey()
+                if (published.songKey != null && expectedKey != null && published.songKey != expectedKey) {
+                    return@collect
+                }
+                _lyricsLoading.value = published.loading
+                if (published.loading) return@collect
+                _lyricFormatAvailability.value = published.formatAvailability
+                _preferTtmlLyrics.value = published.preferTtml
+                _loadedLyrics.value = published.loaded
+                _preparedLyrics.value = published.prepared
+                _lyricsSongKey.value = published.songKey
+                loadedLyricSongKey = published.songKey
+                val offsetMs = expectedKey?.let { lyricOffsetOverrides[it] } ?: 0L
+                _currentLyricOffsetMs.value = offsetMs
+                val nextLyrics = published.prepared.lines
+                val lyricsChanged = _lyrics.value != nextLyrics
+                if (lyricsChanged) {
+                    _lyrics.value = nextLyrics
+                    _currentLyricIndex.value = -1
+                    lastCompactLyricIndex = -1
+                    lastCompactVocalRole = CompactVocalRole.PRIMARY
+                    suppressLeadingZeroLyric = true
+                    updateCurrentLyricIndex()
+                    lastTickerPayload = null
+                    lastLiveUpdateLyricPayload = null
+                    lastBluetoothLyricPayload = null
+                }
+                if (activeSong != null && published.songKey == expectedKey) {
+                    val displayedLyrics = loadedLyricsForCurrentSong()
+                    if (lyriconBridge.isEnabled()) lyriconBridge.sendSong(activeSong, displayedLyrics)
+                    superLyricBridge.sendSong(activeSong)
+                    if (displayedLyrics.isEmpty()) {
+                        clearExternalLyrics(clearLyricon = false, clearSuperLyricSong = false)
+                    } else if (lyricsChanged) {
+                        if (tickerBridge.isEnabled()) resendTickerLyric(force = true)
+                        if (liveUpdateLyricEnabled) resendLiveUpdateLyric(force = true)
+                        if (desktopLyricBridge.isEnabled()) resendDesktopLyric()
+                        if (superLyricBridge.isEnabled()) resendSuperLyric(force = true)
+                        if (lyricGetterBridge.isEnabled()) resendLyricGetter(force = true)
+                        if (bluetoothLyricEnabled) resendBluetoothLyric(force = true)
+                        scheduleExternalLyricResend()
+                    }
+                }
             }
         }
     }
@@ -1577,7 +1631,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _lyricsSongKey.value = null
             _currentLyricOffsetMs.value = 0L
             val prepared = preparePlaybackLyrics(
-                independentVocals = true,
                 loaded = _loadedLyrics.value,
                 song = null,
                 userOffsetMs = 0L,
@@ -1600,7 +1653,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val offsetMs = lyricOffsetOverrides[song.lyricIdentityKey()] ?: 0L
         _currentLyricOffsetMs.value = offsetMs
         val prepared = preparePlaybackLyrics(
-                independentVocals = true,
             loaded = _loadedLyrics.value,
             song = song,
             userOffsetMs = offsetMs,
@@ -1611,7 +1663,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreLyricHeaderTags)
         )
         _preparedLyrics.value = prepared
-        PlaybackClockSource.snapshot?.let { clock -> PlaybackLyricStore.publish(clock.instance, song.lyricIdentityKey(), prepared) }
         val nextLyrics = prepared.lines
         val lyricsChanged = _lyrics.value != nextLyrics
         if (lyricsChanged) {
@@ -2176,6 +2227,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setLyricSourceMode(mode: Int) {
         viewModelScope.launch {
             _preferTtmlLyrics.value = null
+            currentSong.value?.lyricIdentityKey()?.let { key ->
+                PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(key, null))
+            }
             settingsManager.setLyricSourceMode(mode)
             lyricSourceMode = mode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
             appliedLyricSourceMode = lyricSourceMode
@@ -2186,7 +2240,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setLyricFormatPreference(preferTtml: Boolean) {
         viewModelScope.launch {
             _preferTtmlLyrics.value = preferTtml
-            currentSong.value?.let { reloadLyrics(it, force = true) }
+            currentSong.value?.let { song ->
+                val key = song.lyricIdentityKey()
+                PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(key, preferTtml))
+                if (PlaybackClockSource.snapshot == null) {
+                    reloadLyrics(song, force = true)
+                }
+            }
         }
     }
 
@@ -2294,6 +2354,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun reloadLyrics(song: Song, force: Boolean = false) {
         val songKey = song.lyricIdentityKey()
         if (currentSong.value?.lyricIdentityKey() != songKey) return
+        if (PlaybackClockSource.snapshot != null) {
+            if (force) {
+                PlaybackLyricStore.submit(LyricPreparationIntent.ForceReload(songKey))
+            }
+            return
+        }
         val requestVersion = lyricLoadVersion.incrementAndGet()
         _lyricsSongKey.value = null
         _currentLyricIndex.value = -1

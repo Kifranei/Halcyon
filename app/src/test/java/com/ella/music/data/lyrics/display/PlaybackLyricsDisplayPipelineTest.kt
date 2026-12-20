@@ -2,13 +2,12 @@ package com.ella.music.data.lyrics.display
 
 import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.document.LyricSource
-import com.ella.music.data.model.earliestStartMs
+import com.ella.music.data.model.GroupBackgroundMode
+import com.ella.music.data.model.VocalRole
 import com.ella.music.data.model.primaryVocalEndMs
 import com.ella.music.viewmodel.activeVocalsAt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -105,7 +104,7 @@ class PlaybackLyricsDisplayPipelineTest {
     }
 
     @Test
-    fun singleBackgroundBeforePrimarySetsBackgroundBeforePrimaryFlag() {
+    fun singleBackgroundBeforePrimaryEmitsTwoGroupedLinesSortedByStartTime() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml"
                 xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
@@ -125,19 +124,21 @@ class PlaybackLyricsDisplayPipelineTest {
         """.trimIndent()
 
         val prepared = preparePlaybackLyrics(loadTtml(ttml))
-        assertEquals(1, prepared.lines.size)
-        val line = prepared.lines.single()
-        assertEquals("Main line", line.text)
-        assertEquals(2_000L, line.timeMs)
-        assertEquals(1_000L, line.earliestStartMs())
-        assertTrue(line.backgroundBeforePrimary)
-        assertEquals("Ooh", line.backgroundText)
-        assertNotNull(line.backgroundVocal)
-        assertEquals(1_000L, line.backgroundVocal?.startMs)
+        assertEquals(2, prepared.lines.size)
+        val primary = prepared.lines[0]
+        val bg = prepared.lines[1]
+        assertEquals(VocalRole.PRIMARY, primary.role)
+        assertEquals("Main line", primary.text)
+        assertEquals(2_000L, primary.timeMs)
+        assertEquals(VocalRole.BACKGROUND, bg.role)
+        assertEquals("Ooh", bg.text)
+        assertEquals(1_000L, bg.timeMs)
+        assertEquals(bg.groupId, primary.groupId)
+        assertEquals(GroupBackgroundMode.EXPANDABLE_SINGLE, prepared.groups.single().backgroundMode)
     }
 
     @Test
-    fun singleBackgroundAtSameOrAfterPrimaryRendersBelowPrimary() {
+    fun singleBackgroundAtSameOrAfterPrimaryRendersAfterPrimaryInSameGroup() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml"
                 xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
@@ -157,11 +158,15 @@ class PlaybackLyricsDisplayPipelineTest {
         """.trimIndent()
 
         val prepared = preparePlaybackLyrics(loadTtml(ttml))
-        assertEquals(1, prepared.lines.size)
-        val line = prepared.lines.single()
-        assertFalse(line.backgroundBeforePrimary)
-        assertEquals("Main line", line.text)
-        assertEquals("Echo", line.backgroundText)
+        assertEquals(2, prepared.lines.size)
+        val primary = prepared.lines[0]
+        val bg = prepared.lines[1]
+        assertEquals(VocalRole.PRIMARY, primary.role)
+        assertEquals("Main line", primary.text)
+        assertEquals(VocalRole.BACKGROUND, bg.role)
+        assertEquals("Echo", bg.text)
+        assertEquals(primary.groupId, bg.groupId)
+        assertEquals(GroupBackgroundMode.EXPANDABLE_SINGLE, prepared.groups.single().backgroundMode)
     }
 
     @Test
@@ -190,21 +195,18 @@ class PlaybackLyricsDisplayPipelineTest {
         val prepared = preparePlaybackLyrics(loadTtml(ttml))
         assertEquals(3, prepared.lines.size)
 
-        // First: early bg (independent background-only line)
-        assertEquals("", prepared.lines[0].text)
-        assertEquals("Before", prepared.lines[0].backgroundText)
+        assertEquals(VocalRole.BACKGROUND, prepared.lines[0].role)
+        assertEquals("Before", prepared.lines[0].text)
         assertEquals(1_000L, prepared.lines[0].timeMs)
 
-        // Second: primary line (no background attached)
+        assertEquals(VocalRole.PRIMARY, prepared.lines[1].role)
         assertEquals("Primary", prepared.lines[1].text)
-        assertNull(prepared.lines[1].backgroundText)
-        assertNull(prepared.lines[1].backgroundVocal)
         assertEquals(2_000L, prepared.lines[1].timeMs)
 
-        // Third: late bg (independent background-only line)
-        assertEquals("", prepared.lines[2].text)
-        assertEquals("After", prepared.lines[2].backgroundText)
+        assertEquals(VocalRole.BACKGROUND, prepared.lines[2].role)
+        assertEquals("After", prepared.lines[2].text)
         assertEquals(4_500L, prepared.lines[2].timeMs)
+        assertEquals(GroupBackgroundMode.INDEPENDENT_MULTI, prepared.groups.single().backgroundMode)
     }
 
     @Test
@@ -264,28 +266,28 @@ class PlaybackLyricsDisplayPipelineTest {
         assertEquals(4, lines.size)
 
         val openingBg = lines[0]
-        assertEquals("", openingBg.text)
-        assertEquals("(开场独立背景，无主唱)", openingBg.backgroundText)
-        assertEquals(1_250L, openingBg.backgroundStartMs)
-        assertEquals(3_750L, openingBg.backgroundEndMs)
+        assertEquals(VocalRole.BACKGROUND, openingBg.role)
+        assertEquals("(开场独立背景，无主唱)", openingBg.text)
+        assertEquals(1_250L, openingBg.timeMs)
+        assertEquals(3_750L, openingBg.endMs)
 
         val primary = lines[1]
+        assertEquals(VocalRole.PRIMARY, primary.role)
         assertEquals("Hello world", primary.text)
         assertEquals("你好世界（带显式词间停顿与双背景）", primary.translation)
         assertEquals(5_250L, primary.timeMs)
-        assertEquals(null, primary.backgroundText)
 
         val bg1 = lines[2]
-        assertEquals("", bg1.text)
-        assertEquals("(第一条伴唱)", bg1.backgroundText)
-        assertEquals(5_450L, bg1.backgroundStartMs)
-        assertEquals(6_250L, bg1.backgroundEndMs)
+        assertEquals(VocalRole.BACKGROUND, bg1.role)
+        assertEquals("(第一条伴唱)", bg1.text)
+        assertEquals(5_450L, bg1.timeMs)
+        assertEquals(6_250L, bg1.endMs)
 
         val bg2 = lines[3]
-        assertEquals("", bg2.text)
-        assertEquals("(第二条伴唱，触发多背景只读)", bg2.backgroundText)
-        assertEquals(6_450L, bg2.backgroundStartMs)
-        assertEquals(7_350L, bg2.backgroundEndMs)
+        assertEquals(VocalRole.BACKGROUND, bg2.role)
+        assertEquals("(第二条伴唱，触发多背景只读)", bg2.text)
+        assertEquals(6_450L, bg2.timeMs)
+        assertEquals(7_350L, bg2.endMs)
 
         // Independent bg1 starting at 5450ms must not truncate primary's 7125ms end time
         assertEquals(7_125L, primary.primaryVocalEndMs(nextLine = bg1))

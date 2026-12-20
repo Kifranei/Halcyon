@@ -3,6 +3,8 @@ package com.ella.music.viewmodel
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.VocalRole
+import com.ella.music.data.model.toTimedTextParts
 import com.ella.music.data.parser.hasCjk
 import java.io.File
 
@@ -49,14 +51,6 @@ internal fun renderOpeningLyricTemplate(template: String, song: Song): String {
 
 private val openingChunkRegex = Regex("""\S+\s*""")
 
-/**
- * #727: the opening line is conceptually one slow karaoke line spanning the whole blank
- * interval. As a single untimed word it rendered wrongly on every surface — the player kept
- * the first space-chunk dim and the rest statically lit, while the desktop/status-bar swept
- * every chunk at once. Splitting it into space-separated chunks (per-character for CJK) with
- * sequential, length-weighted timings makes it behave like a normal word-timed line.
- * Chunks keep their trailing whitespace because renderers join word texts with "".
- */
 private fun openingLyricWords(text: String, endMs: Long): List<LyricWord> {
     val chunks = mutableListOf<String>()
     openingChunkRegex.findAll(text).forEach { match ->
@@ -92,24 +86,35 @@ internal fun List<LyricLine>.withOpeningMetadataLine(
     if (isEmpty()) {
         if (!fallbackWhenEmpty) return this
         val endMs = song.duration.coerceAtLeast(1L)
+        val parts = openingLyricWords(text, endMs).toTimedTextParts(preserveSourceTiming = false)
         return listOf(
             LyricLine(
                 timeMs = 0L,
                 text = text,
-                words = openingLyricWords(text, endMs),
                 endMs = endMs,
-                isOpeningMetadata = true
+                id = "opening",
+                groupId = "opening",
+                role = VocalRole.OPENING_METADATA,
+                hasTiming = true,
+                parts = parts,
+                hasExplicitWordTiming = parts.size > 1
             )
         )
     }
-    val firstStartMs = first().timeMs
+    val firstTimed = firstOrNull { it.hasTiming } ?: return this
+    val firstStartMs = firstTimed.timeMs
     if (firstStartMs <= 0L) return this
+    val parts = openingLyricWords(text, firstStartMs).toTimedTextParts(preserveSourceTiming = false)
     val opening = LyricLine(
         timeMs = 0L,
         text = text,
-        words = openingLyricWords(text, firstStartMs),
         endMs = firstStartMs,
-        isOpeningMetadata = true
+        id = "opening",
+        groupId = "opening",
+        role = VocalRole.OPENING_METADATA,
+        hasTiming = true,
+        parts = parts,
+        hasExplicitWordTiming = parts.size > 1
     )
     return listOf(opening) + this
 }

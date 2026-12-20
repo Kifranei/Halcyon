@@ -438,23 +438,42 @@ class WebMusicService : Service() {
     }
 }
 
-internal fun buildWebLyricsJson(lines: List<com.ella.music.data.model.LyricLine>): String =
-    buildJsonArray {
+internal fun buildWebLyricsJson(lines: List<com.ella.music.data.model.LyricLine>): String {
+    val groups = com.ella.music.data.lyrics.display.buildLyricGroups(lines)
+    val expandableBgByPrimaryIndex = groups
+        .filter {
+            it.backgroundMode == com.ella.music.data.model.GroupBackgroundMode.EXPANDABLE_SINGLE &&
+                it.primaryIndex != null && it.backgroundIndices.isNotEmpty()
+        }
+        .associate { it.primaryIndex!! to lines[it.backgroundIndices.first()] }
+    val foldedBgIndices = groups
+        .filter {
+            it.backgroundMode == com.ella.music.data.model.GroupBackgroundMode.EXPANDABLE_SINGLE &&
+                it.primaryIndex != null && it.backgroundIndices.isNotEmpty()
+        }
+        .map { it.backgroundIndices.first() }
+        .toSet()
+    return buildJsonArray {
         lines.forEachIndexed { index, line ->
+            if (index in foldedBgIndices) return@forEachIndexed
             val nextLine = lines.getOrNull(index + 1)
             val external = line.toExternalLyricLine(nextLine = nextLine) ?: return@forEachIndexed
-            val isStandaloneBackground = line.text.isBlank()
+            val foldedBg = expandableBgByPrimaryIndex[index]
+            val isStandaloneBackground = line.isBackground || line.text.isBlank()
             add(buildJsonObject {
                 put("timeMs", external.primary.startMs)
-                put("endMs", line.endMs ?: external.primary.endMs)
+                put("endMs", line.endMs)
                 if (isStandaloneBackground) {
                     put("text", "")
                     put("backgroundText", external.primary.text)
                 } else {
                     put("text", external.primary.text)
-                    external.secondary?.text?.takeIf { it.isNotBlank() }?.let { put("backgroundText", it) }
-                    external.secondary?.translation?.takeIf { it.isNotBlank() }
-                        ?.let { put("backgroundTranslation", it) }
+                    val bgText = foldedBg?.text?.takeIf { it.isNotBlank() }
+                        ?: external.secondary?.text?.takeIf { it.isNotBlank() }
+                    bgText?.let { put("backgroundText", it) }
+                    val bgTrans = foldedBg?.translation?.takeIf { it.isNotBlank() }
+                        ?: external.secondary?.translation?.takeIf { it.isNotBlank() }
+                    bgTrans?.let { put("backgroundTranslation", it) }
                 }
                 external.primary.translation?.takeIf { it.isNotBlank() }?.let { put("translation", it) }
                 external.primary.pronunciation?.takeIf { it.isNotBlank() }?.let { put("pronunciation", it) }
@@ -474,3 +493,4 @@ internal fun buildWebLyricsJson(lines: List<com.ella.music.data.model.LyricLine>
             })
         }
     }.toString()
+}

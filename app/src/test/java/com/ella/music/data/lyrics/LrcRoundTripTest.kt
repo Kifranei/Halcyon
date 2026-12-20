@@ -133,7 +133,7 @@ class LrcRoundTripTest {
         // Playback displays background Hello
         val playback = projectDocumentForTest(loaded.document)!!
         assertEquals(1, playback.lyrics.size)
-        assertEquals("Hello", playback.lyrics.single().backgroundText)
+        assertTrue(playback.lyrics.single().isBackground); assertEquals("Hello", playback.lyrics.single().text)
 
         // Exporting to plain LRC promotes timed background Hello to an independent ordinary LRC line
         val lrcPlan = ExportPlanner.planExport(
@@ -178,7 +178,7 @@ class LrcRoundTripTest {
         assertEquals(1000L, elrcBg.startMs)
         assertEquals(2000L, elrcBg.endMs)
         val elrcPlayback = projectDocumentForTest(rereadElrc)!!
-        assertEquals("Hello", elrcPlayback.lyrics.single().backgroundText)
+        assertTrue(elrcPlayback.lyrics.single().isBackground); assertEquals("Hello", elrcPlayback.lyrics.single().text)
 
         // Unanchored untimed background with ♪ primary still cannot produce playable LRC -> offers TTML copy
         val unanchoredTtml = """
@@ -407,8 +407,8 @@ class LrcRoundTripTest {
         // Playback respects ignoreHeaderTags without mutating document
         val pbAll = projectDocumentForTest(loadedDefault.document, ignoreHeaderTags = false)!!
         val pbIgnored = projectDocumentForTest(loadedDefault.document, ignoreHeaderTags = true)!!
-        assertEquals(2, pbAll.lyrics.size)
-        assertEquals(1, pbIgnored.lyrics.size)
+        assertEquals(3, pbAll.lyrics.size)
+        assertEquals(2, pbIgnored.lyrics.size)
     }
 
     @Test
