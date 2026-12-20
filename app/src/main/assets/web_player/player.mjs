@@ -1,4 +1,4 @@
-import { LyricTimeline, sweepFractions } from "./lyric-timeline.mjs";
+import { LyricTimeline, sweepFractions, ActiveVocalSweepScheduler } from "./lyric-timeline.mjs";
 
 const list = document.querySelector('#list');
 const search = document.querySelector('#search');
@@ -50,7 +50,8 @@ let lyricTimeline = new LyricTimeline([]);
 let lyricFrame = null;
 let frameMs = 0;
 let lyricRows = [];
-let sweepTracks = [];
+let sweepTracksByVocal = new Map();
+const sweepScheduler = new ActiveVocalSweepScheduler();
 let manualLyricsUntil = 0;
 let measurePending = false;
 let lyricRequestId = 0;
@@ -356,23 +357,34 @@ function centerLyric(element, behavior = 'smooth') {
   lyricsViewport.scrollTo({ top: Math.min(maximum, Math.max(0, targetTop)), behavior });
 }
 
-function updateVerbatimLyrics(nowMs = frameMs) {
-  for (const track of sweepTracks) {
-    const fractions = sweepFractions(track.from, track.until, nowMs, track.widths);
-    fractions.forEach((fraction,i) => {
-      if (fraction == null) return;
-      const value = `${(fraction * 100).toFixed(2)}%`;
-      if (track.glyphs[i].style.getPropertyValue('--progress') !== value)
-        track.glyphs[i].style.setProperty('--progress',value);
-    });
+function updateVerbatimLyrics(nowMs = frameMs, illuminated = [], forceAll = false) {
+  const vocalIndices = forceAll
+    ? [...sweepTracksByVocal.keys()]
+    : sweepScheduler.selectVocalsToUpdate(illuminated, nowMs);
+  for (const vocalIndex of vocalIndices) {
+    const tracks = sweepTracksByVocal.get(vocalIndex);
+    if (!tracks) continue;
+    for (const track of tracks) {
+      const fractions = sweepFractions(track.from, track.until, nowMs, track.widths);
+      fractions.forEach((fraction, i) => {
+        if (fraction == null) return;
+        const value = `${(fraction * 100).toFixed(2)}%`;
+        if (track.glyphs[i].style.getPropertyValue('--progress') !== value)
+          track.glyphs[i].style.setProperty('--progress', value);
+      });
+    }
   }
 }
 
 function measureLyrics() {
   measurePending = false;
-  for (const track of sweepTracks) track.widths = track.glyphs.map(glyph => glyph.getBoundingClientRect().width);
+  for (const tracks of sweepTracksByVocal.values()) {
+    for (const track of tracks) {
+      track.widths = track.glyphs.map(glyph => glyph.getBoundingClientRect().width);
+    }
+  }
   lyricFrame = null;
-  updateActiveLyric(false);
+  updateActiveLyric(true);
 }
 function scheduleLyricMeasurement() {
   if (!measurePending) { measurePending = true; requestAnimationFrame(measureLyrics); }
@@ -422,31 +434,40 @@ function updateActiveLyric(forceScroll = false, nowMs = null) {
         centerLyric(lyricRows[target>=0?target:next.focus],forceScroll?'auto':'smooth');
     }
   }
-  updateVerbatimLyrics(frameMs);
+  const illuminated = [...new Set([...next.visual, ...next.held])];
+  updateVerbatimLyrics(frameMs, illuminated, forceScroll);
 }
 
-function appendTimedText(parent, text, parts) {
+function appendTimedText(parent, text, parts, vocalIndex) {
   if (!Array.isArray(parts) || !parts.length) { parent.textContent = text || ''; return; }
-  const segmenter = new Intl.Segmenter(undefined,{granularity:'grapheme'});
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   for (const part of parts) {
+    const hasValidTiming = Number.isFinite(part.startMs) && Number.isFinite(part.endMs) && part.endMs > part.startMs;
     const holder = document.createElement(part.ruby?.length ? 'ruby' : 'span');
-    holder.className='lyric-unit';
+    holder.className = 'lyric-unit';
     const base = document.createElement('span');
-    const glyphs = [...segmenter.segment(part.text || '')].map(({segment}) => {
-      const glyph=document.createElement('span');
-      glyph.textContent=segment;
-      glyph.className='timed-glyph';
-      if (Number.isFinite(part.startMs) && Number.isFinite(part.endMs) && part.endMs>part.startMs) glyph.classList.add('has-time');
-      const rtl=/[\u0590-\u08ff]/u.test(segment);
+    const glyphs = [...segmenter.segment(part.text || '')].map(({ segment }) => {
+      const glyph = document.createElement('span');
+      glyph.textContent = segment;
+      glyph.className = 'timed-glyph';
+      if (hasValidTiming) glyph.classList.add('has-time');
+      const rtl = /[\u0590-\u08ff]/u.test(segment);
       if (rtl) glyph.classList.add('is-rtl');
       base.append(glyph);
       return glyph;
     });
     holder.append(base);
-    if (glyphs.length) sweepTracks.push({from:part.startMs,until:part.endMs,glyphs,widths:glyphs.map(()=>1)});
+    if (glyphs.length && hasValidTiming) {
+      let bucket = sweepTracksByVocal.get(vocalIndex);
+      if (!bucket) {
+        bucket = [];
+        sweepTracksByVocal.set(vocalIndex, bucket);
+      }
+      bucket.push({ from: part.startMs, until: part.endMs, glyphs, widths: glyphs.map(() => 1) });
+    }
     if (Array.isArray(part.ruby) && part.ruby.length) {
-      const reading=document.createElement('rt');
-      appendTimedText(reading,part.ruby.map(r=>r.text).join(''),part.ruby);
+      const reading = document.createElement('rt');
+      appendTimedText(reading, part.ruby.map(r => r.text).join(''), part.ruby, vocalIndex);
       holder.append(reading);
     }
     parent.append(holder);
@@ -458,7 +479,8 @@ function renderLyrics(payload) {
   lyricTimeline=new LyricTimeline(lyrics);
   lyricFrame=null;
   activeLyricIndex=-1;
-  sweepTracks=[];
+  sweepTracksByVocal = new Map();
+  sweepScheduler.reset();
   lyricRows=[];
   lyricsList.replaceChildren();
   if (!lyrics.length) {
@@ -472,14 +494,14 @@ function renderLyrics(payload) {
     row.tabIndex=0; row.setAttribute('role','button'); row.setAttribute('aria-label',`跳转到歌词：${line.text || ''}`);
     row.setAttribute('aria-disabled',String(!Number.isFinite(line.timeMs)));
     const main=document.createElement('span'); main.className='lyric-main';
-    appendTimedText(main,line.text,line.words); row.append(main);
+    appendTimedText(main, line.text, line.words, index); row.append(main);
     if (line.pronunciation) {
       const pronunciation=document.createElement('span'); pronunciation.className='lyric-pronunciation';
-      appendTimedText(pronunciation,line.pronunciation.text,line.pronunciation.parts); row.append(pronunciation);
+      appendTimedText(pronunciation, line.pronunciation.text, line.pronunciation.parts, index); row.append(pronunciation);
     }
     if (line.translation) {
       const translation=document.createElement('span'); translation.className='lyric-secondary';
-      appendTimedText(translation,line.translation.text,line.translation.parts); row.append(translation);
+      appendTimedText(translation, line.translation.text, line.translation.parts, index); row.append(translation);
     }
     const seek=()=>{
       if (!Number.isFinite(line.timeMs)) return;
@@ -497,7 +519,7 @@ function renderLyrics(payload) {
 
 async function loadLyrics(song) {
   const requestId = ++lyricRequestId;
-  lyrics=[]; lyricRows=[]; sweepTracks=[]; lyricTimeline=new LyricTimeline([]); lyricFrame=null;
+  lyrics=[]; lyricRows=[]; sweepTracksByVocal=new Map(); sweepScheduler.reset(); lyricTimeline=new LyricTimeline([]); lyricFrame=null;
   lyricsHint.textContent = '正在加载';
   lyricsList.replaceChildren();
   const loading = document.createElement('div');

@@ -195,8 +195,10 @@ internal object OPlusLyricPayload {
                 .append(word.startMs.toOplusWordTimestamp())
                 .append(word.text)
         }
+        val hasDefaultEnd = sourceEndMs == null && endMs == (timeMs + 4_000L).coerceAtLeast(timeMs + 1L)
+        val explicitEnd = sourceEndMs ?: endMs.takeUnless { inferredEnd || hasDefaultEnd }
         val lineEndMs = listOfNotNull(
-            endMs.takeIf { text.isNotBlank() },
+            explicitEnd?.takeIf { text.isNotBlank() },
             primary.endMs,
             rawWords.maxOfOrNull { it.endMs }
         )

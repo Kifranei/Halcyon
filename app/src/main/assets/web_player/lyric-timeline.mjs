@@ -55,13 +55,54 @@ export class LyricTimeline {
 
 export function sweepFractions(fromMs, untilMs, nowMs, widths) {
   if (!Number.isFinite(fromMs) || !Number.isFinite(untilMs) || untilMs <= fromMs) return widths.map(() => null);
-  const distance = widths.reduce((a,b) => a + Math.max(0,b),0) || 1;
-  const traveled = Math.max(0,Math.min(1,(nowMs-fromMs)/(untilMs-fromMs))) * distance;
+  const distance = widths.reduce((a, b) => a + Math.max(0, b), 0) || 1;
+  const traveled = Math.max(0, Math.min(1, (nowMs - fromMs) / (untilMs - fromMs))) * distance;
   let before = 0;
   return widths.map(width => {
-    const w = Math.max(0,width);
-    const fraction = w > 0 ? Math.max(0,Math.min(1,(traveled-before)/w)) : Number(nowMs >= untilMs);
+    const w = Math.max(0, width);
+    const fraction = w > 0 ? Math.max(0, Math.min(1, (traveled - before) / w)) : Number(nowMs >= untilMs);
     before += w;
     return fraction;
   });
+}
+
+/**
+ * Tracks active (illuminated) and previously touched vocals so requestAnimationFrame only
+ * updates glyphs for active + just-exited vocals on steady frames, while backward seeks
+ * cleanly reset any previously swept vocals so no stale highlight remains.
+ */
+export class ActiveVocalSweepScheduler {
+  constructor() {
+    this.prevIlluminated = new Set();
+    this.touchedVocals = new Set();
+    this.lastMs = -Infinity;
+  }
+
+  reset() {
+    this.prevIlluminated.clear();
+    this.touchedVocals.clear();
+    this.lastMs = -Infinity;
+  }
+
+  selectVocalsToUpdate(illuminated, nowMs) {
+    const nextSet = new Set(illuminated);
+    const toUpdate = new Set(nextSet);
+    for (const idx of this.prevIlluminated) {
+      if (!nextSet.has(idx)) toUpdate.add(idx);
+    }
+    const jumpedBackward = Number.isFinite(this.lastMs) && nowMs < this.lastMs;
+    if (jumpedBackward) {
+      for (const idx of this.touchedVocals) {
+        toUpdate.add(idx);
+      }
+      this.touchedVocals = new Set(nextSet);
+    } else {
+      for (const idx of nextSet) {
+        this.touchedVocals.add(idx);
+      }
+    }
+    this.prevIlluminated = nextSet;
+    this.lastMs = nowMs;
+    return [...toUpdate];
+  }
 }

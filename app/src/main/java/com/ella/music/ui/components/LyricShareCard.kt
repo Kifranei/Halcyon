@@ -320,18 +320,12 @@ internal fun LyricLine.toShareLyricBlock(
     includePronunciation: Boolean = true
 ): ShareLyricBlock? {
     val original = if (includeOriginal) {
-        buildList {
-            text.trim().takeIf(String::isNotBlank)?.let(::add)
-            backgroundText?.trim()?.takeIf(String::isNotBlank)?.let(::add)
-        }
+        listOfNotNull(text.trim().takeIf(String::isNotBlank))
     } else {
         emptyList()
     }
     val translations = if (includeTranslation) {
-        listOfNotNull(
-            translation?.trim()?.takeIf(String::isNotBlank),
-            backgroundTranslation?.trim()?.takeIf(String::isNotBlank)
-        )
+        listOfNotNull(translation?.trim()?.takeIf(String::isNotBlank))
     } else {
         emptyList()
     }

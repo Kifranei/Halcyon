@@ -62,7 +62,8 @@ import com.ella.music.data.lyrics.display.PronunciationPlacement
 import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.LyricRubySegment
+import com.ella.music.data.model.TimedTextPart
+import com.ella.music.data.model.toPronunciationWords
 import com.ella.music.ui.components.loadAndroidTypeface
 import com.ella.music.ui.player.AppleMusicLyricSecondaryRowSpacing
 import com.ella.music.ui.player.AppleMusicSingleLyricLine
@@ -276,16 +277,30 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         val shared by PlaybackLyricStore.state.collectAsState()
         val presentation by DesktopLyricPresentation.value.collectAsState()
         val running by remember { PlaybackClockSource.snapshots.map { it?.playing }.distinctUntilChanged() }.collectAsState(initial = playbackRunning)
-        val position = com.ella.music.ui.player.rememberLyricFramePosition(
-            currentPositionMs, running ?: playbackRunning, provider = livePositionProvider)
-        val sharedIndex by remember(shared, position) { androidx.compose.runtime.derivedStateOf {
-            shared.timeline.frameAt(position.value).contentFocus
-        } }
-        val line = remember(shared, sharedIndex, presentation, currentLine, fauxWordTimingEnabled) {
-            val selected = if (shared.instance != 0L) shared.desktopLine(sharedIndex, presentation.first, presentation.second)
-                ?: LyricLine(0, "") else currentLine
-            if (fauxWordTimingEnabled) selected.withPlayerFauxWordTiming() else selected
+        val position = com.ella.music.ui.player.rememberLyricClockPosition(
+            clockBus = PlaybackClockSource,
+            active = true,
+            fallbackMs = currentPositionMs,
+            provider = livePositionProvider
+        )
+        val displayState by remember(shared, position) {
+            androidx.compose.runtime.derivedStateOf {
+                com.ella.music.ui.player.LyricDisplayResolver.resolve(shared.prepared, position.value)
+            }
         }
+        val desktopPair = remember(shared, displayState.desktopPrimaryIndex, displayState.desktopCompanionIndex, presentation, currentLine, fauxWordTimingEnabled) {
+            val rawPair = if (shared.instance != 0L) {
+                shared.desktopPair(displayState.desktopPrimaryIndex, presentation.first, presentation.second)
+                    ?: (LyricLine(0, "") to null)
+            } else {
+                currentLine to null
+            }
+            val primary = if (fauxWordTimingEnabled) rawPair.first.withPlayerFauxWordTiming() else rawPair.first
+            val bg = rawPair.second?.let { if (fauxWordTimingEnabled) it.withPlayerFauxWordTiming() else it }
+            primary to bg
+        }
+        val line = desktopPair.first
+        val companionBackground = desktopPair.second
         val statusBarSecondaryText = when (statusBarSecondaryMode) {
             SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_TRANSLATION -> line.translation.orEmpty()
             SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION -> line.pronunciation.orEmpty()
@@ -294,15 +309,12 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         val statusBarSecondaryWords = if (
             statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION
         ) {
-            line.pronunciationWords
+            line.toPronunciationWords()
         } else {
             emptyList()
         }
 
-        val sharedInterludes = remember(shared) { shared.prepared.lines.interludes() }
-        val waiting by remember(shared, sharedInterludes, position, currentInterlude) { androidx.compose.runtime.derivedStateOf {
-            if (shared.instance != 0L) sharedInterludes.firstOrNull { it.isActiveAt(position.value) } else currentInterlude
-        } }
+        val waiting = if (shared.instance != 0L) displayState.activeInterlude else currentInterlude
         val waitingActive by remember(waiting, position) {
             androidx.compose.runtime.derivedStateOf { waiting?.isActiveAt(position.value) == true }
         }
@@ -359,12 +371,12 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
             var belowSlotPx = if (!line.translation.isNullOrBlank() || shared.prepared.songHasTranslation) {
                 secondaryRowPx + rowGapPx
             } else 0f
-            if (!line.backgroundText.isNullOrBlank() && line.text.isNotBlank()) {
+            if (companionBackground != null && companionBackground.text.isNotBlank() && line.text.isNotBlank()) {
                 var bgPx = secondaryRowPx + with(density) { 4.dp.toPx() }
-                if (!(line.backgroundVocal?.translation ?: line.backgroundTranslation).isNullOrBlank()) {
+                if (!companionBackground.translation.isNullOrBlank()) {
                     bgPx += secondaryRowPx + with(density) { 2.dp.toPx() }
                 }
-                if (line.backgroundBeforePrimary) aboveSlotPx += bgPx else belowSlotPx += bgPx
+                if (companionBackground.timeMs < line.timeMs) aboveSlotPx += bgPx else belowSlotPx += bgPx
             }
             (belowSlotPx - aboveSlotPx) / 2f
         } else 0f
@@ -429,6 +441,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                     )
                 } else AppleMusicSingleLyricLine(
                     line = line,
+                    companionBackground = companionBackground,
                     currentPositionMs = currentPositionMs, currentPositionState = position,
                     // In status-bar mode the selected secondary source is rendered by the dedicated
                     // status-bar path below. The normal lyric-line secondary slots stay reserved
@@ -581,12 +594,17 @@ internal fun desktopLyricOutlineColor(textColor: Int, customColor: Int): Color {
 internal fun buildDesktopLyricRubySegments(
     bases: List<String>,
     rubies: List<String>
-): List<LyricRubySegment> {
+): List<TimedTextPart> {
     if (bases.isEmpty()) return emptyList()
+    var offset = 0
     return bases.mapIndexed { index, base ->
+        val from = offset
+        offset += base.length
         val rubyText = rubies.getOrNull(index).orEmpty()
-        LyricRubySegment(
-            baseText = base,
+        TimedTextPart(
+            from = from,
+            until = offset,
+            text = base,
             ruby = if (rubyText.isNotBlank()) listOf(LyricRubyPart(rubyText)) else emptyList()
         )
     }

@@ -220,17 +220,14 @@ internal fun String.hasMultipleSingableUnits(): Boolean {
  */
 internal fun List<LyricLine>.stripWholeLineOnlyWordTiming(): List<LyricLine> {
     if (isEmpty()) return this
-    if (any { it.words.size > 1 || it.backgroundWords.size > 1 }) return this
+    if (any { it.hasExplicitWordTiming && it.parts.count { p -> p.startMs != null && p.text.isNotBlank() } > 1 }) return this
     return map { line ->
-        if (line.words.isEmpty() && line.backgroundWords.isEmpty() && !line.hasExplicitWordTiming) {
+        if (!line.hasExplicitWordTiming && line.parts.none { it.startMs != null }) {
             line
         } else {
             line.copy(
-                words = emptyList(),
-                backgroundWords = emptyList(),
-                hasExplicitWordTiming = false,
-                endMs = line.endMs ?: line.words.maxOfOrNull { it.endMs },
-                backgroundEndMs = line.backgroundEndMs ?: line.backgroundWords.maxOfOrNull { it.endMs }
+                parts = line.parts.map { it.copy(sourceStartMs = null, sourceEndMs = null, startMs = null, endMs = null) },
+                hasExplicitWordTiming = false
             )
         }
     }

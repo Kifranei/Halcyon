@@ -29,14 +29,7 @@ class LyricGetterBridge(context: Context) {
         if (!force && payload == lastPayload) return
         lastPayload = payload
 
-        val hasExplicitTiming = if (line.text.isBlank()) {
-            line.backgroundEndMs != null ||
-                line.backgroundVocal?.endMs != null ||
-                line.endMs != null ||
-                track.words.isNotEmpty()
-        } else {
-            line.endMs != null || track.words.isNotEmpty()
-        }
+        val hasExplicitTiming = !line.inferredEnd || line.sourceEndMs != null || track.words.isNotEmpty()
         val delayMs = if (hasExplicitTiming) {
             track.durationMs.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
         } else {

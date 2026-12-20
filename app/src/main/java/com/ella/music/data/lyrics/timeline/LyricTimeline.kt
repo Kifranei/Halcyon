@@ -1,6 +1,8 @@
 package com.ella.music.data.lyrics.timeline
 
-import com.ella.music.data.model.*
+import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.earliestStartMs
+import com.ella.music.data.model.primaryEndMs
 import java.util.TreeSet
 
 internal data class TimelineFrame(
@@ -14,7 +16,10 @@ internal data class TimelineFrame(
     val illuminated: Set<Int> = visual + held
 }
 
-/** Immutable event index. [frameAt] is an absolute query, so seeks and reopened windows agree. */
+/**
+ * Immutable event index expressing actual singing intervals only (excluding opening metadata
+ * and untimed plain-text lines). [frameAt] is an absolute query, so seeks and reopened windows agree.
+ */
 internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L, holdMs: Long = 800L) {
     private data class Event(val time: Long, val index: Int, val track: Int, val start: Boolean)
     private val boundaries: LongArray
@@ -23,12 +28,10 @@ internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L,
 
     init {
         val starts = lines.map { it.earliestStartMs() }
-        val visualStarts = starts.map { (it - advanceMs).coerceAtLeast(0) }
+        val visualStarts = starts.map { (it - advanceMs).coerceAtLeast(0L) }
         val events = mutableListOf<Event>()
         lines.forEachIndexed { i, line ->
-            if (line.isOpeningMetadata || line.text.isBlank() && line.backgroundText.isNullOrBlank()) return@forEachIndexed
-            val origin = line.origin
-            if (origin != null && origin.startMs == null && origin.words.none { it.startMs != null }) return@forEachIndexed
+            if (line.isOpeningMetadata || !line.hasTiming || line.text.isBlank()) return@forEachIndexed
             val end = line.primaryEndMs(nextLine = lines.getOrNull(i + 1))
             fun interval(start: Long, stop: Long, track: Int) {
                 if (stop <= start) return
@@ -38,8 +41,11 @@ internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L,
             interval(starts[i], end, 0)
             interval(visualStarts[i], end, 1)
             val nextEntry = lines.indices.asSequence().filter { other ->
-                other != i && !lines[other].isOpeningMetadata && visualStarts[other] > visualStarts[i] &&
-                    (line.origin?.groupId == null || lines[other].origin?.groupId != line.origin.groupId)
+                other != i &&
+                    !lines[other].isOpeningMetadata &&
+                    lines[other].hasTiming &&
+                    visualStarts[other] > visualStarts[i] &&
+                    (line.groupId.isBlank() || lines[other].groupId != line.groupId)
             }.minOfOrNull { visualStarts[it] }
             interval(end, minOf(end + holdMs, nextEntry ?: Long.MAX_VALUE), 2)
         }
@@ -62,8 +68,7 @@ internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L,
         boundaries = frames.map { it.intervalStartMs }.toLongArray()
     }
 
-    fun isBackground(index: Int): Boolean = lines[index].origin?.background
-        ?: (lines[index].text.isBlank() && !lines[index].backgroundText.isNullOrBlank())
+    fun isBackground(index: Int): Boolean = lines[index].isBackground
 
     fun selectFocus(indices: Collection<Int>): Int = indices.maxWithOrNull(
         compareBy<Int> { if (isBackground(it)) 0 else 1 }.thenBy { lines[it].earliestStartMs() }.thenBy { it }

@@ -1443,7 +1443,7 @@ class ExoPlayerManager(private val context: Context) {
                 lastLyricClockDiagnosticAt = now
                 val clock = PlaybackClockSource.snapshot
                 Log.d("LyricClock", "controller=${mediaController?.currentPosition} service=${clock?.positionMs} " +
-                    "instance=${clock?.instance} segment=${clock?.segment} request=${clock?.requestId} stage=${clock?.seekStage} " +
+                    "instance=${clock?.instance} segment=${clock?.segment} request=${clock?.requestId} stage=${clock?.seekState} " +
                     "display=$display sinkAge=${clock?.sinkAgeMs} retries=${clock?.pairingRetries} readMs=${clock?.readDurationMs}")
             }
         }
@@ -3194,15 +3194,25 @@ class ExoPlayerManager(private val context: Context) {
         pendingSeekTargetMs = null
         deferredSeekCommandJob = null
         val controller = mediaController?.takeIf { it.isConnected } ?: return
-        val request = PlaybackClockSource.request(target)
-        if (request != null && controller.isSessionCommandAvailable(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY))) {
-            controller.sendCustomCommand(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY), Bundle().apply {
-                putLong("instance", request.first)
-                putLong("request", request.second)
+        val preview = PlaybackClockSource.beginSeekPreview(target)
+        if (preview != null && controller.isSessionCommandAvailable(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY))) {
+            val future = controller.sendCustomCommand(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY), Bundle().apply {
+                putLong("instance", preview.instance)
+                putLong("request", preview.requestId)
                 putLong("position", target)
             })
+            future.addListener({
+                val succeeded = runCatching {
+                    !future.isCancelled && future.get().resultCode == androidx.media3.session.SessionResult.RESULT_SUCCESS
+                }.getOrDefault(false)
+                if (!succeeded) {
+                    PlaybackClockSource.cancelSeekPreview(preview.instance, preview.requestId)
+                }
+            }, androidx.core.content.ContextCompat.getMainExecutor(context))
         } else {
-            PlaybackClockSource.cancelRequest()
+            if (preview != null) {
+                PlaybackClockSource.cancelSeekPreview(preview.instance, preview.requestId)
+            }
             controller.seekTo(target)
         }
     }
