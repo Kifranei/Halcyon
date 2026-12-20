@@ -83,11 +83,13 @@ class TtmlTimingTest {
             """.trimIndent()
         )
 
-        assertEquals(listOf(1_000L, 3_000L), result.lyrics.map { it.timeMs })
-        assertEquals(listOf(2_000L, 4_000L), result.lyrics.map { it.endMs })
-        assertEquals(listOf(1_000L, 1_500L), result.lyrics.first().words.map { it.startMs })
-        assertEquals(3_200L, result.lyrics[1].backgroundStartMs)
-        assertEquals(3_800L, result.lyrics[1].backgroundEndMs)
+        val primaries = result.lyrics.filter { !it.isBackground }
+        val bg = result.lyrics.single { it.isBackground }
+        assertEquals(listOf(1_000L, 3_000L), primaries.map { it.timeMs })
+        assertEquals(listOf(2_000L, 4_000L), primaries.map { it.endMs })
+        assertEquals(listOf(1_000L, 1_500L), primaries.first().words.map { it.startMs })
+        assertEquals(3_200L, bg.timeMs)
+        assertEquals(3_800L, bg.endMs)
     }
 
     @Test
@@ -160,13 +162,15 @@ class TtmlTimingTest {
             """.trimIndent()
         )
 
-        assertEquals(listOf(4_120L, 62_345L), result.lyrics.map { it.timeMs })
-        assertEquals(listOf(6_500L, 64_000L), result.lyrics.map { it.endMs })
-        assertEquals(listOf(4_120L, 5_000L), result.lyrics[0].words.map { it.startMs })
-        assertEquals(listOf(5_000L, 6_500L), result.lyrics[0].words.map { it.endMs })
-        assertEquals(listOf(62_345L, 63_000L), result.lyrics[1].words.map { it.startMs })
-        assertEquals(63_100L, result.lyrics[1].backgroundStartMs)
-        assertEquals(63_900L, result.lyrics[1].backgroundEndMs)
+        val primaries = result.lyrics.filter { !it.isBackground }
+        val bg = result.lyrics.single { it.isBackground }
+        assertEquals(listOf(4_120L, 62_345L), primaries.map { it.timeMs })
+        assertEquals(listOf(6_500L, 64_000L), primaries.map { it.endMs })
+        assertEquals(listOf(4_120L, 5_000L), primaries[0].words.map { it.startMs })
+        assertEquals(listOf(5_000L, 6_500L), primaries[0].words.map { it.endMs })
+        assertEquals(listOf(62_345L, 63_000L), primaries[1].words.map { it.startMs })
+        assertEquals(63_100L, bg.timeMs)
+        assertEquals(63_900L, bg.endMs)
         assertEquals(0L, result.offset)
     }
 

@@ -1,6 +1,6 @@
 package com.ella.music.data.lyrics.ttml
 
-import com.ella.music.data.lyrics.display.projectDocumentToVocalLines
+import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.containerEndMs
 import org.junit.Assert.*
 import org.junit.Assume.assumeNotNull
@@ -16,8 +16,8 @@ class TtmlCorpusTest {
         assertTrue("Corpus must contain TTML files", files.isNotEmpty())
         for (file in files) {
             val document = TtmlReader.read(file.readText())!!.document
-            val projected = projectDocumentToVocalLines(document)
-            assertEquals(projected.size, projected.map { it.origin!!.id }.distinct().size)
+            val projected = projectDocumentToVocals(document).lines
+            assertEquals(projected.size, projected.map { it.id }.distinct().size)
             val exported = TtmlWriter.write(document)
             val reread = TtmlReader.read(exported)!!.document
             assertEquals(file.name, document.lines.size, reread.lines.size)

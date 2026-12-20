@@ -1,4 +1,7 @@
 package com.ella.music.data.parser
+
+import com.ella.music.data.model.VocalRole
+import com.ella.music.data.model.toTimedTextParts
 import com.ella.music.data.lyrics.loadAndProjectTtml
 import com.ella.music.data.lyrics.loadAndProjectLyrics
 
@@ -655,13 +658,13 @@ class EllaLyricsParserTest {
         val first = LyricLine(
             timeMs = 1_000L,
             text = "パッと花火が",
-            words = listOf(LyricWord("パッと花火が", 1_000L, 2_400L)),
+            parts = (listOf(LyricWord("パッと花火が", 1_000L, 2_400L))).toTimedTextParts(),
             agent = "v1"
         )
         val second = LyricLine(
             timeMs = 1_800L,
             text = "パッと花火が",
-            words = listOf(LyricWord("パッと花火が", 1_800L, 2_800L)),
+            parts = (listOf(LyricWord("パッと花火が", 1_800L, 2_800L))).toTimedTextParts(),
             agent = "v2"
         )
 
@@ -689,12 +692,14 @@ class EllaLyricsParserTest {
             """.trimIndent()
         )
 
-        assertEquals(1, result.lyrics.size)
-        assertEquals("To get respect from", result.lyrics[0].text)
-        assertEquals("他人的尊重", result.lyrics[0].translation)
-        assertEquals("Baby", result.lyrics[0].backgroundText)
-        assertEquals("宝贝", result.lyrics[0].backgroundTranslation)
-        assertEquals(listOf("Baby"), result.lyrics[0].backgroundWords.map { it.text })
+        assertEquals(2, result.lyrics.size)
+        val primary = result.lyrics.single { it.role == VocalRole.PRIMARY }
+        val bg = result.lyrics.single { it.role == VocalRole.BACKGROUND }
+        assertEquals("To get respect from", primary.text)
+        assertEquals("他人的尊重", primary.translation)
+        assertEquals("Baby", bg.text)
+        assertEquals("宝贝", bg.translation)
+        assertEquals(listOf("Baby"), bg.words.map { it.text })
     }
 
     @Test
@@ -752,8 +757,9 @@ class EllaLyricsParserTest {
 
         requireNotNull(result)
         assertEquals(1, result.lyrics.size)
-        assertEquals("Yeah", result.lyrics[0].backgroundText)
-        assertEquals(listOf("Yeah"), result.lyrics[0].backgroundWords.map { it.text })
+        assertEquals(VocalRole.BACKGROUND, result.lyrics[0].role)
+        assertEquals("Yeah", result.lyrics[0].text)
+        assertEquals(listOf("Yeah"), result.lyrics[0].words.map { it.text })
     }
 
     @Test
@@ -783,15 +789,16 @@ class EllaLyricsParserTest {
         """.trimIndent()
 
         val result = loadAndProjectLyrics(lrc)
-        assertEquals(1, result.lyrics.size)
-        val line = result.lyrics.single()
+        assertEquals(2, result.lyrics.size)
+        val line = result.lyrics.single { it.role == VocalRole.PRIMARY }
+        val bg = result.lyrics.single { it.role == VocalRole.BACKGROUND }
         assertEquals("Oh", line.text)
         assertEquals("v1", line.agent)
-        assertEquals("Oh, nothings's gonna change my love for you", line.backgroundText)
-        assertTrue(line.backgroundWords.isNotEmpty())
-        assertEquals("Oh,", line.backgroundWords[0].text.trim())
-        assertEquals(84040L, line.backgroundStartMs)
-        assertEquals(86500L, line.backgroundEndMs)
+        assertEquals("Oh, nothings's gonna change my love for you", bg.text)
+        assertTrue(bg.words.isNotEmpty())
+        assertEquals("Oh,", bg.words[0].text.trim())
+        assertEquals(84040L, bg.timeMs)
+        assertEquals(86500L, bg.endMs)
     }
 
     @Test
@@ -802,12 +809,13 @@ class EllaLyricsParserTest {
         """.trimIndent()
 
         val result = loadAndProjectLyrics(lrc)
-        assertEquals(1, result.lyrics.size)
-        val line = result.lyrics.single()
+        assertEquals(2, result.lyrics.size)
+        val line = result.lyrics.single { it.role == VocalRole.PRIMARY }
+        val bg = result.lyrics.single { it.role == VocalRole.BACKGROUND }
         assertEquals("Let it out", line.text)
-        assertEquals("Nothings's gonna change", line.backgroundText)
-        assertEquals(3, line.backgroundWords.size)
-        assertEquals(97717L, line.backgroundStartMs)
+        assertEquals("Nothings's gonna change", bg.text)
+        assertEquals(3, bg.words.size)
+        assertEquals(97717L, bg.timeMs)
     }
 
     @Test
@@ -864,10 +872,11 @@ class EllaLyricsParserTest {
             </tt>
         """.trimIndent()
         val result = loadAndProjectTtml(ttml)!!
-        val line = result.lyrics.single()
+        val line = result.lyrics.single { it.role == VocalRole.PRIMARY }
+        val bg = result.lyrics.single { it.role == VocalRole.BACKGROUND }
         assertEquals("When I see you again", line.text)
-        assertEquals("Uh-huh", line.backgroundText)
-        assertEquals(listOf("Uh-", "huh"), line.backgroundWords.map { it.text })
+        assertEquals("Uh-huh", bg.text)
+        assertEquals(listOf("Uh-", "huh"), bg.words.map { it.text })
     }
 
     @Test
@@ -913,7 +922,7 @@ class EllaLyricsParserTest {
         if (htmlFile.exists()) {
             val result = loadAndProjectLyrics(htmlFile.readText())
             assertTrue("Expected parsed lyrics from Kiss.Land.Lyrics.html", result.lyrics.isNotEmpty())
-            assertTrue("Expected background vocals parsed", result.lyrics.any { !it.backgroundText.isNullOrBlank() })
+            assertTrue("Expected background vocals parsed", result.lyrics.any { it.role == VocalRole.BACKGROUND })
         }
     }
 }

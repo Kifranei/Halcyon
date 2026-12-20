@@ -1,5 +1,7 @@
 package com.ella.music.data.lyrics.lrc
 
+import com.ella.music.data.model.VocalRole
+
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.document.LyricTimingKind
@@ -218,13 +220,15 @@ class LrcDocumentReaderTest {
             assertTrue(doc.lines[1].backgrounds.isEmpty())
 
             val projected = projectDocumentForTest(doc)!!
-            val line = projected.lyrics.single()
+            assertEquals(2, projected.lyrics.size)
+            val line = projected.lyrics.single { it.role == VocalRole.PRIMARY }
+            val bgLine = projected.lyrics.single { it.role == VocalRole.BACKGROUND }
             assertEquals("Ride on", line.text)
             assertEquals("前进", line.translation)
-            assertEquals("(Ride on)", line.backgroundText)
-            assertEquals(67_811L, line.backgroundStartMs)
-            assertEquals(68_580L, line.backgroundEndMs)
-            assertEquals(67_811L, line.backgroundWords.first().startMs)
+            assertEquals("(Ride on)", bgLine.text)
+            assertEquals(67_811L, bgLine.timeMs)
+            assertEquals(68_580L, bgLine.endMs)
+            assertEquals(67_811L, bgLine.words.first().startMs)
         }
     }
 
@@ -250,10 +254,10 @@ class LrcDocumentReaderTest {
             assertEquals(58_632L, bg.units.first().startMs)
             assertEquals(60_751L, bg.endMs)
 
-            val projected = projectDocumentForTest(doc)!!.lyrics.single()
-            assertEquals(58_632L, projected.backgroundStartMs)
-            assertEquals(60_751L, projected.backgroundEndMs)
-            assertEquals(58_632L, projected.backgroundWords.first().startMs)
+            val projectedBg = projectDocumentForTest(doc)!!.lyrics.single { it.role == VocalRole.BACKGROUND }
+            assertEquals(58_632L, projectedBg.timeMs)
+            assertEquals(60_751L, projectedBg.endMs)
+            assertEquals(58_632L, projectedBg.words.first().startMs)
         }
     }
 
@@ -275,8 +279,8 @@ class LrcDocumentReaderTest {
         assertEquals(3, projMultiLines.size)
         val projMulti = projMultiLines.first { it.text == "Main" }
         assertEquals("主唱译文", projMulti.translation)
-        assertEquals(listOf("First", "Second"), projMultiLines.mapNotNull { it.backgroundText })
-        assertNull("Projected primary endMs must not be extended by background end", projMulti.endMs)
+        assertEquals(listOf("First", "Second"), projMultiLines.filter { it.role == VocalRole.BACKGROUND }.map { it.text })
+        assertNull("Projected primary sourceEndMs must not be extended by background end", projMulti.sourceEndMs)
 
         // Same-timestamp translation before [bg:...] shifts target to the translation line
         val bgAfterTrans = """
@@ -298,9 +302,9 @@ class LrcDocumentReaderTest {
         val bgUntimed = docUntimed.lines.single().backgrounds.single()
         assertNull(bgUntimed.startMs)
         assertNull(bgUntimed.endMs)
-        val projUntimed = projectDocumentForTest(docUntimed)!!.lyrics.single()
-        assertEquals(10_000L, projUntimed.backgroundStartMs)
-        assertEquals(15_000L, projUntimed.backgroundEndMs)
+        val projUntimed = projectDocumentForTest(docUntimed)!!.lyrics.single { it.role == VocalRole.BACKGROUND }
+        assertEquals(10_000L, projUntimed.timeMs)
+        assertEquals(15_000L, projUntimed.endMs)
         assertNull(docUntimed.lines.single().backgrounds.single().startMs)
 
         // Legacy [time][bg:Echo] with no internal timing uses outer ts for bgStart
@@ -336,7 +340,8 @@ class LrcDocumentReaderTest {
         val projStandalone = projectDocumentForTest(docStandalone)!!.lyrics
         assertEquals(4, projStandalone.size)
         val mainProjected = projStandalone.single { it.text == "Main" }
-        assertNull(mainProjected.backgroundText)
+        assertEquals(VocalRole.PRIMARY, mainProjected.role)
+        assertEquals(3, projStandalone.count { it.role == VocalRole.BACKGROUND })
     }
 
     @Test

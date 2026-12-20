@@ -1,9 +1,11 @@
 package com.ella.music.data.netease
 
+import com.ella.music.data.lyrics.display.projectDocumentToLines
+
 import com.ella.music.data.decodeNeteaseKey
 import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
-import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.LyricSource
 import org.json.JSONObject
 import org.junit.Assert.*

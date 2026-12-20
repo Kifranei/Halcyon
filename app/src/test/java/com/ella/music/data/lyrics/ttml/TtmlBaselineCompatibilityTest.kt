@@ -42,8 +42,8 @@ class TtmlBaselineCompatibilityTest {
         val parsed = loadAndProjectTtml(xml)
         assertNotNull(parsed)
         val line = parsed!!.lyrics.single()
-        assertEquals("", line.text)
-        assertEquals("ah", line.backgroundText)
+        assertTrue(line.isBackground)
+        assertEquals("ah", line.text)
         assertEquals(1_000L, line.timeMs)
         assertEquals(4_000L, line.endMs)
     }
