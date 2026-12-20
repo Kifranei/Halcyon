@@ -1,6 +1,7 @@
 package com.ella.music.viewmodel
 
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.parser.LyricTextFilters
 
 internal class LyricBlacklistRule(rawRule: String) {
@@ -16,12 +17,6 @@ internal class LyricBlacklistRule(rawRule: String) {
 private fun String.isUsefulLyricText(): Boolean =
     isNotBlank() && !LyricTextFilters.isPlaceholderOnlyLine(this)
 
-private fun String?.mergeDisplayText(extra: String?): String? =
-    listOfNotNull(this?.takeIf { it.isNotBlank() }, extra?.takeIf { it.isNotBlank() })
-        .distinct()
-        .joinToString(separator = "\u000A")
-        .takeIf { it.isNotBlank() }
-
 internal fun List<LyricLine>.filterBlacklistedLyricLines(
     rules: List<LyricBlacklistRule>,
     hideExtraInfo: Boolean = true
@@ -35,97 +30,42 @@ internal fun LyricLine.withoutBlacklistedParts(
     hideExtraInfo: Boolean = true
 ): LyricLine? {
     if (hideExtraInfo && LyricTextFilters.isLyricExtraInfoLine(text)) return null
-    fun blocked(text: String?): Boolean =
-        text?.let {
+    fun blocked(value: String?): Boolean =
+        value?.let {
             LyricTextFilters.isIgnorableRawLyricLine(it) || LyricTextFilters.isPlaceholderOnlyLine(it)
         } == true ||
-            (hideExtraInfo && text?.let(LyricTextFilters::isLyricExtraInfoLine) == true) ||
-            rules.any { it.matches(text) }
-
-    val backgroundOnlyLine = text.isBlank() &&
-        (!backgroundText.isNullOrBlank() || backgroundVocal != null)
+            (hideExtraInfo && value?.let(LyricTextFilters::isLyricExtraInfoLine) == true) ||
+            rules.any { it.matches(value) }
 
     val textBlocked = blocked(text)
     val translationBlocked = blocked(translation)
     val pronunciationBlocked = blocked(pronunciation)
-    val backgroundBlocked = blocked(backgroundText)
-    val backgroundTranslationBlocked = blocked(backgroundTranslation)
-    val bgPronunciation = backgroundVocal?.pronunciation
-    val bgPronunciationBlocked = blocked(bgPronunciation)
 
     val remainingText = text.takeUnless { textBlocked }.orEmpty()
-    val remainingTranslation = translation.takeUnless { translationBlocked }
-    val remainingPronunciation = pronunciation.takeUnless { pronunciationBlocked }
-    val remainingBackgroundText = backgroundText.takeUnless { backgroundBlocked }
-    val remainingBackgroundTranslation = backgroundTranslation.takeUnless { backgroundTranslationBlocked }
-    val remainingBgPronunciation = bgPronunciation.takeUnless { bgPronunciationBlocked }
+    val remainingTranslation = translationTrack.takeUnless { translationBlocked }
+    val remainingPronunciation = pronunciationTrack.takeUnless { pronunciationBlocked }
 
-    val promotedText = if (backgroundOnlyLine) {
-        ""
-    } else {
-        remainingText.ifBlank {
-            remainingTranslation
-                ?.takeIf { it.isNotBlank() }
-                ?: remainingPronunciation?.takeIf { it.isNotBlank() }
-                ?: remainingBackgroundText?.takeIf { it.isNotBlank() }
-                ?: ""
-        }
+    val promotedText = remainingText.ifBlank {
+        remainingTranslation?.text?.takeIf { it.isNotBlank() }
+            ?: remainingPronunciation?.text?.takeIf { it.isNotBlank() }
+            ?: ""
     }
-    val promotedFromTranslation = !backgroundOnlyLine && remainingText.isBlank() && promotedText == remainingTranslation
-    val promotedFromPronunciation = !backgroundOnlyLine && remainingText.isBlank() && promotedText == remainingPronunciation
-    val promotedFromBackground = !backgroundOnlyLine && remainingText.isBlank() && promotedText == remainingBackgroundText
+    val promotedFromTranslation = remainingText.isBlank() && promotedText.isNotBlank() && promotedText == remainingTranslation?.text
+    val promotedFromPronunciation = remainingText.isBlank() && promotedText.isNotBlank() && promotedText == remainingPronunciation?.text
 
-    val filteredBgText = remainingBackgroundText.takeUnless { promotedFromBackground }
-    val filteredBgWords = if (backgroundBlocked || promotedFromBackground) emptyList() else backgroundWords
-    val filteredBgVocal = backgroundVocal?.let { bg ->
-        if (promotedFromBackground) {
-            null
-        } else {
-            val bgTextBlocked = blocked(bg.text)
-            val bgTextRemaining = bg.text.takeUnless { bgTextBlocked }.orEmpty()
-            val bgTransRemaining = bg.translation.takeUnless { blocked(bg.translation) }
-            val bgPronRemaining = remainingBgPronunciation
-            val bgWordsRemaining = if (bgTextBlocked) emptyList() else bg.words
-            val bgRubyRemaining = if (bgTextBlocked) emptyList() else bg.rubySegments
-            val bgHasRuby = if (bgTextBlocked) false else bg.hasExplicitRuby
-            val bgPronWordsRemaining = if (bgPronunciationBlocked) emptyList() else bg.pronunciationWords
-            if (bgTextRemaining.isBlank() && bgTransRemaining.isNullOrBlank() && bgPronRemaining.isNullOrBlank()) {
-                null
-            } else {
-                bg.copy(
-                    text = bgTextRemaining,
-                    words = bgWordsRemaining,
-                    translation = bgTransRemaining,
-                    pronunciation = bgPronRemaining,
-                    pronunciationWords = bgPronWordsRemaining,
-                    hasExplicitRuby = bgHasRuby,
-                    rubySegments = bgRubyRemaining
-                )
-            }
-        }
-    }
-
-    val textMutated = !backgroundOnlyLine && (textBlocked || promotedText != text)
+    val textMutated = textBlocked || promotedText != text
     val filtered = copy(
         text = promotedText,
-        words = if (textMutated) emptyList() else words,
-        rubySegments = if (textMutated) emptyList() else rubySegments,
+        parts = if (textMutated) emptyList() else parts,
+        hasExplicitWordTiming = if (textMutated) false else hasExplicitWordTiming,
         hasExplicitRuby = if (textMutated) false else hasExplicitRuby,
-        translation = remainingTranslation.takeUnless { promotedFromTranslation },
-        pronunciation = remainingPronunciation.takeUnless { promotedFromPronunciation },
-        pronunciationWords = if (pronunciationBlocked || promotedFromPronunciation) emptyList() else pronunciationWords,
-        backgroundText = filteredBgText,
-        backgroundWords = filteredBgWords,
-        backgroundTranslation = remainingBackgroundTranslation,
-        backgroundVocal = filteredBgVocal
+        translationTrack = remainingTranslation.takeUnless { promotedFromTranslation },
+        pronunciationTrack = remainingPronunciation.takeUnless { promotedFromPronunciation }
     )
     return filtered.takeIf {
         it.text.isNotBlank() ||
             !it.translation.isNullOrBlank() ||
-            !it.pronunciation.isNullOrBlank() ||
-            !it.backgroundText.isNullOrBlank() ||
-            !it.backgroundTranslation.isNullOrBlank() ||
-            it.backgroundVocal != null
+            !it.pronunciation.isNullOrBlank()
     }
 }
 
@@ -135,7 +75,6 @@ internal fun List<LyricLine>.preparedForDisplay(
 ): List<LyricLine> =
     filterBlacklistedLyricLines(rules, hideExtraInfo)
         .mergeSameTimestampDisplayCompanions()
-        .withImplicitLineEndTimes()
 
 internal fun List<LyricLine>.mergeSameTimestampDisplayCompanions(): List<LyricLine> {
     if (size < 2) return this
@@ -144,47 +83,38 @@ internal fun List<LyricLine>.mergeSameTimestampDisplayCompanions(): List<LyricLi
         .values
         .flatMap { group ->
             if (group.size == 1) return@flatMap group
-            val primary = group.firstOrNull { it.words.isNotEmpty() && it.text.isUsefulLyricText() }
-                ?: group.firstOrNull { it.text.isUsefulLyricText() }
+            val primary = group.firstOrNull { !it.isBackground && it.hasExplicitWordTiming && it.text.isUsefulLyricText() }
+                ?: group.firstOrNull { !it.isBackground && it.text.isUsefulLyricText() }
                 ?: group.first()
             val mergeableCompanions = group.filter { line ->
                 line !== primary &&
-                    line.words.isEmpty() &&
-                    line.backgroundWords.isEmpty() &&
+                    !line.isBackground &&
+                    !line.hasExplicitWordTiming &&
                     line.text.isUsefulLyricText() &&
                     (line.agent == null || line.agent == primary.agent)
             }
             if (mergeableCompanions.isEmpty()) return@flatMap group
 
-            val translation = mergeableCompanions
+            val translationText = mergeableCompanions
                 .map { it.text.trim() }
                 .filter { it != primary.text.trim() }
                 .distinct()
                 .joinToString(separator = "\n")
                 .takeIf { it.isNotBlank() }
+            val mergedTranslation = listOfNotNull(
+                primary.translation?.takeIf { it.isNotBlank() },
+                translationText
+            ).distinct().joinToString("\n").takeIf { it.isNotBlank() }?.let { merged ->
+                if (primary.translationTrack != null && merged == primary.translationTrack.text) {
+                    primary.translationTrack
+                } else {
+                    SelectedCompanionTrack(text = merged, language = primary.translationTrack?.language)
+                }
+            }
             val mergedPrimary = primary.copy(
-                translation = primary.translation.mergeDisplayText(translation),
-                endMs = group.mapNotNull { it.endMs }.maxOrNull() ?: primary.endMs
+                translationTrack = mergedTranslation,
+                endMs = group.maxOf { it.endMs }
             )
             listOf(mergedPrimary) + group.filter { it !== primary && it !in mergeableCompanions }
         }
-}
-
-internal fun List<LyricLine>.withImplicitLineEndTimes(): List<LyricLine> {
-    if (isEmpty()) return this
-    return mapIndexed { index, line ->
-        val nextStartMs = getOrNull(index + 1)?.timeMs
-        if (
-            !line.isTtml &&
-            line.endMs == null &&
-            nextStartMs != null &&
-            nextStartMs > line.timeMs &&
-            line.words.isEmpty() &&
-            line.backgroundWords.isEmpty()
-        ) {
-            line.copy(endMs = nextStartMs)
-        } else {
-            line
-        }
-    }
 }

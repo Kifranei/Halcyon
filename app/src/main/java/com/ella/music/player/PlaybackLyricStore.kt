@@ -1,55 +1,139 @@
 package com.ella.music.player
 
 import com.ella.music.data.lyrics.display.PreparedPlaybackLyrics
-import com.ella.music.data.lyrics.timeline.LyricTimelines
+import com.ella.music.data.lyrics.document.LoadedLyrics
+import com.ella.music.data.model.GroupBackgroundMode
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricBackgroundVocal
+import com.ella.music.data.repository.MusicRepository
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
-internal data class VersionedPlaybackLyrics(
-    val instance: Long = 0,
-    val version: Long = 0,
+internal sealed interface LyricPreparationIntent {
+    data class SelectFormatOverride(val songKey: String, val preferTtml: Boolean?) : LyricPreparationIntent
+    data class ForceReload(val songKey: String) : LyricPreparationIntent
+}
+
+internal data class PublishedPlaybackLyrics(
+    val instance: Long = 0L,
+    val version: Long = 0L,
     val songKey: String? = null,
-    val prepared: PreparedPlaybackLyrics = PreparedPlaybackLyrics.EMPTY
+    val loaded: LoadedLyrics? = null,
+    val prepared: PreparedPlaybackLyrics = PreparedPlaybackLyrics.EMPTY,
+    val formatAvailability: MusicRepository.LyricFormatAvailability = MusicRepository.LyricFormatAvailability(),
+    val preferTtml: Boolean? = null,
+    val loading: Boolean = false
 ) {
-    val timeline = LyricTimelines.get(prepared.lines)
-    fun desktopLine(index: Int, showTranslation: Boolean, showPronunciation: Boolean): LyricLine? {
+    val timeline = prepared.timeline
+
+    fun desktopPair(
+        index: Int,
+        showTranslation: Boolean,
+        showPronunciation: Boolean
+    ): Pair<LyricLine, LyricLine?>? {
         val line = prepared.lines.getOrNull(index) ?: return null
-        val companions = prepared.lines.filter { it.origin?.groupId == line.origin?.groupId && it.origin?.background == true }
-        val background = companions.singleOrNull()?.takeIf { line.origin?.background == false }
-        return line.copy(
-            translation = line.translation.takeIf { showTranslation }, pronunciation = line.pronunciation.takeIf { showPronunciation },
-            pronunciationWords = line.pronunciationWords.takeIf { showPronunciation }.orEmpty(),
-            backgroundText = background?.backgroundText ?: line.backgroundText,
-            backgroundWords = background?.backgroundWords ?: line.backgroundWords,
-            backgroundStartMs = background?.timeMs ?: line.backgroundStartMs,
-            backgroundEndMs = background?.endMs ?: line.backgroundEndMs,
-            backgroundBeforePrimary = background?.timeMs?.let { it < line.timeMs } ?: line.backgroundBeforePrimary,
-            backgroundTranslation = (background?.translation ?: line.backgroundTranslation).takeIf { showTranslation },
-            backgroundVocal = background?.let { LyricBackgroundVocal(it.backgroundText.orEmpty(), it.backgroundWords,
-                it.rubySegments, it.hasExplicitRuby, it.pronunciation.takeIf { showPronunciation },
-                it.pronunciationWords.takeIf { showPronunciation }.orEmpty(), it.translation.takeIf { showTranslation },
-                it.timeMs, it.endMs, it.vocalId) } ?: line.backgroundVocal
+        val filteredLine = line.copy(
+            translationTrack = line.translationTrack.takeIf { showTranslation },
+            pronunciationTrack = line.pronunciationTrack.takeIf { showPronunciation }
         )
+        val companion = if (!line.isBackground) {
+            val group = prepared.groups.firstOrNull {
+                it.primaryIndex == index && it.backgroundMode == GroupBackgroundMode.EXPANDABLE_SINGLE
+            }
+            group?.backgroundIndices?.singleOrNull()?.let { bgIndex ->
+                prepared.lines.getOrNull(bgIndex)?.let { bg ->
+                    bg.copy(
+                        translationTrack = bg.translationTrack.takeIf { showTranslation },
+                        pronunciationTrack = bg.pronunciationTrack.takeIf { showPronunciation }
+                    )
+                }
+            }
+        } else {
+            null
+        }
+        return filteredLine to companion
     }
 }
 
+/** Compatibility alias for tests or callers referencing the earlier store snapshot name. */
+internal typealias VersionedPlaybackLyrics = PublishedPlaybackLyrics
+
+/** Owned by [PlaybackService]: sole loader and publisher of active-song playback lyrics. */
+internal interface PlaybackLyricCoordinator {
+    val state: StateFlow<PublishedPlaybackLyrics>
+    fun submit(intent: LyricPreparationIntent)
+}
+
 /** Same-process, versioned content. Window intents carry operations, never syllable serialization. */
-internal object PlaybackLyricStore {
-    private val mutable = MutableStateFlow(VersionedPlaybackLyrics())
-    val state = mutable.asStateFlow()
-    fun begin(instance: Long, songKey: String?): Long {
+internal object PlaybackLyricStore : PlaybackLyricCoordinator {
+    private val mutable = MutableStateFlow(PublishedPlaybackLyrics())
+    private val mutableFormatOverrides = MutableStateFlow<Map<String, Boolean?>>(emptyMap())
+    private val reloadSequence = AtomicLong(0L)
+    private val mutableReloadTrigger = MutableStateFlow<Pair<String?, Long>>(null to 0L)
+
+    override val state: StateFlow<PublishedPlaybackLyrics> = mutable.asStateFlow()
+    val formatOverrides: StateFlow<Map<String, Boolean?>> = mutableFormatOverrides.asStateFlow()
+    val reloadTrigger: StateFlow<Pair<String?, Long>> = mutableReloadTrigger.asStateFlow()
+
+    override fun submit(intent: LyricPreparationIntent) {
+        when (intent) {
+            is LyricPreparationIntent.SelectFormatOverride -> {
+                mutableFormatOverrides.update { current ->
+                    if (intent.preferTtml == null) current - intent.songKey
+                    else current + (intent.songKey to intent.preferTtml)
+                }
+            }
+            is LyricPreparationIntent.ForceReload -> {
+                mutableReloadTrigger.value = intent.songKey to reloadSequence.incrementAndGet()
+            }
+        }
+    }
+
+    fun begin(instance: Long, songKey: String?, loading: Boolean = songKey != null): Long {
         val old = mutable.value
-        if (old.instance == instance && old.songKey == songKey) return old.version
         val version = old.version + 1
-        mutable.value = VersionedPlaybackLyrics(instance, version, songKey)
+        mutable.value = if (old.instance == instance && old.songKey == songKey) {
+            old.copy(version = version, loading = loading)
+        } else {
+            PublishedPlaybackLyrics(
+                instance = instance,
+                version = version,
+                songKey = songKey,
+                loading = loading
+            )
+        }
         return version
     }
-    fun publish(instance: Long, songKey: String, prepared: PreparedPlaybackLyrics, expectedVersion: Long? = null): Boolean {
+
+    fun publish(
+        instance: Long,
+        songKey: String,
+        prepared: PreparedPlaybackLyrics,
+        expectedVersion: Long? = null,
+        loaded: LoadedLyrics? = null,
+        formatAvailability: MusicRepository.LyricFormatAvailability = MusicRepository.LyricFormatAvailability(),
+        preferTtml: Boolean? = null
+    ): Boolean {
         val old = mutable.value
-        if (old.instance != instance || old.songKey != songKey || expectedVersion != null && old.version != expectedVersion) return false
-        mutable.value = old.copy(version = old.version + 1, prepared = prepared)
+        if (old.instance != instance || old.songKey != songKey || (expectedVersion != null && old.version != expectedVersion)) {
+            return false
+        }
+        mutable.value = old.copy(
+            version = old.version + 1,
+            loaded = loaded,
+            prepared = prepared,
+            formatAvailability = formatAvailability,
+            preferTtml = preferTtml,
+            loading = false
+        )
         return true
+    }
+
+    internal fun resetForTest() {
+        mutable.value = PublishedPlaybackLyrics()
+        mutableFormatOverrides.value = emptyMap()
+        mutableReloadTrigger.value = null to 0L
     }
 }
