@@ -8,12 +8,16 @@ import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.Vocal
-import com.ella.music.data.model.LyricBackgroundVocal
+import com.ella.music.data.lyrics.document.expandedTimingBounds
+import com.ella.music.data.lyrics.timeline.LyricTimeline
+import com.ella.music.data.model.LyricGroup
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.LyricRubySegment
 import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.TimedTextPart
+import com.ella.music.data.model.VocalRole
 import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.model.shiftedBy
 import com.ella.music.data.parser.LyricTextFilters
@@ -25,11 +29,11 @@ import com.ella.music.data.parser.hasMultipleSingableUnits
 import com.ella.music.data.parser.isIgnorableLyricText
 import com.ella.music.data.parser.joinLatinLyricUnits
 import com.ella.music.data.parser.joinLyricText
-import com.ella.music.data.parser.stripWholeLineOnlyWordTiming
 import com.ella.music.data.parser.toDisplayWords
+import com.ella.music.ui.player.AppleMusicInterlude
+import com.ella.music.ui.player.interludes
 import com.ella.music.viewmodel.LyricBlacklistRule
 import com.ella.music.viewmodel.filterBlacklistedLyricLines
-import com.ella.music.viewmodel.withImplicitLineEndTimes
 import com.ella.music.viewmodel.withOpeningMetadataLine
 import java.util.Locale
 import kotlin.math.abs
@@ -42,14 +46,22 @@ internal data class PlaybackDisplayPreferences(
 
 internal data class PreparedPlaybackLyrics(
     val lines: List<LyricLine>,
-    val songHasRuby: Boolean,
-    val songHasPronunciation: Boolean,
-    val songHasTranslation: Boolean,
+    val groups: List<LyricGroup> = buildLyricGroups(lines),
+    val timeline: LyricTimeline = LyricTimeline(lines),
+    val interludes: List<AppleMusicInterlude> = lines.interludes(),
+    val isPlainTextFallback: Boolean = false,
+    val songHasRuby: Boolean = false,
+    val songHasPronunciation: Boolean = false,
+    val songHasTranslation: Boolean = false,
     val sourceFormat: LyricFormat? = null
 ) {
     companion object {
         val EMPTY = PreparedPlaybackLyrics(
             lines = emptyList(),
+            groups = emptyList(),
+            timeline = LyricTimeline(emptyList()),
+            interludes = emptyList(),
+            isPlainTextFallback = false,
             songHasRuby = false,
             songHasPronunciation = false,
             songHasTranslation = false,
@@ -59,31 +71,66 @@ internal data class PreparedPlaybackLyrics(
 }
 
 /**
- * Unified, unidirectional base projection from [LyricDocument] to display [LyricLine] entries.
+ * Direct single-pass document projection into independent vocal [LyricLine]s and [LyricGroup]s.
  *
- * Handles all lyric formats (TTML, LRC/ELRC with same-millisecond grouping, YRC, QRC,
- * KRC, Lyricify, and plain text): applies `fileOffsetMs`, companion track selection, Ruby
- * binding, single/multi-background layout, and duet side assignment.
+ * Applies `expandedTimingBounds()`, `fileOffsetMs`, same-timestamp bilingual LRC merging,
+ * companion track selection (retaining [SelectedCompanionTrack.parts]), duet side assignment,
+ * and strictly-later-primary implicit end times.
  *
- * Does NOT apply playback blacklist, user playback offset, opening metadata, or implicit line
- * end times — those belong strictly to [preparePlaybackLyrics].
+ * Does NOT apply playback blacklist, phone user offset, or opening metadata.
  */
+internal fun projectDocumentToVocals(
+    document: LyricDocument,
+    preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences(),
+    includeUntimed: Boolean = false
+): BaseVocalProjection {
+    val bounded = document.expandedTimingBounds()
+    val rawLines = when (bounded.sourceFormat) {
+        LyricFormat.TTML -> projectTtmlVocals(bounded, preferences, includeUntimed)
+        LyricFormat.LRC, LyricFormat.ELRC -> projectLrcVocals(bounded, preferences, includeUntimed)
+        else -> projectGenericVocals(bounded, preferences, includeUntimed)
+    }
+    if (rawLines.isEmpty()) {
+        return BaseVocalProjection(
+            sourceFormat = bounded.sourceFormat,
+            fileOffsetMs = bounded.fileOffsetMs,
+            isPlainTextFallback = bounded.isPlainTextFallback,
+            agents = bounded.agents,
+            lines = emptyList(),
+            groups = emptyList()
+        )
+    }
+    val sorted = rawLines.sortedWith(
+        compareBy<LyricLine> { if (it.hasTiming) 0 else 1 }
+            .thenBy { it.earliestStartMs() }
+            .thenBy { if (it.isBackground) 1 else 0 }
+            .thenBy { it.paragraphIndex }
+            .thenBy { it.vocalIndex }
+    )
+    val withIntervals = sorted.withVocalPlaybackIntervals()
+    val groups = buildLyricGroups(withIntervals)
+    return BaseVocalProjection(
+        sourceFormat = bounded.sourceFormat,
+        fileOffsetMs = bounded.fileOffsetMs,
+        isPlainTextFallback = bounded.isPlainTextFallback,
+        agents = bounded.agents,
+        lines = withIntervals,
+        groups = groups
+    )
+}
+
+/** Convenience projection returning only the vocal [LyricLine] list. */
 internal fun projectDocumentToLines(
     document: LyricDocument,
     preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences()
-): List<LyricLine> = when (document.sourceFormat) {
-    LyricFormat.TTML -> projectTtmlForPlayback(document, preferences)
-    LyricFormat.LRC, LyricFormat.ELRC -> projectLrcForDisplay(document, preferences)
-    else -> projectGenericForDisplay(document, preferences)
-}
+): List<LyricLine> = projectDocumentToVocals(document, preferences).lines
 
 /**
- * Pure-Kotlin, single-pass display preparation pipeline.
+ * Pure-Kotlin, single-pass phone playback preparation pipeline.
  *
- * Converts a [LoadedLyrics] document into ordered display [LyricLine] entries, applying
- * base projection (`fileOffsetMs`, track selection, Ruby, background layout), blacklist
- * filtering, `userOffsetMs`, opening metadata insertion, and implicit line end times exactly
- * once in a fixed order, and precomputing song-level aggregate flags.
+ * Overlays blacklist filtering, `userOffsetMs`, opening metadata insertion, playback intervals,
+ * associated background ordering, [LyricGroup]s, [LyricTimeline], and [AppleMusicInterlude]s
+ * on top of [projectDocumentToVocals].
  */
 internal fun preparePlaybackLyrics(
     loaded: LoadedLyrics?,
@@ -93,27 +140,24 @@ internal fun preparePlaybackLyrics(
     hideExtraInfo: Boolean = true,
     openingTemplate: String = "",
     openingAsFallback: Boolean = false,
-    preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences(),
-    independentVocals: Boolean = false
+    preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences()
 ): PreparedPlaybackLyrics {
     val document = loaded?.document ?: return PreparedPlaybackLyrics.EMPTY
-    val projected = if (independentVocals) projectDocumentToVocalLines(document, preferences)
-        else projectDocumentToLines(document, preferences)
+    val base = projectDocumentToVocals(document, preferences)
     return finalizePlaybackLyrics(
-        rawLines = projected,
+        rawLines = base.lines,
         song = song,
         userOffsetMs = userOffsetMs,
         blacklistRules = blacklistRules,
         hideExtraInfo = hideExtraInfo,
         openingTemplate = openingTemplate,
         openingAsFallback = openingAsFallback,
-        sourceFormat = document.sourceFormat
+        sourceFormat = base.sourceFormat,
+        isPlainTextFallback = base.isPlainTextFallback
     )
 }
 
-/**
- * Fallback entry point when only pre-projected [LyricLine] instances are available.
- */
+/** Fallback entry point when only pre-projected [LyricLine] instances are available. */
 internal fun preparePlaybackLyricsFromLines(
     rawLines: List<LyricLine>,
     song: Song? = null,
@@ -131,7 +175,8 @@ internal fun preparePlaybackLyricsFromLines(
     hideExtraInfo = hideExtraInfo,
     openingTemplate = openingTemplate,
     openingAsFallback = openingAsFallback,
-    sourceFormat = sourceFormat
+    sourceFormat = sourceFormat,
+    isPlainTextFallback = rawLines.isNotEmpty() && rawLines.all { !it.hasTiming }
 )
 
 private fun finalizePlaybackLyrics(
@@ -142,7 +187,8 @@ private fun finalizePlaybackLyrics(
     hideExtraInfo: Boolean,
     openingTemplate: String,
     openingAsFallback: Boolean,
-    sourceFormat: LyricFormat?
+    sourceFormat: LyricFormat?,
+    isPlainTextFallback: Boolean
 ): PreparedPlaybackLyrics {
     if (rawLines.isEmpty()) {
         val withOpening = if (song != null) {
@@ -150,7 +196,7 @@ private fun finalizePlaybackLyrics(
         } else {
             emptyList()
         }
-        return buildPreparedResult(withOpening, sourceFormat)
+        return buildPreparedResult(withOpening, sourceFormat, isPlainTextFallback)
     }
 
     var lines = rawLines
@@ -161,27 +207,27 @@ private fun finalizePlaybackLyrics(
         lines = lines.withOpeningMetadataLine(song, openingTemplate, openingAsFallback)
     }
 
-    lines = lines.withVocalPlaybackIntervals().withImplicitLineEndTimes()
-    return buildPreparedResult(lines, sourceFormat)
+    lines = lines.withVocalPlaybackIntervals().withAssociatedBackgroundOrder()
+    return buildPreparedResult(lines, sourceFormat, isPlainTextFallback)
 }
 
 private fun buildPreparedResult(
     lines: List<LyricLine>,
-    sourceFormat: LyricFormat?
+    sourceFormat: LyricFormat?,
+    isPlainTextFallback: Boolean
 ): PreparedPlaybackLyrics {
-    val songHasRuby = lines.any { line ->
-        line.hasExplicitRuby || line.backgroundVocal?.hasExplicitRuby == true
-    }
-    val songHasPronunciation = lines.any { line ->
-        !line.pronunciation.isNullOrBlank() || !line.backgroundVocal?.pronunciation.isNullOrBlank()
-    }
-    val songHasTranslation = lines.any { line ->
-        !line.translation.isNullOrBlank() ||
-            !line.backgroundTranslation.isNullOrBlank() ||
-            !line.backgroundVocal?.translation.isNullOrBlank()
-    }
+    val songHasRuby = lines.any { it.hasExplicitRuby }
+    val songHasPronunciation = lines.any { !it.pronunciation.isNullOrBlank() }
+    val songHasTranslation = lines.any { !it.translation.isNullOrBlank() }
+    val groups = buildLyricGroups(lines)
+    val timeline = LyricTimeline(lines)
+    val interludes = lines.interludes()
     return PreparedPlaybackLyrics(
         lines = lines,
+        groups = groups,
+        timeline = timeline,
+        interludes = interludes,
+        isPlainTextFallback = isPlainTextFallback,
         songHasRuby = songHasRuby,
         songHasPronunciation = songHasPronunciation,
         songHasTranslation = songHasTranslation,
@@ -189,532 +235,418 @@ private fun buildPreparedResult(
     )
 }
 
-private data class ProjectedVocalDisplay(
-    val vocalId: String,
-    val text: String,
-    val words: List<LyricWord>,
-    val rubySegments: List<LyricRubySegment>,
-    val hasExplicitRuby: Boolean,
-    val translation: String?,
-    val pronunciation: String?,
-    val pronunciationWords: List<LyricWord>,
-    val startMs: Long?,
-    val endMs: Long?,
-    val agentIds: List<String>
-)
+private fun shiftFileOffset(timeMs: Long?, fileOffsetMs: Long): Long? =
+    timeMs?.let { (it - fileOffsetMs).coerceAtLeast(0L) }
 
-private fun projectTtmlForPlayback(
+private fun buildSelectedCompanionTrack(
+    track: CompanionTrack?,
+    stripBackgroundParens: Boolean,
+    fileOffsetMs: Long,
+    fallbackEndMs: Long?
+): SelectedCompanionTrack? {
+    if (track == null) return null
+    val rawFull = track.fullText()
+    val cleanedText = (if (stripBackgroundParens) rawFull.removeOuterParentheses() else rawFull)
+        .cleanLyricSecondaryText()
+        .takeUsefulSecondaryText()
+    val timedSourceParts = track.parts.filter { it.text.isNotEmpty() }
+    if (cleanedText == null && timedSourceParts.isEmpty()) return null
+
+    var offset = 0
+    val hasAnyPartTime = timedSourceParts.any { it.startMs != null }
+    val builtParts = if (timedSourceParts.isNotEmpty() && hasAnyPartTime) {
+        val shiftedFallbackEnd = shiftFileOffset(fallbackEndMs, fileOffsetMs)
+        timedSourceParts.mapIndexed { idx, part ->
+            val partText = part.text
+            val from = offset
+            offset += partText.length
+            val srcStart = shiftFileOffset(part.startMs, fileOffsetMs)
+            val srcEnd = shiftFileOffset(part.endMs, fileOffsetMs)
+            val nextStart = timedSourceParts.drop(idx + 1).firstOrNull { it.startMs != null }
+                ?.let { shiftFileOffset(it.startMs, fileOffsetMs) }
+            val effEnd = if (srcStart != null) {
+                (srcEnd
+                    ?: nextStart?.takeIf { it > srcStart }
+                    ?: shiftedFallbackEnd?.takeIf { it > srcStart }
+                    ?: (srcStart + estimateDuration(partText))).coerceAtLeast(srcStart)
+            } else {
+                srcEnd
+            }
+            TimedTextPart(
+                from = from,
+                until = offset,
+                text = partText,
+                sourceStartMs = srcStart,
+                sourceEndMs = srcEnd,
+                startMs = srcStart,
+                endMs = effEnd
+            )
+        }
+    } else {
+        emptyList()
+    }
+
+    val finalText = cleanedText ?: builtParts.joinToString("") { it.text }.cleanLyricSecondaryText()
+        .takeUsefulSecondaryText() ?: return null
+    return SelectedCompanionTrack(
+        text = finalText,
+        language = track.language,
+        parts = builtParts
+    )
+}
+
+private fun buildTimedPartsFromWords(
+    words: List<LyricWord>,
+    fileOffsetMs: Long,
+    isPlainTextFallback: Boolean
+): List<TimedTextPart> {
+    var offset = 0
+    return words.map { word ->
+        val from = offset
+        offset += word.text.length
+        val start = if (isPlainTextFallback) null else shiftFileOffset(word.startMs, fileOffsetMs)
+        val end = if (isPlainTextFallback) null else shiftFileOffset(word.endMs, fileOffsetMs)
+        TimedTextPart(
+            from = from,
+            until = offset,
+            text = word.text,
+            sourceStartMs = start,
+            sourceEndMs = end,
+            startMs = start,
+            endMs = end,
+            ruby = word.ruby.map {
+                LyricRubyPart(
+                    text = it.text,
+                    startMs = if (isPlainTextFallback) null else shiftFileOffset(it.startMs, fileOffsetMs),
+                    endMs = if (isPlainTextFallback) null else shiftFileOffset(it.endMs, fileOffsetMs)
+                )
+            }
+        )
+    }
+}
+
+private fun buildSourceUnitParts(
+    vocal: Vocal,
+    stripBackgroundParens: Boolean,
+    fileOffsetMs: Long,
+    isPlainTextFallback: Boolean
+): List<TimedTextPart> {
+    val units = vocal.units.filterNot { it.isLineBreak }
+    if (units.isEmpty()) return emptyList()
+    var offset = 0
+    return units.mapIndexedNotNull { index, unit ->
+        var text = unit.text
+        if (stripBackgroundParens) {
+            if (index == 0) text = text.replace(Regex("""^[（(]+\s*"""), "")
+            if (index == units.lastIndex) text = text.replace(Regex("""\s*[）)]+$"""), "")
+        }
+        if (text.isEmpty() && unit.rubies.isEmpty()) return@mapIndexedNotNull null
+        val from = offset
+        offset += text.length
+        val start = if (isPlainTextFallback) null else shiftFileOffset(unit.startMs, fileOffsetMs)
+        val end = if (isPlainTextFallback) null else shiftFileOffset(unit.endMs, fileOffsetMs)
+        TimedTextPart(
+            from = from,
+            until = offset,
+            text = text,
+            sourceStartMs = start,
+            sourceEndMs = end,
+            startMs = start,
+            endMs = end,
+            ruby = unit.rubies.map {
+                LyricRubyPart(
+                    text = it.text,
+                    startMs = if (isPlainTextFallback) null else shiftFileOffset(it.startMs, fileOffsetMs),
+                    endMs = if (isPlainTextFallback) null else shiftFileOffset(it.endMs, fileOffsetMs)
+                )
+            }
+        )
+    }
+}
+
+private fun projectTtmlVocals(
     document: LyricDocument,
-    preferences: PlaybackDisplayPreferences
+    preferences: PlaybackDisplayPreferences,
+    includeUntimed: Boolean = false
 ): List<LyricLine> {
     val agentInfo = document.agents.associateBy { it.id }
     val forceLineTiming = document.timingKind == LyricTimingKind.LINE
+    val fileOffsetMs = document.fileOffsetMs
+    val projected = mutableListOf<LyricLine>()
 
-    val projectedLines = mutableListOf<LyricLine>()
-
-    document.lines.forEach { docLine ->
+    document.lines.forEachIndexed { pIndex, docLine ->
+        val groupId = "p:$pIndex"
         val lineEnd = docLine.endMs
         val preserveSpace = document.xmlSpacePreserve || docLine.xmlSpacePreserve
-        val primary = docLine.primary?.let { vocal ->
-            projectTtmlVocal(
-                vocal = vocal,
-                parentStartMs = docLine.startMs,
-                parentEndMs = lineEnd,
-                xmlSpacePreserve = preserveSpace,
-                forceLineTiming = forceLineTiming,
-                ignoreHeaderTags = preferences.ignoreHeaderTags,
-                isBackground = false,
-                preferences = preferences
-            )
-        }?.takeIf { it.text.isNotBlank() }
-
-        val backgrounds = docLine.backgrounds.mapNotNull { bgVocal ->
-            projectTtmlVocal(
-                vocal = bgVocal,
-                parentStartMs = docLine.startMs,
-                parentEndMs = lineEnd,
-                xmlSpacePreserve = preserveSpace,
-                forceLineTiming = forceLineTiming,
-                ignoreHeaderTags = false,
-                isBackground = true,
-                preferences = preferences
-            )?.takeIf { it.text.isNotBlank() }
-        }
-
-        when {
-            primary == null && backgrounds.isEmpty() -> return@forEach
-
-            // Pure background paragraph (no primary): emit each background as an independent line.
-            primary == null -> {
-                backgrounds.forEach { bg ->
-                    val bgStart = bg.startMs ?: docLine.startMs ?: return@forEach
-                    projectedLines += buildIndependentBackgroundLine(
-                        sourceLineId = docLine.id,
-                        bg = bg,
-                        startMs = bgStart,
-                        fallbackEndMs = bg.endMs ?: lineEnd,
-                        agentInfo = agentInfo,
-                        isTtml = true
-                    )
-                }
-            }
-
-            // Primary only (0 backgrounds).
-            backgrounds.isEmpty() -> {
-                val primaryStart = primary.startMs ?: docLine.startMs ?: return@forEach
-                val primaryEnd = primary.endMs ?: lineEnd
-                projectedLines += buildPrimaryLine(
-                    sourceLineId = docLine.id,
-                    primary = primary,
-                    startMs = primaryStart,
-                    endMs = primaryEnd,
-                    background = null,
-                    backgroundBeforePrimary = false,
-                    agentInfo = agentInfo,
-                    isTtml = true
-                )
-            }
-
-            // Single background + primary: ALWAYS 1 combined display paragraph.
-            backgrounds.size == 1 -> {
-                val bg = backgrounds.single()
-                val primaryStart = primary.startMs ?: docLine.startMs ?: return@forEach
-                val bgStart = bg.startMs ?: primaryStart
-                val bgBeforePrimary = bgStart < primaryStart
-                val bgVocal = bg.toLyricBackgroundVocal(fallbackStartMs = bgStart, fallbackEndMs = lineEnd)
-                projectedLines += buildPrimaryLine(
-                    sourceLineId = docLine.id,
-                    primary = primary,
-                    startMs = primaryStart,
-                    endMs = primary.endMs ?: lineEnd,
-                    background = bgVocal,
-                    backgroundBeforePrimary = bgBeforePrimary,
-                    agentInfo = agentInfo,
-                    isTtml = true
-                )
-            }
-
-            // Multiple backgrounds (>= 2): split ALL backgrounds into independent display lines,
-            // and emit primary as its own standalone line (no "keep first attached" exception).
-            else -> {
-                val primaryStart = primary.startMs ?: docLine.startMs
-                if (primaryStart != null) {
-                    projectedLines += buildPrimaryLine(
-                        sourceLineId = docLine.id,
-                        primary = primary,
-                        startMs = primaryStart,
-                        endMs = primary.endMs ?: lineEnd,
-                        background = null,
-                        backgroundBeforePrimary = false,
-                        agentInfo = agentInfo,
-                        isTtml = true
-                    )
-                }
-                backgrounds.forEach { bg ->
-                    val bgStart = bg.startMs ?: docLine.startMs ?: primaryStart ?: return@forEach
-                    projectedLines += buildIndependentBackgroundLine(
-                        sourceLineId = docLine.id,
-                        bg = bg,
-                        startMs = bgStart,
-                        fallbackEndMs = bg.endMs ?: lineEnd,
-                        agentInfo = agentInfo,
-                        isTtml = true
-                    )
-                }
+        if (!document.isPlainTextFallback && !includeUntimed) {
+            val primary = docLine.primary
+            if (primary != null && primary.startMs == null && docLine.startMs == null && primary.units.none { it.startMs != null }) {
+                return@forEachIndexed
             }
         }
-    }
 
-    if (projectedLines.isEmpty()) return emptyList()
-
-    // Stable sort by earliestStartMs (Kotlin's sortedBy uses TimSort, preserving document order on ties).
-    val sorted = projectedLines.sortedBy { it.earliestStartMs() }
-    val withSides = assignDuetSides(sorted, agentInfo)
-    return withSides.shiftedBy(-document.fileOffsetMs)
-}
-
-private fun projectTtmlVocal(
-    vocal: Vocal,
-    parentStartMs: Long?,
-    parentEndMs: Long?,
-    xmlSpacePreserve: Boolean,
-    forceLineTiming: Boolean,
-    ignoreHeaderTags: Boolean,
-    isBackground: Boolean,
-    preferences: PlaybackDisplayPreferences
-): ProjectedVocalDisplay? {
-    val effectiveEnd = vocal.endMs ?: parentEndMs
-    val rawText = vocal.fullText()
-    val cleanedText = if (isBackground) {
-        rawText.removeOuterParentheses().cleanLyricText()
-    } else {
-        rawText.cleanLyricText()
-    }
-    if (cleanedText.isBlank() || cleanedText.isIgnorableLyricText()) return null
-    if (!isBackground && ignoreHeaderTags && LyricTextFilters.isHeaderTagLine(cleanedText)) return null
-
-    val sourceWords = extractVocalTimedWords(vocal, effectiveEnd, stripBackgroundParens = isBackground)
-    val startMs = sourceWords.minOfOrNull { it.startMs }
-        ?: vocal.startMs
-        ?: parentStartMs
-
-    val displayText = if (
-        !isBackground &&
-        cleanedText.isNotBlank() &&
-        !xmlSpacePreserve &&
-        !cleanedText.contains(' ') &&
-        !cleanedText.hasCjk() &&
-        sourceWords.size > 1
-    ) {
-        sourceWords.joinLatinLyricUnits()
-    } else {
-        cleanedText
-    }
-
-    val hasExplicitRuby = vocal.hasRuby()
-    val rubySegments = if (hasExplicitRuby) {
-        extractVocalRubySegments(vocal, stripBackgroundParens = isBackground)
-    } else {
-        emptyList()
-    }
-
-    val displayWords = if (startMs != null) {
-        buildTtmlDisplayWords(
-            sourceWords = sourceWords,
-            lineText = displayText,
-            lineStart = startMs,
-            lineEnd = effectiveEnd,
-            forceLineTiming = forceLineTiming,
-            preserveSingleRubyUnit = hasExplicitRuby
-        )
-    } else {
-        emptyList()
-    }
-
-    val endMs = displayWords.maxOfOrNull { it.endMs }
-        ?: sourceWords.maxOfOrNull { it.endMs }
-        ?: vocal.endMs
-        ?: parentEndMs
-
-    val selectedTranslation = selectCompanionTrack(
-        tracks = vocal.translations,
-        preferredLanguage = preferences.preferredTranslationLanguage
-    )?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-
-    val selectedTranslitTrack = selectCompanionTrack(
-        tracks = vocal.transliterations,
-        preferredLanguage = preferences.preferredTransliterationLanguage
-    )
-    val pronText = selectedTranslitTrack?.fullText()
-        ?.let { if (isBackground) it.removeOuterParentheses() else it }
-        ?.cleanLyricSecondaryText()
-        ?.takeUsefulSecondaryText()
-    val pronWords = selectedTranslitTrack?.toDisplayPronunciationWords(endMs).orEmpty()
-
-    return ProjectedVocalDisplay(
-        vocalId = vocal.id,
-        text = displayText,
-        words = displayWords,
-        rubySegments = rubySegments,
-        hasExplicitRuby = hasExplicitRuby,
-        translation = selectedTranslation,
-        pronunciation = pronText,
-        pronunciationWords = pronWords,
-        startMs = startMs,
-        endMs = endMs,
-        agentIds = vocal.agentIds
-    )
-}
-
-private data class ProjectedLrcBg(
-    val text: String,
-    val words: List<LyricWord>,
-    val rubySegments: List<LyricRubySegment>,
-    val hasExplicitRuby: Boolean,
-    val translation: String?,
-    val pronunciation: String?,
-    val pronunciationWords: List<LyricWord>,
-    val startMs: Long?,
-    val endMs: Long?
-)
-
-private fun projectLrcForDisplay(
-    document: LyricDocument,
-    preferences: PlaybackDisplayPreferences
-): List<LyricLine> {
-    val agentInfo = document.agents.associateBy { it.id }
-    val rawEntries = mutableListOf<ProjectedLrcEntry>()
-
-    fun buildStandaloneLrcBackgroundEntry(
-        sourceLineId: String,
-        bgVocal: Vocal,
-        projectedBg: ProjectedLrcBg,
-        fallbackStart: Long,
-        fallbackAgent: String? = null
-    ): ProjectedLrcEntry {
-        val bgStart = projectedBg.startMs ?: fallbackStart
-        val bgModel = LyricBackgroundVocal(
-            text = projectedBg.text,
-            words = projectedBg.words,
-            rubySegments = projectedBg.rubySegments,
-            hasExplicitRuby = projectedBg.hasExplicitRuby,
-            pronunciation = projectedBg.pronunciation,
-            pronunciationWords = projectedBg.pronunciationWords,
-            translation = projectedBg.translation,
-            startMs = bgStart,
-            endMs = projectedBg.endMs,
-            vocalId = bgVocal.id
-        )
-        val agentIds = bgVocal.agentIds
-        return ProjectedLrcEntry(
-            line = LyricLine(
-                timeMs = bgStart,
-                text = "",
-                translation = projectedBg.translation,
-                pronunciation = projectedBg.pronunciation,
-                pronunciationWords = projectedBg.pronunciationWords,
-                backgroundText = projectedBg.text,
-                backgroundWords = projectedBg.words,
-                backgroundStartMs = bgStart,
-                backgroundEndMs = projectedBg.endMs,
-                backgroundTranslation = projectedBg.translation,
-                agent = fallbackAgent ?: agentIds.firstOrNull(),
-                agentName = agentIds.resolveAgentNames(agentInfo),
-                isTtml = false,
-                endMs = projectedBg.endMs,
-                hasExplicitWordTiming = projectedBg.words.size > 1,
-                sourceLineId = sourceLineId,
-                vocalId = bgVocal.id,
-                hasExplicitRuby = projectedBg.hasExplicitRuby,
-                rubySegments = projectedBg.rubySegments,
-                backgroundVocal = bgModel
-            ),
-            sourceHasExplicitWordTiming = false
-        )
-    }
-
-    document.lines.forEach { line ->
-        val primary = line.primary
-        val lineStart = line.effectiveStartMs() ?: return@forEach
-        val lineEnd = line.endMs ?: primary?.endMs
-
-        val playableBgs = extractPlayableLrcBackgrounds(line.backgrounds, lineStart, lineEnd, preferences)
-
-        if (primary != null) {
-            val rawPrimaryText = primary.fullText()
-            val cleanedPrimaryText = rawPrimaryText.cleanLyricText()
-            if (preferences.ignoreHeaderTags && LyricTextFilters.isHeaderTagLine(cleanedPrimaryText)) {
-                playableBgs.forEach { (bgVocal, projectedBg) ->
-                    rawEntries += buildStandaloneLrcBackgroundEntry(
-                        sourceLineId = line.id,
-                        bgVocal = bgVocal,
-                        projectedBg = projectedBg,
-                        fallbackStart = lineStart
-                    )
-                }
-                return@forEach
+        fun projectOne(vocal: Vocal, vocalIndex: Int, isBackground: Boolean): LyricLine? {
+            val effectiveEnd = vocal.endMs ?: lineEnd
+            val rawText = vocal.fullText()
+            val cleanedText = if (isBackground) {
+                rawText.removeOuterParentheses().cleanLyricText()
+            } else {
+                rawText.cleanLyricText()
+            }
+            if (cleanedText.isBlank() || cleanedText.isIgnorableLyricText()) return null
+            if (!isBackground && preferences.ignoreHeaderTags && LyricTextFilters.isHeaderTagLine(cleanedText)) {
+                return null
             }
 
-            val words = extractLrcDisplayWords(primary, lineEnd)
-            val text = if (words.isNotEmpty()) words.joinLyricText() else cleanedPrimaryText
+            val sourceWords = extractVocalTimedWords(vocal, effectiveEnd, stripBackgroundParens = isBackground)
+            val rawStartMs = sourceWords.minOfOrNull { it.startMs }
+                ?: vocal.startMs
+                ?: docLine.startMs
+            if (!document.isPlainTextFallback && !includeUntimed && rawStartMs == null) return null
 
-            if (text.isIgnorableLyricText()) {
-                playableBgs.forEach { (bgVocal, projectedBg) ->
-                    rawEntries += buildStandaloneLrcBackgroundEntry(
-                        sourceLineId = line.id,
-                        bgVocal = bgVocal,
-                        projectedBg = projectedBg,
-                        fallbackStart = lineStart,
-                        fallbackAgent = primary.agentIds.firstOrNull()
-                    )
-                }
-                return@forEach
+            val displayText = if (
+                !isBackground &&
+                cleanedText.isNotBlank() &&
+                !preserveSpace &&
+                !cleanedText.contains(' ') &&
+                !cleanedText.hasCjk() &&
+                sourceWords.size > 1
+            ) {
+                sourceWords.joinLatinLyricUnits()
+            } else {
+                cleanedText
             }
 
-            val hasWordTiming = words.size > 1 ||
-                (words.size == 1 && primary.hasExplicitWordTiming() && !text.hasMultipleSingableUnits())
-            val primaryTranslation = selectCompanionTrack(
-                tracks = primary.translations,
-                preferredLanguage = preferences.preferredTranslationLanguage
-            )?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-                ?: primary.translations
-                    .mapNotNull { it.fullText().cleanLyricSecondaryText().takeUsefulSecondaryText() }
-                    .distinct()
-                    .joinToString("\n")
-                    .takeIf { it.isNotBlank() }
-
-            val selectedTranslitTrack = selectCompanionTrack(
-                tracks = primary.transliterations,
-                preferredLanguage = preferences.preferredTransliterationLanguage
-            )
-            val pronWords = selectedTranslitTrack?.toDisplayPronunciationWords(lineEnd).orEmpty()
-            val pronText = selectedTranslitTrack?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-                ?: pronWords.joinLyricText().takeIf { it.isNotBlank() }
-
-            val hasExplicitRuby = primary.hasRuby()
-            val rubySegments = if (hasExplicitRuby) {
-                extractVocalRubySegments(primary, stripBackgroundParens = false)
+            val hasExplicitRuby = vocal.hasRuby()
+            val displayWords = if (rawStartMs != null && !document.isPlainTextFallback) {
+                buildTtmlDisplayWords(
+                    sourceWords = sourceWords,
+                    lineText = displayText,
+                    lineStart = rawStartMs,
+                    lineEnd = effectiveEnd,
+                    forceLineTiming = forceLineTiming,
+                    preserveSingleRubyUnit = hasExplicitRuby
+                )
             } else {
                 emptyList()
             }
 
-            val splitMultiBackgrounds = playableBgs.size >= 2
-            val attachedBgPair = if (splitMultiBackgrounds) null else playableBgs.firstOrNull()
-            val attachedBgVocal = attachedBgPair?.first
-            val attachedBg = attachedBgPair?.second
-            val attachedBgStart = attachedBg?.startMs
-            val attachedBgBeforePrimary = attachedBgStart != null && attachedBgStart < lineStart
-            val attachedBgModel = attachedBg?.let { bg ->
-                LyricBackgroundVocal(
-                    text = bg.text,
-                    words = bg.words,
-                    rubySegments = bg.rubySegments,
-                    hasExplicitRuby = bg.hasExplicitRuby,
-                    pronunciation = bg.pronunciation,
-                    pronunciationWords = bg.pronunciationWords,
-                    translation = bg.translation,
-                    startMs = bg.startMs ?: lineStart,
-                    endMs = bg.endMs,
-                    vocalId = attachedBgVocal?.id
-                )
+            val hasWordTiming = displayWords.size > 1 ||
+                (displayWords.size == 1 && displayWords[0].endMs > displayWords[0].startMs)
+
+            val parts = if (displayWords.isNotEmpty()) {
+                buildTimedPartsFromWords(displayWords, fileOffsetMs, document.isPlainTextFallback)
+            } else {
+                buildSourceUnitParts(vocal, isBackground, fileOffsetMs, document.isPlainTextFallback)
             }
 
-            val displayWords = if (hasWordTiming) alignDisplayWordsPreservingRuby(words, text) else emptyList()
-            rawEntries += ProjectedLrcEntry(
-                line = LyricLine(
-                    timeMs = lineStart,
-                    text = text,
-                    words = displayWords,
-                    hasExplicitWordTiming = hasWordTiming,
-                    translation = primaryTranslation,
-                    pronunciation = pronText,
-                    pronunciationWords = pronWords,
-                    agent = primary.agentIds.firstOrNull(),
-                    agentName = primary.agentIds.resolveAgentNames(agentInfo),
-                    backgroundText = attachedBg?.text,
-                    backgroundWords = attachedBg?.words.orEmpty(),
-                    backgroundStartMs = attachedBg?.startMs,
-                    backgroundEndMs = attachedBg?.endMs,
-                    backgroundTranslation = attachedBg?.translation,
-                    isTtml = false,
-                    endMs = lineEnd ?: words.lastOrNull()?.endMs,
-                    sourceLineId = line.id,
-                    vocalId = primary.id,
-                    hasExplicitRuby = hasExplicitRuby,
-                    rubySegments = rubySegments,
-                    backgroundBeforePrimary = attachedBgBeforePrimary,
-                    backgroundVocal = attachedBgModel
-                ),
-                sourceHasExplicitWordTiming = primary.hasExplicitWordTiming()
+            val rawSourceStart = if (document.isPlainTextFallback) null else (vocal.startMs ?: rawStartMs)
+            val rawSourceEnd = if (document.isPlainTextFallback) null else (vocal.endMs ?: docLine.endMs)
+            val shiftedStart = shiftFileOffset(rawStartMs, fileOffsetMs)
+            val shiftedSourceStart = shiftFileOffset(rawSourceStart, fileOffsetMs)
+            val shiftedSourceEnd = shiftFileOffset(rawSourceEnd, fileOffsetMs)
+            val hasTiming = !document.isPlainTextFallback && (rawStartMs != null || parts.any { it.startMs != null })
+            val timeMs = shiftedStart ?: 0L
+            val wordMaxEnd = parts.mapNotNull { it.endMs }.maxOrNull()
+            val resolvedEnd = (shiftedSourceEnd ?: wordMaxEnd ?: (timeMs + 4_000L)).coerceAtLeast(timeMs + 1L)
+
+            val selectedTrans = selectCompanionTrack(
+                tracks = vocal.translations,
+                preferredLanguage = preferences.preferredTranslationLanguage
+            )
+            val selectedPron = selectCompanionTrack(
+                tracks = vocal.transliterations,
+                preferredLanguage = preferences.preferredTransliterationLanguage
+            )
+            val translationTrack = buildSelectedCompanionTrack(
+                track = selectedTrans,
+                stripBackgroundParens = false,
+                fileOffsetMs = fileOffsetMs,
+                fallbackEndMs = effectiveEnd
+            )
+            val pronunciationTrack = buildSelectedCompanionTrack(
+                track = selectedPron,
+                stripBackgroundParens = isBackground,
+                fileOffsetMs = fileOffsetMs,
+                fallbackEndMs = effectiveEnd
             )
 
-            if (splitMultiBackgrounds) {
-                playableBgs.forEach { (bgVocal, projectedBg) ->
-                    rawEntries += buildStandaloneLrcBackgroundEntry(
-                        sourceLineId = line.id,
-                        bgVocal = bgVocal,
-                        projectedBg = projectedBg,
-                        fallbackStart = lineStart
-                    )
-                }
+            return LyricLine(
+                timeMs = timeMs,
+                text = displayText,
+                endMs = resolvedEnd,
+                id = "$groupId:v:$vocalIndex",
+                groupId = groupId,
+                role = if (isBackground) VocalRole.BACKGROUND else VocalRole.PRIMARY,
+                paragraphIndex = pIndex,
+                vocalIndex = vocalIndex,
+                originalLineId = docLine.sourceXmlId ?: docLine.id,
+                originalVocalId = vocal.sourceXmlId ?: vocal.id,
+                agentIds = vocal.agentIds,
+                agent = vocal.agentIds.firstOrNull(),
+                agentName = vocal.agentIds.resolveAgentNames(agentInfo),
+                sourceStartMs = rawSourceStart,
+                sourceEndMs = rawSourceEnd,
+                hasTiming = hasTiming,
+                inferredEnd = shiftedSourceEnd == null,
+                isTtml = true,
+                parts = parts,
+                hasExplicitWordTiming = hasWordTiming,
+                hasExplicitRuby = hasExplicitRuby,
+                pronunciationTrack = pronunciationTrack,
+                translationTrack = translationTrack
+            )
+        }
+
+        docLine.primary?.let { primary ->
+            projectOne(primary, vocalIndex = 0, isBackground = false)?.let { projected += it }
+        }
+        docLine.backgrounds.forEachIndexed { bIndex, bg ->
+            projectOne(bg, vocalIndex = bIndex + 1, isBackground = true)?.let { projected += it }
+        }
+    }
+
+    if (projected.isEmpty()) return emptyList()
+    return assignDuetSides(projected, agentInfo)
+}
+
+private fun projectLrcVocals(
+    document: LyricDocument,
+    preferences: PlaybackDisplayPreferences,
+    includeUntimed: Boolean = false
+): List<LyricLine> {
+    val agentInfo = document.agents.associateBy { it.id }
+    val fileOffsetMs = document.fileOffsetMs
+    val rawEntries = mutableListOf<ProjectedLrcEntry>()
+
+    document.lines.forEachIndexed { pIndex, line ->
+        val groupId = "p:$pIndex"
+        val rawLineStart = line.effectiveStartMs()
+        val rawLineEnd = line.endMs ?: line.primary?.endMs
+
+        fun buildLrcVocal(vocal: Vocal, vocalIndex: Int, isBackground: Boolean, fallbackAgent: String? = null): ProjectedLrcEntry? {
+            if (isBackground && !vocal.hasPlayableBackgroundText()) return null
+            val rawText = vocal.fullText()
+            val cleanedText = rawText.cleanLyricText()
+            if (!isBackground && preferences.ignoreHeaderTags && LyricTextFilters.isHeaderTagLine(cleanedText)) {
+                return null
             }
-        } else if (playableBgs.isNotEmpty()) {
-            playableBgs.forEach { (bgVocal, projectedBg) ->
-                rawEntries += buildStandaloneLrcBackgroundEntry(
-                    sourceLineId = line.id,
-                    bgVocal = bgVocal,
-                    projectedBg = projectedBg,
-                    fallbackStart = lineStart
-                )
+
+            val rawStart = vocal.startMs
+                ?: vocal.units.mapNotNull { it.startMs }.minOrNull()
+                ?: rawLineStart
+            if (!document.isPlainTextFallback && !includeUntimed && rawStart == null) return null
+            val rawEnd = vocal.endMs
+                ?: vocal.units.lastOrNull()?.endMs
+                ?: rawLineEnd
+
+            val words = extractLrcDisplayWords(vocal, rawEnd)
+            val displayText = if (words.isNotEmpty()) words.joinLyricText() else cleanedText
+            if (displayText.isBlank() || displayText.isIgnorableLyricText()) return null
+
+            val hasWordTiming = words.size > 1 ||
+                (words.size == 1 && vocal.hasExplicitWordTiming() && !displayText.hasMultipleSingableUnits())
+            val displayWords = if (hasWordTiming) alignDisplayWordsPreservingRuby(words, displayText) else emptyList()
+            val parts = if (displayWords.isNotEmpty()) {
+                buildTimedPartsFromWords(displayWords, fileOffsetMs, document.isPlainTextFallback)
+            } else {
+                buildSourceUnitParts(vocal, stripBackgroundParens = false, fileOffsetMs, document.isPlainTextFallback)
             }
+
+            val hasExplicitRuby = vocal.hasRuby()
+            val rawSourceStart = if (document.isPlainTextFallback) null else rawStart
+            val rawSourceEnd = if (document.isPlainTextFallback) null else rawEnd
+            val shiftedStart = shiftFileOffset(rawStart, fileOffsetMs)
+            val shiftedSourceStart = shiftFileOffset(rawSourceStart, fileOffsetMs)
+            val shiftedSourceEnd = shiftFileOffset(rawSourceEnd, fileOffsetMs)
+            val hasTiming = !document.isPlainTextFallback && (rawStart != null || parts.any { it.startMs != null })
+            val timeMs = shiftedStart ?: 0L
+            val wordMaxEnd = parts.mapNotNull { it.endMs }.maxOrNull()
+            val resolvedEnd = (shiftedSourceEnd ?: wordMaxEnd ?: (timeMs + 4_000L)).coerceAtLeast(timeMs + 1L)
+
+            val selectedTransTrack = selectCompanionTrack(
+                tracks = vocal.translations,
+                preferredLanguage = preferences.preferredTranslationLanguage
+            )
+            val translationTrack = buildSelectedCompanionTrack(
+                track = selectedTransTrack,
+                stripBackgroundParens = false,
+                fileOffsetMs = fileOffsetMs,
+                fallbackEndMs = rawEnd
+            ) ?: vocal.translations
+                .mapNotNull { it.fullText().cleanLyricSecondaryText().takeUsefulSecondaryText() }
+                .distinct()
+                .joinToString("\n")
+                .takeIf { it.isNotBlank() }
+                ?.let { SelectedCompanionTrack(text = it) }
+
+            val selectedPronTrack = selectCompanionTrack(
+                tracks = vocal.transliterations,
+                preferredLanguage = preferences.preferredTransliterationLanguage
+            )
+            val pronunciationTrack = buildSelectedCompanionTrack(
+                track = selectedPronTrack,
+                stripBackgroundParens = false,
+                fileOffsetMs = fileOffsetMs,
+                fallbackEndMs = rawEnd
+            )
+
+            val agentIds = vocal.agentIds
+            return ProjectedLrcEntry(
+                line = LyricLine(
+                    timeMs = timeMs,
+                    text = displayText,
+                    endMs = resolvedEnd,
+                    id = "$groupId:v:$vocalIndex",
+                    groupId = groupId,
+                    role = if (isBackground) VocalRole.BACKGROUND else VocalRole.PRIMARY,
+                    paragraphIndex = pIndex,
+                    vocalIndex = vocalIndex,
+                    originalLineId = line.sourceXmlId ?: line.id,
+                    originalVocalId = vocal.sourceXmlId ?: vocal.id,
+                    agentIds = agentIds,
+                    agent = fallbackAgent ?: agentIds.firstOrNull(),
+                    agentName = agentIds.resolveAgentNames(agentInfo),
+                    sourceStartMs = rawSourceStart,
+                    sourceEndMs = rawSourceEnd,
+                    hasTiming = hasTiming,
+                    inferredEnd = shiftedSourceEnd == null,
+                    isTtml = false,
+                    parts = parts,
+                    hasExplicitWordTiming = hasWordTiming,
+                    hasExplicitRuby = hasExplicitRuby,
+                    pronunciationTrack = pronunciationTrack,
+                    translationTrack = translationTrack
+                ),
+                sourceHasExplicitWordTiming = vocal.hasExplicitWordTiming()
+            )
+        }
+
+        val primaryEntry = line.primary?.let { buildLrcVocal(it, vocalIndex = 0, isBackground = false) }
+        if (primaryEntry != null) {
+            rawEntries += primaryEntry
+        }
+        val bgFallbackAgent = if (primaryEntry == null) line.primary?.agentIds?.firstOrNull() else null
+        line.backgrounds.forEachIndexed { bIndex, bg ->
+            buildLrcVocal(bg, vocalIndex = bIndex + 1, isBackground = true, fallbackAgent = bgFallbackAgent)
+                ?.let { rawEntries += it }
         }
     }
 
     if (rawEntries.isEmpty()) return emptyList()
 
-    return groupSameTimestampLrcEntries(rawEntries)
-        .stripWholeLineOnlyWordTiming()
-        .let { lines -> if (agentInfo.isNotEmpty()) assignDuetSides(lines, agentInfo) else lines }
-        .shiftedBy(-document.fileOffsetMs)
+    val grouped = groupSameTimestampLrcEntries(rawEntries)
+        .stripWholeLineOnlyWordTimingOnParts()
+    return if (agentInfo.isNotEmpty()) assignDuetSides(grouped, agentInfo) else grouped
 }
 
-private fun extractPlayableLrcBackgrounds(
-    backgrounds: List<Vocal>,
-    lineStart: Long,
-    lineEnd: Long?,
-    preferences: PlaybackDisplayPreferences
-): List<Pair<Vocal, ProjectedLrcBg>> {
-    val result = mutableListOf<Pair<Vocal, ProjectedLrcBg>>()
-    backgrounds.forEach { bg ->
-        if (!bg.hasPlayableBackgroundText()) return@forEach
-        val bgStart = bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull() ?: lineStart
-        val bgEnd = bg.endMs ?: bg.units.mapNotNull { it.endMs }.maxOrNull() ?: lineEnd
-        val bgWords = extractLrcDisplayWords(bg, bgEnd)
-        val bgText = if (bgWords.isNotEmpty()) bgWords.joinLyricText() else bg.fullText().cleanLyricText()
-        if (!bgText.isIgnorableLyricText()) {
-            val hasBgWordTiming = bgWords.size > 1 ||
-                (bgWords.size == 1 && bg.hasExplicitWordTiming() && !bgText.hasMultipleSingableUnits())
-            val hasRuby = bg.hasRuby()
-            val rubySegments = if (hasRuby) extractVocalRubySegments(bg, stripBackgroundParens = false) else emptyList()
-            val translation = selectCompanionTrack(bg.translations, preferences.preferredTranslationLanguage)
-                ?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-            val pronTrack = selectCompanionTrack(bg.transliterations, preferences.preferredTransliterationLanguage)
-            val pronWords = pronTrack?.toDisplayPronunciationWords(bgEnd).orEmpty()
-            val pronText = pronTrack?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-                ?: pronWords.joinLyricText().takeIf { it.isNotBlank() }
-            result += bg to ProjectedLrcBg(
-                text = bgText,
-                words = if (hasBgWordTiming) alignDisplayWordsPreservingRuby(bgWords, bgText) else emptyList(),
-                rubySegments = rubySegments,
-                hasExplicitRuby = hasRuby,
-                translation = translation,
-                pronunciation = pronText,
-                pronunciationWords = pronWords,
-                startMs = bgWords.firstOrNull()?.startMs ?: bgStart,
-                endMs = bgWords.lastOrNull()?.endMs ?: bgEnd
-            )
-        }
-    }
-    return result
-}
-
-private fun extractLrcDisplayWords(vocal: Vocal, fallbackEnd: Long?): List<LyricWord> {
-    if (!vocal.hasExplicitWordTiming()) return emptyList()
-    val result = mutableListOf<LyricWord>()
-    var pendingLeadingSpace = false
-    vocal.units.forEachIndexed { idx, unit ->
-        if (unit.isLineBreak) return@forEachIndexed
-        if (unit.text.isBlank()) {
-            if (unit.text.any(Char::isWhitespace)) {
-                pendingLeadingSpace = true
-            }
-            return@forEachIndexed
-        }
-        val start = unit.startMs ?: return@forEachIndexed
-        var text = unit.text
-        if (pendingLeadingSpace && text.firstOrNull()?.isWhitespace() != true) {
-            text = " $text"
-        }
-        pendingLeadingSpace = false
-        val end = unit.endMs
-            ?: vocal.units.getOrNull(idx + 1)?.startMs
-            ?: fallbackEnd?.takeIf { it > start }
-            ?: (start + estimateDuration(text))
-        result += LyricWord(
-            text = text,
-            startMs = start,
-            endMs = end.coerceAtLeast(start + 1L),
-            ruby = unit.rubies.map { LyricRubyPart(it.text, it.startMs, it.endMs) }
-        )
-    }
-    return result
-}
-
-private fun projectGenericForDisplay(
+private fun projectGenericVocals(
     document: LyricDocument,
-    preferences: PlaybackDisplayPreferences
+    preferences: PlaybackDisplayPreferences,
+    includeUntimed: Boolean = false
 ): List<LyricLine> {
     val agentInfo = document.agents.associateBy { it.id }
+    val fileOffsetMs = document.fileOffsetMs
     val lines = mutableListOf<LyricLine>()
 
     fun extractGenericWords(vocal: Vocal, lineEnd: Long?): List<LyricWord> {
@@ -755,153 +687,137 @@ private fun projectGenericForDisplay(
         return result
     }
 
-    fun buildGenericStandaloneBg(sourceLineId: String, bg: Vocal, fallbackStart: Long, lineEnd: Long?): LyricLine {
-        val bgWords = extractGenericWords(bg, lineEnd)
-        val bgStart = bg.startMs ?: bgWords.minOfOrNull { it.startMs } ?: fallbackStart
-        val bgEnd = bg.endMs ?: bgWords.maxOfOrNull { it.endMs } ?: lineEnd
-        val bgText = bg.fullText().takeIf { it.isNotBlank() }.orEmpty()
-        val bgTranslation = selectCompanionTrack(bg.translations, preferences.preferredTranslationLanguage)
-            ?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-        val bgPronTrack = selectCompanionTrack(bg.transliterations, preferences.preferredTransliterationLanguage)
-        val bgPronWords = bgPronTrack?.toDisplayPronunciationWords(bgEnd).orEmpty()
-        val bgPronText = bgPronTrack?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-            ?: bgPronWords.joinLyricText().takeIf { it.isNotBlank() }
-        val bgHasRuby = bg.hasRuby()
-        val bgRubySegments = if (bgHasRuby) extractVocalRubySegments(bg, stripBackgroundParens = false) else emptyList()
-        val agentIds = bg.agentIds
-        return LyricLine(
-            timeMs = bgStart,
-            text = "",
-            translation = bgTranslation,
-            pronunciation = bgPronText,
-            pronunciationWords = bgPronWords,
-            agent = agentIds.firstOrNull(),
-            agentName = agentIds.resolveAgentNames(agentInfo),
-            backgroundText = bgText,
-            backgroundWords = bgWords,
-            backgroundTranslation = bgTranslation,
-            backgroundStartMs = bgStart,
-            backgroundEndMs = bgEnd,
-            isTtml = false,
-            endMs = bgEnd,
-            hasExplicitWordTiming = bgWords.size > 1 || (bgWords.size == 1 && bgWords[0].endMs > bgWords[0].startMs),
-            sourceLineId = sourceLineId,
-            vocalId = bg.id,
-            hasExplicitRuby = bgHasRuby,
-            rubySegments = bgRubySegments,
-            backgroundVocal = LyricBackgroundVocal(
-                text = bgText,
-                words = bgWords,
-                rubySegments = bgRubySegments,
-                hasExplicitRuby = bgHasRuby,
-                pronunciation = bgPronText,
-                pronunciationWords = bgPronWords,
-                translation = bgTranslation,
-                startMs = bgStart,
-                endMs = bgEnd,
-                vocalId = bg.id
+    document.lines.forEachIndexed { pIndex, line ->
+        val groupId = "p:$pIndex"
+        val rawLineStart = line.effectiveStartMs()
+        val rawLineEnd = line.endMs ?: line.primary?.endMs
+
+        fun buildGenericVocal(vocal: Vocal, vocalIndex: Int, isBackground: Boolean): LyricLine? {
+            if (isBackground && !vocal.hasPlayableBackgroundText()) return null
+            if (!isBackground && !vocal.hasPlayablePrimaryText(preferences.ignoreHeaderTags)) return null
+            val displayText = vocal.fullText()
+            if (displayText.isBlank()) return null
+
+            val words = extractGenericWords(vocal, rawLineEnd)
+            val rawStart = vocal.startMs ?: words.minOfOrNull { it.startMs } ?: rawLineStart
+            val rawEnd = vocal.endMs ?: words.maxOfOrNull { it.endMs } ?: rawLineEnd
+            val hasWordTiming = words.size > 1 || (words.size == 1 && words[0].endMs > words[0].startMs)
+            val parts = if (words.isNotEmpty() && !document.isPlainTextFallback) {
+                buildTimedPartsFromWords(words, fileOffsetMs, document.isPlainTextFallback)
+            } else {
+                buildSourceUnitParts(vocal, stripBackgroundParens = false, fileOffsetMs, document.isPlainTextFallback)
+            }
+
+            val hasExplicitRuby = vocal.hasRuby()
+            val rawSourceStart = if (document.isPlainTextFallback) null else rawStart
+            val rawSourceEnd = if (document.isPlainTextFallback) null else rawEnd
+            val shiftedStart = shiftFileOffset(rawStart, fileOffsetMs)
+            val shiftedSourceStart = shiftFileOffset(rawSourceStart, fileOffsetMs)
+            val shiftedSourceEnd = shiftFileOffset(rawSourceEnd, fileOffsetMs)
+            val hasTiming = !document.isPlainTextFallback && (rawStart != null || parts.any { it.startMs != null })
+            val timeMs = shiftedStart ?: 0L
+            val wordMaxEnd = parts.mapNotNull { it.endMs }.maxOrNull()
+            val resolvedEnd = (shiftedSourceEnd ?: wordMaxEnd ?: (timeMs + 4_000L)).coerceAtLeast(timeMs + 1L)
+
+            val selectedTrans = selectCompanionTrack(vocal.translations, preferences.preferredTranslationLanguage)
+            val selectedPron = selectCompanionTrack(vocal.transliterations, preferences.preferredTransliterationLanguage)
+            val translationTrack = buildSelectedCompanionTrack(
+                track = selectedTrans,
+                stripBackgroundParens = false,
+                fileOffsetMs = fileOffsetMs,
+                fallbackEndMs = rawEnd
             )
-        )
-    }
+            val pronunciationTrack = buildSelectedCompanionTrack(
+                track = selectedPron,
+                stripBackgroundParens = false,
+                fileOffsetMs = fileOffsetMs,
+                fallbackEndMs = rawEnd
+            )
 
-    document.lines.forEach { line ->
-        val start = line.effectiveStartMs() ?: return@forEach
-        val primary = line.primary
-        val rawText = primary?.fullText().orEmpty()
-        val playablePrimary = primary?.hasPlayablePrimaryText(preferences.ignoreHeaderTags) == true
-        val text = if (playablePrimary) rawText else ""
-        val playableBgs = line.backgrounds.filter { it.hasPlayableBackgroundText() }
-        if (text.isBlank() && playableBgs.isEmpty()) return@forEach
-
-        if (text.isBlank()) {
-            playableBgs.forEach { bg ->
-                lines += buildGenericStandaloneBg(line.id, bg, start, line.endMs)
-            }
-            return@forEach
+            val agentIds = vocal.agentIds
+            return LyricLine(
+                timeMs = timeMs,
+                text = displayText,
+                endMs = resolvedEnd,
+                id = "$groupId:v:$vocalIndex",
+                groupId = groupId,
+                role = if (isBackground) VocalRole.BACKGROUND else VocalRole.PRIMARY,
+                paragraphIndex = pIndex,
+                vocalIndex = vocalIndex,
+                originalLineId = line.sourceXmlId ?: line.id,
+                originalVocalId = vocal.sourceXmlId ?: vocal.id,
+                agentIds = agentIds,
+                agent = agentIds.firstOrNull(),
+                agentName = agentIds.resolveAgentNames(agentInfo),
+                sourceStartMs = rawSourceStart,
+                sourceEndMs = rawSourceEnd,
+                hasTiming = hasTiming,
+                inferredEnd = shiftedSourceEnd == null,
+                isTtml = false,
+                parts = parts,
+                hasExplicitWordTiming = hasWordTiming,
+                hasExplicitRuby = hasExplicitRuby,
+                pronunciationTrack = pronunciationTrack,
+                translationTrack = translationTrack
+            )
         }
 
-        val words = extractGenericWords(primary!!, line.endMs ?: primary.endMs)
-        val hasWordTiming = words.size > 1 || (words.size == 1 && words[0].endMs > words[0].startMs)
-        val translation = selectCompanionTrack(primary.translations, preferences.preferredTranslationLanguage)
-            ?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-        val pronTrack = selectCompanionTrack(primary.transliterations, preferences.preferredTransliterationLanguage)
-        val pronWords = pronTrack?.toDisplayPronunciationWords(line.endMs ?: primary.endMs).orEmpty()
-        val pronText = pronTrack?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-            ?: pronWords.joinLyricText().takeIf { it.isNotBlank() }
-        val hasRuby = primary.hasRuby()
-        val rubySegments = if (hasRuby) extractVocalRubySegments(primary, stripBackgroundParens = false) else emptyList()
-
-        val splitMultiBackgrounds = playableBgs.size >= 2
-        val attachedBg = if (splitMultiBackgrounds) null else playableBgs.firstOrNull()
-        val bgWords = attachedBg?.let { extractGenericWords(it, line.endMs) }.orEmpty()
-        val bgText = attachedBg?.fullText()?.takeIf { it.isNotBlank() }
-        val bgTranslation = attachedBg?.let {
-            selectCompanionTrack(it.translations, preferences.preferredTranslationLanguage)
-                ?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
+        line.primary?.let { primary ->
+            buildGenericVocal(primary, vocalIndex = 0, isBackground = false)?.let { lines += it }
         }
-        val bgPronTrack = attachedBg?.let {
-            selectCompanionTrack(it.transliterations, preferences.preferredTransliterationLanguage)
-        }
-        val bgStart = attachedBg?.startMs ?: bgWords.minOfOrNull { it.startMs }
-        val bgEnd = attachedBg?.endMs ?: bgWords.maxOfOrNull { it.endMs }
-        val bgPronWords = bgPronTrack?.toDisplayPronunciationWords(bgEnd ?: line.endMs).orEmpty()
-        val bgPronText = bgPronTrack?.fullText()?.cleanLyricSecondaryText()?.takeUsefulSecondaryText()
-            ?: bgPronWords.joinLyricText().takeIf { it.isNotBlank() }
-        val bgHasRuby = attachedBg?.hasRuby() == true
-        val bgRubySegments = if (bgHasRuby) extractVocalRubySegments(attachedBg, stripBackgroundParens = false) else emptyList()
-
-        val effectiveAgentIds = primary.agentIds.ifEmpty { attachedBg?.agentIds.orEmpty() }
-        lines += LyricLine(
-            timeMs = start,
-            text = text,
-            words = words,
-            hasExplicitWordTiming = hasWordTiming,
-            translation = translation,
-            pronunciation = pronText,
-            pronunciationWords = pronWords,
-            agent = effectiveAgentIds.firstOrNull(),
-            agentName = effectiveAgentIds.resolveAgentNames(agentInfo),
-            backgroundText = bgText,
-            backgroundWords = bgWords,
-            backgroundTranslation = bgTranslation,
-            backgroundStartMs = bgStart,
-            backgroundEndMs = bgEnd,
-            isTtml = false,
-            endMs = line.endMs ?: primary.endMs,
-            sourceLineId = line.id,
-            vocalId = primary.id,
-            hasExplicitRuby = hasRuby,
-            rubySegments = rubySegments,
-            backgroundBeforePrimary = bgStart != null && bgStart < start,
-            backgroundVocal = bgText?.let {
-                LyricBackgroundVocal(
-                    text = it,
-                    words = bgWords,
-                    rubySegments = bgRubySegments,
-                    hasExplicitRuby = bgHasRuby,
-                    pronunciation = bgPronText,
-                    pronunciationWords = bgPronWords,
-                    translation = bgTranslation,
-                    startMs = bgStart ?: start,
-                    endMs = bgEnd,
-                    vocalId = attachedBg.id
-                )
-            }
-        )
-
-        if (splitMultiBackgrounds) {
-            playableBgs.forEach { bg ->
-                lines += buildGenericStandaloneBg(line.id, bg, start, line.endMs)
-            }
+        line.backgrounds.forEachIndexed { bIndex, bg ->
+            buildGenericVocal(bg, vocalIndex = bIndex + 1, isBackground = true)?.let { lines += it }
         }
     }
 
     if (lines.isEmpty()) return emptyList()
+    val cleaned = lines.stripWholeLineOnlyWordTimingOnParts()
+    return assignDuetSides(cleaned, agentInfo)
+}
 
-    val sorted = lines.sortedBy { it.earliestStartMs() }
-        .stripWholeLineOnlyWordTiming()
-    val withSides = assignDuetSides(sorted, agentInfo)
-    return withSides.shiftedBy(-document.fileOffsetMs)
+private fun List<LyricLine>.stripWholeLineOnlyWordTimingOnParts(): List<LyricLine> =
+    map { line ->
+        if (line.hasExplicitWordTiming &&
+            line.parts.count { it.startMs != null && it.text.isNotBlank() } == 1 &&
+            line.text.hasMultipleSingableUnits() &&
+            !line.hasExplicitRuby
+        ) {
+            line.copy(hasExplicitWordTiming = false)
+        } else {
+            line
+        }
+    }
+
+private fun extractLrcDisplayWords(vocal: Vocal, fallbackEnd: Long?): List<LyricWord> {
+    if (!vocal.hasExplicitWordTiming()) return emptyList()
+    val result = mutableListOf<LyricWord>()
+    var pendingLeadingSpace = false
+    vocal.units.forEachIndexed { idx, unit ->
+        if (unit.isLineBreak) return@forEachIndexed
+        if (unit.text.isBlank()) {
+            if (unit.text.any(Char::isWhitespace)) {
+                pendingLeadingSpace = true
+            }
+            return@forEachIndexed
+        }
+        val start = unit.startMs ?: return@forEachIndexed
+        var text = unit.text
+        if (pendingLeadingSpace && text.firstOrNull()?.isWhitespace() != true) {
+            text = " $text"
+        }
+        pendingLeadingSpace = false
+        val end = unit.endMs
+            ?: vocal.units.getOrNull(idx + 1)?.startMs
+            ?: fallbackEnd?.takeIf { it > start }
+            ?: (start + estimateDuration(text))
+        result += LyricWord(
+            text = text,
+            startMs = start,
+            endMs = end.coerceAtLeast(start + 1L),
+            ruby = unit.rubies.map { LyricRubyPart(it.text, it.startMs, it.endMs) }
+        )
+    }
+    return result
 }
 
 /**
@@ -956,25 +872,6 @@ private fun String?.matchesPreferredLanguage(normalizedPref: String): Boolean {
     return baseLang == basePref
 }
 
-private fun CompanionTrack.toDisplayPronunciationWords(fallbackEndMs: Long?): List<LyricWord> {
-    if (parts.isEmpty()) return emptyList()
-    val timedParts = parts.filter { it.startMs != null && it.text.isNotBlank() }
-    if (timedParts.isEmpty()) return emptyList()
-    return timedParts.mapIndexed { index, part ->
-        val start = part.startMs!!
-        val nextStart = timedParts.getOrNull(index + 1)?.startMs
-        val end = part.endMs
-            ?: nextStart?.takeIf { it > start }
-            ?: fallbackEndMs?.takeIf { it > start }
-            ?: (start + estimateDuration(part.text))
-        LyricWord(
-            text = part.text,
-            startMs = start,
-            endMs = end.coerceAtLeast(start)
-        )
-    }
-}
-
 private fun extractVocalTimedWords(
     vocal: Vocal,
     fallbackEndMs: Long?,
@@ -1004,28 +901,6 @@ private fun extractVocalTimedWords(
     }
 }
 
-private fun extractVocalRubySegments(
-    vocal: Vocal,
-    stripBackgroundParens: Boolean
-): List<LyricRubySegment> {
-    val units = vocal.units.filterNot { it.isLineBreak }
-    if (units.isEmpty()) return emptyList()
-    return units.mapIndexedNotNull { index, unit ->
-        var text = unit.text
-        if (stripBackgroundParens) {
-            if (index == 0) text = text.replace(Regex("""^[（(]+\s*"""), "")
-            if (index == units.lastIndex) text = text.replace(Regex("""\s*[）)]+$"""), "")
-        }
-        if (text.isEmpty() && unit.rubies.isEmpty()) return@mapIndexedNotNull null
-        LyricRubySegment(
-            baseText = text,
-            ruby = unit.rubies.map { LyricRubyPart(it.text, it.startMs, it.endMs) },
-            startMs = unit.startMs,
-            endMs = unit.endMs
-        )
-    }
-}
-
 private fun buildTtmlDisplayWords(
     sourceWords: List<LyricWord>,
     lineText: String,
@@ -1045,9 +920,6 @@ private fun buildTtmlDisplayWords(
     return if (sameText && sameStart && sameEnd && lineText.hasMultipleSingableUnits()) emptyList() else aligned
 }
 
-/**
- * Applies display-word spacing normalization while preserving [LyricWord.ruby] bindings.
- */
 private fun alignDisplayWordsPreservingRuby(
     sourceWords: List<LyricWord>,
     lineText: String
@@ -1071,98 +943,6 @@ private fun List<LyricWord>.moveTrailingSpacesToFollowingWord(): List<LyricWord>
         pendingSpace = trailingSpace
         adjusted
     }
-}
-
-private fun ProjectedVocalDisplay.toLyricBackgroundVocal(
-    fallbackStartMs: Long,
-    fallbackEndMs: Long?
-): LyricBackgroundVocal = LyricBackgroundVocal(
-    text = text,
-    words = words,
-    rubySegments = rubySegments,
-    hasExplicitRuby = hasExplicitRuby,
-    pronunciation = pronunciation,
-    pronunciationWords = pronunciationWords,
-    translation = translation,
-    startMs = startMs ?: fallbackStartMs,
-    endMs = endMs ?: fallbackEndMs,
-    vocalId = vocalId
-)
-
-private fun buildPrimaryLine(
-    sourceLineId: String,
-    primary: ProjectedVocalDisplay,
-    startMs: Long,
-    endMs: Long?,
-    background: LyricBackgroundVocal?,
-    backgroundBeforePrimary: Boolean,
-    agentInfo: Map<String, LyricAgent>,
-    isTtml: Boolean
-): LyricLine {
-    val agentIds = primary.agentIds
-    val hasExplicitWordTiming = primary.words.size > 1 ||
-        (primary.words.size == 1 && primary.words[0].endMs > primary.words[0].startMs)
-    return LyricLine(
-        timeMs = startMs,
-        text = primary.text,
-        words = primary.words,
-        translation = primary.translation,
-        pronunciation = primary.pronunciation,
-        pronunciationWords = primary.pronunciationWords,
-        agent = agentIds.firstOrNull(),
-        agentName = agentIds.resolveAgentNames(agentInfo),
-        backgroundText = background?.text,
-        backgroundWords = background?.words.orEmpty(),
-        backgroundTranslation = background?.translation,
-        backgroundStartMs = background?.startMs,
-        backgroundEndMs = background?.endMs,
-        isTtml = isTtml,
-        endMs = endMs,
-        hasExplicitWordTiming = hasExplicitWordTiming,
-        sourceLineId = sourceLineId,
-        vocalId = primary.vocalId,
-        hasExplicitRuby = primary.hasExplicitRuby,
-        rubySegments = primary.rubySegments,
-        backgroundBeforePrimary = backgroundBeforePrimary,
-        backgroundVocal = background
-    )
-}
-
-private fun buildIndependentBackgroundLine(
-    sourceLineId: String,
-    bg: ProjectedVocalDisplay,
-    startMs: Long,
-    fallbackEndMs: Long?,
-    agentInfo: Map<String, LyricAgent>,
-    isTtml: Boolean
-): LyricLine {
-    val bgEnd = bg.endMs ?: fallbackEndMs
-    val bgVocal = bg.toLyricBackgroundVocal(fallbackStartMs = startMs, fallbackEndMs = bgEnd)
-    val agentIds = bg.agentIds
-    return LyricLine(
-        timeMs = startMs,
-        text = "",
-        words = emptyList(),
-        translation = bg.translation,
-        pronunciation = bg.pronunciation,
-        pronunciationWords = bg.pronunciationWords,
-        agent = agentIds.firstOrNull(),
-        agentName = agentIds.resolveAgentNames(agentInfo),
-        backgroundText = bg.text,
-        backgroundWords = bg.words,
-        backgroundTranslation = bg.translation,
-        backgroundStartMs = startMs,
-        backgroundEndMs = bgEnd,
-        isTtml = isTtml,
-        endMs = bgEnd,
-        hasExplicitWordTiming = bg.words.size > 1,
-        sourceLineId = sourceLineId,
-        vocalId = bg.vocalId,
-        hasExplicitRuby = bg.hasExplicitRuby,
-        rubySegments = bg.rubySegments,
-        backgroundBeforePrimary = false,
-        backgroundVocal = bgVocal
-    )
 }
 
 private val unknownTtmlAgentIdPattern = Regex("""v\d+|agent\d+""", RegexOption.IGNORE_CASE)

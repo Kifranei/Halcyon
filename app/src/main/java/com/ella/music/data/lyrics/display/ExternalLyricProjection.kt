@@ -1,10 +1,11 @@
 package com.ella.music.data.lyrics.display
 
+import com.ella.music.data.model.GroupBackgroundMode
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
-import com.ella.music.data.model.backgroundVocalEndMs
-import com.ella.music.data.model.backgroundVocalStartMs
-import com.ella.music.data.model.primaryVocalEndMs
+import com.ella.music.data.model.primaryEndMs
+import com.ella.music.data.model.toDisplayWords
+import com.ella.music.data.model.toPronunciationWords
 import com.ella.music.viewmodel.CompactVocalRole
 
 internal data class ExternalVocalTrack(
@@ -30,77 +31,39 @@ internal data class ExternalLyricLine(
     val isOpeningMetadata: Boolean
 )
 
-/**
- * Projects a display [LyricLine] into independent primary and secondary vocal tracks for external
- * lyric outlets. Standalone background lines promote their background vocal to [ExternalLyricLine.primary]
- * with [ExternalLyricLine.secondary] set to `null`; combined lines keep lead and background metadata
- * strictly separated so background translations or timings never leak onto the primary track.
- */
-internal fun LyricLine.toExternalLyricLine(
+internal fun LyricLine.toExternalVocalTrack(
+    vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY,
     nextLine: LyricLine? = null,
     fallbackDurationMs: Long = 3_000L
-): ExternalLyricLine? {
-    val bgText = firstNonBlank(backgroundVocal?.text, backgroundText)
-    val bgWords = backgroundVocal?.words?.ifEmpty { backgroundWords } ?: backgroundWords
-
-    if (text.isBlank()) {
-        val promotedText = bgText ?: return null
-        val startMs = backgroundVocalStartMs() ?: timeMs
-        val endMs = backgroundVocalEndMs(
-            nextLine = nextLine,
-            fallbackDurationMs = fallbackDurationMs
-        ) ?: (startMs + fallbackDurationMs)
-        return ExternalLyricLine(
-            primary = ExternalVocalTrack(
-                text = promotedText,
-                words = bgWords,
-                startMs = startMs,
-                endMs = endMs,
-                translation = firstNonBlank(backgroundVocal?.translation, backgroundTranslation, translation),
-                pronunciation = firstNonBlank(backgroundVocal?.pronunciation, pronunciation),
-                pronunciationWords = backgroundVocal?.pronunciationWords?.takeIf { it.isNotEmpty() }
-                    ?: pronunciationWords
-            ),
-            secondary = null,
-            agent = agent,
-            isTtml = isTtml,
-            isOpeningMetadata = isOpeningMetadata
-        )
-    }
-
-    val primary = ExternalVocalTrack(
+): ExternalVocalTrack? {
+    if (text.isBlank()) return null
+    val end = primaryEndMs(nextLine = nextLine, fallbackDurationMs = fallbackDurationMs)
+    return ExternalVocalTrack(
         text = text,
-        words = words,
+        words = toDisplayWords(),
         startMs = timeMs,
-        endMs = primaryVocalEndMs(
-            nextLine = nextLine,
-            fallbackDurationMs = fallbackDurationMs
-        ),
+        endMs = end,
         translation = translation?.takeIf { it.isNotBlank() },
         pronunciation = pronunciation?.takeIf { it.isNotBlank() },
-        pronunciationWords = pronunciationWords
+        pronunciationWords = toPronunciationWords()
     )
+}
 
-    val secondary = bgText?.let { resolvedBgText ->
-        val bgStart = backgroundVocalStartMs() ?: timeMs
-        val bgEnd = backgroundVocalEndMs(
-            nextLine = nextLine,
-            fallbackDurationMs = fallbackDurationMs
-        ) ?: (bgStart + fallbackDurationMs)
-        ExternalVocalTrack(
-            text = resolvedBgText,
-            words = bgWords,
-            startMs = bgStart,
-            endMs = bgEnd,
-            translation = firstNonBlank(backgroundVocal?.translation, backgroundTranslation),
-            pronunciation = backgroundVocal?.pronunciation?.takeIf { it.isNotBlank() },
-            pronunciationWords = backgroundVocal?.pronunciationWords.orEmpty()
-        )
-    }
-
+internal fun LyricLine.toExternalLyricLine(
+    nextLine: LyricLine? = null,
+    fallbackDurationMs: Long = 3_000L,
+    companionBackground: LyricLine? = null
+): ExternalLyricLine? {
+    val primaryTrack = toExternalVocalTrack(
+        nextLine = nextLine,
+        fallbackDurationMs = fallbackDurationMs
+    ) ?: return null
+    val secondaryTrack = companionBackground?.toExternalVocalTrack(
+        fallbackDurationMs = fallbackDurationMs
+    )
     return ExternalLyricLine(
-        primary = primary,
-        secondary = secondary,
+        primary = primaryTrack,
+        secondary = secondaryTrack,
         agent = agent,
         isTtml = isTtml,
         isOpeningMetadata = isOpeningMetadata
@@ -108,23 +71,36 @@ internal fun LyricLine.toExternalLyricLine(
 }
 
 /**
- * Projects a single [ExternalVocalTrack] for compact single-line outlets according to [vocalRole].
- * Standalone background lines always promote their background track; combined lines return only the
- * requested vocal track without cross-track translation or pronunciation fallback.
+ * Unidirectional adapter for external lyric outlets (notifications, status bar, vendor bridges,
+ * share cards, lyric video, Web v1). Combines [GroupBackgroundMode.EXPANDABLE_SINGLE] groups into
+ * primary + secondary tracks while emitting independent vocals on their own entries.
  */
-internal fun LyricLine.toExternalVocalTrack(
-    vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY,
-    nextLine: LyricLine? = null,
+internal fun PreparedPlaybackLyrics.toExternalLyricLines(
     fallbackDurationMs: Long = 3_000L
-): ExternalVocalTrack? {
-    val projected = toExternalLyricLine(
-        nextLine = nextLine,
-        fallbackDurationMs = fallbackDurationMs
-    ) ?: return null
-    return when {
-        text.isBlank() -> projected.primary
-        vocalRole == CompactVocalRole.BACKGROUND -> projected.secondary ?: projected.primary
-        else -> projected.primary
+): List<ExternalLyricLine> {
+    if (lines.isEmpty()) return emptyList()
+    val attachedBgByPrimary = mutableMapOf<Int, Int>()
+    val consumedBgIndices = mutableSetOf<Int>()
+    groups.forEach { group ->
+        if (group.backgroundMode == GroupBackgroundMode.EXPANDABLE_SINGLE) {
+            val primaryIdx = group.primaryIndex
+            val bgIdx = group.backgroundIndices.singleOrNull()
+            if (primaryIdx != null && bgIdx != null) {
+                attachedBgByPrimary[primaryIdx] = bgIdx
+                consumedBgIndices += bgIdx
+            }
+        }
+    }
+    return buildList {
+        lines.forEachIndexed { index, line ->
+            if (index in consumedBgIndices) return@forEachIndexed
+            val companion = attachedBgByPrimary[index]?.let { lines.getOrNull(it) }
+            line.toExternalLyricLine(
+                nextLine = lines.getOrNull(index + 1),
+                fallbackDurationMs = fallbackDurationMs,
+                companionBackground = companion
+            )?.let { add(it) }
+        }
     }
 }
 
@@ -155,6 +131,3 @@ internal fun List<LyricWord>.withLineSpacing(lineText: String): List<LyricWord> 
 
     return result.takeIf { it.size == size } ?: this
 }
-
-private fun firstNonBlank(vararg values: String?): String? =
-    values.firstOrNull { !it.isNullOrBlank() }
