@@ -168,6 +168,12 @@ class WebMusicService : Service() {
                         val page = assets.open(WEB_ASSET).use { it.readBytes() }
                         call.respondBytes(page, ContentType.Text.Html)
                     }
+                    listOf("player.css" to ContentType.Text.CSS, "player.mjs" to ContentType.parse("text/javascript"),
+                        "lyric-timeline.mjs" to ContentType.parse("text/javascript")).forEach { (name, type) ->
+                        get("/$name") {
+                            call.respondBytes(assets.open("web_player/$name").use { it.readBytes() }, type)
+                        }
+                    }
                     get("/api/songs") {
                         val query = call.request.queryParameters["q"].orEmpty().trim()
                         val songs = repository.songs.value
@@ -221,7 +227,7 @@ class WebMusicService : Service() {
                             projectDocumentToLines(it.document)
                         }.orEmpty()
                         call.respondText(
-                            buildWebLyricsJson(lyrics),
+                            if (call.request.queryParameters["v"] == "2") buildWebLyricsV2Json(loaded?.document) else buildWebLyricsJson(lyrics),
                             ContentType.Application.Json
                         )
                     }
