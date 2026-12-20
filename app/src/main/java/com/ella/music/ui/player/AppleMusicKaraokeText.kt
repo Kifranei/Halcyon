@@ -70,7 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.LyricRubySegment
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.parser.isKanjiOrHangul
 import com.ella.music.data.parser.isRtlText
@@ -141,7 +141,7 @@ internal fun TimedLyricText(
     splitRubyByCharacter: Boolean = false,
     rubyStyle: TextStyle? = null,
     showRuby: Boolean = true,
-    explicitRubySegments: List<LyricRubySegment> = emptyList(),
+    explicitRubySegments: List<TimedTextPart> = emptyList(),
     outlineColor: Color? = null,
     outlineWidth: Float = 0f,
     glowColor: Color? = null,
@@ -149,6 +149,7 @@ internal fun TimedLyricText(
     onWordClick: ((Long) -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
     positionClock: State<Long>? = null,
+    onLayoutPlan: ((VocalLayoutPlan) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     // TTML may encode the blank before a word as part of that word. Move it to the prior
@@ -233,7 +234,7 @@ internal fun TimedLyricText(
                             )
                         }
                         LyricAuxiliaryText(
-                            text = segment.baseText,
+                            text = segment.text,
                             style = style,
                             maxLines = 1,
                             overflow = TextOverflow.Clip
@@ -253,8 +254,8 @@ internal fun TimedLyricText(
                 AppleMusicTimedWordRows(
                     textAlign = style.textAlign,
                     rubyBelow = false,
-                    breakBefore = lyricUnitBreakAllowedBefore(explicitRubySegments.map { it.baseText }),
-                    texts = explicitRubySegments.map { it.baseText },
+                    breakBefore = lyricUnitBreakAllowedBefore(explicitRubySegments.map { it.text }),
+                    texts = explicitRubySegments.map { it.text },
                     modifier = modifier
                 ) {
                     staticRubyContent()
@@ -311,23 +312,82 @@ internal fun TimedLyricText(
             )
         } else null
         if (!singleLine) {
-            val units = remember(text) { staticLyricLayoutUnits(text) }
-            AppleMusicTimedWordRows(
-                textAlign = style.textAlign,
-                breakBefore = lyricUnitBreakAllowedBefore(units),
-                texts = units,
-                modifier = modifier.clearAndSetSemantics { this.text = androidx.compose.ui.text.AnnotatedString(text) }
-            ) {
-                units.forEach { unit ->
-                    val visibleText = unit.trimEnd('\r', '\n')
-                    Box {
+            val rowAlign = when (style.textAlign) {
+                TextAlign.End -> Alignment.End
+                TextAlign.Center -> Alignment.CenterHorizontally
+                else -> Alignment.Start
+            }
+            val lyricMeasurer = remember(advanceMeasurer, advanceStyle, advanceDensity, advanceFont) {
+                ComposeLyricTextMeasurer(advanceMeasurer, advanceStyle)
+            }
+            val measuredStyle = remember(style.fontSize, style.lineHeight) {
+                MeasuredTextStyle(
+                    fontSizeSp = style.fontSize.value,
+                    lineHeightSp = style.lineHeight.value
+                )
+            }
+            BoxWithConstraints(modifier = modifier) {
+                val maxWidthPx = with(advanceDensity) { maxWidth.toPx() }
+                val staticRows = remember(text, maxWidthPx, measuredStyle, lyricMeasurer) {
+                    LyricLayoutEngine.layoutStaticRows(
+                        text = text,
+                        maxWidthPx = maxWidthPx,
+                        style = measuredStyle,
+                        measurer = lyricMeasurer
+                    )
+                }
+                val isMultiRow = staticRows.size > 1
+                Column(
+                    modifier = Modifier.fillMaxWidth().let { base ->
+                        if (isMultiRow) {
+                            base.clearAndSetSemantics {
+                                this.text = androidx.compose.ui.text.AnnotatedString(text)
+                            }
+                        } else {
+                            base
+                        }
+                    },
+                    horizontalAlignment = rowAlign
+                ) {
+                    staticRows.forEach { rowText ->
+                        val childModifier = if (isMultiRow) {
+                            Modifier.fillMaxWidth().clearAndSetSemantics {}
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
                         if (outlineColor != null && outlineWidth > 0f) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                BasicText(
+                                    text = rowText,
+                                    style = style.copy(
+                                        color = outlineColor,
+                                        drawStyle = Stroke(width = outlineWidth),
+                                        shadow = null
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                    modifier = Modifier.fillMaxWidth().clearAndSetSemantics {}
+                                )
+                                BasicText(
+                                    text = rowText,
+                                    style = style.copy(shadow = textGlow),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                    modifier = childModifier
+                                )
+                            }
+                        } else {
                             BasicText(
-                                text = visibleText,
-                                style = style.copy(color = outlineColor, drawStyle = Stroke(width = outlineWidth), shadow = null)
+                                text = rowText,
+                                style = style.copy(shadow = textGlow),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                modifier = childModifier
                             )
                         }
-                        BasicText(text = visibleText, style = style.copy(shadow = textGlow))
                     }
                 }
             }
@@ -481,11 +541,62 @@ internal fun TimedLyricText(
         // therefore lets wrapped rows acquire a different origin than the first row (especially
         // visible for a translation below a long English line). Lay rows out ourselves against
         // the full line width so every row shares the exact same alignment anchor.
+        val latestOnLayoutPlan = rememberUpdatedState(onLayoutPlan)
         AppleMusicTimedWordRows(
             textAlign = style.textAlign,
             rubyBelow = effectiveRubyBelow,
             breakBefore = lyricUnitBreakAllowedBefore(timedWords.map { it.word.text }),
             texts = timedWords.map { it.word.text },
+            onRowsMeasured = if (onLayoutPlan != null) {
+                { rowBounds, rowRanges, totalW, totalH ->
+                    val rows = rowBounds.mapIndexed { rowIndex, (topPx, bottomPx) ->
+                        val range = rowRanges.getOrNull(rowIndex) ?: IntRange.EMPTY
+                        VisualRow(
+                            rowIndex = rowIndex,
+                            topPx = topPx,
+                            bottomPx = bottomPx,
+                            baselinePx = bottomPx,
+                            widthPx = totalW,
+                            textRange = IntRange.EMPTY,
+                            blockIndices = range
+                        )
+                    }
+                    val blocks = buildList {
+                        rowRanges.forEachIndexed { rowIndex, range ->
+                            val (topPx, bottomPx) = rowBounds.getOrNull(rowIndex) ?: (0f to 0f)
+                            for (idx in range) {
+                                val rw = timedWords.getOrNull(idx) ?: continue
+                                add(
+                                    PlacedWordBlock(
+                                        partIndex = idx,
+                                        rowIndex = rowIndex,
+                                        text = rw.word.text,
+                                        bounds = androidx.compose.ui.geometry.Rect(0f, topPx, totalW, bottomPx),
+                                        baselinePx = bottomPx,
+                                        isRtl = rw.word.text.isRtlText(),
+                                        startMs = rw.word.startMs,
+                                        endMs = rw.word.endMs,
+                                        sustainEligible = rw.sustainEndMs != null
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    latestOnLayoutPlan.value?.invoke(
+                        VocalLayoutPlan(
+                            lineId = "",
+                            totalWidthPx = totalW,
+                            totalHeightPx = totalH,
+                            primaryTopPx = 0f,
+                            primaryBottomPx = totalH,
+                            rows = rows,
+                            blocks = blocks,
+                            wordTargets = emptyList(),
+                            pronunciationInlineAligned = alignedReadings != null
+                        )
+                    )
+                }
+            } else null,
             modifier = modifier
         ) {
             content()
@@ -771,6 +882,7 @@ private fun AppleMusicTimedWordRows(
     rubyBelow: Boolean = false,
     breakBefore: BooleanArray = BooleanArray(0),
     texts: List<String> = emptyList(),
+    onRowsMeasured: ((List<Pair<Float, Float>>, List<IntRange>, Float, Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -803,6 +915,15 @@ private fun AppleMusicTimedWordRows(
 
         val layoutWidth = availableWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
         val layoutHeight = rowHeights.sum().coerceIn(constraints.minHeight, constraints.maxHeight)
+        if (onRowsMeasured != null) {
+            var cursorY = 0f
+            val rowBounds = rowHeights.map { h ->
+                val top = cursorY
+                cursorY += h.toFloat()
+                top to cursorY
+            }
+            onRowsMeasured(rowBounds, rowRanges, layoutWidth.toFloat(), layoutHeight.toFloat())
+        }
         layout(layoutWidth, layoutHeight) {
             var y = 0
             rows.indices.forEach { rowIndex ->
@@ -1601,7 +1722,7 @@ internal fun List<LyricRubyPart>.timedReadingWords(): List<LyricWord> = map { pa
     LyricWord(part.text, from, until)
 }
 
-private fun alignedRubyWords(
+internal fun alignedRubyWords(
     words: List<LyricWord>,
     pronunciationWords: List<LyricWord>,
     toleranceMs: Long
