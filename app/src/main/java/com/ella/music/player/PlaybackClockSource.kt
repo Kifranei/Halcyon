@@ -10,6 +10,8 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** The probe carries no media position: sink microseconds are not necessarily item time. */
@@ -32,52 +34,88 @@ internal class ClockAudioSink(sink: AudioSink, private val probe: AudioClockProb
     }
 }
 
-/** Demand comes from lyric windows. A draw reads only published state and schedules a service read.
+/**
+ * Demand comes from lyric windows. A draw reads only published state and schedules a service read.
  * Reads from several windows in a frame coalesce; hidden windows cause no polling wakeups.
  */
-internal object PlaybackClockSource {
-    private val handler = Handler(Looper.getMainLooper())
+internal object PlaybackClockSource : LyricClockBus {
+    private val handler: Handler? by lazy {
+        runCatching { Looper.getMainLooper()?.let { Handler(it) } }.getOrNull()
+    }
     private val clock = PlaybackClock()
     private var owner: ServicePlaybackClock? = null
     private var queued = false
     private var lastRead = Long.MIN_VALUE
     private var nextRequest = 0L
-    private val mutableSnapshots = kotlinx.coroutines.flow.MutableStateFlow<PlaybackClockSnapshot?>(null)
-    val snapshots = mutableSnapshots.asStateFlow()
+    private val mutableSnapshots = MutableStateFlow<PlaybackClockSnapshot?>(null)
+    private val mutablePreview = MutableStateFlow<SeekPreview?>(null)
+
+    override val snapshots: StateFlow<PlaybackClockSnapshot?> = mutableSnapshots.asStateFlow()
+    override val preview: StateFlow<SeekPreview?> = mutablePreview.asStateFlow()
     val snapshot: PlaybackClockSnapshot? get() = mutableSnapshots.value
 
-    fun attach(source: ServicePlaybackClock) { owner = source; source.publish() }
+    fun attach(source: ServicePlaybackClock) {
+        owner = source
+        source.publish()
+    }
+
     fun detach(source: ServicePlaybackClock) {
         if (owner !== source) return
         owner = null
         mutableSnapshots.value = null
+        mutablePreview.value = null
         clock.cancelRequest()
     }
+
     fun publish(source: ServicePlaybackClock, value: PlaybackClockSnapshot) {
         if (owner !== source) return
+        clock.update(value)
+        mutablePreview.value = clock.activePreview
         mutableSnapshots.value = value
         LyricRenderMetrics.published()
-        clock.update(value)
     }
-    fun position(): Long? {
-        val now = SystemClock.elapsedRealtime()
-        if (!queued && (lastRead == Long.MIN_VALUE || now - lastRead >= 50)) {
+
+    override fun currentDisplayPositionMs(nowMs: Long): Long? {
+        val mainHandler = handler
+        if (mainHandler != null && !queued && (lastRead == Long.MIN_VALUE || nowMs - lastRead >= 50)) {
             queued = true
-            handler.post {
+            mainHandler.post {
                 queued = false
                 lastRead = SystemClock.elapsedRealtime()
                 owner?.publish()
             }
         }
-        return if (snapshot != null) clock.position(now) else null
+        val result = if (snapshot != null || preview.value != null) clock.position(nowMs) else null
+        if (mutablePreview.value != clock.activePreview) {
+            mutablePreview.value = clock.activePreview
+        }
+        return result
     }
-    fun request(targetMs: Long): Pair<Long, Long>? {
+
+    fun position(): Long? = currentDisplayPositionMs(SystemClock.elapsedRealtime())
+
+    override fun beginSeekPreview(targetMs: Long): SeekPreview? {
         val current = snapshot ?: return null
         val id = ++nextRequest
-        clock.request(current.instance, id, targetMs, SystemClock.elapsedRealtime())
-        return current.instance to id
+        val created = clock.request(current.instance, id, targetMs, SystemClock.elapsedRealtime())
+        mutablePreview.value = created
+        return created
     }
-    fun cancelRequest() = clock.cancelRequest()
+
+    override fun cancelSeekPreview(instance: Long, requestId: Long) {
+        if (clock.cancelRequest(instance = instance, requestId = requestId)) {
+            mutablePreview.value = clock.activePreview
+        }
+    }
+
+    fun request(targetMs: Long): Pair<Long, Long>? =
+        beginSeekPreview(targetMs)?.let { it.instance to it.requestId }
+
+    fun cancelRequest() {
+        if (clock.cancelRequest()) {
+            mutablePreview.value = null
+        }
+    }
 }
 
 /** Accessed only on the player's application looper. Listener events publish even without a UI. */
@@ -86,98 +124,155 @@ internal class ServicePlaybackClock(
     private val sessionPlayer: Player,
     private val probe: () -> AudioClockProbe?,
     private val outputIdentity: () -> Any,
-    private val currentPlayer: () -> Player = { sessionPlayer }
+    private val currentPlayer: () -> Player = { sessionPlayer },
+    private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val onPublish: ((PlaybackClockSnapshot) -> Unit)? = null,
+    private val scheduleFallback: ((Long, Runnable) -> Unit)? = null,
+    private val cancelFallback: ((Runnable) -> Unit)? = null,
+    private val checkLooper: Boolean = true
 ) : Player.Listener {
     private val player: Player get() = currentPlayer()
     private var observedPlayer: Player = player
+    private val fallbackHandler: Handler? by lazy {
+        if (scheduleFallback != null) null
+        else runCatching { player.applicationLooper?.let { Handler(it) } }.getOrNull()
+    }
+    private val seekFallbackRunnable = Runnable { onSeekFallbackTimeout() }
     private val sessionEvents = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { publish() }
     }
+
     fun currentMediaItem() = player.currentMediaItem
+
     private var instance = identities.incrementAndGet()
     private var segment = 0L
     private var mediaId: String? = player.currentMediaItem?.mediaId
     private var output = outputIdentity()
     private var minimumSequence = 0L
     private var minimumGeneration = 0L
-    private var needsFreshOutput = false
     private var allowStationary = false
     private var requestId = 0L
-    private var stage = SeekStage.NONE
-    private var target = 0L
-    private var positionedAt = 0L
-    private var positionedSequence = 0L
+    private var seekState = SeekState.IDLE
+    private var target: Long? = null
+    private var seekIssuedAtMs = 0L
+    private var seekConfirmedPosition: Long? = null
+    private var seekConfirmedSequence = 0L
     private var lastPosition: Long? = null
     private var trustedPosition: Long? = null
     private var trustedAt = 0L
-    private var anchorAt = SystemClock.elapsedRealtime()
+    private var anchorAt = clockMs()
     private var lastState: Triple<Boolean, Boolean, Float>? = null
     private val handledRequests = mutableMapOf<Int, Long>()
 
     init {
         observedPlayer.addListener(this)
         if (sessionPlayer !== observedPlayer) sessionPlayer.addListener(sessionEvents)
-        PlaybackClockSource.attach(this)
+        if (onPublish == null) {
+            PlaybackClockSource.attach(this)
+        } else {
+            publish()
+        }
     }
 
     override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
         if (mediaItem?.mediaId != player.currentMediaItem?.mediaId) return
-        // Repeating a queue occurrence creates a new continuous segment, not a stale callback.
         if (mediaId != player.currentMediaItem?.mediaId) resetInstance()
         else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) resetSegment()
         publish()
     }
-    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int
+    ) {
         if (newPosition.mediaItem?.mediaId != player.currentMediaItem?.mediaId) return
         if (mediaId != player.currentMediaItem?.mediaId) resetInstance()
-        else if (reason != Player.DISCONTINUITY_REASON_INTERNAL && reason != Player.DISCONTINUITY_REASON_REMOVE &&
-            stage != SeekStage.ACCEPTED) resetSegment()
+        else if (reason != Player.DISCONTINUITY_REASON_INTERNAL &&
+            reason != Player.DISCONTINUITY_REASON_REMOVE &&
+            seekState != SeekState.PENDING
+        ) {
+            resetSegment()
+        }
         publish()
     }
+
     override fun onEvents(player: Player, events: Player.Events) { publish() }
 
+    private fun cancelSeekFallbackTimer() {
+        cancelFallback?.invoke(seekFallbackRunnable)
+            ?: fallbackHandler?.removeCallbacks(seekFallbackRunnable)
+    }
+
+    private fun scheduleSeekFallbackTimer() {
+        cancelSeekFallbackTimer()
+        scheduleFallback?.invoke(PlaybackClock.SEEK_TIMEOUT_MS, seekFallbackRunnable)
+            ?: fallbackHandler?.postDelayed(seekFallbackRunnable, PlaybackClock.SEEK_TIMEOUT_MS)
+    }
+
+    private fun onSeekFallbackTimeout() {
+        if (seekState != SeekState.PENDING) return
+        publish()
+    }
+
     private fun resetInstance() {
+        cancelSeekFallbackTimer()
         mediaId = player.currentMediaItem?.mediaId
         instance = identities.incrementAndGet()
-        requestId = 0
-        stage = SeekStage.NONE
+        requestId = 0L
+        target = null
+        seekState = SeekState.IDLE
+        seekConfirmedPosition = null
+        seekConfirmedSequence = 0L
+        allowStationary = false
         resetSegment()
     }
+
     private fun resetSegment() {
         segment++
-        minimumSequence = probe()?.sample?.sequence ?: 0
-        minimumGeneration = probe()?.sample?.generation ?: 0
+        minimumSequence = probe()?.sample?.sequence ?: 0L
+        minimumGeneration = probe()?.sample?.generation ?: 0L
         lastPosition = null
         trustedPosition = null
     }
 
     fun externalSeek() {
-        requestId = 0
-        stage = SeekStage.NONE
-        needsFreshOutput = false
-        PlaybackClockSource.cancelRequest()
+        cancelSeekFallbackTimer()
+        requestId = 0L
+        target = null
+        seekState = SeekState.IDLE
+        seekConfirmedPosition = null
+        seekConfirmedSequence = 0L
+        allowStationary = false
+        if (onPublish == null) PlaybackClockSource.cancelRequest()
         resetSegment()
     }
 
     fun seek(caller: Int, expectedInstance: Long, id: Long, positionMs: Long): Boolean {
-        if (expectedInstance != instance || id <= 0) return false
-        val previous = handledRequests[caller] ?: 0
+        if (expectedInstance != instance || id <= 0L) return false
+        val previous = handledRequests[caller] ?: 0L
         if (id <= previous) return id == previous
         handledRequests[caller] = id
         requestId = id
-        target = positionMs.coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
-        allowStationary = abs(player.currentPosition - target) <= 1
-        needsFreshOutput = !allowStationary && probe() != null
-        stage = SeekStage.ACCEPTED
+        val clampedTarget = positionMs.coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        target = clampedTarget
+        allowStationary = abs(player.currentPosition - clampedTarget) <= 1L
+        seekState = SeekState.PENDING
+        seekIssuedAtMs = clockMs()
+        seekConfirmedPosition = null
+        seekConfirmedSequence = 0L
         resetSegment()
+        scheduleSeekFallbackTimer()
         publish()
-        player.seekTo(target)
+        player.seekTo(clampedTarget)
         publish()
         return true
     }
 
     fun publish() {
-        check(Looper.myLooper() == player.applicationLooper)
+        if (checkLooper) {
+            check(Looper.myLooper() == player.applicationLooper)
+        }
         if (observedPlayer !== player) {
             observedPlayer.removeListener(this)
             observedPlayer = player
@@ -185,55 +280,121 @@ internal class ServicePlaybackClock(
         }
         if (mediaId != player.currentMediaItem?.mediaId) resetInstance()
         val currentOutput = outputIdentity()
-        if (output !== currentOutput) { output = currentOutput; resetInstance() }
+        if (output !== currentOutput) {
+            output = currentOutput
+            resetInstance()
+        }
+
         val currentProbe = probe()
         var retries = 0
         var before = currentProbe?.sample
-        val readStart = SystemClock.elapsedRealtime()
-        var position = player.currentPosition.coerceAtLeast(0)
+        val readStart = clockMs()
+        var position = player.currentPosition.coerceAtLeast(0L)
         var after = currentProbe?.sample
         while (before?.sequence != after?.sequence && retries < 2) {
             before = after
-            position = player.currentPosition.coerceAtLeast(0)
+            position = player.currentPosition.coerceAtLeast(0L)
             after = currentProbe?.sample
             retries++
         }
-        val now = SystemClock.elapsedRealtime()
+        val now = clockMs()
         val paired = before?.sequence == after?.sequence
-        val sinkAge = after?.takeIf { paired && it.sequence > minimumSequence && (!needsFreshOutput || it.generation > minimumGeneration) }?.let { now - it.elapsedMs }
+        val freshSample = after?.takeIf {
+            paired && (it.sequence > minimumSequence || it.generation > minimumGeneration)
+        }
+        val sinkAge = freshSample?.let { (now - it.elapsedMs).coerceAtLeast(0L) }
         val state = Triple(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, player.playbackParameters.speed)
         if (lastPosition != position || lastState != state) {
             lastPosition = position
-            val sinkTime = after?.takeIf { paired && it.sequence > minimumSequence && (!needsFreshOutput || it.generation > minimumGeneration) }?.elapsedMs
+            val sinkTime = freshSample?.elapsedMs
             anchorAt = maxOf(anchorAt, if (lastState == state && state.first) sinkTime ?: now else now)
             lastState = state
         }
-        val trusted = currentProbe == null || sinkAge != null && sinkAge <= PlaybackClock.MAX_EXTRAPOLATION_MS
-        if (stage == SeekStage.ACCEPTED && abs(position - target) <= 100 && (trusted || !player.playWhenReady)) {
-            stage = SeekStage.POSITIONED
-            positionedAt = position
-            positionedSequence = after?.sequence ?: 0
+
+        val trusted = currentProbe == null || (sinkAge != null && sinkAge <= PlaybackClock.MAX_EXTRAPOLATION_MS)
+
+        if (seekState == SeekState.PENDING) {
+            val seekTarget = target ?: position
+            val buffering = state.second
+            val timedOut = now - seekIssuedAtMs >= PlaybackClock.SEEK_TIMEOUT_MS
+            val atEnd = player.playbackState == Player.STATE_ENDED ||
+                (seekTarget >= player.duration && player.duration > 0L)
+            if (atEnd) {
+                seekState = SeekState.SETTLED
+                cancelSeekFallbackTimer()
+            } else if (!player.playWhenReady) {
+                if (!buffering && (abs(position - seekTarget) <= 250L || freshSample != null || timedOut)) {
+                    seekState = SeekState.SETTLED
+                    cancelSeekFallbackTimer()
+                }
+            } else if (!buffering) {
+                if (trusted) {
+                    val prevConfirmed = seekConfirmedPosition
+                    val seq = after?.sequence ?: 0L
+                    if (prevConfirmed == null) {
+                        seekConfirmedPosition = position
+                        seekConfirmedSequence = seq
+                        if (allowStationary || timedOut) {
+                            seekState = SeekState.SETTLED
+                            cancelSeekFallbackTimer()
+                        }
+                    } else if (position > prevConfirmed && (currentProbe == null || seq > seekConfirmedSequence)) {
+                        seekState = SeekState.SETTLED
+                        cancelSeekFallbackTimer()
+                    } else if (timedOut) {
+                        seekState = SeekState.SETTLED
+                        cancelSeekFallbackTimer()
+                    }
+                } else if (timedOut) {
+                    seekState = SeekState.SETTLED
+                    cancelSeekFallbackTimer()
+                }
+            }
         }
-        if (stage == SeekStage.POSITIONED && (trusted && allowStationary || trusted && position > positionedAt &&
-                (currentProbe == null || (after?.sequence ?: 0) > positionedSequence) ||
-                player.playbackState == Player.STATE_ENDED || target >= player.duration && player.duration > 0)) {
-            stage = SeekStage.ADVANCING
-            needsFreshOutput = false
+
+        if (trusted || !player.playWhenReady) {
+            trustedPosition = position
+            trustedAt = anchorAt
         }
-        if (trusted || !player.playWhenReady) { trustedPosition = position; trustedAt = anchorAt }
         val publishedPosition = if (!trusted && player.isPlaying) trustedPosition ?: position else position
         val publishedAt = if (!trusted && player.isPlaying && trustedPosition != null) trustedAt else anchorAt
-        PlaybackClockSource.publish(this, PlaybackClockSnapshot(
-            instance, segment, mediaId, publishedPosition, publishedAt, state.third, state.first, state.second,
-            player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE, requestId, stage,
-            after?.sequence ?: 0, sinkAge, retries, now - readStart,
-            canExtrapolate = trusted && stage != SeekStage.ACCEPTED && stage != SeekStage.POSITIONED
-        ))
+        val snapshot = PlaybackClockSnapshot(
+            instance = instance,
+            segment = segment,
+            mediaId = mediaId,
+            positionMs = publishedPosition,
+            sampledAtMs = publishedAt,
+            speed = state.third,
+            playing = state.first,
+            buffering = state.second,
+            durationMs = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE,
+            probeTrusted = trusted,
+            canExtrapolate = trusted && seekState != SeekState.PENDING,
+            seekRequestId = requestId,
+            seekTargetMs = target,
+            seekState = seekState,
+            sinkSequence = after?.sequence ?: 0L,
+            sinkAgeMs = sinkAge,
+            pairingRetries = retries,
+            readDurationMs = (now - readStart).coerceAtLeast(0L)
+        )
+        if (onPublish != null) {
+            onPublish.invoke(snapshot)
+        } else {
+            PlaybackClockSource.publish(this, snapshot)
+        }
     }
+
     fun release() {
+        cancelSeekFallbackTimer()
         observedPlayer.removeListener(this)
         sessionPlayer.removeListener(sessionEvents)
-        PlaybackClockSource.detach(this)
+        if (onPublish == null) {
+            PlaybackClockSource.detach(this)
+        }
     }
-    companion object { private val identities = AtomicLong() }
+
+    companion object {
+        private val identities = AtomicLong()
+    }
 }
