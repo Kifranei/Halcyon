@@ -52,3 +52,24 @@ test('active vocal scheduler resets all previously touched vocals on backward se
   // Next forward frame only updates active vocal 0 again
   assert.deepEqual(scheduler.selectVocalsToUpdate([0], 1250), [0]);
 });
+
+test('custom LineHoldPolicy overrides default 800ms cross-group hold without affecting singing', () => {
+  const twoGroups = [
+    {id:'g0:v0',groupId:'g0',role:'primary',timeMs:1000,endMs:2000},
+    {id:'g1:v0',groupId:'g1',role:'primary',timeMs:5000,endMs:6000},
+  ];
+  const defaultTl = new LyricTimeline(twoGroups);
+  assert.deepEqual(defaultTl.frameAt(2500).held, [0]);
+  assert.deepEqual(defaultTl.frameAt(2900).held, []);
+
+  // Custom zero-hold policy dims immediately at singing end
+  const noHoldTl = new LyricTimeline(twoGroups, 400, (_idx, _line, endMs) => endMs);
+  assert.deepEqual(noHoldTl.frameAt(1500).singing, [0]);
+  assert.deepEqual(noHoldTl.frameAt(2000).held, []);
+  assert.deepEqual(noHoldTl.frameAt(2500).held, []);
+
+  // Custom 1500ms hold policy extends held window cleanly
+  const longHoldTl = new LyricTimeline(twoGroups, 400, (_idx, _line, endMs) => endMs + 1500);
+  assert.deepEqual(longHoldTl.frameAt(3200).held, [0]);
+  assert.deepEqual(longHoldTl.frameAt(3600).held, []);
+});

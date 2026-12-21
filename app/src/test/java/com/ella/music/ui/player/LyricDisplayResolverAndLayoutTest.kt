@@ -232,4 +232,107 @@ class LyricDisplayResolverAndLayoutTest {
         assertEquals(1, layout.wordTargets.size)
         assertEquals(1_000L, layout.wordTargets.single().startMs)
     }
+
+    @Test fun dualLayerExplicitRubyAndAlignedInlinePronunciationCoexistWithoutOverlap() {
+        val parts = listOf(
+            TimedTextPart(from = 0, until = 2, text = "この", startMs = 1_000L, endMs = 1_500L),
+            TimedTextPart(
+                from = 2,
+                until = 3,
+                text = "歌",
+                startMs = 1_500L,
+                endMs = 2_000L,
+                ruby = listOf(LyricRubyPart("うた", 1_500L, 2_000L))
+            )
+        )
+        val pronTrack = com.ella.music.data.model.SelectedCompanionTrack(
+            text = "kono uta",
+            parts = listOf(
+                TimedTextPart(from = 0, until = 4, text = "kono", startMs = 1_000L, endMs = 1_500L),
+                TimedTextPart(from = 5, until = 8, text = "uta", startMs = 1_500L, endMs = 2_000L)
+            )
+        )
+        val line = LyricLine(
+            timeMs = 1_000L,
+            endMs = 2_000L,
+            text = "この歌",
+            parts = parts,
+            hasExplicitWordTiming = true,
+            transliterationTrack = pronTrack
+        )
+        val aboveStyle = LyricRenderStyle(
+            primarySizeSp = 20f,
+            fontScale = 1f,
+            showRuby = true,
+            showPronunciation = true,
+            pronunciationAligned = true,
+            pronunciationBelow = false
+        )
+        val aboveLayout = LyricLayoutEngine.layoutVocal(line, 400f, aboveStyle, fixedWidthMeasurer)
+        val utaBlock = aboveLayout.blocks[1]
+        assertTrue(aboveLayout.pronunciationInlineAligned)
+        assertEquals(1, utaBlock.rubyRuns.size)
+        assertEquals(1, utaBlock.inlinePronunciationRuns.size)
+        // Explicit Ruby sits above inline transliteration, which sits above the primary body.
+        assertTrue(utaBlock.rubyRuns.single().bounds.bottom <= utaBlock.inlinePronunciationRuns.single().bounds.top + 0.01f)
+        assertTrue(utaBlock.inlinePronunciationRuns.single().bounds.bottom <= utaBlock.bounds.top + 0.01f)
+
+        val belowStyle = aboveStyle.copy(pronunciationBelow = true)
+        val belowLayout = LyricLayoutEngine.layoutVocal(line, 400f, belowStyle, fixedWidthMeasurer)
+        val utaBelow = belowLayout.blocks[1]
+        assertTrue(utaBelow.rubyRuns.single().bounds.bottom <= utaBelow.bounds.top + 0.01f)
+        assertTrue(utaBelow.inlinePronunciationRuns.single().bounds.top >= utaBelow.bounds.bottom - 0.01f)
+
+        val sweep = LyricLayoutEngine.buildSweepPlan(line, aboveLayout, fauxWordTimingEnabled = false)
+        assertEquals(1, sweep.ruby!!.segments.size)
+        assertEquals(2, sweep.pronunciation!!.segments.size)
+    }
+
+    @Test fun activeRowVerticalBoundsIncludesUpperStandaloneBlockPrimaryTopOffset() {
+        val words = listOf(
+            LyricWord("Alpha ", 1_000L, 2_000L),
+            LyricWord("Bravo ", 2_000L, 3_000L),
+            LyricWord("Charlie ", 3_000L, 4_000L),
+            LyricWord("Delta", 4_000L, 5_000L)
+        )
+        val line = LyricLine(
+            timeMs = 1_000L,
+            endMs = 5_000L,
+            text = words.joinToString("") { it.text },
+            parts = words.toTimedTextParts(),
+            hasExplicitWordTiming = true
+        )
+        val plan = LyricLayoutEngine.layoutVocal(
+            line = line,
+            maxWidthPx = 100f,
+            style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
+            measurer = fixedWidthMeasurer
+        )
+        val baseBounds = plan.activeRowVerticalBounds(1_500L)!!
+        val shifted = plan.copy(primaryTopPx = 42f, primaryBottomPx = 42f + plan.totalHeightPx)
+        val shiftedBounds = shifted.activeRowVerticalBounds(1_500L)!!
+        assertEquals(baseBounds.first + 42f, shiftedBounds.first, 0.01f)
+        assertEquals(baseBounds.second + 42f, shiftedBounds.second, 0.01f)
+    }
+
+    @Test fun lyricTimelineSupportsPluggableLineHoldPolicyAndCachesSeparately() {
+        val lines = listOf(
+            LyricLine(timeMs = 1_000L, endMs = 2_000L, text = "First", id = "v0", groupId = "g0"),
+            LyricLine(timeMs = 5_000L, endMs = 6_000L, text = "Second", id = "v1", groupId = "g1")
+        )
+        val zeroHold = object : com.ella.music.data.lyrics.timeline.LineHoldPolicy {
+            override fun holdUntilMs(
+                lineIndex: Int,
+                line: LyricLine,
+                lineEndMs: Long,
+                lines: List<LyricLine>,
+                visualStarts: List<Long>
+            ): Long = lineEndMs
+        }
+        val defaultTl = com.ella.music.data.lyrics.timeline.LyricTimelines.get(lines)
+        val zeroHoldTl = com.ella.music.data.lyrics.timeline.LyricTimelines.get(lines, holdPolicy = zeroHold)
+        assertNotSame(defaultTl, zeroHoldTl)
+        assertTrue(0 in defaultTl.frameAt(2_500L).held)
+        assertTrue(zeroHoldTl.frameAt(2_500L).held.isEmpty())
+    }
 }

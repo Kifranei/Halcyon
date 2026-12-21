@@ -55,6 +55,15 @@ internal data class PreparedPlaybackLyrics(
     val songHasTranslation: Boolean = false,
     val sourceFormat: LyricFormat? = null
 ) {
+    val displayIndex: com.ella.music.ui.player.LyricDisplayIndex by lazy {
+        com.ella.music.ui.player.LyricDisplayIndex.from(
+            lines = lines,
+            groups = groups,
+            interludes = interludes,
+            isPlainTextFallback = isPlainTextFallback
+        )
+    }
+
     companion object {
         val EMPTY = PreparedPlaybackLyrics(
             lines = emptyList(),

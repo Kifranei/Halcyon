@@ -68,12 +68,13 @@ internal fun PosterFlowLyrics(
     modifier: Modifier = Modifier
 ) {
     val timeline = remember(lyrics) { com.ella.music.data.lyrics.timeline.LyricTimelines.get(lyrics) }
-    val displayState by remember(lyrics, timeline, position) {
+    val displayIndex = remember(lyrics) { com.ella.music.ui.player.LyricDisplayIndex.from(lyrics) }
+    val displayState by remember(displayIndex, timeline, position) {
         androidx.compose.runtime.derivedStateOf {
             com.ella.music.ui.player.LyricDisplayResolver.resolve(
-                lines = lyrics,
-                positionMs = position.value,
-                timeline = timeline
+                index = displayIndex,
+                timeline = timeline,
+                positionMs = position.value
             )
         }
     }

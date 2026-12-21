@@ -17,10 +17,55 @@ internal data class TimelineFrame(
 }
 
 /**
+ * Pluggable post-singing hold policy controlling how long a finished vocal remains in
+ * [TimelineFrame.held] before dimming out.
+ */
+internal interface LineHoldPolicy {
+    fun holdUntilMs(
+        lineIndex: Int,
+        line: LyricLine,
+        lineEndMs: Long,
+        lines: List<LyricLine>,
+        visualStarts: List<Long>
+    ): Long
+}
+
+/**
+ * Default hold policy: keep a finished line illuminated up to [holdMs] after its singing end,
+ * clipped at the earliest visual entry of any subsequent line belonging to a different group.
+ */
+internal data class DefaultCrossGroupHoldPolicy(val holdMs: Long = 800L) : LineHoldPolicy {
+    override fun holdUntilMs(
+        lineIndex: Int,
+        line: LyricLine,
+        lineEndMs: Long,
+        lines: List<LyricLine>,
+        visualStarts: List<Long>
+    ): Long {
+        if (holdMs <= 0L) return lineEndMs
+        val nextEntry = lines.indices.asSequence().filter { other ->
+            other != lineIndex &&
+                !lines[other].isOpeningMetadata &&
+                lines[other].hasTiming &&
+                visualStarts[other] > visualStarts[lineIndex] &&
+                (line.groupId.isBlank() || lines[other].groupId != line.groupId)
+        }.minOfOrNull { visualStarts[it] }
+        return minOf(lineEndMs + holdMs, nextEntry ?: Long.MAX_VALUE)
+    }
+}
+
+/**
  * Immutable event index expressing actual singing intervals only (excluding opening metadata
  * and untimed plain-text lines). [frameAt] is an absolute query, so seeks and reopened windows agree.
  */
-internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L, holdMs: Long = 800L) {
+internal class LyricTimeline(
+    val lines: List<LyricLine>,
+    val advanceMs: Long = 400L,
+    val holdPolicy: LineHoldPolicy = DefaultCrossGroupHoldPolicy(800L)
+) {
+    constructor(lines: List<LyricLine>, advanceMs: Long, holdMs: Long) :
+        this(lines, advanceMs, DefaultCrossGroupHoldPolicy(holdMs))
+
     private data class Event(val time: Long, val index: Int, val track: Int, val start: Boolean)
     private val boundaries: LongArray
     private val frames: List<TimelineFrame>
@@ -44,14 +89,8 @@ internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L,
             }
             interval(starts[i], end, 0)
             interval(visualStarts[i], end, 1)
-            val nextEntry = lines.indices.asSequence().filter { other ->
-                other != i &&
-                    !lines[other].isOpeningMetadata &&
-                    lines[other].hasTiming &&
-                    visualStarts[other] > visualStarts[i] &&
-                    (line.groupId.isBlank() || lines[other].groupId != line.groupId)
-            }.minOfOrNull { visualStarts[it] }
-            interval(end, minOf(end + holdMs, nextEntry ?: Long.MAX_VALUE), 2)
+            val holdUntil = holdPolicy.holdUntilMs(i, line, end, lines, visualStarts)
+            interval(end, holdUntil, 2)
         }
         val ordered = events.sortedWith(compareBy<Event> { it.time }.thenBy { it.start }.thenBy { it.index })
         val sets = List(3) { TreeSet<Int>() }
@@ -84,13 +123,27 @@ internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L,
     }
 }
 
-/** Small identity cache for legacy outlets. It does not hash or compare an entire lyric list. */
+/** Small identity cache for legacy outlets. Keyed by line-list identity plus advance/hold policy. */
 internal object LyricTimelines {
-    private val cache = ArrayDeque<Pair<List<LyricLine>, LyricTimeline>>()
-    fun get(lines: List<LyricLine>): LyricTimeline {
-        cache.firstOrNull { it.first === lines }?.let { return it.second }
-        return LyricTimeline(lines).also {
-            cache.addFirst(lines to it)
+    private class CacheEntry(
+        val lines: List<LyricLine>,
+        val advanceMs: Long,
+        val holdPolicy: LineHoldPolicy,
+        val timeline: LyricTimeline
+    )
+
+    private val cache = ArrayDeque<CacheEntry>()
+
+    fun get(
+        lines: List<LyricLine>,
+        advanceMs: Long = 400L,
+        holdPolicy: LineHoldPolicy = DefaultCrossGroupHoldPolicy(800L)
+    ): LyricTimeline {
+        cache.firstOrNull {
+            it.lines === lines && it.advanceMs == advanceMs && it.holdPolicy == holdPolicy
+        }?.let { return it.timeline }
+        return LyricTimeline(lines, advanceMs, holdPolicy).also {
+            cache.addFirst(CacheEntry(lines, advanceMs, holdPolicy, it))
             if (cache.size > 8) cache.removeLast()
         }
     }

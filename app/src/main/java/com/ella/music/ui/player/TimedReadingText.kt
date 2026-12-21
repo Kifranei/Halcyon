@@ -92,14 +92,26 @@ internal fun TimedReadingText(
     val spans = remember(text, words) { readingSpans(text, words) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     var track by remember(text, spans) { mutableStateOf<SweepTrack?>(null) }
+    val clampedUnsung = unsungAlpha.coerceIn(0f, 1f)
+    // When timed reading spans exist and the row is inactive, keep the dimmed color instead of
+    // dropping the sweep mask and flashing full-bright style.color during exit transitions.
+    val effectiveStyle = if (!active && spans.isNotEmpty()) {
+        style.copy(color = style.color.copy(alpha = style.color.alpha * clampedUnsung))
+    } else {
+        style
+    }
     val sweep = if (!active || spans.isEmpty()) Modifier else Modifier.drawWithCache {
         val path = Path()
         onDrawWithContent {
             val result = layout
             val trajectory = track
             val now = position.value
-            if (result == null || trajectory == null || now == Long.MIN_VALUE) {
+            if (result == null || trajectory == null) {
                 drawContent()
+                return@onDrawWithContent
+            }
+            if (now == Long.MIN_VALUE) {
+                drawText(result, alpha = clampedUnsung)
                 return@onDrawWithContent
             }
             path.reset()
@@ -114,12 +126,12 @@ internal fun TimedReadingText(
                 }
             }
             clipPath(path) { this@onDrawWithContent.drawContent() }
-            clipPath(path, ClipOp.Difference) { drawText(result, alpha = unsungAlpha) }
+            clipPath(path, ClipOp.Difference) { drawText(result, alpha = clampedUnsung) }
         }
     }
     LyricAuxiliaryText(
         text = text,
-        style = style,
+        style = effectiveStyle,
         maxLines = if (singleLine) 1 else Int.MAX_VALUE,
         softWrap = !singleLine,
         overflow = TextOverflow.Clip,

@@ -1,23 +1,45 @@
 // Media time comes from HTMLAudioElement. This module never reads a clock or the DOM.
+export function defaultCrossGroupHoldPolicy(holdMs = 800) {
+  return (lineIndex, line, lineEndMs, lines, visualStarts) => {
+    if (holdMs <= 0) return lineEndMs;
+    const visualStart = visualStarts[lineIndex];
+    let nextEntry = Infinity;
+    for (let other = 0; other < lines.length; other++) {
+      if (other === lineIndex) continue;
+      const candidate = lines[other];
+      const t = visualStarts[other];
+      if (!Number.isFinite(t) || t <= visualStart) continue;
+      if (!line.groupId || candidate.groupId !== line.groupId) {
+        if (t < nextEntry) nextEntry = t;
+      }
+    }
+    return Math.min(nextEntry, lineEndMs + holdMs);
+  };
+}
+
 export class LyricTimeline {
-  constructor(lines, advanceMs = 400, holdMs = 800) {
+  constructor(lines, advanceMs = 400, holdMsOrPolicy = 800) {
     this.lines = lines;
+    this.advanceMs = advanceMs;
+    this.holdPolicy = typeof holdMsOrPolicy === 'function'
+      ? holdMsOrPolicy
+      : defaultCrossGroupHoldPolicy(holdMsOrPolicy);
     this.frames = [];
+    const visualStarts = lines.map(line =>
+      Number.isFinite(line.timeMs) ? Math.max(0, line.timeMs - advanceMs) : Infinity
+    );
     const events = [];
     lines.forEach((line, i) => {
       if (!Number.isFinite(line.timeMs) || !Number.isFinite(line.endMs) || line.endMs <= line.timeMs) return;
-      const visualStart = Math.max(0, line.timeMs - advanceMs);
-      const nextEntry = lines.reduce((best, next) => {
-        const t = Number.isFinite(next.timeMs) ? Math.max(0, next.timeMs - advanceMs) : Infinity;
-        return next.groupId !== line.groupId && t > visualStart ? Math.min(best, t) : best;
-      }, Infinity);
+      const visualStart = visualStarts[i];
+      const holdUntil = this.holdPolicy(i, line, line.endMs, lines, visualStarts);
       const interval = (start, end, track) => {
         if (end <= start) return;
         events.push({ t: start, i, track, start: true }, { t: end, i, track, start: false });
       };
       interval(line.timeMs, line.endMs, 0);
       interval(visualStart, line.endMs, 1);
-      interval(line.endMs, Math.min(nextEntry, line.endMs + holdMs), 2);
+      interval(line.endMs, holdUntil, 2);
     });
     events.sort((a, b) => a.t - b.t || Number(a.start) - Number(b.start) || a.i - b.i);
     const sets = [new Set(), new Set(), new Set()];

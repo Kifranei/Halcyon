@@ -1,9 +1,11 @@
 package com.ella.music.ui.player
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.toDisplayWords
@@ -32,7 +34,9 @@ internal data class MeasuredRun(
     val widthPx: Float,
     val heightPx: Float,
     val baselinePx: Float,
-    val isRtl: Boolean
+    val isRtl: Boolean,
+    val visibleCenterX: Float = widthPx / 2f,
+    val layoutResult: TextLayoutResult? = null
 )
 
 /** Drawable annotation box (explicit Ruby syllable or inline aligned pronunciation) inside a word block. */
@@ -42,7 +46,8 @@ internal data class PlacedAnnotationRun(
     val baselinePx: Float,
     val isRtl: Boolean,
     val startMs: Long?,
-    val endMs: Long?
+    val endMs: Long?,
+    val layoutResult: TextLayoutResult? = null
 )
 
 /**
@@ -61,7 +66,10 @@ internal data class PlacedWordBlock(
     val endMs: Long?,
     val sustainEligible: Boolean,
     val rubyRuns: List<PlacedAnnotationRun> = emptyList(),
-    val inlinePronunciationRuns: List<PlacedAnnotationRun> = emptyList()
+    val inlinePronunciationRuns: List<PlacedAnnotationRun> = emptyList(),
+    val layoutResult: TextLayoutResult? = null,
+    val seekStartMs: Long = startMs ?: 0L,
+    val sustainEndMs: Long? = if (sustainEligible) endMs else null
 )
 
 /** Single visual row geometry for scroll anchoring, tall-line tracking, static multi-line, and single-line scroll. */
@@ -100,7 +108,7 @@ internal data class VocalLayoutPlan(
         val timedBlocks = blocks.filter { it.startMs != null }
         if (timedBlocks.isEmpty()) {
             val first = rows.first()
-            return first.topPx to first.bottomPx
+            return (primaryTopPx + first.topPx) to (primaryTopPx + first.bottomPx)
         }
         val activeBlock = timedBlocks.firstOrNull { block ->
             val start = block.startMs ?: return@firstOrNull false
@@ -109,7 +117,7 @@ internal data class VocalLayoutPlan(
         } ?: timedBlocks.lastOrNull { (it.startMs ?: Long.MAX_VALUE) <= positionMs }
             ?: timedBlocks.first()
         val row = rows.getOrNull(activeBlock.rowIndex) ?: return null
-        return row.topPx to row.bottomPx
+        return (primaryTopPx + row.topPx) to (primaryTopPx + row.bottomPx)
     }
 }
 
@@ -126,7 +134,16 @@ internal class ComposeLyricTextMeasurer(
         cache[key]?.let { return it }
         com.ella.music.player.LyricRenderMetrics.measured()
         val targetStyle = if (rubyStyle != null && style.fontSizeSp <= rubyStyle.fontSize.value + 0.5f) {
-            rubyStyle
+            val tracking = when {
+                text.length >= 5 -> (-0.55).sp
+                text.length >= 4 -> (-0.30).sp
+                else -> (-0.10).sp
+            }
+            if (text.length >= 5) {
+                rubyStyle.copy(fontSize = rubyStyle.fontSize * 0.88f, letterSpacing = tracking)
+            } else {
+                rubyStyle.copy(letterSpacing = tracking)
+            }
         } else {
             baseStyle
         }
@@ -140,7 +157,9 @@ internal class ComposeLyricTextMeasurer(
             widthPx = result.size.width.toFloat(),
             heightPx = result.size.height.toFloat(),
             baselinePx = result.firstBaseline,
-            isRtl = text.isRtlText()
+            isRtl = text.isRtlText(),
+            visibleCenterX = result.visibleTextCenterX(),
+            layoutResult = result
         )
         cache[key] = run
         return run
@@ -240,9 +259,21 @@ internal object LyricLayoutEngine {
         val displayWords = line.toDisplayWords()
         val pronWords = line.toPronunciationWords()
         val alignedInlinePron = if (style.showPronunciation && style.pronunciationAligned &&
-            !line.hasExplicitRuby && displayWords.isNotEmpty() && pronWords.isNotEmpty()
+            displayWords.isNotEmpty() && pronWords.isNotEmpty()
         ) {
             alignedRubyWords(displayWords, pronWords, 25L)
+        } else {
+            null
+        }
+        val fallbackInlineRubies = if (alignedInlinePron == null &&
+            style.showPronunciation && style.pronunciationAligned &&
+            !line.hasExplicitRuby && !line.pronunciation.isNullOrBlank() && displayWords.isNotEmpty()
+        ) {
+            rubiesForTimedWords(
+                words = displayWords,
+                pronunciationWords = pronWords,
+                pronunciation = line.pronunciation.orEmpty()
+            )
         } else {
             null
         }
@@ -259,14 +290,24 @@ internal object LyricLayoutEngine {
                 emptyList()
             }
         }
-        val inlinePronMeasurements = parts.mapIndexed { index, _ ->
+        val inlinePronMeasurements = parts.mapIndexed { index, part ->
             val matched = alignedInlinePron?.getOrNull(index).orEmpty()
             if (matched.isNotEmpty()) {
                 matched.map { word ->
                     word to measurer.measureRun(word.text, rubyMeasuredStyle)
                 }
             } else {
-                emptyList()
+                val fallbackText = fallbackInlineRubies?.getOrNull(index).orEmpty()
+                if (fallbackText.isNotBlank()) {
+                    val synth = com.ella.music.data.model.LyricWord(
+                        text = fallbackText,
+                        startMs = part.startMs ?: line.timeMs,
+                        endMs = part.endMs ?: line.endMs
+                    )
+                    listOf(synth to measurer.measureRun(fallbackText, rubyMeasuredStyle))
+                } else {
+                    emptyList()
+                }
             }
         }
 
@@ -337,11 +378,15 @@ internal object LyricLayoutEngine {
                     bottom = bodyTop + run.heightPx
                 )
 
+                // Center annotations over the visible (non-punctuation/whitespace) glyph center.
+                val anchorCenterX = bodyLeft + run.visibleCenterX
+
                 // Place explicit Ruby runs above the primary word block.
                 val rubyList = rubyMeasurements[partIndex]
                 val placedRuby = if (rubyList.isNotEmpty()) {
                     val totalRubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
-                    var rx = xCursor + (cellWidth - totalRubyW) / 2f
+                    var rx = (anchorCenterX - totalRubyW / 2f)
+                        .coerceIn(xCursor, (xCursor + cellWidth - totalRubyW).coerceAtLeast(xCursor))
                     rubyList.map { (rubyPart, rRun) ->
                         val rTop = yCursor + (maxRubyHeight - rRun.heightPx)
                         val rBounds = Rect(rx, rTop, rx + rRun.widthPx, rTop + rRun.heightPx)
@@ -352,7 +397,8 @@ internal object LyricLayoutEngine {
                             baselinePx = rTop + rRun.baselinePx,
                             isRtl = rRun.isRtl,
                             startMs = rubyPart.startMs,
-                            endMs = rubyPart.endMs
+                            endMs = rubyPart.endMs,
+                            layoutResult = rRun.layoutResult
                         )
                     }
                 } else {
@@ -363,7 +409,8 @@ internal object LyricLayoutEngine {
                 val pronList = inlinePronMeasurements[partIndex]
                 val placedPron = if (pronList.isNotEmpty()) {
                     val totalPronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
-                    var px = xCursor + (cellWidth - totalPronW) / 2f
+                    var px = (anchorCenterX - totalPronW / 2f)
+                        .coerceIn(xCursor, (xCursor + cellWidth - totalPronW).coerceAtLeast(xCursor))
                     val pronBaseTop = if (style.pronunciationBelow) {
                         bodyTop + maxBodyHeight
                     } else {
@@ -378,7 +425,8 @@ internal object LyricLayoutEngine {
                             baselinePx = pronBaseTop + pRun.baselinePx,
                             isRtl = pRun.isRtl,
                             startMs = pWord.startMs,
-                            endMs = pWord.endMs
+                            endMs = pWord.endMs,
+                            layoutResult = pRun.layoutResult
                         )
                     }
                 } else {
@@ -401,7 +449,10 @@ internal object LyricLayoutEngine {
                     endMs = endMs,
                     sustainEligible = sustainEligible,
                     rubyRuns = placedRuby,
-                    inlinePronunciationRuns = placedPron
+                    inlinePronunciationRuns = placedPron,
+                    layoutResult = run.layoutResult,
+                    seekStartMs = startMs ?: line.timeMs,
+                    sustainEndMs = if (sustainEligible) endMs else null
                 )
 
                 if (startMs != null && !line.isOpeningMetadata) {
@@ -446,7 +497,7 @@ internal object LyricLayoutEngine {
             rows = rows,
             blocks = blocks,
             wordTargets = hitTargets,
-            pronunciationInlineAligned = alignedInlinePron != null
+            pronunciationInlineAligned = alignedInlinePron != null || fallbackInlineRubies != null
         )
     }
 

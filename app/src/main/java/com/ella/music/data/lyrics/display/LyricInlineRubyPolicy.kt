@@ -26,8 +26,19 @@ internal fun resolvePronunciationPlacement(
     if (!showPronunciation || trimmedPronunciation.isBlank()) {
         return PronunciationPlacement.NONE
     }
-    if (hasExplicitRuby || !allowInlineRuby) {
+    if (!allowInlineRuby) {
         return PronunciationPlacement.SEPARATE_ROW
+    }
+
+    if (hasExplicitRuby) {
+        // Allow dual-layer display (explicit Ruby + inline aligned transliteration) when word-level
+        // binding is reliable; fall back to a separate row only for lines that cannot bind cleanly.
+        if (primaryWords.isEmpty() || pronunciationWords.isEmpty() ||
+            !canReliablyAlignPronunciationWords(primaryWords, pronunciationWords)
+        ) {
+            return PronunciationPlacement.SEPARATE_ROW
+        }
+        return PronunciationPlacement.INLINE_RUBY
     }
 
     val annotatableBase = baseText.needsPhoneticAnnotation()

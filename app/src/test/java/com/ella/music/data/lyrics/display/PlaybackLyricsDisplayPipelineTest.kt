@@ -70,10 +70,15 @@ class PlaybackLyricsDisplayPipelineTest {
         val rubyWord = line.words.first { it.text == "歌" }
         assertEquals("うた", rubyWord.ruby.joinToString("") { it.text })
 
-        // When explicit ruby exists, transliteration MUST remain a separate row (never inline above words)
+        // When inline transliteration is enabled and word-level binding is reliable, allow dual-layer
+        // display alongside explicit Ruby; when inline is disabled, keep transliteration as a separate row.
+        assertEquals(
+            PronunciationPlacement.INLINE_RUBY,
+            resolvePronunciationPlacement(line, showPronunciation = true, allowInlineRuby = true)
+        )
         assertEquals(
             PronunciationPlacement.SEPARATE_ROW,
-            resolvePronunciationPlacement(line, showPronunciation = true)
+            resolvePronunciationPlacement(line, showPronunciation = true, allowInlineRuby = false)
         )
     }
 
