@@ -2245,13 +2245,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setLyricSourceMode(mode: Int) {
         viewModelScope.launch {
             _preferTtmlLyrics.value = null
-            currentSong.value?.lyricIdentityKey()?.let { key ->
-                PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(key, null))
-            }
-            settingsManager.setLyricSourceMode(mode)
-            lyricSourceMode = mode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
-            appliedLyricSourceMode = lyricSourceMode
-            currentSong.value?.let { reloadLyrics(it, force = true) }
+            val safeMode = applyLyricSourceModeChange(
+                mode = mode,
+                currentSong = currentSong.value,
+                serviceOnline = PlaybackClockSource.snapshot != null,
+                writeSourceMode = { settingsManager.setLyricSourceMode(it) },
+                reloadOffline = { reloadLyrics(it, force = true) }
+            )
+            lyricSourceMode = safeMode
+            appliedLyricSourceMode = safeMode
         }
     }
 
@@ -2803,4 +2805,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         lyriconBridge.destroy()
         playerManager.disconnect()
     }
+}
+
+internal suspend fun applyLyricSourceModeChange(
+    mode: Int,
+    currentSong: Song?,
+    serviceOnline: Boolean,
+    writeSourceMode: suspend (Int) -> Unit,
+    clearOverrideIfPresent: (String) -> Unit = { key ->
+        if (key in PlaybackLyricStore.formatOverrides.value) {
+            PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(key, null))
+        }
+    },
+    reloadOffline: suspend (Song) -> Unit
+): Int {
+    val safeMode = mode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
+    currentSong?.lyricIdentityKey()?.let { key ->
+        if (serviceOnline) {
+            clearOverrideIfPresent(key)
+        } else {
+            PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(key, null))
+        }
+    }
+    writeSourceMode(safeMode)
+    if (!serviceOnline && currentSong != null) {
+        reloadOffline(currentSong)
+    }
+    return safeMode
 }
