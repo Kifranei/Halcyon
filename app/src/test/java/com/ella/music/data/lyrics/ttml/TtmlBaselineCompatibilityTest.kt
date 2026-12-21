@@ -46,6 +46,51 @@ class TtmlBaselineCompatibilityTest {
         assertEquals("ah", line.text)
         assertEquals(1_000L, line.timeMs)
         assertEquals(4_000L, line.endMs)
+        assertEquals(4_000L, line.sourceEndMs)
+
+        // With explicit 250s song duration, pure background paragraph still ends at 4000ms.
+        val withDuration = com.ella.music.data.lyrics.display.preparePlaybackLyrics(
+            com.ella.music.data.lyrics.LyricDocumentLoader.load(xml, com.ella.music.data.lyrics.document.LyricSource.InMemory)!!,
+            song = com.ella.music.data.model.Song(
+                id = 1L,
+                title = "Pure Bg",
+                artist = "Artist",
+                album = "Album",
+                duration = 250_000L,
+                path = "/music/bg.flac",
+                fileName = "bg.flac",
+                albumId = 1L
+            )
+        ).lines.single()
+        assertEquals(4_000L, withDuration.endMs)
+        assertEquals(4_000L, withDuration.sourceEndMs)
+
+        // When followed by another lyric, pure background paragraph still ends at 4000ms.
+        val withNextXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <body>
+                <div>
+                  <p itunes:key="bg-2" begin="1s" end="4s"><span ttm:role="x-bg">(ah)</span></p>
+                  <p itunes:key="L2" begin="10s" end="14s">Next line</p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+        val withNext = com.ella.music.data.lyrics.display.preparePlaybackLyrics(
+            com.ella.music.data.lyrics.LyricDocumentLoader.load(withNextXml, com.ella.music.data.lyrics.document.LyricSource.InMemory)!!,
+            song = com.ella.music.data.model.Song(
+                id = 2L,
+                title = "Pure Bg Next",
+                artist = "Artist",
+                album = "Album",
+                duration = 250_000L,
+                path = "/music/bg2.flac",
+                fileName = "bg2.flac",
+                albumId = 1L
+            )
+        ).lines
+        assertEquals(4_000L, withNext.first().endMs)
+        assertEquals(4_000L, withNext.first().sourceEndMs)
     }
 
     @Test

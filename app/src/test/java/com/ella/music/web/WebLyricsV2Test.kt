@@ -120,6 +120,27 @@ class WebLyricsV2Test {
         assertEquals(3_000, pronWords.single().jsonObject["endMs"]!!.jsonPrimitive.int)
     }
 
+    @Test fun pureBackgroundParagraphPreservesExplicitParagraphEndInWebV2() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body>
+                <div>
+                  <p begin="1s" end="4s"><span ttm:role="x-bg">(ah)</span></p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        for (duration in listOf(null, 250_000L)) {
+            val json = Json.parseToJsonElement(buildWebLyricsV2Json(loaded.document, songDurationMs = duration)).jsonObject
+            val line = json["lines"]!!.jsonArray.single().jsonObject
+            assertEquals("background", line["role"]!!.jsonPrimitive.content)
+            assertEquals(1_000, line["timeMs"]!!.jsonPrimitive.int)
+            assertEquals(4_000, line["endMs"]!!.jsonPrimitive.int)
+            assertEquals(4_000, line["sourceEndMs"]!!.jsonPrimitive.int)
+        }
+    }
+
     @Test fun missingDocumentHasVersionedEmptyPayload() {
         val json = Json.parseToJsonElement(buildWebLyricsV2Json(null as LyricDocument?)).jsonObject
         assertEquals(2, json["version"]!!.jsonPrimitive.int)

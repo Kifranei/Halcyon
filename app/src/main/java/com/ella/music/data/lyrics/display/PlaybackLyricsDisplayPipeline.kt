@@ -413,7 +413,8 @@ private fun projectTtmlVocals(
         }
 
         fun projectOne(vocal: Vocal, vocalIndex: Int, isBackground: Boolean): LyricLine? {
-            val effectiveEnd = vocal.endMs ?: lineEnd
+            val inheritsParagraphBounds = !isBackground || docLine.primary == null
+            val effectiveEnd = vocal.endMs ?: if (inheritsParagraphBounds) lineEnd else null
             val rawText = vocal.fullText()
             val cleanedText = if (isBackground) {
                 rawText.removeOuterParentheses().cleanLyricText()
@@ -432,7 +433,7 @@ private fun projectTtmlVocals(
                 vocal.transliterations.flatMap { it.parts }.mapNotNull { it.startMs }.minOrNull(),
                 vocal.translations.flatMap { it.parts }.mapNotNull { it.startMs }.minOrNull()
             ).minOrNull()
-            val explicitStart = vocal.startMs ?: if (!isBackground) docLine.startMs else null
+            val explicitStart = vocal.startMs ?: if (inheritsParagraphBounds) docLine.startMs else null
             val rawStartMs = when {
                 explicitStart != null && childMinStart != null -> minOf(explicitStart, childMinStart)
                 explicitStart != null -> explicitStart
@@ -478,7 +479,7 @@ private fun projectTtmlVocals(
             }
 
             val rawSourceStart = if (document.isPlainTextFallback) null else rawStartMs
-            val rawSourceEnd = if (document.isPlainTextFallback) null else (vocal.endMs ?: if (!isBackground) docLine.endMs else null)
+            val rawSourceEnd = if (document.isPlainTextFallback) null else (vocal.endMs ?: if (inheritsParagraphBounds) docLine.endMs else null)
             val shiftedStart = shiftFileOffset(rawStartMs, fileOffsetMs)
             val shiftedSourceEnd = shiftFileOffset(rawSourceEnd, fileOffsetMs)
             val hasTiming = !document.isPlainTextFallback && (rawStartMs != null || parts.any { it.startMs != null })

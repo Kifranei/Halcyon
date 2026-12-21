@@ -117,7 +117,7 @@ class PlaybackLyricsDisplayPipelineTest {
                 itunes:timing="Word">
               <body>
                 <div>
-                  <p begin="00:01.000" end="00:04.000" itunes:key="L1">
+                  <p begin="00:02.000" end="00:04.000" itunes:key="L1">
                     <span ttm:role="x-bg" begin="00:01.000" end="00:02.000">
                       <span begin="00:01.000" end="00:02.000">(Ooh)</span>
                     </span>
@@ -183,7 +183,7 @@ class PlaybackLyricsDisplayPipelineTest {
                 itunes:timing="Word">
               <body>
                 <div>
-                  <p begin="00:01.000" end="00:06.000" itunes:key="L1">
+                  <p begin="00:02.000" end="00:04.000" itunes:key="L1">
                     <span ttm:role="x-bg" begin="00:01.000" end="00:02.000">
                       <span begin="00:01.000" end="00:02.000">(Before)</span>
                     </span>
@@ -212,6 +212,35 @@ class PlaybackLyricsDisplayPipelineTest {
         assertEquals("After", prepared.lines[2].text)
         assertEquals(4_500L, prepared.lines[2].timeMs)
         assertEquals(GroupBackgroundMode.INDEPENDENT_MULTI, prepared.groups.single().backgroundMode)
+    }
+
+    @Test
+    fun primaryKeepsParagraphBeginWhenFirstWordStartsLater() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml"
+                xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+                xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+                itunes:timing="Word">
+              <body>
+                <div>
+                  <p begin="00:01.000" end="00:04.000" itunes:key="L1">
+                    <span ttm:role="x-bg" begin="00:01.000" end="00:02.000">
+                      <span begin="00:01.000" end="00:02.000">(Ooh)</span>
+                    </span>
+                    <span begin="00:02.000" end="00:04.000">Main line</span>
+                  </p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+
+        val prepared = preparePlaybackLyrics(loadTtml(ttml))
+        val primary = prepared.lines.single { it.role == VocalRole.PRIMARY }
+        val bg = prepared.lines.single { it.role == VocalRole.BACKGROUND }
+        assertEquals(1_000L, primary.timeMs)
+        assertEquals(1_000L, bg.timeMs)
+        assertEquals(2_000L, primary.parts.first().startMs)
+        assertEquals(4_000L, primary.endMs)
     }
 
     @Test
