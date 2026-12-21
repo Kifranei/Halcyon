@@ -153,8 +153,10 @@ internal class ServicePlaybackClock(
     private var allowStationary = false
     private var requestId = 0L
     private var seekState = SeekState.IDLE
-    private var target: Long? = null
+    private var seekTarget: Long? = null
     private var seekIssuedAtMs = 0L
+    private var seekOriginPosition: Long? = null
+    private var seekOriginSpeed: Float = 1f
     private var seekConfirmedPosition: Long? = null
     private var seekConfirmedSequence = 0L
     private var lastPosition: Long? = null
@@ -220,8 +222,10 @@ internal class ServicePlaybackClock(
         mediaId = player.currentMediaItem?.mediaId
         instance = identities.incrementAndGet()
         requestId = 0L
-        target = null
+        seekTarget = null
         seekState = SeekState.IDLE
+        seekOriginPosition = null
+        seekOriginSpeed = 1f
         seekConfirmedPosition = null
         seekConfirmedSequence = 0L
         allowStationary = false
@@ -239,8 +243,10 @@ internal class ServicePlaybackClock(
     fun externalSeek() {
         cancelSeekFallbackTimer()
         requestId = 0L
-        target = null
+        seekTarget = null
         seekState = SeekState.IDLE
+        seekOriginPosition = null
+        seekOriginSpeed = 1f
         seekConfirmedPosition = null
         seekConfirmedSequence = 0L
         allowStationary = false
@@ -255,8 +261,11 @@ internal class ServicePlaybackClock(
         handledRequests[caller] = id
         requestId = id
         val clampedTarget = positionMs.coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
-        target = clampedTarget
-        allowStationary = abs(player.currentPosition - clampedTarget) <= 1L
+        val originPos = player.currentPosition.coerceAtLeast(0L)
+        seekTarget = clampedTarget
+        seekOriginPosition = originPos
+        seekOriginSpeed = player.playbackParameters.speed.coerceAtLeast(0f)
+        allowStationary = abs(originPos - clampedTarget) <= 1L
         seekState = SeekState.PENDING
         seekIssuedAtMs = clockMs()
         seekConfirmedPosition = null
@@ -316,16 +325,25 @@ internal class ServicePlaybackClock(
         val trusted = currentProbe == null || (sinkAge != null && sinkAge <= PlaybackClock.MAX_EXTRAPOLATION_MS)
 
         if (evaluatePendingSeek && seekState == SeekState.PENDING) {
-            val seekTarget = target ?: position
+            val targetMs = seekTarget ?: position
             val buffering = state.second
             val timedOut = now - seekIssuedAtMs >= PlaybackClock.SEEK_TIMEOUT_MS
+            val isSeekToEnd = player.duration > 0L && targetMs >= player.duration
             val atEnd = player.playbackState == Player.STATE_ENDED ||
-                (seekTarget >= player.duration && player.duration > 0L && abs(position - seekTarget) <= 250L)
+                (isSeekToEnd && abs(position - targetMs) <= 250L)
+            val origin = seekOriginPosition
+            val elapsedSinceSeek = (now - seekIssuedAtMs).coerceAtLeast(0L)
+            val stillOnOldTrack = currentProbe == null &&
+                origin != null &&
+                abs(targetMs - origin) > 250L &&
+                position >= origin - 50L &&
+                position <= origin + (elapsedSinceSeek * seekOriginSpeed).toLong() + 250L &&
+                abs(position - targetMs) > 250L
             if (atEnd) {
                 seekState = SeekState.SETTLED
                 cancelSeekFallbackTimer()
             } else if (!player.playWhenReady) {
-                if (!buffering && (abs(position - seekTarget) <= 250L || freshSample != null || timedOut)) {
+                if (!buffering && (abs(position - targetMs) <= 250L || freshSample != null || timedOut)) {
                     seekState = SeekState.SETTLED
                     cancelSeekFallbackTimer()
                 }
@@ -333,14 +351,19 @@ internal class ServicePlaybackClock(
                 if (trusted) {
                     val prevConfirmed = seekConfirmedPosition
                     val seq = after?.sequence ?: 0L
-                    if (prevConfirmed == null) {
-                        seekConfirmedPosition = position
-                        seekConfirmedSequence = seq
-                        if (allowStationary || timedOut) {
+                    if (stillOnOldTrack) {
+                        if (timedOut) {
                             seekState = SeekState.SETTLED
                             cancelSeekFallbackTimer()
                         }
-                    } else if (position < prevConfirmed && abs(position - seekTarget) < abs(prevConfirmed - seekTarget)) {
+                    } else if (prevConfirmed == null) {
+                        seekConfirmedPosition = position
+                        seekConfirmedSequence = seq
+                        if ((!isSeekToEnd && allowStationary) || timedOut) {
+                            seekState = SeekState.SETTLED
+                            cancelSeekFallbackTimer()
+                        }
+                    } else if (position < prevConfirmed && abs(position - targetMs) < abs(prevConfirmed - targetMs)) {
                         // Async/remote seek landed closer to target after an initial stale pre-seek read;
                         // re-anchor confirmation to the landed position so the next forward tick settles immediately.
                         seekConfirmedPosition = position
@@ -349,7 +372,7 @@ internal class ServicePlaybackClock(
                             seekState = SeekState.SETTLED
                             cancelSeekFallbackTimer()
                         }
-                    } else if (position > prevConfirmed && (currentProbe == null || seq > seekConfirmedSequence)) {
+                    } else if (!isSeekToEnd && position > prevConfirmed && (currentProbe == null || seq > seekConfirmedSequence)) {
                         seekState = SeekState.SETTLED
                         cancelSeekFallbackTimer()
                     } else if (timedOut) {
@@ -382,7 +405,7 @@ internal class ServicePlaybackClock(
             probeTrusted = trusted,
             canExtrapolate = trusted && seekState != SeekState.PENDING,
             seekRequestId = requestId,
-            seekTargetMs = target,
+            seekTargetMs = seekTarget,
             seekState = seekState,
             sinkSequence = after?.sequence ?: 0L,
             sinkAgeMs = sinkAge,

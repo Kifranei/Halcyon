@@ -243,6 +243,114 @@ class ServicePlaybackClockTest {
         }
     }
 
+    @Test fun probelessAsyncBackwardSeekIgnoresOldTrackForwardAdvanceUntilTargetLands() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val player = TestPlayer(
+            playWhenReady = true,
+            playbackState = Player.STATE_READY,
+            initialPosMs = 92_000L,
+            durationUs = 100_000_000L,
+            deferSeekPositionUpdate = true
+        )
+        val clock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { null },
+            outputIdentity = { player },
+            clockMs = { nowMs },
+            onPublish = { published += it },
+            scheduleFallback = { _, _ -> },
+            cancelFallback = {},
+            checkLooper = false
+        )
+        try {
+            val instance = published.last().instance
+            published.clear()
+
+            assertTrue(clock.seek(1, instance, 1, 2_000L))
+            assertTrue(published.all { it.seekState == SeekState.PENDING && !it.canExtrapolate })
+
+            // Old pre-seek position continues advancing forward (92000 -> 92100) before remote seek arrives.
+            nowMs += 100L
+            player.setPosition(92_100L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+
+            // Remote seek lands at target (2000ms); anchors confirmation while staying PENDING until forward advance.
+            nowMs += 50L
+            player.setPosition(2_000L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+
+            // First forward tick after landing (2000 -> 2080) settles immediately.
+            nowMs += 80L
+            player.setPosition(2_080L)
+            clock.publish()
+            assertEquals(SeekState.SETTLED, published.last().seekState)
+            assertTrue(published.last().canExtrapolate)
+            assertEquals(2_080L, published.last().positionMs)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun probelessAsyncSeekToSongEndIgnoresOldTrackForwardAdvanceUntilEndLands() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val player = TestPlayer(
+            playWhenReady = true,
+            playbackState = Player.STATE_READY,
+            initialPosMs = 2_000L,
+            durationUs = 100_000_000L,
+            deferSeekPositionUpdate = true
+        )
+        val clock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { null },
+            outputIdentity = { player },
+            clockMs = { nowMs },
+            onPublish = { published += it },
+            scheduleFallback = { _, _ -> },
+            cancelFallback = {},
+            checkLooper = false
+        )
+        try {
+            val instance = published.last().instance
+            published.clear()
+
+            assertTrue(clock.seek(1, instance, 1, 100_000L))
+            assertTrue(published.all { it.seekState == SeekState.PENDING && !it.canExtrapolate })
+
+            // Old position advances forward (2000 -> 2100) while player is still READY.
+            nowMs += 100L
+            player.setPosition(2_100L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+
+            // Mid-flight jump not yet at song end (e.g. 99000ms, STATE_READY) still stays PENDING.
+            nowMs += 50L
+            player.setPosition(99_000L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            nowMs += 50L
+            player.setPosition(99_100L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+
+            // Actual landing at end (100000ms) settles cleanly.
+            nowMs += 50L
+            player.setPosition(100_000L)
+            clock.publish()
+            assertEquals(SeekState.SETTLED, published.last().seekState)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
     private class TestPlayer(
         playWhenReady: Boolean = false,
         playbackState: Int = Player.STATE_READY,
