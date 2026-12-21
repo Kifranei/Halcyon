@@ -230,6 +230,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     @OptIn(UnstableApi::class)
+    @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
@@ -516,7 +517,6 @@ class PlaybackService : MediaLibraryService() {
             outputIdentity = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) sessionPlayer else audibleLyricPlayer() },
             currentPlayer = ::audibleLyricPlayer
         )
-        @OptIn(ExperimentalCoroutinesApi::class)
         serviceScope.launch {
             val baseOptions = combine(
                 PlaybackClockSource.snapshots.map { it?.instance to lyricClock?.currentMediaItem()?.toSongFromMediaItemExtras()?.lyricIdentityKey() }.distinctUntilChanged(),

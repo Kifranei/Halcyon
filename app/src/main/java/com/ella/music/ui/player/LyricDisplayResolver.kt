@@ -71,8 +71,9 @@ internal class LyricDisplayIndex(
                 val singleBg = group.backgroundIndices.singleOrNull()
                 if (singleBg != null && singleBg in lines.indices) {
                     expandableBgSet += singleBg
-                    if (group.primaryIndex >= 0 && group.primaryIndex in lines.indices) {
-                        companionMap[group.primaryIndex] = singleBg
+                    val primaryIndex = group.primaryIndex
+                    if (primaryIndex != null && primaryIndex in lines.indices) {
+                        companionMap[primaryIndex] = singleBg
                     }
                 }
             }

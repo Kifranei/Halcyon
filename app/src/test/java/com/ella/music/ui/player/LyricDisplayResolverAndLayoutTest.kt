@@ -258,7 +258,7 @@ class LyricDisplayResolverAndLayoutTest {
             text = "この歌",
             parts = parts,
             hasExplicitWordTiming = true,
-            transliterationTrack = pronTrack
+            pronunciationTrack = pronTrack
         )
         val aboveStyle = LyricRenderStyle(
             primarySizeSp = 20f,

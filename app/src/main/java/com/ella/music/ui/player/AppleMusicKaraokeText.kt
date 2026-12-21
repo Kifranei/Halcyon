@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.VocalRole
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -422,8 +423,8 @@ internal fun TimedLyricText(
             text = text,
             parts = parts,
             hasExplicitWordTiming = sourceWords.isNotEmpty(),
-            transliterationTrack = pronTrack,
-            isOpeningMetadata = isOpeningMetadata
+            pronunciationTrack = pronTrack,
+            role = if (isOpeningMetadata) VocalRole.OPENING_METADATA else VocalRole.PRIMARY
         )
     }
 
