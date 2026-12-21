@@ -438,9 +438,10 @@ private fun projectTtmlVocals(
                 explicitStart != null && childMinStart != null -> minOf(explicitStart, childMinStart)
                 explicitStart != null -> explicitStart
                 childMinStart != null -> childMinStart
-                else -> docLine.startMs
+                else -> null
             }
-            if (!document.isPlainTextFallback && !includeUntimed && rawStartMs == null) return null
+            val playbackStartMs = rawStartMs ?: docLine.startMs
+            if (!document.isPlainTextFallback && !includeUntimed && playbackStartMs == null) return null
 
             val displayText = if (
                 !isBackground &&
@@ -456,11 +457,11 @@ private fun projectTtmlVocals(
             }
 
             val hasExplicitRuby = vocal.hasRuby()
-            val displayWords = if (rawStartMs != null && !document.isPlainTextFallback) {
+            val displayWords = if (playbackStartMs != null && !document.isPlainTextFallback) {
                 buildTtmlDisplayWords(
                     sourceWords = sourceWords,
                     lineText = displayText,
-                    lineStart = rawStartMs,
+                    lineStart = playbackStartMs,
                     lineEnd = effectiveEnd,
                     forceLineTiming = forceLineTiming,
                     preserveSingleRubyUnit = hasExplicitRuby
@@ -480,9 +481,9 @@ private fun projectTtmlVocals(
 
             val rawSourceStart = if (document.isPlainTextFallback) null else rawStartMs
             val rawSourceEnd = if (document.isPlainTextFallback) null else (vocal.endMs ?: if (inheritsParagraphBounds) docLine.endMs else null)
-            val shiftedStart = shiftFileOffset(rawStartMs, fileOffsetMs)
+            val shiftedStart = shiftFileOffset(playbackStartMs, fileOffsetMs)
             val shiftedSourceEnd = shiftFileOffset(rawSourceEnd, fileOffsetMs)
-            val hasTiming = !document.isPlainTextFallback && (rawStartMs != null || parts.any { it.startMs != null })
+            val hasTiming = !document.isPlainTextFallback && (playbackStartMs != null || parts.any { it.startMs != null })
             val timeMs = shiftedStart ?: 0L
             val resolvedEnd = (shiftedSourceEnd ?: (timeMs + 4_000L)).coerceAtLeast(timeMs + 1L)
 

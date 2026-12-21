@@ -141,6 +141,49 @@ class WebLyricsV2Test {
         }
     }
 
+    @Test fun ttmlBackgroundMatrixMatchesPureBoundsAndNullMixedSourceStartInWebV2() {
+        fun bgLine(lead: String, bgInner: String): JsonObject {
+            val ttml = """
+                <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                  <body><div>
+                    <p begin="1s" end="4s">$lead<span ttm:role="x-bg">$bgInner</span></p>
+                    <p begin="7s">Next</p>
+                  </div></body>
+                </tt>
+            """.trimIndent()
+            val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+            val json = Json.parseToJsonElement(buildWebLyricsV2Json(loaded.document, songDurationMs = 250_000L)).jsonObject
+            return json["lines"]!!.jsonArray.map { it.jsonObject }.single { it["role"]!!.jsonPrimitive.content == "background" }
+        }
+
+        val pureUntimed = bgLine("", "(ah)")
+        assertEquals(1_000, pureUntimed["sourceStartMs"]!!.jsonPrimitive.int)
+        assertEquals(4_000, pureUntimed["sourceEndMs"]!!.jsonPrimitive.int)
+        assertEquals(1_000, pureUntimed["timeMs"]!!.jsonPrimitive.int)
+        assertEquals(4_000, pureUntimed["endMs"]!!.jsonPrimitive.int)
+
+        val pureTimed = bgLine("", "<span begin=\"2s\" end=\"3s\">ah</span>")
+        assertEquals(1_000, pureTimed["sourceStartMs"]!!.jsonPrimitive.int)
+        assertEquals(4_000, pureTimed["sourceEndMs"]!!.jsonPrimitive.int)
+        assertEquals(1_000, pureTimed["timeMs"]!!.jsonPrimitive.int)
+        assertEquals(4_000, pureTimed["endMs"]!!.jsonPrimitive.int)
+        assertEquals(2_000, pureTimed["words"]!!.jsonArray.single().jsonObject["sourceStartMs"]!!.jsonPrimitive.int)
+        assertEquals(3_000, pureTimed["words"]!!.jsonArray.single().jsonObject["sourceEndMs"]!!.jsonPrimitive.int)
+
+        val mixedUntimed = bgLine("Lead", "(ah)")
+        assertEquals(JsonNull, mixedUntimed["sourceStartMs"])
+        assertEquals(JsonNull, mixedUntimed["sourceEndMs"])
+        assertEquals(1_000, mixedUntimed["timeMs"]!!.jsonPrimitive.int)
+        assertEquals(4_000, mixedUntimed["endMs"]!!.jsonPrimitive.int)
+        assertTrue(mixedUntimed["inferredEnd"]!!.jsonPrimitive.boolean)
+
+        val mixedTimed = bgLine("Lead", "<span begin=\"2s\" end=\"3s\">ah</span>")
+        assertEquals(2_000, mixedTimed["sourceStartMs"]!!.jsonPrimitive.int)
+        assertEquals(3_000, mixedTimed["sourceEndMs"]!!.jsonPrimitive.int)
+        assertEquals(2_000, mixedTimed["timeMs"]!!.jsonPrimitive.int)
+        assertEquals(3_000, mixedTimed["endMs"]!!.jsonPrimitive.int)
+    }
+
     @Test fun missingDocumentHasVersionedEmptyPayload() {
         val json = Json.parseToJsonElement(buildWebLyricsV2Json(null as LyricDocument?)).jsonObject
         assertEquals(2, json["version"]!!.jsonPrimitive.int)

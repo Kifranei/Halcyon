@@ -143,6 +143,18 @@ internal object TtmlReader {
                 null
             }
 
+            val isPureBackgroundParagraph = primaryVocal == null
+            backgrounds.forEach { bg ->
+                val resolvedStart = bg.startMs
+                    ?: (if (isPureBackgroundParagraph) explicitStart else null)
+                    ?: bg.units.mapNotNull { it.startMs }.minOrNull()
+                val resolvedEnd = bg.endMs
+                    ?: (if (isPureBackgroundParagraph) explicitEnd else null)
+                    ?: deriveVocalEndMs(null, bg.units)
+                bg.startMs = resolvedStart
+                bg.endMs = resolvedEnd
+            }
+
             val effectiveStart = explicitStart
                 ?: primaryVocal?.startMs
                 ?: primaryVocal?.units?.mapNotNull { it.startMs }?.minOrNull()
@@ -616,15 +628,14 @@ internal object TtmlReader {
                             )
                             val trimmedBgUnits = trimOuterFormattingUnits(bgUnits)
                             if (trimmedBgUnits.any { !it.isLineBreak && it.text.isNotBlank() }) {
-                                val bgStart = child.timeAttr("begin", clock)
-                                    ?: trimmedBgUnits.mapNotNull { it.startMs }.minOrNull()
-                                val bgEnd = deriveVocalEndMs(child.timeAttr("end", clock), trimmedBgUnits)
+                                // Keep only x-bg's own explicit endpoints here; fallback to <p> bounds
+                                // (pure background paragraph) or child word times is resolved once <p> finishes.
                                 backgrounds += MutableVocal(
                                     id = bgId,
                                     sourceXmlId = bgXmlId,
                                     agentIds = bgAgents,
-                                    startMs = bgStart,
-                                    endMs = bgEnd,
+                                    startMs = child.timeAttr("begin", clock),
+                                    endMs = child.timeAttr("end", clock),
                                     units = trimmedBgUnits,
                                     translations = bgInlineTr,
                                     transliterations = aggregateInlineTransliterations(bgInlineRo)
@@ -946,8 +957,8 @@ internal object TtmlReader {
         val id: String,
         val sourceXmlId: String?,
         val agentIds: List<String>,
-        val startMs: Long?,
-        val endMs: Long?,
+        var startMs: Long?,
+        var endMs: Long?,
         val units: List<TextUnit>,
         val translations: MutableList<CompanionTrack>,
         val transliterations: MutableList<CompanionTrack>

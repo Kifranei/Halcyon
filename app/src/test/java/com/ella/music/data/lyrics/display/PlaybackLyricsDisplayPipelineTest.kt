@@ -332,4 +332,70 @@ class PlaybackLyricsDisplayPipelineTest {
         assertEquals(null, activeAt6800[2])
         assertEquals(true, activeAt6800[3]?.backgroundActive)
     }
+
+    @Test
+    fun ttmlBackgroundMatrixPreservesPureBoundsAndNullMixedSourceStart() {
+        fun prepare(lead: String, bgInner: String) = preparePlaybackLyrics(
+            loadTtml(
+                """
+                <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                  <body><div>
+                    <p begin="1s" end="4s">$lead<span ttm:role="x-bg">$bgInner</span></p>
+                    <p begin="7s">Next</p>
+                  </div></body>
+                </tt>
+                """.trimIndent()
+            ),
+            song = com.ella.music.data.model.Song(
+                id = 10L,
+                title = "Matrix",
+                artist = "Artist",
+                album = "Album",
+                duration = 250_000L,
+                path = "/music/matrix.flac",
+                fileName = "matrix.flac",
+                albumId = 1L
+            )
+        )
+
+        // 1. Pure bg, untimed text
+        val p1 = prepare("", "(ah)")
+        val bg1 = p1.lines.first()
+        assertEquals(1_000L, bg1.sourceStartMs)
+        assertEquals(4_000L, bg1.sourceEndMs)
+        assertEquals(1_000L, bg1.timeMs)
+        assertEquals(4_000L, bg1.endMs)
+        assertEquals(setOf(0), p1.timeline.frameAt(1_500L).singing)
+
+        // 2. Pure bg, timed words 2s..3s -> vocal spans 1s..4s, word stays 2s..3s
+        val p2 = prepare("", "<span begin=\"2s\" end=\"3s\">ah</span>")
+        val bg2 = p2.lines.first()
+        assertEquals(1_000L, bg2.sourceStartMs)
+        assertEquals(4_000L, bg2.sourceEndMs)
+        assertEquals(1_000L, bg2.timeMs)
+        assertEquals(4_000L, bg2.endMs)
+        assertEquals(2_000L, bg2.parts.single().sourceStartMs)
+        assertEquals(3_000L, bg2.parts.single().sourceEndMs)
+        assertEquals(setOf(0), p2.timeline.frameAt(1_500L).singing)
+
+        // 3. Mixed paragraph, untimed background -> sourceStart/End are null, playback estimates 1s..4s
+        val p3 = prepare("Lead", "(ah)")
+        val bg3 = p3.lines.single { it.role == VocalRole.BACKGROUND }
+        assertEquals(null, bg3.sourceStartMs)
+        assertEquals(null, bg3.sourceEndMs)
+        assertEquals(1_000L, bg3.timeMs)
+        assertEquals(4_000L, bg3.endMs)
+        assertTrue(bg3.inferredEnd)
+        assertEquals(setOf(0, 1), p3.timeline.frameAt(1_500L).singing)
+
+        // 4. Mixed paragraph, timed background words 2s..3s -> keeps 2s..3s
+        val p4 = prepare("Lead", "<span begin=\"2s\" end=\"3s\">ah</span>")
+        val bg4 = p4.lines.single { it.role == VocalRole.BACKGROUND }
+        assertEquals(2_000L, bg4.sourceStartMs)
+        assertEquals(3_000L, bg4.sourceEndMs)
+        assertEquals(2_000L, bg4.timeMs)
+        assertEquals(3_000L, bg4.endMs)
+        assertEquals(setOf(0), p4.timeline.frameAt(1_500L).singing)
+        assertEquals(setOf(0, 1), p4.timeline.frameAt(2_500L).singing)
+    }
 }

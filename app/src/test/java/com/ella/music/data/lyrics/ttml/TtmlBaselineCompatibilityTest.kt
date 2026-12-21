@@ -91,6 +91,25 @@ class TtmlBaselineCompatibilityTest {
         ).lines
         assertEquals(4_000L, withNext.first().endMs)
         assertEquals(4_000L, withNext.first().sourceEndMs)
+
+        // Pure background with timed words (2s..3s) still preserves paragraph bounds 1s..4s.
+        val pureTimedXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <body>
+                <div>
+                  <p itunes:key="bg-3" begin="1s" end="4s"><span ttm:role="x-bg"><span begin="2s" end="3s">ah</span></span></p>
+                  <p itunes:key="L2" begin="7s">Next</p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+        val pureTimed = loadAndProjectTtml(pureTimedXml)!!.lyrics.first()
+        assertEquals(1_000L, pureTimed.sourceStartMs)
+        assertEquals(4_000L, pureTimed.sourceEndMs)
+        assertEquals(1_000L, pureTimed.timeMs)
+        assertEquals(4_000L, pureTimed.endMs)
+        assertEquals(2_000L, pureTimed.words.single().startMs)
+        assertEquals(3_000L, pureTimed.words.single().endMs)
     }
 
     @Test
