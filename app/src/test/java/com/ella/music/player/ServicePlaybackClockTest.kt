@@ -164,10 +164,91 @@ class ServicePlaybackClockTest {
         } finally { clock.release(); player.release() }
     }
 
+    @Test fun probelessBackwardSeekSettlesOnFirstForwardAdvanceWithoutWaiting600Ms() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 92_000L, durationUs = 100_000_000L)
+        val clock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { null },
+            outputIdentity = { player },
+            clockMs = { nowMs },
+            onPublish = { published += it },
+            scheduleFallback = { _, _ -> },
+            cancelFallback = {},
+            checkLooper = false
+        )
+        try {
+            val instance = published.last().instance
+            published.clear()
+
+            assertTrue(clock.seek(1, instance, 1, 2_000L))
+            // Pre-seek acceptance snapshot must be PENDING (not SETTLED) and must not capture 92000ms as confirmed position.
+            assertTrue(published.size >= 2)
+            assertEquals(SeekState.PENDING, published.first().seekState)
+            assertFalse(published.first().canExtrapolate)
+            assertEquals(SeekState.PENDING, published.last().seekState)
+
+            // Advancing from 2000 -> 2100 at +100ms (well before 600ms timeout) settles immediately.
+            nowMs += 100L
+            player.setPosition(2_100L)
+            clock.publish()
+            assertEquals(SeekState.SETTLED, published.last().seekState)
+            assertTrue(published.last().canExtrapolate)
+            assertEquals(2_100L, published.last().positionMs)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun probelessSeekToSongEndDoesNotSettleBeforeSeekToOrBeforePositionLands() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val player = TestPlayer(
+            playWhenReady = true,
+            playbackState = Player.STATE_READY,
+            initialPosMs = 2_600L,
+            durationUs = 100_000_000L,
+            deferSeekPositionUpdate = true
+        )
+        val clock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { null },
+            outputIdentity = { player },
+            clockMs = { nowMs },
+            onPublish = { published += it },
+            scheduleFallback = { _, _ -> },
+            cancelFallback = {},
+            checkLooper = false
+        )
+        try {
+            val instance = published.last().instance
+            published.clear()
+
+            assertTrue(clock.seek(1, instance, 1, 100_000L))
+            // Neither the pre-seek nor the post-seek snapshot may settle while player is still at 2600ms / STATE_READY.
+            assertTrue(published.all { it.seekState == SeekState.PENDING })
+            assertTrue(published.all { !it.canExtrapolate })
+
+            // Once playback actually lands at end (or STATE_ENDED), it transitions to SETTLED.
+            nowMs += 80L
+            player.setPosition(100_000L)
+            player.setPlaybackState(Player.STATE_ENDED)
+            clock.publish()
+            assertEquals(SeekState.SETTLED, published.last().seekState)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
     private class TestPlayer(
         playWhenReady: Boolean = false,
         playbackState: Int = Player.STATE_READY,
-        initialPosMs: Long = 1_000L
+        initialPosMs: Long = 1_000L,
+        durationUs: Long = 30_000_000L,
+        private val deferSeekPositionUpdate: Boolean = false
     ) : SimpleBasePlayer(Looper.getMainLooper()) {
         var seeks = 0
         private var state = State.Builder()
@@ -176,7 +257,7 @@ class ServicePlaybackClockTest {
                 listOf(
                     MediaItemData.Builder("song")
                         .setMediaItem(MediaItem.fromUri("file:///song.mp3"))
-                        .setDurationUs(30_000_000)
+                        .setDurationUs(durationUs)
                         .build()
                 )
             )
@@ -200,7 +281,9 @@ class ServicePlaybackClockTest {
 
         override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
             seeks++
-            state = state.buildUpon().setContentPositionMs(positionMs).build()
+            if (!deferSeekPositionUpdate) {
+                state = state.buildUpon().setContentPositionMs(positionMs).build()
+            }
             return Futures.immediateVoidFuture()
         }
 

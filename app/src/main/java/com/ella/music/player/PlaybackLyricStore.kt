@@ -137,3 +137,15 @@ internal object PlaybackLyricStore : PlaybackLyricCoordinator {
         mutableReloadTrigger.value = null to 0L
     }
 }
+
+/**
+ * Selects whether a [PublishedPlaybackLyrics] snapshot matches the currently active song in the UI.
+ * Returns null if the service is offline or the published snapshot belongs to a different song.
+ */
+internal fun selectPublishedLyricsForSong(
+    activeSongKey: String?,
+    published: PublishedPlaybackLyrics
+): PublishedPlaybackLyrics? {
+    if (published.instance <= 0L || activeSongKey == null) return null
+    return published.takeIf { it.songKey == activeSongKey }
+}

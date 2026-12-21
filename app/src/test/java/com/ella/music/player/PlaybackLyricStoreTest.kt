@@ -79,4 +79,38 @@ class PlaybackLyricStoreTest {
         assertEquals("song-1", PlaybackLyricStore.reloadTrigger.value.first)
         assertTrue(PlaybackLyricStore.reloadTrigger.value.second > beforeSeq)
     }
+
+    @Test fun selectPublishedLyricsHandlesServiceSwitchingAheadOfControllerAndReprojection() {
+        val v1 = PlaybackLyricStore.begin(10L, "song-B", loading = true)
+        assertTrue(
+            PlaybackLyricStore.publish(
+                instance = 10L,
+                songKey = "song-B",
+                prepared = PreparedPlaybackLyrics.EMPTY,
+                expectedVersion = v1,
+                preferTtml = true
+            )
+        )
+        // Controller still on song-A: must not apply song-B yet.
+        assertNull(selectPublishedLyricsForSong("song-A", PlaybackLyricStore.state.value))
+        // Once controller catches up to song-B, combined emission matches immediately with preferTtml=true preserved.
+        val matched = selectPublishedLyricsForSong("song-B", PlaybackLyricStore.state.value)
+        assertNotNull(matched)
+        assertEquals("song-B", matched!!.songKey)
+        assertEquals(true, matched.preferTtml)
+
+        // Stage-2 reprojection (e.g. offset or duration update) bumps version without setting loading=true.
+        val reprojVersion = PlaybackLyricStore.begin(10L, "song-B", loading = false)
+        assertFalse(PlaybackLyricStore.state.value.loading)
+        assertTrue(
+            PlaybackLyricStore.publish(
+                instance = 10L,
+                songKey = "song-B",
+                prepared = PreparedPlaybackLyrics.EMPTY,
+                expectedVersion = reprojVersion,
+                preferTtml = true
+            )
+        )
+        assertEquals(true, PlaybackLyricStore.state.value.preferTtml)
+    }
 }

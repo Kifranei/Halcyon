@@ -841,23 +841,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun isServiceLyricCoordinatorOnline(): Boolean =
+        PlaybackClockSource.snapshot != null || PlaybackLyricStore.state.value.instance > 0L
+
     private fun initServiceLyricCoordinator() {
         viewModelScope.launch {
-            PlaybackLyricStore.state.collect { published ->
-                if (published.instance <= 0L) return@collect
-                val activeSong = currentSong.value
+            combine(playerManager.currentSong, PlaybackLyricStore.state) { activeSong, published ->
+                activeSong to published
+            }.collect { (activeSong, published) ->
                 val expectedKey = activeSong?.lyricIdentityKey()
-                if (published.songKey != null && expectedKey != null && published.songKey != expectedKey) {
-                    return@collect
-                }
-                _lyricsLoading.value = published.loading
-                if (published.loading) return@collect
-                _lyricFormatAvailability.value = published.formatAvailability
-                _preferTtmlLyrics.value = published.preferTtml
-                _loadedLyrics.value = published.loaded
-                _preparedLyrics.value = published.prepared
-                _lyricsSongKey.value = published.songKey
-                loadedLyricSongKey = published.songKey
+                val matched = com.ella.music.player.selectPublishedLyricsForSong(expectedKey, published)
+                    ?: return@collect
+                // Service is authoritative for this song; invalidate any in-flight offline load.
+                lyricLoadVersion.incrementAndGet()
+                _lyricsLoading.value = matched.loading
+                if (matched.loading) return@collect
+                _lyricFormatAvailability.value = matched.formatAvailability
+                _preferTtmlLyrics.value = matched.preferTtml
+                _loadedLyrics.value = matched.loaded
+                _preparedLyrics.value = matched.prepared
+                _lyricsSongKey.value = matched.songKey
+                loadedLyricSongKey = matched.songKey
                 val offsetMs = expectedKey?.let { lyricOffsetOverrides[it] } ?: 0L
                 _currentLyricOffsetMs.value = offsetMs
                 val nextLyrics = published.prepared.lines
@@ -1159,45 +1163,50 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _lyricsSongKey.value = null
                     _currentLyricIndex.value = -1
                 }
-                if (loadedLyricSongKey == loadedKey &&
-                    _lyricsSongKey.value == loadedKey &&
-                    _lyrics.value.isNotEmpty()
-                ) {
-                    updateCurrentLyricIndex()
-                    return@collectLatest
-                }
-                val requestVersion = lyricLoadVersion.incrementAndGet()
-                suppressLeadingZeroLyric = true
-                _lyricsLoading.value = true
-                // Retain the previous lines in the backing state while the replacement arrives;
-                // _lyricsSongKey keeps them hidden from the page and bridges during this window.
-                val loadedLyrics = try {
-                    repository.getLoadedLyrics(activeSong, lyricSourceMode)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    AppLogStore.warn(
-                        getApplication(),
-                        "PlayerLyrics",
-                        "Failed to load lyrics for ${activeSong.title}",
-                        error
-                    )
-                    null
-                }
-                if (playerManager.currentSong.value?.lyricIdentityKey() != loadedKey ||
-                    lyricLoadVersion.get() != requestVersion
-                ) {
-                    // A newer emission normally re-runs this block and re-arms the flag, but a
-                    // transient identity mismatch without a follow-up emission would otherwise
-                    // leave the lyric page pinned on the loading state forever.
-                    if (lyricLoadVersion.get() == requestVersion) {
-                        _lyricsLoading.value = false
+                val serviceOnline = isServiceLyricCoordinatorOnline()
+                if (!serviceOnline) {
+                    if (loadedLyricSongKey == loadedKey &&
+                        _lyricsSongKey.value == loadedKey &&
+                        _lyrics.value.isNotEmpty()
+                    ) {
+                        updateCurrentLyricIndex()
+                        return@collectLatest
                     }
-                    return@collectLatest
+                    val requestVersion = lyricLoadVersion.incrementAndGet()
+                    suppressLeadingZeroLyric = true
+                    _lyricsLoading.value = true
+                    // Retain the previous lines in the backing state while the replacement arrives;
+                    // _lyricsSongKey keeps them hidden from the page and bridges during this window.
+                    val loadedLyrics = try {
+                        repository.getLoadedLyrics(activeSong, lyricSourceMode)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Throwable) {
+                        AppLogStore.warn(
+                            getApplication(),
+                            "PlayerLyrics",
+                            "Failed to load lyrics for ${activeSong.title}",
+                            error
+                        )
+                        null
+                    }
+                    if (playerManager.currentSong.value?.lyricIdentityKey() != loadedKey ||
+                        lyricLoadVersion.get() != requestVersion ||
+                        isServiceLyricCoordinatorOnline()
+                    ) {
+                        // A newer emission or service takeover supersedes this offline load.
+                        if (lyricLoadVersion.get() == requestVersion && !isServiceLyricCoordinatorOnline()) {
+                            _lyricsLoading.value = false
+                        }
+                        return@collectLatest
+                    }
+                    loadedLyricSongKey = loadedKey
+                    setLoadedLyrics(activeSong, loadedLyrics, notifyExternal = false)
+                    _lyricsLoading.value = false
+                } else {
+                    val published = PlaybackLyricStore.state.value
+                    _lyricsLoading.value = published.songKey != loadedKey || published.loading
                 }
-                loadedLyricSongKey = loadedKey
-                setLoadedLyrics(activeSong, loadedLyrics, notifyExternal = false)
-                _lyricsLoading.value = false
                 // Artwork is a notification nicety; it must never pin the lyric page in a
                 // loading state, so it gets a bounded fetch after lyrics are committed.
                 val notificationArtwork = try {
@@ -1660,7 +1669,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             hideExtraInfo = hideLyricExtraInfo,
             openingTemplate = lyricOpeningTemplate,
             openingAsFallback = lyricOpeningAsFallback,
-            preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreLyricHeaderTags)
+            preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreLyricHeaderTags),
+            songDurationMs = duration.value.takeIf { it > 0L }
         )
         _preparedLyrics.value = prepared
         val nextLyrics = prepared.lines

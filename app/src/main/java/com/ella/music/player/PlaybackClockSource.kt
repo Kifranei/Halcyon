@@ -263,13 +263,15 @@ internal class ServicePlaybackClock(
         seekConfirmedSequence = 0L
         resetSegment()
         scheduleSeekFallbackTimer()
-        publish()
+        // Publish PENDING acceptance state BEFORE player.seekTo without feeding the stale pre-seek
+        // position into seekConfirmedPosition or atEnd settlement checks.
+        publish(evaluatePendingSeek = false)
         player.seekTo(clampedTarget)
-        publish()
+        publish(evaluatePendingSeek = true)
         return true
     }
 
-    fun publish() {
+    fun publish(evaluatePendingSeek: Boolean = true) {
         if (checkLooper) {
             check(Looper.myLooper() == player.applicationLooper)
         }
@@ -313,12 +315,12 @@ internal class ServicePlaybackClock(
 
         val trusted = currentProbe == null || (sinkAge != null && sinkAge <= PlaybackClock.MAX_EXTRAPOLATION_MS)
 
-        if (seekState == SeekState.PENDING) {
+        if (evaluatePendingSeek && seekState == SeekState.PENDING) {
             val seekTarget = target ?: position
             val buffering = state.second
             val timedOut = now - seekIssuedAtMs >= PlaybackClock.SEEK_TIMEOUT_MS
             val atEnd = player.playbackState == Player.STATE_ENDED ||
-                (seekTarget >= player.duration && player.duration > 0L)
+                (seekTarget >= player.duration && player.duration > 0L && abs(position - seekTarget) <= 250L)
             if (atEnd) {
                 seekState = SeekState.SETTLED
                 cancelSeekFallbackTimer()
@@ -335,6 +337,15 @@ internal class ServicePlaybackClock(
                         seekConfirmedPosition = position
                         seekConfirmedSequence = seq
                         if (allowStationary || timedOut) {
+                            seekState = SeekState.SETTLED
+                            cancelSeekFallbackTimer()
+                        }
+                    } else if (position < prevConfirmed && abs(position - seekTarget) < abs(prevConfirmed - seekTarget)) {
+                        // Async/remote seek landed closer to target after an initial stale pre-seek read;
+                        // re-anchor confirmation to the landed position so the next forward tick settles immediately.
+                        seekConfirmedPosition = position
+                        seekConfirmedSequence = seq
+                        if (timedOut) {
                             seekState = SeekState.SETTLED
                             cancelSeekFallbackTimer()
                         }
