@@ -345,17 +345,28 @@ internal fun TimedLyricText(
 
     // Unified timed / explicit-Ruby rendering path driven directly by LyricLayoutEngine.layoutVocal
     // + VocalSweepPlan + LyricRenderStyle (zero per-word composable subtrees).
-    val context = LocalContext.current
-    val savedRainbowEnabled by remember(context) {
-        SettingsManager.getInstance(context).lyricRainbowEnabled
-    }.collectAsState(initial = false)
-    val rainbowEnabled = LocalKaraokeRainbowOverride.current ?: savedRainbowEnabled
-    val hdrHighlightEnabled by remember(context) {
-        SettingsManager.getInstance(context).lyricHdrHighlightEnabled
-    }.collectAsState(initial = false)
-    val sharedUnsungOpacity by remember(context) {
-        SettingsManager.getInstance(context).lyricUnsungOpacity
-    }.collectAsState(initial = 36)
+    val rainbowEnabled: Boolean
+    val hdrHighlightEnabled: Boolean
+    val sharedUnsungOpacity: Int
+    if (renderStyle != null) {
+        rainbowEnabled = LocalKaraokeRainbowOverride.current ?: renderStyle.rainbowEnabled
+        hdrHighlightEnabled = renderStyle.hdrHighlightEnabled
+        sharedUnsungOpacity = renderStyle.sharedUnsungOpacity
+    } else {
+        val context = LocalContext.current
+        val savedRainbowEnabled by remember(context) {
+            SettingsManager.getInstance(context).lyricRainbowEnabled
+        }.collectAsState(initial = false)
+        rainbowEnabled = LocalKaraokeRainbowOverride.current ?: savedRainbowEnabled
+        val savedHdr by remember(context) {
+            SettingsManager.getInstance(context).lyricHdrHighlightEnabled
+        }.collectAsState(initial = false)
+        hdrHighlightEnabled = savedHdr
+        val savedUnsung by remember(context) {
+            SettingsManager.getInstance(context).lyricUnsungOpacity
+        }.collectAsState(initial = 36)
+        sharedUnsungOpacity = savedUnsung
+    }
     val unsungDimAlpha = unsungAlpha?.coerceIn(0f, 1f) ?: (sharedUnsungOpacity / 100f)
 
     val planLine = remember(

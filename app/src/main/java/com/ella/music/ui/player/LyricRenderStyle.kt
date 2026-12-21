@@ -32,7 +32,10 @@ internal data class LyricRenderStyle(
     val sustainThresholdMs: Int = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS,
     val unsungWordAlpha: Float? = null,
     val untimedLineAlpha: Float = 1f,
-    val inactiveOpacityBase: Float = 0.24f
+    val inactiveOpacityBase: Float = 0.24f,
+    val rainbowEnabled: Boolean = false,
+    val hdrHighlightEnabled: Boolean = false,
+    val sharedUnsungOpacity: Int = 36
 )
 
 /**
@@ -75,7 +78,6 @@ internal fun rememberResolvedBackgroundTextSizeSp(
     fontScale: Float,
     fallbackSecondarySp: Float
 ): Float {
-    val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val resident = LocalAppleMusicLyricsViewPreferences.current
     val profile = resolvePlayerLyricLayoutProfile(
@@ -83,12 +85,15 @@ internal fun rememberResolvedBackgroundTextSizeSp(
         screenHeightDp = configuration.screenHeightDp,
         smallestScreenWidthDp = configuration.smallestScreenWidthDp
     )
-    val initialSp = when (profile) {
-        PlayerLyricLayoutProfile.Wide ->
-            resident?.wideBackgroundTextSizeSp ?: fallbackSecondarySp.toInt()
-        PlayerLyricLayoutProfile.Compact ->
-            resident?.compactBackgroundTextSizeSp ?: fallbackSecondarySp.toInt()
+    if (resident != null) {
+        return resolveBackgroundTextSizeSp(
+            layoutProfile = profile,
+            compactBackgroundSizeSp = resident.compactBackgroundTextSizeSp,
+            wideBackgroundSizeSp = resident.wideBackgroundTextSizeSp,
+            fontScale = fontScale
+        )
     }
+    val context = LocalContext.current
     val rawSp by remember(context, profile) {
         val settings = SettingsManager.getInstance(context)
         if (profile == PlayerLyricLayoutProfile.Wide) {
@@ -96,6 +101,6 @@ internal fun rememberResolvedBackgroundTextSizeSp(
         } else {
             settings.lyricCompactBackgroundTextSize
         }
-    }.collectAsState(initial = initialSp)
+    }.collectAsState(initial = fallbackSecondarySp.toInt())
     return rawSp * fontScale
 }

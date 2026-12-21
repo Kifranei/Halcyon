@@ -909,7 +909,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (appliedLyricSourceMode == safeMode) return@collect
                 appliedLyricSourceMode = safeMode
                 lyricSourceMode = safeMode
-                currentSong.value?.let { reloadLyrics(it, force = true) }
+                if (!isServiceLyricCoordinatorOnline()) {
+                    currentSong.value?.let { reloadLyrics(it, force = true) }
+                }
             }
         }
     }
@@ -918,7 +920,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             settingsManager.lyricOffsetOverrides.distinctUntilChanged().collect { overrides ->
                 lyricOffsetOverrides = overrides
-                applyCurrentLyricOffset(notifyExternal = true)
+                if (isServiceLyricCoordinatorOnline()) {
+                    _currentLyricOffsetMs.value = currentSong.value?.let { overrides[it.lyricIdentityKey()] } ?: 0L
+                } else {
+                    applyCurrentLyricOffset(notifyExternal = true)
+                }
             }
         }
     }
@@ -930,10 +936,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 lyricBlacklistRules = rules.map(::LyricBlacklistRule)
                 if (!initialized) {
                     initialized = true
-                    applyCurrentLyricOffset(notifyExternal = false)
+                    if (!isServiceLyricCoordinatorOnline()) applyCurrentLyricOffset(notifyExternal = false)
                     return@collect
                 }
-                applyCurrentLyricOffset(notifyExternal = true)
+                if (!isServiceLyricCoordinatorOnline()) applyCurrentLyricOffset(notifyExternal = true)
             }
         }
     }
@@ -945,10 +951,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 hideLyricExtraInfo = enabled
                 if (!initialized) {
                     initialized = true
-                    applyCurrentLyricOffset(notifyExternal = false)
+                    if (!isServiceLyricCoordinatorOnline()) applyCurrentLyricOffset(notifyExternal = false)
                     return@collect
                 }
-                applyCurrentLyricOffset(notifyExternal = true)
+                if (!isServiceLyricCoordinatorOnline()) applyCurrentLyricOffset(notifyExternal = true)
             }
         }
     }
@@ -966,10 +972,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 lyricOpeningAsFallback = fallback
                 if (!initialized) {
                     initialized = true
-                    applyCurrentLyricOffset(notifyExternal = false)
+                    if (!isServiceLyricCoordinatorOnline()) applyCurrentLyricOffset(notifyExternal = false)
                     return@collect
                 }
-                applyCurrentLyricOffset(notifyExternal = true)
+                if (!isServiceLyricCoordinatorOnline()) applyCurrentLyricOffset(notifyExternal = true)
             }
         }
     }
@@ -983,7 +989,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     initialized = true
                     return@collect
                 }
-                currentSong.value?.let { song -> reloadLyrics(song, force = true) }
+                if (!isServiceLyricCoordinatorOnline()) {
+                    currentSong.value?.let { song -> reloadLyrics(song, force = true) }
+                }
             }
         }
     }

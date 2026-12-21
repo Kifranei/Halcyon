@@ -19,7 +19,10 @@ internal fun Context.withHalcyonLocale(languageTag: String): Context {
         listOf(incoming.locale)
     }
     val locale = resolveHalcyonLocale(languageTag, systemLocales)
-    val configuration = Configuration(incoming).apply {
+    // Only override locale fields so runtime window-size, orientation, density, font-scale,
+    // and UI-mode changes continue flowing through to LocalConfiguration.
+    val configuration = Configuration().apply {
+        fontScale = 0f
         Locale.setDefault(locale)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             setLocales(LocaleList(locale))

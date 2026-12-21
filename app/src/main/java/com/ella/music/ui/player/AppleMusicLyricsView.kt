@@ -199,12 +199,31 @@ internal fun AppleMusicLyricsView(
         SettingsManager.getInstance(context).lyricPauseCurrentOnly
     }.collectAsState(initial = residentPreferences?.pauseCurrentOnly ?: true)
     val revealAllLinesWhilePaused = brightenAllLinesWhenPaused ?: !pauseCurrentOnly
+    val rainbowEnabled = if (residentPreferences != null) {
+        residentPreferences.rainbowEnabled
+    } else {
+        remember(context) { SettingsManager.getInstance(context).lyricRainbowEnabled }
+            .collectAsState(initial = false).value
+    }
+    val hdrHighlightEnabled = if (residentPreferences != null) {
+        residentPreferences.hdrHighlightEnabled
+    } else {
+        remember(context) { SettingsManager.getInstance(context).lyricHdrHighlightEnabled }
+            .collectAsState(initial = false).value
+    }
+    val sharedUnsungOpacity = if (residentPreferences != null) {
+        residentPreferences.sharedUnsungOpacity
+    } else {
+        remember(context) { SettingsManager.getInstance(context).lyricUnsungOpacity }
+            .collectAsState(initial = 36).value
+    }
     val topRenderStyle = remember(
         viewLayoutProfile, primaryTextSizeSp, backgroundTextSizeSp, secondaryTextSizeSp,
         fontScale, secondaryFontScale, pronunciationAligned, pronunciationBelow,
         fauxWordTimingEnabled, wordSeekEnabled, showRuby, showPronunciation, showTranslation,
         wordLiftEnabled, sustainMotion, sustainThresholdMs, unsungWordAlpha,
-        unsungLineOpacityTenths, dimmedOpacityTenths
+        unsungLineOpacityTenths, dimmedOpacityTenths,
+        rainbowEnabled, hdrHighlightEnabled, sharedUnsungOpacity
     ) {
         LyricRenderStyle(
             layoutProfile = viewLayoutProfile,
@@ -225,7 +244,10 @@ internal fun AppleMusicLyricsView(
             sustainThresholdMs = sustainThresholdMs,
             unsungWordAlpha = unsungWordAlpha,
             untimedLineAlpha = unsungLineOpacityTenths / 1000f,
-            inactiveOpacityBase = dimmedOpacityTenths / 1000f
+            inactiveOpacityBase = dimmedOpacityTenths / 1000f,
+            rainbowEnabled = rainbowEnabled,
+            hdrHighlightEnabled = hdrHighlightEnabled,
+            sharedUnsungOpacity = sharedUnsungOpacity
         )
     }
     if (renderedLyrics.isEmpty()) {
@@ -732,7 +754,10 @@ internal data class AppleMusicLyricsViewPreferences(
     val fauxWordTiming: Boolean,
     val pronunciationWordAligned: Boolean = false,
     val compactBackgroundTextSizeSp: Int = SettingsManager.LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP,
-    val wideBackgroundTextSizeSp: Int = SettingsManager.LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP
+    val wideBackgroundTextSizeSp: Int = SettingsManager.LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP,
+    val rainbowEnabled: Boolean = false,
+    val hdrHighlightEnabled: Boolean = false,
+    val sharedUnsungOpacity: Int = 36
 )
 
 internal val LocalAppleMusicLyricsViewPreferences =
@@ -757,7 +782,10 @@ internal fun rememberAppleMusicLyricsViewPreferences(
                 settingsManager.playerLyricFauxWordTiming,
                 settingsManager.lyricPronunciationWordAligned,
                 settingsManager.lyricCompactBackgroundTextSize,
-                settingsManager.lyricWideBackgroundTextSize
+                settingsManager.lyricWideBackgroundTextSize,
+                settingsManager.lyricRainbowEnabled,
+                settingsManager.lyricHdrHighlightEnabled,
+                settingsManager.lyricUnsungOpacity
             )
         ) { values ->
             AppleMusicLyricsViewPreferences(
@@ -773,7 +801,10 @@ internal fun rememberAppleMusicLyricsViewPreferences(
                 fauxWordTiming = values[9] as Boolean,
                 pronunciationWordAligned = values[10] as Boolean,
                 compactBackgroundTextSizeSp = values[11] as Int,
-                wideBackgroundTextSizeSp = values[12] as Int
+                wideBackgroundTextSizeSp = values[12] as Int,
+                rainbowEnabled = values[13] as Boolean,
+                hdrHighlightEnabled = values[14] as Boolean,
+                sharedUnsungOpacity = values[15] as Int
             )
         }
     }
