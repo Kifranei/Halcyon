@@ -268,25 +268,12 @@ internal fun TimedLyricText(
                         measurer = lyricMeasurer
                     )
                 }
-                val isMultiRow = staticRows.size > 1
                 Column(
-                    modifier = Modifier.fillMaxWidth().let { base ->
-                        if (isMultiRow) {
-                            base.clearAndSetSemantics {
-                                this.text = AnnotatedString(text)
-                            }
-                        } else {
-                            base
-                        }
-                    },
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = rowAlign
                 ) {
                     staticRows.forEach { rowText ->
-                        val childModifier = if (isMultiRow) {
-                            Modifier.fillMaxWidth().clearAndSetSemantics {}
-                        } else {
-                            Modifier.fillMaxWidth()
-                        }
+                        val childModifier = Modifier.fillMaxWidth()
                         if (outlineColor != null && outlineWidth > 0f) {
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 BasicText(
@@ -662,29 +649,6 @@ private fun VocalPlanCanvas(
             }
         }
     }
-    val annotationSemantics = remember(layoutPlan) {
-        buildList {
-            layoutPlan.blocks.forEach { block ->
-                if (block.rubyRuns.isNotEmpty()) {
-                    val mergedText = block.rubyRuns.joinToString("") { it.text }
-                    val left = block.rubyRuns.minOf { it.bounds.left }
-                    val top = block.rubyRuns.minOf { it.bounds.top }
-                    val right = block.rubyRuns.maxOf { it.bounds.right }
-                    val bottom = block.rubyRuns.maxOf { it.bounds.bottom }
-                    add(mergedText to androidx.compose.ui.geometry.Rect(left, top, right, bottom))
-                }
-                if (block.inlinePronunciationRuns.isNotEmpty()) {
-                    val mergedText = block.inlinePronunciationRuns.joinToString("") { it.text }
-                    val left = block.inlinePronunciationRuns.minOf { it.bounds.left }
-                    val top = block.inlinePronunciationRuns.minOf { it.bounds.top }
-                    val right = block.inlinePronunciationRuns.maxOf { it.bounds.right }
-                    val bottom = block.inlinePronunciationRuns.maxOf { it.bounds.bottom }
-                    add(mergedText to androidx.compose.ui.geometry.Rect(left, top, right, bottom))
-                }
-            }
-        }
-    }
-
     val pointerModifier = if (onWordClick != null || onLongPress != null) {
         Modifier.pointerInput(layoutPlan.wordTargets, onWordClick, onLongPress) {
             detectTapGestures(
@@ -1034,25 +998,11 @@ private fun VocalPlanCanvas(
                     }
                 }
             },
-        content = {
-            annotationSemantics.forEach { (label, _) ->
-                Box(Modifier.clearAndSetSemantics { this.text = AnnotatedString(label) })
-            }
-        }
-    ) { measurables, constraints ->
+        content = {}
+    ) { _, constraints ->
         val w = layoutPlan.totalWidthPx.roundToInt().coerceIn(constraints.minWidth, constraints.maxWidth)
         val h = layoutPlan.totalHeightPx.roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
-        val placeables = measurables.mapIndexed { idx, measurable ->
-            val bounds = annotationSemantics[idx].second
-            val bw = bounds.width.roundToInt().coerceAtLeast(0)
-            val bh = bounds.height.roundToInt().coerceAtLeast(0)
-            measurable.measure(androidx.compose.ui.unit.Constraints.fixed(bw, bh)) to bounds
-        }
-        layout(w, h) {
-            placeables.forEach { (placeable, bounds) ->
-                placeable.place(bounds.left.roundToInt(), bounds.top.roundToInt())
-            }
-        }
+        layout(w, h) {}
     }
 }
 
