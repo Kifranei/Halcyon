@@ -184,7 +184,11 @@ internal fun List<LyricLine>.interludes(): List<AppleMusicInterlude> {
         if (!line.hasTiming) return@mapIndexedNotNull null
         if (!line.isOpeningMetadata && line.text.isBlank()) return@mapIndexedNotNull null
         val start = line.earliestStartMs()
-        val end = line.primaryEndMs(nextLine = getOrNull(index + 1))
+        val end = if (line.id.isNotBlank() || line.sourceEndMs != null || line.inferredEnd) {
+            line.endMs.coerceAtLeast(start + 1L)
+        } else {
+            line.primaryEndMs(nextLine = getOrNull(index + 1))
+        }
         Triple(start, end, index)
     }.sortedWith(compareBy<Triple<Long, Long, Int>> { it.first }.thenBy { it.third })
     return buildList {

@@ -36,6 +36,14 @@ class TtmlCorpusTest {
             }
             if (file.name == "光るなら.ttml") {
                 assertEquals(232_300L, document.lines.single { it.sourceXmlId == "line-a3ec05c5-fbaf-4f8e-8f96-da3400042202" }.primary!!.endMs)
+                val targetIndex = projected.indexOfFirst { it.originalLineId == "line-a3ec05c5-fbaf-4f8e-8f96-da3400042202" }
+                assertTrue("光るなら target vocal must exist", targetIndex >= 0)
+                val target = projected[targetIndex]
+                assertEquals(224_615L, target.timeMs)
+                assertEquals(232_300L, target.endMs)
+                assertEquals(228_130L, target.parts.mapNotNull { it.endMs }.maxOrNull())
+                val timeline = com.ella.music.data.lyrics.timeline.LyricTimeline(projected)
+                assertTrue(targetIndex in timeline.frameAt(230_000L).singing)
             }
             println("${file.name}: ${projected.size} vocals, read/project/export/reread passed")
         }

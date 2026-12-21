@@ -223,11 +223,16 @@ class WebMusicService : Service() {
                         val song = repository.findSong(call.parameters["id"])
                             ?: return@get call.respondText("Not found", status = HttpStatusCode.NotFound)
                         val loaded = repository.getLoadedLyrics(song)
+                        val durationMs = song.duration.takeIf { it > 0L }
                         val lyrics = loaded?.let {
-                            projectDocumentToLines(it.document)
+                            projectDocumentToLines(it.document, songDurationMs = durationMs)
                         }.orEmpty()
                         call.respondText(
-                            if (call.request.queryParameters["v"] == "2") buildWebLyricsV2Json(loaded?.document) else buildWebLyricsJson(lyrics),
+                            if (call.request.queryParameters["v"] == "2") {
+                                buildWebLyricsV2Json(loaded?.document, songDurationMs = durationMs)
+                            } else {
+                                buildWebLyricsJson(lyrics)
+                            },
                             ContentType.Application.Json
                         )
                     }

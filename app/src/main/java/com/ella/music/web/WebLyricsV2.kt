@@ -14,8 +14,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** v2 is a pure file projection: no phone offset, blacklist, or opening metadata template. */
-internal fun buildWebLyricsV2Json(document: LyricDocument?): String =
-    buildWebLyricsV2Json(document?.let { projectDocumentToVocals(it, includeUntimed = true) })
+internal fun buildWebLyricsV2Json(document: LyricDocument?, songDurationMs: Long? = null): String =
+    buildWebLyricsV2Json(document?.let { projectDocumentToVocals(it, includeUntimed = true, songDurationMs = songDurationMs) })
 
 internal fun buildWebLyricsV2Json(projection: BaseVocalProjection?): String = buildJsonObject {
     put("version", 2)
@@ -68,8 +68,11 @@ private fun webTimedParts(parts: List<TimedTextPart>): JsonArray = buildJsonArra
             put("from", part.from)
             put("until", part.until)
             put("text", part.text)
+            put("sourceStartMs", part.sourceStartMs?.let(::JsonPrimitive) ?: JsonNull)
+            put("sourceEndMs", part.sourceEndMs?.let(::JsonPrimitive) ?: JsonNull)
             put("startMs", part.startMs?.let(::JsonPrimitive) ?: JsonNull)
             put("endMs", part.endMs?.let(::JsonPrimitive) ?: JsonNull)
+            put("inferredEnd", part.startMs != null && part.sourceEndMs == null && part.endMs != null)
             put("ruby", buildJsonArray {
                 part.ruby.forEach { syllable ->
                     add(buildJsonObject {

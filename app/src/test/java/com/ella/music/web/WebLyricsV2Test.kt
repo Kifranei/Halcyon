@@ -125,4 +125,24 @@ class WebLyricsV2Test {
         assertEquals(2, json["version"]!!.jsonPrimitive.int)
         assertTrue(json["lines"]!!.jsonArray.isEmpty())
     }
+
+    @Test fun webV2DistinguishesSourceWordEndsFromInferredAndAppliesSongDuration() {
+        val loaded = LyricDocumentLoader.load("[00:01.00]One<00:02.00>Two\n[00:15.00]Three", LyricSource.InMemory)!!
+        val json = Json.parseToJsonElement(buildWebLyricsV2Json(loaded.document, songDurationMs = 30_000L)).jsonObject
+        val lines = json["lines"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(2, lines.size)
+        val first = lines[0]
+        assertEquals(15_000, first["endMs"]!!.jsonPrimitive.int)
+        assertEquals(JsonNull, first["sourceEndMs"])
+        val words = first["words"]!!.jsonArray.map { it.jsonObject }
+        val two = words.last()
+        assertEquals(2_000, two["startMs"]!!.jsonPrimitive.int)
+        assertEquals(15_000, two["endMs"]!!.jsonPrimitive.int)
+        assertEquals(JsonNull, two["sourceEndMs"])
+        assertTrue(two["inferredEnd"]!!.jsonPrimitive.boolean)
+
+        val second = lines[1]
+        assertEquals(30_000, second["endMs"]!!.jsonPrimitive.int)
+        assertTrue(second["inferredEnd"]!!.jsonPrimitive.boolean)
+    }
 }

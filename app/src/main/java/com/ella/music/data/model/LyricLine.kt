@@ -162,19 +162,22 @@ fun LyricLine.primaryVocalEndMs(
     nextLineStartMs: Long? = null,
     fallbackDurationMs: Long = 4_000L
 ): Long {
-    val wordEnd = if (hasExplicitWordTiming && parts.isNotEmpty() && parts.all { it.endMs != null }) {
+    // Projected lines already carry their unified effective playback interval; never re-guess or truncate.
+    if (id.isNotBlank() || sourceEndMs != null || inferredEnd) {
+        return endMs.coerceAtLeast(timeMs + 1L)
+    }
+    val defaultEnd = (timeMs + 4_000L).coerceAtLeast(timeMs + 1L)
+    if (endMs != defaultEnd && endMs > timeMs) {
+        return endMs
+    }
+    val lastContentPart = parts.lastOrNull { it.text.isNotBlank() }
+    val wordEnd = if (hasExplicitWordTiming && lastContentPart != null && (lastContentPart.sourceEndMs != null || lastContentPart.endMs != null)) {
         parts.mapNotNull { it.endMs }.maxOrNull()?.takeIf { it > timeMs }
     } else {
         null
     }
-    val hasDefaultEnd = sourceEndMs == null && endMs == (timeMs + 4_000L).coerceAtLeast(timeMs + 1L)
-    if (wordEnd != null && (isTtml || hasDefaultEnd || inferredEnd)) {
-        return wordEnd.coerceAtLeast(timeMs + 1L)
-    }
-    val explicitEnd = sourceEndMs ?: endMs.takeUnless { inferredEnd || hasDefaultEnd }
-    if (explicitEnd != null) return endMs.coerceAtLeast(timeMs + 1L)
     val resolvedNext = (nextLineStartMs ?: nextLine?.timeMs)?.takeIf { it > timeMs }
-    val baseEnd = wordEnd ?: resolvedNext ?: endMs.takeIf { it > timeMs && !hasDefaultEnd } ?: (timeMs + fallbackDurationMs)
+    val baseEnd = wordEnd ?: resolvedNext ?: (timeMs + fallbackDurationMs)
     return baseEnd.coerceAtLeast(timeMs + 1L)
 }
 

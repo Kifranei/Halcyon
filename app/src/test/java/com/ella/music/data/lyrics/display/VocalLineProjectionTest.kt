@@ -161,4 +161,128 @@ class VocalLineProjectionTest {
             if (missing == 2) assertNull(read.endMs) else assertEquals(4_000L, read.endMs)
         }
     }
+
+    @Test fun unifiedEndRuleCoversLeadWithEchoElrcFinalWordSongDurationAndTimedTransliteration() {
+        // 1. Lead 1s (no explicit end), Echo 2-3s, next Lead 5s -> Lead sings to 5s; 2.5s both sing; 4.5s Lead sings.
+        val leadEchoDoc = LyricDocument(
+            LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine(
+                    "p1",
+                    startMs = 1_000,
+                    primary = Vocal("v1", startMs = 1_000, endMs = null, units = listOf(TextUnit("Lead", 1_000, null))),
+                    backgrounds = listOf(Vocal("bg1", startMs = 2_000, endMs = 3_000, units = listOf(TextUnit("Echo", 2_000, 3_000))))
+                ),
+                DocumentLine(
+                    "p2",
+                    startMs = 5_000,
+                    primary = Vocal("v2", startMs = 5_000, endMs = 7_000, units = listOf(TextUnit("Next", 5_000, 7_000)))
+                )
+            )
+        )
+        val leadEchoPrepared = preparePlaybackLyrics(LoadedLyrics(leadEchoDoc, LyricSource.InMemory))
+        assertEquals(5_000L, leadEchoPrepared.lines[0].endMs)
+        assertEquals(setOf(0, 1), leadEchoPrepared.timeline.frameAt(2_500L).singing)
+        assertEquals(setOf(0), leadEchoPrepared.timeline.frameAt(4_500L).singing)
+
+        // 2. ELRC [00:01.00]One<00:02.00>Two followed by [00:15.00]Three -> Two sweeps 2s..15s, sourceEndMs stays null.
+        val elrcLoaded = LyricDocumentLoader.load("[00:01.00]One<00:02.00>Two\n[00:15.00]Three", LyricSource.InMemory)!!
+        val elrcPrepared = preparePlaybackLyrics(elrcLoaded, songDurationMs = 30_000L)
+        val firstElrc = elrcPrepared.lines[0]
+        assertEquals(15_000L, firstElrc.endMs)
+        assertNull(firstElrc.sourceEndMs)
+        val twoPart = firstElrc.parts.last()
+        assertEquals(2_000L, twoPart.startMs)
+        assertEquals(15_000L, twoPart.endMs)
+        assertNull(twoPart.sourceEndMs)
+
+        // 3. Plain LRC last line at 180s with songDurationMs=215s -> extends to 215s, active at 184s.
+        val plainLrcLoaded = LyricDocumentLoader.load("[03:00.00]Final line", LyricSource.InMemory)!!
+        val plainLrcPrepared = preparePlaybackLyrics(plainLrcLoaded, songDurationMs = 215_000L)
+        assertEquals(215_000L, plainLrcPrepared.lines.single().endMs)
+        assertTrue(plainLrcPrepared.lines.single().inferredEnd)
+        assertEquals(setOf(0), plainLrcPrepared.timeline.frameAt(184_000L).singing)
+
+        // 4. Explicit end at 187s with songDurationMs=215s -> keeps 187s, leaves 28s outro.
+        val explicitLastDoc = LyricDocument(
+            LyricFormat.TTML,
+            lines = listOf(
+                DocumentLine(
+                    "last",
+                    startMs = 180_000,
+                    endMs = 187_000,
+                    primary = Vocal("v", startMs = 180_000, endMs = 187_000, units = listOf(TextUnit("Final", 180_000, 187_000)))
+                )
+            )
+        )
+        val explicitLastPrepared = preparePlaybackLyrics(LoadedLyrics(explicitLastDoc, LyricSource.InMemory), songDurationMs = 215_000L)
+        assertEquals(187_000L, explicitLastPrepared.lines.single().endMs)
+        assertFalse(explicitLastPrepared.lines.single().inferredEnd)
+
+        // 5. Explicit vocal start 224615..232300 with first word at 224655..228130 and transliteration to 232300.
+        val hikaruVocal = Vocal(
+            id = "h51",
+            startMs = 224_615,
+            endMs = 228_130,
+            units = listOf(TextUnit("光るなら", 224_655, 228_130)),
+            transliterations = listOf(
+                CompanionTrack(
+                    kind = CompanionKind.TRANSLITERATION,
+                    origin = CompanionOrigin.HEADER,
+                    parts = listOf(TrackPart("hikaru nara", 224_655, 232_300))
+                )
+            )
+        )
+        val hikaruDoc = LyricDocument(
+            LyricFormat.TTML,
+            lines = listOf(DocumentLine("l51", startMs = 224_615, endMs = 228_130, primary = hikaruVocal))
+        )
+        val hikaruPrepared = preparePlaybackLyrics(LoadedLyrics(hikaruDoc, LyricSource.InMemory))
+        val hLine = hikaruPrepared.lines.single()
+        assertEquals(224_615L, hLine.timeMs)
+        assertEquals(232_300L, hLine.endMs)
+        assertEquals(228_130L, hLine.parts.mapNotNull { it.endMs }.maxOrNull())
+        assertEquals(setOf(0), hikaruPrepared.timeline.frameAt(230_000L).singing)
+    }
+
+    @Test fun standaloneBackgroundMissingEndAndFileOffsetSourceConsistency() {
+        val doc = LyricDocument(
+            LyricFormat.TTML,
+            fileOffsetMs = 200L,
+            lines = listOf(
+                DocumentLine("bgMid", backgrounds = listOf(Vocal("b1", startMs = 2_000, endMs = null, units = listOf(TextUnit("mid", 2_000, null))))),
+                DocumentLine("pNext", startMs = 6_000, primary = Vocal("p1", startMs = 6_000, endMs = 8_000, units = listOf(TextUnit("lead", 6_000, 8_000)))),
+                DocumentLine("bgLast", backgrounds = listOf(Vocal("b2", startMs = 10_000, endMs = null, units = listOf(TextUnit("tail", 10_000, null)))))
+            )
+        )
+        val lines = projectDocumentToVocals(doc, songDurationMs = 20_000L).lines
+        val midBg = lines[0]
+        val lead = lines[1]
+        val tailBg = lines[2]
+
+        // Mid standalone background ends at next timed vocal start (6000 - 200 = 5800).
+        assertEquals(1_800L, midBg.timeMs)
+        assertEquals(5_800L, midBg.endMs)
+        assertEquals(2_000L, midBg.sourceStartMs)
+        assertNull(midBg.sourceEndMs)
+        assertEquals(2_000L, midBg.parts.single().sourceStartMs)
+        assertNull(midBg.parts.single().sourceEndMs)
+        assertEquals(1_800L, midBg.parts.single().startMs)
+        assertEquals(5_800L, midBg.parts.single().endMs)
+
+        // Lead line and word source*Ms are both unshifted (6000..8000), while effective times are shifted (5800..7800).
+        assertEquals(6_000L, lead.sourceStartMs)
+        assertEquals(8_000L, lead.sourceEndMs)
+        assertEquals(5_800L, lead.timeMs)
+        assertEquals(7_800L, lead.endMs)
+        assertEquals(6_000L, lead.parts.single().sourceStartMs)
+        assertEquals(8_000L, lead.parts.single().sourceEndMs)
+        assertEquals(5_800L, lead.parts.single().startMs)
+        assertEquals(7_800L, lead.parts.single().endMs)
+
+        // Final standalone background extends to songDurationMs (20000).
+        assertEquals(9_800L, tailBg.timeMs)
+        assertEquals(20_000L, tailBg.endMs)
+        assertNull(tailBg.sourceEndMs)
+    }
 }

@@ -37,7 +37,11 @@ internal fun LyricLine.toExternalVocalTrack(
     fallbackDurationMs: Long = 3_000L
 ): ExternalVocalTrack? {
     if (text.isBlank()) return null
-    val end = primaryEndMs(nextLine = nextLine, fallbackDurationMs = fallbackDurationMs)
+    val end = if (id.isNotBlank() || sourceEndMs != null || inferredEnd) {
+        endMs.coerceAtLeast(timeMs + 1L)
+    } else {
+        primaryEndMs(nextLine = nextLine, fallbackDurationMs = fallbackDurationMs)
+    }
     return ExternalVocalTrack(
         text = text,
         words = toDisplayWords(),

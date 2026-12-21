@@ -5,16 +5,19 @@ import org.junit.Test
 
 class LyricLineTimingTest {
     @Test
-    fun primaryEndIgnoresTrailingTtmlContainerSilenceAfterMainWords() {
+    fun primaryEndPreservesExplicitVocalEndWhenWordsFinishEarlier() {
         val line = LyricLine(
             timeMs = 0L,
             text = "main",
             parts = listOf(LyricWord("main", 0L, 2_000L)).toTimedTextParts(),
             endMs = 3_000L,
+            sourceStartMs = 0L,
+            sourceEndMs = 3_000L,
             isTtml = true
         )
 
-        assertEquals(2_000L, line.primaryEndMs(nextLineStartMs = 3_000L))
+        assertEquals(3_000L, line.primaryEndMs(nextLineStartMs = 3_000L))
+        assertEquals(2_000L, line.words.single().endMs)
     }
 
     @Test

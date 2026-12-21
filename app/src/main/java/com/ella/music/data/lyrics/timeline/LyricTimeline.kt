@@ -32,7 +32,11 @@ internal class LyricTimeline(val lines: List<LyricLine>, advanceMs: Long = 400L,
         val events = mutableListOf<Event>()
         lines.forEachIndexed { i, line ->
             if (line.isOpeningMetadata || !line.hasTiming || line.text.isBlank()) return@forEachIndexed
-            val end = line.primaryEndMs(nextLine = lines.getOrNull(i + 1))
+            val end = if (line.id.isNotBlank() || line.sourceEndMs != null || line.inferredEnd) {
+                line.endMs.coerceAtLeast(starts[i] + 1L)
+            } else {
+                line.primaryEndMs(nextLine = lines.getOrNull(i + 1))
+            }
             fun interval(start: Long, stop: Long, track: Int) {
                 if (stop <= start) return
                 events += Event(start, i, track, true)

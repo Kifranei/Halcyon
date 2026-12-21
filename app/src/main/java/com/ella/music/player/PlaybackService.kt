@@ -103,8 +103,12 @@ internal fun outroTransitionHints(lyrics: List<LyricLine>, durationMs: Long, fad
     var start = (durationMs - fadeMs).coerceAtLeast(0L)
     lyrics.forEachIndexed { index, line ->
         if (line.isOpeningMetadata || !line.hasTiming) return@forEachIndexed
-        val next = lyrics.getOrNull(index + 1)
-        if (line.text.isNotBlank()) start = maxOf(start, line.primaryVocalEndMs(nextLine = next))
+        val lineEnd = if (line.id.isNotBlank() || line.sourceEndMs != null || line.inferredEnd) {
+            line.endMs.coerceAtLeast(line.timeMs + 1L)
+        } else {
+            line.primaryVocalEndMs(nextLine = lyrics.getOrNull(index + 1))
+        }
+        if (line.text.isNotBlank()) start = maxOf(start, lineEnd)
     }
     return if (durationMs - start < CrossfadeTransitionMath.MIN_SMART_FADE_MS) {
         TransitionHints(keepSeamless = true)
@@ -1099,7 +1103,8 @@ class PlaybackService : MediaLibraryService() {
         val lyrics = runCatching {
             com.ella.music.data.lyrics.display.preparePlaybackLyrics(
                 loaded = musicRepository.getLoadedLyrics(sourceSong),
-                song = sourceSong
+                song = sourceSong,
+                songDurationMs = sourceDurationMs
             ).lines
         }.getOrNull()
             ?.filter { it.text.isNotBlank() && !it.isOpeningMetadata }
@@ -1110,7 +1115,11 @@ class PlaybackService : MediaLibraryService() {
         for (index in lyrics.indices) {
             val line = lyrics[index]
             if (line.timeMs > plannedStart) break
-            val lineEnd = line.primaryEndMs(nextLine = lyrics.getOrNull(index + 1))
+            val lineEnd = if (line.id.isNotBlank() || line.sourceEndMs != null || line.inferredEnd) {
+                line.endMs.coerceAtLeast(line.timeMs + 1L)
+            } else {
+                line.primaryEndMs(nextLine = lyrics.getOrNull(index + 1))
+            }
             if (plannedStart >= lineEnd) continue
             // The fixed window would open mid-line. Sliding the start to the line boundary
             // keeps the vocal intact while a usable tail window remains.
