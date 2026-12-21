@@ -144,6 +144,12 @@ internal class ServicePlaybackClock(
 
     fun currentMediaItem() = player.currentMediaItem
 
+    private enum class SeekPhase {
+        NONE,
+        AWAITING_LANDING,
+        AWAITING_ADVANCE
+    }
+
     private var instance = identities.incrementAndGet()
     private var segment = 0L
     private var mediaId: String? = player.currentMediaItem?.mediaId
@@ -153,12 +159,12 @@ internal class ServicePlaybackClock(
     private var allowStationary = false
     private var requestId = 0L
     private var seekState = SeekState.IDLE
+    private var seekPhase = SeekPhase.NONE
     private var seekTarget: Long? = null
     private var seekIssuedAtMs = 0L
-    private var seekOriginPosition: Long? = null
-    private var seekOriginSpeed: Float = 1f
-    private var seekConfirmedPosition: Long? = null
-    private var seekConfirmedSequence = 0L
+    private var seekDiscontinuitySeen = false
+    private var seekLandedPosition: Long? = null
+    private var seekLandedSequence = 0L
     private var lastPosition: Long? = null
     private var trustedPosition: Long? = null
     private var trustedAt = 0L
@@ -190,7 +196,19 @@ internal class ServicePlaybackClock(
     ) {
         if (newPosition.mediaItem?.mediaId != player.currentMediaItem?.mediaId) return
         if (mediaId != player.currentMediaItem?.mediaId) resetInstance()
-        else if (reason != Player.DISCONTINUITY_REASON_INTERNAL &&
+        else if (reason == Player.DISCONTINUITY_REASON_SEEK && seekState == SeekState.PENDING) {
+            val target = seekTarget
+            val elapsed = (clockMs() - seekIssuedAtMs).coerceAtLeast(0L)
+            if (target == null || isWithinSeekTargetWindow(
+                    positionMs = newPosition.positionMs.coerceAtLeast(0L),
+                    targetMs = target,
+                    elapsedSinceSeekMs = elapsed,
+                    speed = player.playbackParameters.speed
+                )
+            ) {
+                seekDiscontinuitySeen = true
+            }
+        } else if (reason != Player.DISCONTINUITY_REASON_INTERNAL &&
             reason != Player.DISCONTINUITY_REASON_REMOVE &&
             seekState != SeekState.PENDING
         ) {
@@ -217,18 +235,29 @@ internal class ServicePlaybackClock(
         publish()
     }
 
-    private fun resetInstance() {
+    private fun clearSeekState() {
         cancelSeekFallbackTimer()
-        mediaId = player.currentMediaItem?.mediaId
-        instance = identities.incrementAndGet()
         requestId = 0L
         seekTarget = null
         seekState = SeekState.IDLE
-        seekOriginPosition = null
-        seekOriginSpeed = 1f
-        seekConfirmedPosition = null
-        seekConfirmedSequence = 0L
+        seekPhase = SeekPhase.NONE
+        seekDiscontinuitySeen = false
+        seekLandedPosition = null
+        seekLandedSequence = 0L
         allowStationary = false
+    }
+
+    private fun settleSeek() {
+        seekState = SeekState.SETTLED
+        seekPhase = SeekPhase.NONE
+        seekDiscontinuitySeen = false
+        cancelSeekFallbackTimer()
+    }
+
+    private fun resetInstance() {
+        mediaId = player.currentMediaItem?.mediaId
+        instance = identities.incrementAndGet()
+        clearSeekState()
         resetSegment()
     }
 
@@ -241,15 +270,7 @@ internal class ServicePlaybackClock(
     }
 
     fun externalSeek() {
-        cancelSeekFallbackTimer()
-        requestId = 0L
-        seekTarget = null
-        seekState = SeekState.IDLE
-        seekOriginPosition = null
-        seekOriginSpeed = 1f
-        seekConfirmedPosition = null
-        seekConfirmedSequence = 0L
-        allowStationary = false
+        clearSeekState()
         if (onPublish == null) PlaybackClockSource.cancelRequest()
         resetSegment()
     }
@@ -263,17 +284,17 @@ internal class ServicePlaybackClock(
         val clampedTarget = positionMs.coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
         val originPos = player.currentPosition.coerceAtLeast(0L)
         seekTarget = clampedTarget
-        seekOriginPosition = originPos
-        seekOriginSpeed = player.playbackParameters.speed.coerceAtLeast(0f)
         allowStationary = abs(originPos - clampedTarget) <= 1L
         seekState = SeekState.PENDING
+        seekPhase = SeekPhase.AWAITING_LANDING
+        seekDiscontinuitySeen = false
         seekIssuedAtMs = clockMs()
-        seekConfirmedPosition = null
-        seekConfirmedSequence = 0L
+        seekLandedPosition = null
+        seekLandedSequence = 0L
         resetSegment()
         scheduleSeekFallbackTimer()
         // Publish PENDING acceptance state BEFORE player.seekTo without feeding the stale pre-seek
-        // position into seekConfirmedPosition or atEnd settlement checks.
+        // position into seekLandedPosition or atEnd settlement checks.
         publish(evaluatePendingSeek = false)
         player.seekTo(clampedTarget)
         publish(evaluatePendingSeek = true)
@@ -327,61 +348,64 @@ internal class ServicePlaybackClock(
         if (evaluatePendingSeek && seekState == SeekState.PENDING) {
             val targetMs = seekTarget ?: position
             val buffering = state.second
-            val timedOut = now - seekIssuedAtMs >= PlaybackClock.SEEK_TIMEOUT_MS
+            val speed = state.third.coerceAtLeast(0f)
+            val elapsedSinceSeek = (now - seekIssuedAtMs).coerceAtLeast(0L)
+            val timedOut = elapsedSinceSeek >= PlaybackClock.SEEK_TIMEOUT_MS
             val isSeekToEnd = player.duration > 0L && targetMs >= player.duration
             val atEnd = player.playbackState == Player.STATE_ENDED ||
                 (isSeekToEnd && abs(position - targetMs) <= 250L)
-            val origin = seekOriginPosition
-            val elapsedSinceSeek = (now - seekIssuedAtMs).coerceAtLeast(0L)
-            val stillOnOldTrack = currentProbe == null &&
-                origin != null &&
-                abs(targetMs - origin) > 250L &&
-                position >= origin - 50L &&
-                position <= origin + (elapsedSinceSeek * seekOriginSpeed).toLong() + 250L &&
-                abs(position - targetMs) > 250L
+            val inTargetWindow = isWithinSeekTargetWindow(position, targetMs, elapsedSinceSeek, speed)
+            val probeFlushed = freshSample != null && freshSample.generation > minimumGeneration
             if (atEnd) {
-                seekState = SeekState.SETTLED
-                cancelSeekFallbackTimer()
+                settleSeek()
             } else if (!player.playWhenReady) {
-                if (!buffering && (abs(position - targetMs) <= 250L || freshSample != null || timedOut)) {
-                    seekState = SeekState.SETTLED
-                    cancelSeekFallbackTimer()
+                if (!buffering && (abs(position - targetMs) <= 250L || probeFlushed || seekDiscontinuitySeen || timedOut)) {
+                    settleSeek()
                 }
             } else if (!buffering) {
                 if (trusted) {
-                    val prevConfirmed = seekConfirmedPosition
                     val seq = after?.sequence ?: 0L
-                    if (stillOnOldTrack) {
-                        if (timedOut) {
-                            seekState = SeekState.SETTLED
-                            cancelSeekFallbackTimer()
+                    when (seekPhase) {
+                        SeekPhase.AWAITING_LANDING -> {
+                            val landed = if (currentProbe != null) {
+                                probeFlushed || seekDiscontinuitySeen
+                            } else {
+                                inTargetWindow
+                            }
+                            if (landed) {
+                                seekPhase = SeekPhase.AWAITING_ADVANCE
+                                seekLandedPosition = position
+                                seekLandedSequence = seq
+                                if ((!isSeekToEnd && allowStationary) || timedOut) {
+                                    settleSeek()
+                                }
+                            } else if (timedOut) {
+                                settleSeek()
+                            }
                         }
-                    } else if (prevConfirmed == null) {
-                        seekConfirmedPosition = position
-                        seekConfirmedSequence = seq
-                        if ((!isSeekToEnd && allowStationary) || timedOut) {
-                            seekState = SeekState.SETTLED
-                            cancelSeekFallbackTimer()
+                        SeekPhase.AWAITING_ADVANCE -> {
+                            val landedPos = seekLandedPosition
+                            val acceptForTarget = currentProbe != null || inTargetWindow
+                            if (landedPos == null) {
+                                if (acceptForTarget) {
+                                    seekLandedPosition = position
+                                    seekLandedSequence = seq
+                                }
+                                if (timedOut) settleSeek()
+                            } else if (acceptForTarget && position < landedPos && abs(position - targetMs) < abs(landedPos - targetMs)) {
+                                seekLandedPosition = position
+                                seekLandedSequence = seq
+                                if (timedOut) settleSeek()
+                            } else if (!isSeekToEnd && acceptForTarget && position > landedPos && (currentProbe == null || seq > seekLandedSequence)) {
+                                settleSeek()
+                            } else if (timedOut) {
+                                settleSeek()
+                            }
                         }
-                    } else if (position < prevConfirmed && abs(position - targetMs) < abs(prevConfirmed - targetMs)) {
-                        // Async/remote seek landed closer to target after an initial stale pre-seek read;
-                        // re-anchor confirmation to the landed position so the next forward tick settles immediately.
-                        seekConfirmedPosition = position
-                        seekConfirmedSequence = seq
-                        if (timedOut) {
-                            seekState = SeekState.SETTLED
-                            cancelSeekFallbackTimer()
-                        }
-                    } else if (!isSeekToEnd && position > prevConfirmed && (currentProbe == null || seq > seekConfirmedSequence)) {
-                        seekState = SeekState.SETTLED
-                        cancelSeekFallbackTimer()
-                    } else if (timedOut) {
-                        seekState = SeekState.SETTLED
-                        cancelSeekFallbackTimer()
+                        SeekPhase.NONE -> if (timedOut) settleSeek()
                     }
                 } else if (timedOut) {
-                    seekState = SeekState.SETTLED
-                    cancelSeekFallbackTimer()
+                    settleSeek()
                 }
             }
         }
@@ -430,5 +454,23 @@ internal class ServicePlaybackClock(
 
     companion object {
         private val identities = AtomicLong()
+        private const val SEEK_TARGET_WINDOW_BEFORE_MS = 1_000L
+        private const val SEEK_TARGET_WINDOW_AFTER_MS = 1_000L
+        private const val SEEK_TARGET_WINDOW_DRIFT_MS = 500L
+
+        private fun isWithinSeekTargetWindow(
+            positionMs: Long,
+            targetMs: Long,
+            elapsedSinceSeekMs: Long,
+            speed: Float
+        ): Boolean {
+            val lower = (targetMs - SEEK_TARGET_WINDOW_BEFORE_MS).coerceAtLeast(0L)
+            val upperDelta = maxOf(
+                SEEK_TARGET_WINDOW_AFTER_MS,
+                (elapsedSinceSeekMs.coerceAtLeast(0L) * speed.coerceAtLeast(0f)).toLong() + SEEK_TARGET_WINDOW_DRIFT_MS
+            )
+            val upper = if (targetMs > Long.MAX_VALUE - upperDelta) Long.MAX_VALUE else targetMs + upperDelta
+            return positionMs in lower..upper
+        }
     }
 }

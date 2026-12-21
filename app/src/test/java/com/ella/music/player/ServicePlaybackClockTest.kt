@@ -351,6 +351,90 @@ class ServicePlaybackClockTest {
         }
     }
 
+    @Test fun probelessConsecutiveAsyncSeeksIgnorePriorSeekReadsUntilLatestTargetLands() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val display = PlaybackClock()
+        var instance = 0L
+        val player = TestPlayer(
+            playWhenReady = true,
+            playbackState = Player.STATE_READY,
+            initialPosMs = 92_000L,
+            durationUs = 100_000_000L,
+            deferSeekPositionUpdate = true
+        )
+        val clock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { null },
+            outputIdentity = { player },
+            clockMs = { nowMs },
+            onPublish = { snapshot ->
+                instance = snapshot.instance
+                display.update(snapshot)
+                published += snapshot
+            },
+            scheduleFallback = { _, _ -> },
+            cancelFallback = {},
+            checkLooper = false
+        )
+        try {
+            display.request(instance, 1, 60_000L, nowMs)
+            assertTrue(clock.seek(1, instance, 1, 60_000L))
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertEquals(60_000L, display.position(nowMs))
+
+            nowMs += 50L
+            display.request(instance, 2, 2_000L, nowMs)
+            assertTrue(clock.seek(1, instance, 2, 2_000L))
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertEquals(2_000L, display.position(nowMs))
+
+            // 92100: stale old track advance
+            nowMs += 100L
+            player.setPosition(92_100L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(2_000L, display.position(nowMs))
+
+            // 60000: delayed landing from seek 1
+            nowMs += 100L
+            player.setPosition(60_000L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(2_000L, display.position(nowMs))
+
+            // 60100: advance from seek 1 must NOT settle seek 2
+            nowMs += 100L
+            player.setPosition(60_100L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(2_000L, display.position(nowMs))
+
+            // 2000: landing at latest target anchors confirmation while staying PENDING
+            nowMs += 100L
+            player.setPosition(2_000L)
+            clock.publish()
+            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(2_000L, display.position(nowMs))
+
+            // 2100: first forward tick after latest landing settles and tracks display position
+            nowMs += 100L
+            player.setPosition(2_100L)
+            clock.publish()
+            assertEquals(SeekState.SETTLED, published.last().seekState)
+            assertTrue(published.last().canExtrapolate)
+            assertEquals(2_100L, published.last().positionMs)
+            assertEquals(2_100L, display.position(nowMs))
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
     private class TestPlayer(
         playWhenReady: Boolean = false,
         playbackState: Int = Player.STATE_READY,
