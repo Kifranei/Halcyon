@@ -8,15 +8,15 @@
 
 `PlaybackClockSnapshot` 区分播放实例、连续播放段和跳转请求。`PlaybackClock` 根据单调时间和倍速外推，连续播放的校正速率限制为播放速度的 10%，不会因为普通晚到采样而倒扫。外推上限为 350 ms；暂停、缓冲和过期采样停止外推。真实跳转与循环通过播放段变化定位。
 
-应用内跳转命令携带实例、请求序号和目标，服务检查调用方并去重。画面在调用 `player.seekTo` 前先发布 `PENDING` 受理态且不把跳转前的旧位置喂入确认状态，调用后再评估定位、尾部落点与推进确认；`seek()` 同时记录发令前位置与倍速，无探针模式下会忽略仍停留在旧顺播轨迹上的读数，且跳曲尾仅在到达曲尾或 `STATE_ENDED`（或 600 ms 超时）后结算，其余情况等待目标附近的落点与有效推进再进入 `SETTLED`。发送队列和画面等待分别管理；600 ms 后读取实际状态，缓冲时继续等待。音频 sink 刷新代数用于排除跳转前尚在返回的输出采样。远端投屏使用远端播放器位置。
+应用内跳转命令携带实例、请求序号和目标，服务检查调用方并去重。画面在调用 `player.seekTo` 前先发布 `PENDING` 受理态且不把跳转前的旧位置喂入确认状态，`PENDING` 内部按“等落位 → 等推进”两阶段推进：有探针路径（本地 ExoPlayer）依赖 `ClockAudioSink` flush/重建或目标窗口内的 `DISCONTINUITY_REASON_SEEK` 事件确认落位，再等位置递增且探针序号前进后结算；无探针路径（远端/异步播放器）按最新 `seekTarget` 的目标窗口白名单判定落位，未落入最新目标窗口前的旧位置与先前请求的迟到读数一律忽略，落位后再看到目标窗口内的推进即进入 `SETTLED`。暂停态落位、重复目标（`allowStationary`）、曲尾/`STATE_ENDED` 和 600 ms 超时兜底保持可用。发送队列和画面等待分别管理；600 ms 后读取实际状态，缓冲时继续等待。远端投屏使用远端播放器位置。
 
 ## 歌词版本与来源
 
 源文档由读取、编辑和导出层维护。`expandedTimingBounds` 只向外扩展已有父端点，不补缺失端点。Ruby 归正文词；定时副轨归所属人声。背景与主唱的来源关联不产生时间包含。全曲 TTML 容器单独遍历所有人声计算范围。
 
-`projectDocumentToVocals` 以单通道直接把 `LyricDocument` 投影为独立的单人声 `LyricLine` 列表和 `LyricGroup` 关系表，保留 `id`、`groupId`、`role`（`PRIMARY` / `BACKGROUND` / `OPENING_METADATA`）、歌手信息、`parts`（`TimedTextPart`）、`pronunciationTrack` / `translationTrack`（`SelectedCompanionTrack`）以及原始可空端点（行级与词级 `sourceStartMs` / `sourceEndMs` 均保持原始可空，不把估算值写回来源字段）。TTML 投影严格区分纯伴唱段（`primary == null`）与含主唱段：纯伴唱段的 `x-bg` 缺省起止时继承 `<p>` 的 `begin`/`end`，含主唱段则只将 `<p>` 起止赋给主唱。行级播放结束时间由 `VocalLineProjection.withVocalPlaybackIntervals` 统一按四步推导：优先采用覆盖已知真实端点的显式行尾；否则若末词有真实结束时间则取全部真实子端点的最大值；否则主唱回退到下一条更晚主唱起点或歌曲时长（未知时长暂用 4000 ms），伴唱回退到所属主唱有效结束时间、下一条更晚人声起点或歌曲时长。行尾确定后再为缺尾词段补齐播放结束时间，下游时间线、间奏、交叉淡入淡出和外部桥接直接消费该结束时间，不再各自二次猜测。文件偏移在基础投影应用；手机用户偏移、黑名单与片头信息在 `preparePlaybackLyrics` 播放准备层应用。
+`projectDocumentToVocals` 以单通道直接把 `LyricDocument` 投影为独立的单人声 `LyricLine` 列表和 `LyricGroup` 关系表，保留 `id`、`groupId`、`role`（`PRIMARY` / `BACKGROUND` / `OPENING_METADATA`）、歌手信息、`parts`（`TimedTextPart`）、`pronunciationTrack` / `translationTrack`（`SelectedCompanionTrack`）以及原始可空端点（行级与词级 `sourceStartMs` / `sourceEndMs` 均保持原始可空，不把估算值写回来源字段）。TTML 读取时先保留 `x-bg` 自身显式 `begin`/`end`，待确定段落是否纯伴唱（`primary == null`）后再逐端补齐：纯伴唱段缺失的起点/终点优先继承 `<p>` 的 `begin`/`end`，仍缺失时再回退子词起止；含主唱段保持只用 `x-bg` 自身或子词时间，不继承 `<p>`。投影阶段将来源起点（`sourceStartMs`）与播放起点分开计算，混合段里既无自身起点也无子项起点的伴唱保持 `sourceStartMs = null`，播放估时仍回退段起点。行级播放结束时间由 `VocalLineProjection.withVocalPlaybackIntervals` 统一按四步推导：优先采用覆盖已知真实端点的显式行尾；否则若末词有真实结束时间则取全部真实子端点的最大值；否则主唱回退到下一条更晚主唱起点或歌曲时长（未知时长暂用 4000 ms），伴唱回退到所属主唱有效结束时间、下一条更晚人声起点或歌曲时长。行尾确定后再为缺尾词段补齐播放结束时间，下游时间线、间奏、交叉淡入淡出和外部桥接直接消费该结束时间，不再各自二次猜测。文件偏移在基础投影应用；手机用户偏移、黑名单与片头信息在 `preparePlaybackLyrics` 播放准备层应用。
 
-`PlaybackLyricCoordinator` 统一管理歌词加载、设置变更重算与 `PlaybackLyricStore` 发布，发布结果带有播放实例、歌曲身份和版本号。`PlaybackService` 将歌词准备拆分为两阶段：阶段 1 仅在播放实例、歌曲身份、歌词源模式、格式覆盖或显式重载变化时读取磁盘并解析；阶段 2 仅响应显示设置与播放器实际时长变化，在内存中重算投影而不重复读盘。服务在线时，`PlayerViewModel` 通过 `combine(currentSong, PlaybackLyricStore.state)` 按歌名身份键消费单一真相，来源模式、片头标签过滤、偏移、黑名单、额外信息与片头模板变更均不再由页面重复重载或在主线程重算投影；仅在服务离线时回退本地加载。桌面歌词直接订阅同一份准备结果，不通过 Intent 序列化音节。
+`PlaybackLyricCoordinator` 统一管理歌词加载、设置变更重算与 `PlaybackLyricStore` 发布，发布结果带有播放实例、歌曲身份和版本号。`PlaybackService` 通过 `collectServicePlaybackLyrics` 将歌词准备拆分为两阶段：阶段 1 在播放实例、歌曲身份、歌词源模式、来源优先级、`ignoreLyricHeaderTags`、当前曲目的格式覆盖或显式重载变化时重新选源并解析（过滤后当前候选为空时可自动回退到次优可用源）；阶段 2 仅响应偏移、黑名单、隐藏额外信息、片头模板与播放器实际时长变化，在内存中重算投影而不重复读盘。服务在线时，`PlayerViewModel` 通过 `combine(currentSong, PlaybackLyricStore.state)` 按歌名身份键消费单一真相，来源模式切换仅在存在覆盖时清除覆盖并由服务响应设置变化单次加载；离线回退、显式刷新和外部编辑后刷新保留 `ForceReload`。桌面歌词直接订阅同一份准备结果，不通过 Intent 序列化音节。
 
 ## 人声和窗口
 
@@ -26,7 +26,7 @@
 
 ## 排版与扫光
 
-各窗口顶层通过 `AppleMusicLyricsViewPreferences` 与 `resolvePlayerLyricLayoutProfile` 统一收集样式偏好（含彩虹、HDR 高亮、未唱透明度及紧凑/宽屏伴唱字号）并构造不可变的 `LyricRenderStyle` 向下透传；语言覆盖上下文仅覆写 locale 字段，保证运行时窗口尺寸、密度与字号倍率变更即时生效。`LyricLayoutEngine` 为主唱与伴唱生成统一的 `VocalLayoutPlan` 与 `VocalSweepPlan`，`TimedLyricText` / `VocalPlanCanvas` 直接消费布局与扫光计划在零子节点单次绘制中完成正文、显式 Ruby、行内对齐音译、逐字抬升、长音发光/波浪、羽化、描边与彩虹/HDR 高亮。整行点击、双击、长按和波纹统一由 `AppleMusicLyricLine` 处理，开启逐词跳转时将行内坐标换算至画布局部坐标系查询 `wordTargets`，未命中或未开启时回退原有点行回调。独立伴唱行与其上下独立音译、Ruby 共享伴唱激活态与伴唱透明度比例，退场或无时钟时保持暗态不闪亮。
+各窗口顶层通过 `AppleMusicLyricsViewPreferences`、`rememberLyricVisualStylePreferences()` 与 `resolvePlayerLyricLayoutProfile` 统一收集样式偏好（含彩虹、HDR 高亮、共享未唱透明度及紧凑/宽屏伴唱字号）并构造不可变的 `LyricRenderStyle` 向下透传，主页面、经典桌面/横屏时钟共用的 `AppleMusicSingleLyricLine` 以及单行回退路径共享同一收集逻辑，同时保留桌面显式 `unsungAlpha` 与海报 `LocalKaraokeRainbowOverride(false)`。语言覆盖上下文仅覆写 locale 字段，保证运行时窗口尺寸、密度与字号倍率变更即时生效。`LyricLayoutEngine` 为主唱与伴唱生成统一的 `VocalLayoutPlan` 与 `VocalSweepPlan`，`TimedLyricText` / `VocalPlanCanvas` 直接消费布局与扫光计划在零子节点单次绘制中完成正文、显式 Ruby、行内对齐音译、逐字抬升、长音发光/波浪、羽化、描边与彩虹/HDR 高亮。整行点击、双击、长按和波纹统一由 `AppleMusicLyricLine` 处理，开启逐词跳转时将行内坐标换算至画布局部坐标系查询 `wordTargets`，未命中或未开启时回退原有点行回调。独立伴唱行与其上下独立音译、Ruby 共享伴唱激活态与伴唱透明度比例，退场或无时钟时保持暗态不闪亮。
 
 `SweepTrack` 根据字素范围、字形宽度和方向生成片段。正文、Ruby、音译分别使用自己的真实时间；跨行按阅读距离分配时间。缺时片段保持静态，可靠的同轨片段仍可扫光。开启行内音译时，显式 Ruby 与可可靠绑定的音译支持双层显示，绑定不可靠时仅该行退回独立行。
 
