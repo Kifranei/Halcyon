@@ -431,11 +431,16 @@ internal fun AppleMusicLyricLine(
     val isRtl = remember(line.text) {
         line.text.isRtlText()
     }
+    val primaryHitState = remember(line) { VocalHitTestState() }
+    val bgHitState = remember(companionBackground) { VocalHitTestState() }
 
     CompositionLocalProvider(LocalLayoutDirection provides (if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr)) {
         Column(
             modifier = modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    primaryHitState.rowCoords = coords
+                }
                 .graphicsLayer {
                     scaleX = scale.value
                     scaleY = scale.value
@@ -478,7 +483,16 @@ internal fun AppleMusicLyricLine(
                         onTap = { offset, width ->
                             val fractionHandler = onTapFraction ?: onTapSeekFraction
                             if (fractionHandler == null) {
-                                onClick()
+                                val wordStartMs = if (onWordClick != null) {
+                                    primaryHitState.hitWordStartMs(offset)
+                                } else {
+                                    null
+                                }
+                                if (wordStartMs != null) {
+                                    onWordClick?.invoke(wordStartMs)
+                                } else {
+                                    onClick()
+                                }
                             } else {
                                 fractionHandler((offset.x / width.coerceAtLeast(1f)).coerceIn(0f, 1f))
                                 // A tap previews and immediately commits the touched fraction —
@@ -561,13 +575,27 @@ internal fun AppleMusicLyricLine(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        bgHitState.rowCoords = coords
+                    }
                     .then(
                         if (interactive && onBackgroundClick != null && onTapFraction == null && onTapSeekFraction == null) {
                             Modifier.appleMusicTouchRipple(
                                 key = "${line.timeMs}-bg-${bgLine.id.ifBlank { backgroundBlockText }}",
                                 color = contentColor,
                                 feedbackEnabled = touchFeedbackEnabled,
-                                onTap = { _, _ -> onBackgroundClick() },
+                                onTap = { offset, _ ->
+                                    val wordStartMs = if (onWordClick != null) {
+                                        bgHitState.hitWordStartMs(offset)
+                                    } else {
+                                        null
+                                    }
+                                    if (wordStartMs != null) {
+                                        onWordClick?.invoke(wordStartMs)
+                                    } else {
+                                        onBackgroundClick()
+                                    }
+                                },
                                 onDoubleTap = onDoubleClick,
                                 onLongPress = onLongClick
                             )
@@ -612,8 +640,8 @@ internal fun AppleMusicLyricLine(
                     outlineColor = primaryOutlineColor,
                     outlineWidth = primaryOutlineWidth,
                     singleLine = singleLine,
-                    onWordClick = onWordClick,
-                    onLongPress = onLongClick,
+                    onLayoutPlan = { plan -> bgHitState.plan = plan },
+                    onCanvasPositioned = { coords -> bgHitState.canvasCoords = coords },
                     renderStyle = resolvedRenderStyle,
                     isOpeningMetadata = bgLine.isOpeningMetadata,
                     modifier = Modifier.fillMaxWidth()
@@ -803,17 +831,15 @@ internal fun AppleMusicLyricLine(
                 outlineWidth = primaryOutlineWidth,
                 glowColor = primaryGlowColor,
                 glowRadius = primaryGlowRadius,
-                onWordClick = onWordClick,
-                onLongPress = onLongClick,
-                onLayoutPlan = onLayoutPlan?.let { callback ->
-                    { plan ->
-                        callback(
-                            plan.copy(
-                                primaryTopPx = primaryTopOffsetPx,
-                                primaryBottomPx = primaryTopOffsetPx + plan.totalHeightPx
-                            )
+                onCanvasPositioned = { coords -> primaryHitState.canvasCoords = coords },
+                onLayoutPlan = { plan ->
+                    primaryHitState.plan = plan
+                    onLayoutPlan?.invoke(
+                        plan.copy(
+                            primaryTopPx = primaryTopOffsetPx,
+                            primaryBottomPx = primaryTopOffsetPx + plan.totalHeightPx
                         )
-                    }
+                    )
                 },
                 renderStyle = resolvedRenderStyle,
                 isOpeningMetadata = line.isOpeningMetadata,
@@ -885,6 +911,22 @@ internal fun combinedVocalAuxiliaryAlphaFactor(
     (unsungAlpha ?: DefaultKaraokeDimAlphaFactor).coerceIn(0f, 1f)
 } else {
     1f
+}
+
+private class VocalHitTestState {
+    var rowCoords: androidx.compose.ui.layout.LayoutCoordinates? = null
+    var canvasCoords: androidx.compose.ui.layout.LayoutCoordinates? = null
+    var plan: VocalLayoutPlan? = null
+
+    fun hitWordStartMs(tapOffsetInRow: Offset): Long? {
+        val targets = plan?.wordTargets ?: return null
+        if (targets.isEmpty()) return null
+        val row = rowCoords ?: return null
+        val canvas = canvasCoords ?: return null
+        if (!row.isAttached || !canvas.isAttached) return null
+        val localOffset = canvas.localPositionOf(row, tapOffsetInRow)
+        return targets.firstOrNull { localOffset in it.bounds }?.startMs
+    }
 }
 
 @Composable

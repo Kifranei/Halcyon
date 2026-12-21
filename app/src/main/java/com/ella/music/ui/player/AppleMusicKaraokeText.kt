@@ -151,10 +151,9 @@ internal fun TimedLyricText(
     outlineWidth: Float = 0f,
     glowColor: Color? = null,
     glowRadius: Float = 0f,
-    onWordClick: ((Long) -> Unit)? = null,
-    onLongPress: (() -> Unit)? = null,
     positionClock: State<Long>? = null,
     onLayoutPlan: ((VocalLayoutPlan) -> Unit)? = null,
+    onCanvasPositioned: ((androidx.compose.ui.layout.LayoutCoordinates) -> Unit)? = null,
     renderStyle: LyricRenderStyle? = null,
     isOpeningMetadata: Boolean = false,
     modifier: Modifier = Modifier
@@ -488,8 +487,7 @@ internal fun TimedLyricText(
                 hdrHighlightEnabled = hdrHighlightEnabled,
                 hdrTypeface = hdrTypeface,
                 rubyBelow = rubyBelow,
-                onWordClick = onWordClick,
-                onLongPress = onLongPress,
+                onCanvasPositioned = onCanvasPositioned,
                 modifier = Modifier
             )
         }
@@ -570,8 +568,7 @@ internal fun TimedLyricText(
                 hdrHighlightEnabled = hdrHighlightEnabled,
                 hdrTypeface = hdrTypeface,
                 rubyBelow = rubyBelow,
-                onWordClick = onWordClick,
-                onLongPress = onLongPress,
+                onCanvasPositioned = onCanvasPositioned,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -605,8 +602,7 @@ private fun VocalPlanCanvas(
     hdrHighlightEnabled: Boolean,
     hdrTypeface: android.graphics.Typeface?,
     rubyBelow: Boolean,
-    onWordClick: ((Long) -> Unit)?,
-    onLongPress: (() -> Unit)?,
+    onCanvasPositioned: ((androidx.compose.ui.layout.LayoutCoordinates) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val referenceMotion = LocalReferenceLyricMotion.current
@@ -649,24 +645,15 @@ private fun VocalPlanCanvas(
             }
         }
     }
-    val pointerModifier = if (onWordClick != null || onLongPress != null) {
-        Modifier.pointerInput(layoutPlan.wordTargets, onWordClick, onLongPress) {
-            detectTapGestures(
-                onTap = onWordClick?.let { click ->
-                    { offset ->
-                        layoutPlan.wordTargets.firstOrNull { offset in it.bounds }?.let { target ->
-                            click(target.startMs)
-                        }
-                    }
-                },
-                onLongPress = onLongPress?.let { press -> { press() } }
-            )
-        }
-    } else Modifier
-
     Layout(
         modifier = modifier
-            .then(pointerModifier)
+            .then(
+                if (onCanvasPositioned != null) {
+                    Modifier.onGloballyPositioned(onCanvasPositioned)
+                } else {
+                    Modifier
+                }
+            )
             .drawBehind {
                 val clock = if (active) positionState.value else Long.MIN_VALUE
                 val fontSizePx = baseStyle.fontSize.toPx().coerceAtLeast(1f)
