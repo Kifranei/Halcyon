@@ -168,6 +168,12 @@ internal fun AppleMusicLyricsView(
         fontScale = fontScale,
         fallbackSecondarySp = secondaryTextSizeSp * secondaryFontScale
     )
+    val viewConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
+    val viewLayoutProfile = resolvePlayerLyricLayoutProfile(
+        screenWidthDp = viewConfiguration.screenWidthDp,
+        screenHeightDp = viewConfiguration.screenHeightDp,
+        smallestScreenWidthDp = viewConfiguration.smallestScreenWidthDp
+    )
     // #781 「逐行歌词逐字化」: line-timed rows can be swept like real karaoke once each line
     // carries synthesized per-word timings.
     val renderedLyrics = remember(lyrics, fauxWordTimingEnabled, linePresentation) {
@@ -193,6 +199,35 @@ internal fun AppleMusicLyricsView(
         SettingsManager.getInstance(context).lyricPauseCurrentOnly
     }.collectAsState(initial = residentPreferences?.pauseCurrentOnly ?: true)
     val revealAllLinesWhilePaused = brightenAllLinesWhenPaused ?: !pauseCurrentOnly
+    val topRenderStyle = remember(
+        viewLayoutProfile, primaryTextSizeSp, backgroundTextSizeSp, secondaryTextSizeSp,
+        fontScale, secondaryFontScale, pronunciationAligned, pronunciationBelow,
+        fauxWordTimingEnabled, wordSeekEnabled, showRuby, showPronunciation, showTranslation,
+        wordLiftEnabled, sustainMotion, sustainThresholdMs, unsungWordAlpha,
+        unsungLineOpacityTenths, dimmedOpacityTenths
+    ) {
+        LyricRenderStyle(
+            layoutProfile = viewLayoutProfile,
+            primarySizeSp = primaryTextSizeSp,
+            backgroundSizeSp = backgroundTextSizeSp,
+            secondarySizeSp = secondaryTextSizeSp,
+            fontScale = fontScale,
+            secondaryFontScale = secondaryFontScale,
+            pronunciationAligned = pronunciationAligned,
+            pronunciationBelow = pronunciationBelow,
+            fauxWordTimingEnabled = fauxWordTimingEnabled,
+            wordSeekEnabled = wordSeekEnabled,
+            showRuby = showRuby,
+            showPronunciation = showPronunciation,
+            showTranslation = showTranslation,
+            wordLiftEnabled = wordLiftEnabled,
+            sustainMotionEnabled = sustainMotion,
+            sustainThresholdMs = sustainThresholdMs,
+            unsungWordAlpha = unsungWordAlpha,
+            untimedLineAlpha = unsungLineOpacityTenths / 1000f,
+            inactiveOpacityBase = dimmedOpacityTenths / 1000f
+        )
+    }
     if (renderedLyrics.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             BasicText(
@@ -264,6 +299,7 @@ internal fun AppleMusicLyricsView(
                         onTapFraction = null,
                         onDragEnd = null,
                         touchFeedbackEnabled = touchFeedbackEnabled,
+                        renderStyle = topRenderStyle,
                         backgroundTextSizeSp = backgroundTextSizeSp,
                         pronunciationAligned = pronunciationAligned,
                         fauxWordTimingEnabled = fauxWordTimingEnabled
@@ -280,12 +316,15 @@ internal fun AppleMusicLyricsView(
     val lyricGroups = remember(renderedLyrics) {
         com.ella.music.data.lyrics.display.buildLyricGroups(renderedLyrics)
     }
-    val expandableBackgrounds = remember(lyricGroups) {
-        lyricGroups
-            .filter { it.backgroundMode == com.ella.music.data.model.GroupBackgroundMode.EXPANDABLE_SINGLE }
-            .flatMap { it.backgroundIndices }
-            .toSet()
+    val displayIndex = remember(renderedLyrics, lyricGroups, interludes, sourceUntimed) {
+        LyricDisplayIndex.from(
+            lines = renderedLyrics,
+            groups = lyricGroups,
+            interludes = interludes,
+            isPlainTextFallback = sourceUntimed
+        )
     }
+    val expandableBackgrounds = displayIndex.expandableBackgroundIndices
     val initialActiveIndex = timeline.frameAt(currentPositionMs).contentFocus.coerceIn(0, renderedLyrics.lastIndex)
     val initialActiveInterlude = interludes.firstOrNull { it.isActiveAt(currentPositionMs) }
     fun hasVisibleBackground(index: Int): Boolean {
@@ -346,15 +385,12 @@ internal fun AppleMusicLyricsView(
     val lyricLayoutPlans = remember(renderedLyrics) { mutableStateMapOf<Int, VocalLayoutPlan>() }
     // Never read smoothPositionState.value directly in the composable body; derive discrete
     // window state so steady playback frames trigger 0 recompositions across the entire page.
-    val displayState by remember(renderedLyrics, lyricGroups, timeline, interludes, sourceUntimed) {
+    val displayState by remember(displayIndex, timeline) {
         derivedStateOf {
             LyricDisplayResolver.resolve(
-                lines = renderedLyrics,
-                positionMs = smoothPositionState.value,
-                groups = lyricGroups,
+                index = displayIndex,
                 timeline = timeline,
-                interludes = interludes,
-                isPlainTextFallback = sourceUntimed
+                positionMs = smoothPositionState.value
             )
         }
     }
@@ -538,7 +574,7 @@ internal fun AppleMusicLyricsView(
             modifier = Modifier.fillMaxSize().onSizeChanged { viewportSize = it.height }
         ) {
             renderedLyrics.forEachIndexed { index, line ->
-                interludes.firstOrNull { it.nextLineIndex == index }?.let { interlude ->
+                displayIndex.interludeByNextLine[index]?.let { interlude ->
                     item(key = "interlude-${interlude.startMs}-${interlude.endMs}") {
                         Box(Modifier.referenceLyricRowMotion(
                             targetY = { listState.layoutInfo.visibleItemsInfo.firstOrNull {
@@ -566,12 +602,17 @@ internal fun AppleMusicLyricsView(
                 item(key = rowKey(index)) {
                     val illuminated = index in displayState.illuminatedIndices
                     val backgroundOnly = timeline.isBackground(index)
-                    val groupActive = index !in expandableBackgrounds || displayState.illuminatedIndices.any {
-                        line.groupId.isNotBlank() && renderedLyrics[it].groupId == line.groupId
-                    }
-                    val expansion = androidx.compose.animation.core.animateFloatAsState(
-                        if (groupActive) 1f else 0f,
-                        animationSpec = androidx.compose.animation.core.tween(250), label = "backgroundExpansion")
+                    val isExpandableBackground = index in expandableBackgrounds
+                    val expansion = if (isExpandableBackground) {
+                        val groupActive = displayState.illuminatedIndices.any {
+                            line.groupId.isNotBlank() && renderedLyrics[it].groupId == line.groupId
+                        }
+                        androidx.compose.animation.core.animateFloatAsState(
+                            if (groupActive) 1f else 0f,
+                            animationSpec = androidx.compose.animation.core.tween(250),
+                            label = "backgroundExpansion"
+                        )
+                    } else null
                     val primaryLineActive = illuminated && !backgroundOnly
                     val backgroundLineActive = illuminated && backgroundOnly
                     val lineIsActive = illuminated
@@ -633,12 +674,13 @@ internal fun AppleMusicLyricsView(
                         onTapFraction = null,
                         onDragEnd = null,
                         touchFeedbackEnabled = touchFeedbackEnabled,
+                        renderStyle = topRenderStyle,
                         backgroundTextSizeSp = backgroundTextSizeSp,
                         pronunciationAligned = pronunciationAligned,
                         fauxWordTimingEnabled = fauxWordTimingEnabled,
                         onLayoutPlan = { plan -> lyricLayoutPlans[index] = plan },
                         modifier = (
-                            if (index in expandableBackgrounds) {
+                            if (expansion != null) {
                                 Modifier.clipToBounds().layout { measurable, constraints ->
                                     val measured = measurable.measure(constraints)
                                     layout(measured.width, (measured.height * expansion.value).toInt()) { measured.place(0, 0) }

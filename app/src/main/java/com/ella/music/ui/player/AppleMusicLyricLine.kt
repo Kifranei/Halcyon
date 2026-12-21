@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -39,6 +40,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -143,12 +146,43 @@ internal fun AppleMusicSingleLyricLine(
         fontScale = fontScale,
         fallbackSecondarySp = secondaryTextSizeSp * secondaryFontScale
     )
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val layoutProfile = resolvePlayerLyricLayoutProfile(
+        screenWidthDp = configuration.screenWidthDp,
+        screenHeightDp = configuration.screenHeightDp,
+        smallestScreenWidthDp = configuration.smallestScreenWidthDp
+    )
+    val renderStyle = remember(
+        layoutProfile, primaryTextSizeSp, backgroundTextSizeSp, secondaryTextSizeSp,
+        fontScale, secondaryFontScale, pronunciationAligned, pronunciationBelow,
+        fauxWordTimingEnabled, showRuby, showPronunciation, showTranslation,
+        wordLiftEnabled, sustainThresholdMs, unsungAlpha
+    ) {
+        LyricRenderStyle(
+            layoutProfile = layoutProfile,
+            primarySizeSp = primaryTextSizeSp,
+            backgroundSizeSp = backgroundTextSizeSp,
+            secondarySizeSp = secondaryTextSizeSp,
+            fontScale = fontScale,
+            secondaryFontScale = secondaryFontScale,
+            pronunciationAligned = pronunciationAligned,
+            pronunciationBelow = pronunciationBelow,
+            fauxWordTimingEnabled = fauxWordTimingEnabled,
+            showRuby = showRuby,
+            showPronunciation = showPronunciation,
+            showTranslation = showTranslation,
+            wordLiftEnabled = wordLiftEnabled,
+            sustainThresholdMs = sustainThresholdMs,
+            unsungWordAlpha = unsungAlpha
+        )
+    }
     val defaultTextAlign = when (lyricTextAlign) {
         SettingsManager.PLAYER_LYRIC_ALIGN_CENTER -> TextAlign.Center
         SettingsManager.PLAYER_LYRIC_ALIGN_RIGHT -> TextAlign.End
         else -> TextAlign.Start
     }
     AppleMusicLyricLine(
+        renderStyle = renderStyle,
         backgroundTextSizeSp = backgroundTextSizeSp,
         pronunciationAligned = pronunciationAligned,
         fauxWordTimingEnabled = fauxWordTimingEnabled,
@@ -283,17 +317,36 @@ internal fun AppleMusicLyricLine(
     primaryGlowColor: Color? = null,
     primaryGlowRadius: Float = 0f,
     currentPositionState: State<Long>? = null,
-    backgroundTextSizeSp: Float = secondaryTextSizeSp * fontScale * secondaryFontScale,
-    pronunciationAligned: Boolean = false,
-    fauxWordTimingEnabled: Boolean = false,
+    renderStyle: LyricRenderStyle? = null,
+    backgroundTextSizeSp: Float = renderStyle?.backgroundSizeSp ?: (secondaryTextSizeSp * fontScale * secondaryFontScale),
+    pronunciationAligned: Boolean = renderStyle?.pronunciationAligned ?: false,
+    fauxWordTimingEnabled: Boolean = renderStyle?.fauxWordTimingEnabled ?: false,
     onLayoutPlan: ((VocalLayoutPlan) -> Unit)? = null,
     companionBackground: LyricLine? = null,
     modifier: Modifier = Modifier
 ) {
     androidx.compose.runtime.SideEffect { com.ella.music.player.LyricRenderMetrics.composed() }
-    val simulateReading = fauxWordTimingEnabled
-    val alignPronunciation = pronunciationAligned
-    val backgroundSizeSp = backgroundTextSizeSp
+    val resolvedRenderStyle = renderStyle ?: LyricRenderStyle(
+        primarySizeSp = primaryTextSizeSp,
+        backgroundSizeSp = backgroundTextSizeSp,
+        secondarySizeSp = secondaryTextSizeSp,
+        fontScale = fontScale,
+        secondaryFontScale = secondaryFontScale,
+        pronunciationAligned = pronunciationAligned,
+        pronunciationBelow = pronunciationBelow,
+        fauxWordTimingEnabled = fauxWordTimingEnabled,
+        showRuby = showRuby,
+        showPronunciation = showPronunciation,
+        showTranslation = showTranslation,
+        wordLiftEnabled = wordLiftEnabled,
+        sustainThresholdMs = sustainThresholdMs,
+        unsungWordAlpha = unsungAlpha,
+        untimedLineAlpha = untimedLineAlpha,
+        inactiveOpacityBase = inactiveOpacityBase
+    )
+    val simulateReading = resolvedRenderStyle.fauxWordTimingEnabled
+    val alignPronunciation = resolvedRenderStyle.pronunciationAligned
+    val backgroundSizeSp = resolvedRenderStyle.backgroundSizeSp
     // A mini player is a primary-vocal surface. Do not leave a blank row behind when the source
     // contains an accompaniment-only x-bg line that has intentionally been hidden.
     if (!showBackgroundText && line.text.isBlank() &&
@@ -552,7 +605,7 @@ internal fun AppleMusicLyricLine(
                     pronunciation = if (bgInlineRuby) bgPronunciation else "",
                     pronunciationWords = if (bgInlineRuby) bgPronWords else emptyList(),
                     rubyStyle = if (bgInlineRuby || (bgHasExplicitRuby && showRuby)) bgRubyStyle else null,
-                    rubyBelow = if (bgHasExplicitRuby) false else (bgInlineRuby && pronunciationBelow),
+                    rubyBelow = if (bgInlineRuby) pronunciationBelow else false,
                     splitRubyByCharacter = bgInlineRuby && !bgHasExplicitRuby && (bgWords.isNotEmpty() || bgPronWords.isNotEmpty()),
                     showRuby = showRuby,
                     explicitRubySegments = bgRubySegments,
@@ -561,6 +614,8 @@ internal fun AppleMusicLyricLine(
                     singleLine = singleLine,
                     onWordClick = onWordClick,
                     onLongPress = onLongClick,
+                    renderStyle = resolvedRenderStyle,
+                    isOpeningMetadata = bgLine.isOpeningMetadata,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (bgShowPronBelow) {
@@ -620,13 +675,15 @@ internal fun AppleMusicLyricLine(
             val bgOnlyRubySize = (backgroundSizeSp * 0.56f).coerceIn(8.5f, 11.5f)
             rubyStyle.copy(
                 fontSize = bgOnlyRubySize.sp,
-                lineHeight = (bgOnlyRubySize * 1.15f).sp
+                lineHeight = (bgOnlyRubySize * 1.15f).sp,
+                color = rubyStyle.color.copy(alpha = rubyStyle.color.alpha * 0.72f)
             )
         } else if (primaryAuxAlphaFactor < 1f) {
             rubyStyle.copy(color = rubyStyle.color.copy(alpha = rubyStyle.color.alpha * primaryAuxAlphaFactor))
         } else {
             rubyStyle
         }
+        val effectivePrimaryActive = if (isBackgroundOnlyLine) backgroundActive else primaryActive
         val pronunciation = line.pronunciation.orEmpty()
         val drawPronunciationWords = remember(line, linePronWords, simulateReading) {
             linePronWords.ifEmpty {
@@ -647,7 +704,7 @@ internal fun AppleMusicLyricLine(
                 text = pronunciation,
                 words = drawPronunciationWords,
                 position = readingClock,
-                active = if (line.text.isBlank()) backgroundActive else primaryActive,
+                active = effectivePrimaryActive,
                 unsungAlpha = readingAlpha,
                 style = effectiveSecondaryStyle,
                 singleLine = singleLine,
@@ -676,7 +733,7 @@ internal fun AppleMusicLyricLine(
         } else {
             lineDisplayWords
         }
-        val effectivePrimaryActive = if (isBackgroundOnlyLine) backgroundActive else primaryActive
+        var primaryTopOffsetPx by remember(line) { mutableFloatStateOf(0f) }
         val hasInlineSecondary = singleLine && inlineStaticSecondaryText.isNotBlank()
         if (showPrimaryText && hasInlineSecondary && mergeInlineSecondary) {
             // "Merge secondary into primary" is a presentation mode, not an end-of-line effect:
@@ -738,7 +795,7 @@ internal fun AppleMusicLyricLine(
                 pronunciation = if (inlineRuby) pronunciation else "",
                 pronunciationWords = if (inlineRuby) linePronWords else emptyList(),
                 rubyStyle = if (inlineRuby || (line.hasExplicitRuby && showRuby)) effectiveRubyStyle else null,
-                rubyBelow = if (line.hasExplicitRuby) false else (inlineRuby && pronunciationBelow),
+                rubyBelow = if (inlineRuby) pronunciationBelow else false,
                 splitRubyByCharacter = inlineRuby && !line.hasExplicitRuby && (lineDisplayWords.isNotEmpty() || linePronWords.isNotEmpty()),
                 showRuby = showRuby,
                 explicitRubySegments = line.parts,
@@ -748,8 +805,23 @@ internal fun AppleMusicLyricLine(
                 glowRadius = primaryGlowRadius,
                 onWordClick = onWordClick,
                 onLongPress = onLongClick,
-                onLayoutPlan = onLayoutPlan,
-                modifier = Modifier.fillMaxWidth()
+                onLayoutPlan = onLayoutPlan?.let { callback ->
+                    { plan ->
+                        callback(
+                            plan.copy(
+                                primaryTopPx = primaryTopOffsetPx,
+                                primaryBottomPx = primaryTopOffsetPx + plan.totalHeightPx
+                            )
+                        )
+                    }
+                },
+                renderStyle = resolvedRenderStyle,
+                isOpeningMetadata = line.isOpeningMetadata,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        primaryTopOffsetPx = coords.positionInParent().y
+                    }
             )
         }
         if (showPronunciationBelow) {
@@ -757,7 +829,7 @@ internal fun AppleMusicLyricLine(
                 text = pronunciation,
                 words = drawPronunciationWords,
                 position = readingClock,
-                active = if (line.text.isBlank()) backgroundActive else primaryActive,
+                active = effectivePrimaryActive,
                 unsungAlpha = readingAlpha,
                 style = effectiveSecondaryStyle,
                 singleLine = singleLine,
