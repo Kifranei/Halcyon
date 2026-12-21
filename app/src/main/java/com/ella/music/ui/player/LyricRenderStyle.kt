@@ -73,6 +73,44 @@ internal fun resolveBackgroundTextSizeSp(
     fontScale = fontScale
 )
 
+internal data class LyricVisualStylePreferences(
+    val rainbowEnabled: Boolean = false,
+    val hdrHighlightEnabled: Boolean = false,
+    val sharedUnsungOpacity: Int = 36
+)
+
+/**
+ * Resolves shared visual lyric preferences (rainbow, HDR highlight, shared unsung opacity) from
+ * [LocalAppleMusicLyricsViewPreferences] when resident, falling back to [SettingsManager] for
+ * standalone windows such as classic desktop lyrics and landscape clock.
+ */
+@Composable
+internal fun rememberLyricVisualStylePreferences(): LyricVisualStylePreferences {
+    val resident = LocalAppleMusicLyricsViewPreferences.current
+    if (resident != null) {
+        return LyricVisualStylePreferences(
+            rainbowEnabled = resident.rainbowEnabled,
+            hdrHighlightEnabled = resident.hdrHighlightEnabled,
+            sharedUnsungOpacity = resident.sharedUnsungOpacity
+        )
+    }
+    val context = LocalContext.current
+    val settings = remember(context) { SettingsManager.getInstance(context) }
+    val rainbowEnabled by remember(settings) { settings.lyricRainbowEnabled }
+        .collectAsState(initial = false)
+    val hdrHighlightEnabled by remember(settings) { settings.lyricHdrHighlightEnabled }
+        .collectAsState(initial = false)
+    val sharedUnsungOpacity by remember(settings) { settings.lyricUnsungOpacity }
+        .collectAsState(initial = 36)
+    return remember(rainbowEnabled, hdrHighlightEnabled, sharedUnsungOpacity) {
+        LyricVisualStylePreferences(
+            rainbowEnabled = rainbowEnabled,
+            hdrHighlightEnabled = hdrHighlightEnabled,
+            sharedUnsungOpacity = sharedUnsungOpacity
+        )
+    }
+}
+
 @Composable
 internal fun rememberResolvedBackgroundTextSizeSp(
     fontScale: Float,

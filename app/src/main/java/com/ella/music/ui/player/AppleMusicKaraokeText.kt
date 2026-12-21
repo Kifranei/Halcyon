@@ -353,19 +353,10 @@ internal fun TimedLyricText(
         hdrHighlightEnabled = renderStyle.hdrHighlightEnabled
         sharedUnsungOpacity = renderStyle.sharedUnsungOpacity
     } else {
-        val context = LocalContext.current
-        val savedRainbowEnabled by remember(context) {
-            SettingsManager.getInstance(context).lyricRainbowEnabled
-        }.collectAsState(initial = false)
-        rainbowEnabled = LocalKaraokeRainbowOverride.current ?: savedRainbowEnabled
-        val savedHdr by remember(context) {
-            SettingsManager.getInstance(context).lyricHdrHighlightEnabled
-        }.collectAsState(initial = false)
-        hdrHighlightEnabled = savedHdr
-        val savedUnsung by remember(context) {
-            SettingsManager.getInstance(context).lyricUnsungOpacity
-        }.collectAsState(initial = 36)
-        sharedUnsungOpacity = savedUnsung
+        val visualStyle = rememberLyricVisualStylePreferences()
+        rainbowEnabled = LocalKaraokeRainbowOverride.current ?: visualStyle.rainbowEnabled
+        hdrHighlightEnabled = visualStyle.hdrHighlightEnabled
+        sharedUnsungOpacity = visualStyle.sharedUnsungOpacity
     }
     val unsungDimAlpha = unsungAlpha?.coerceIn(0f, 1f) ?: (sharedUnsungOpacity / 100f)
 

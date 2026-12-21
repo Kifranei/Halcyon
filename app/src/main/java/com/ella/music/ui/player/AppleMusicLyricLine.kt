@@ -146,6 +146,7 @@ internal fun AppleMusicSingleLyricLine(
         fontScale = fontScale,
         fallbackSecondarySp = secondaryTextSizeSp * secondaryFontScale
     )
+    val visualStyle = rememberLyricVisualStylePreferences()
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val layoutProfile = resolvePlayerLyricLayoutProfile(
         screenWidthDp = configuration.screenWidthDp,
@@ -156,7 +157,7 @@ internal fun AppleMusicSingleLyricLine(
         layoutProfile, primaryTextSizeSp, backgroundTextSizeSp, secondaryTextSizeSp,
         fontScale, secondaryFontScale, pronunciationAligned, pronunciationBelow,
         fauxWordTimingEnabled, showRuby, showPronunciation, showTranslation,
-        wordLiftEnabled, sustainThresholdMs, unsungAlpha
+        wordLiftEnabled, sustainThresholdMs, unsungAlpha, visualStyle
     ) {
         LyricRenderStyle(
             layoutProfile = layoutProfile,
@@ -173,7 +174,10 @@ internal fun AppleMusicSingleLyricLine(
             showTranslation = showTranslation,
             wordLiftEnabled = wordLiftEnabled,
             sustainThresholdMs = sustainThresholdMs,
-            unsungWordAlpha = unsungAlpha
+            unsungWordAlpha = unsungAlpha,
+            rainbowEnabled = visualStyle.rainbowEnabled,
+            hdrHighlightEnabled = visualStyle.hdrHighlightEnabled,
+            sharedUnsungOpacity = visualStyle.sharedUnsungOpacity
         )
     }
     val defaultTextAlign = when (lyricTextAlign) {
@@ -326,24 +330,32 @@ internal fun AppleMusicLyricLine(
     modifier: Modifier = Modifier
 ) {
     androidx.compose.runtime.SideEffect { com.ella.music.player.LyricRenderMetrics.composed() }
-    val resolvedRenderStyle = renderStyle ?: LyricRenderStyle(
-        primarySizeSp = primaryTextSizeSp,
-        backgroundSizeSp = backgroundTextSizeSp,
-        secondarySizeSp = secondaryTextSizeSp,
-        fontScale = fontScale,
-        secondaryFontScale = secondaryFontScale,
-        pronunciationAligned = pronunciationAligned,
-        pronunciationBelow = pronunciationBelow,
-        fauxWordTimingEnabled = fauxWordTimingEnabled,
-        showRuby = showRuby,
-        showPronunciation = showPronunciation,
-        showTranslation = showTranslation,
-        wordLiftEnabled = wordLiftEnabled,
-        sustainThresholdMs = sustainThresholdMs,
-        unsungWordAlpha = unsungAlpha,
-        untimedLineAlpha = untimedLineAlpha,
-        inactiveOpacityBase = inactiveOpacityBase
-    )
+    val resolvedRenderStyle = if (renderStyle != null) {
+        renderStyle
+    } else {
+        val visualStyle = rememberLyricVisualStylePreferences()
+        LyricRenderStyle(
+            primarySizeSp = primaryTextSizeSp,
+            backgroundSizeSp = backgroundTextSizeSp,
+            secondarySizeSp = secondaryTextSizeSp,
+            fontScale = fontScale,
+            secondaryFontScale = secondaryFontScale,
+            pronunciationAligned = pronunciationAligned,
+            pronunciationBelow = pronunciationBelow,
+            fauxWordTimingEnabled = fauxWordTimingEnabled,
+            showRuby = showRuby,
+            showPronunciation = showPronunciation,
+            showTranslation = showTranslation,
+            wordLiftEnabled = wordLiftEnabled,
+            sustainThresholdMs = sustainThresholdMs,
+            unsungWordAlpha = unsungAlpha,
+            untimedLineAlpha = untimedLineAlpha,
+            inactiveOpacityBase = inactiveOpacityBase,
+            rainbowEnabled = visualStyle.rainbowEnabled,
+            hdrHighlightEnabled = visualStyle.hdrHighlightEnabled,
+            sharedUnsungOpacity = visualStyle.sharedUnsungOpacity
+        )
+    }
     val simulateReading = resolvedRenderStyle.fauxWordTimingEnabled
     val alignPronunciation = resolvedRenderStyle.pronunciationAligned
     val backgroundSizeSp = resolvedRenderStyle.backgroundSizeSp

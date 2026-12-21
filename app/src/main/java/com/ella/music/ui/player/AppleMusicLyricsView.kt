@@ -199,31 +199,13 @@ internal fun AppleMusicLyricsView(
         SettingsManager.getInstance(context).lyricPauseCurrentOnly
     }.collectAsState(initial = residentPreferences?.pauseCurrentOnly ?: true)
     val revealAllLinesWhilePaused = brightenAllLinesWhenPaused ?: !pauseCurrentOnly
-    val rainbowEnabled = if (residentPreferences != null) {
-        residentPreferences.rainbowEnabled
-    } else {
-        remember(context) { SettingsManager.getInstance(context).lyricRainbowEnabled }
-            .collectAsState(initial = false).value
-    }
-    val hdrHighlightEnabled = if (residentPreferences != null) {
-        residentPreferences.hdrHighlightEnabled
-    } else {
-        remember(context) { SettingsManager.getInstance(context).lyricHdrHighlightEnabled }
-            .collectAsState(initial = false).value
-    }
-    val sharedUnsungOpacity = if (residentPreferences != null) {
-        residentPreferences.sharedUnsungOpacity
-    } else {
-        remember(context) { SettingsManager.getInstance(context).lyricUnsungOpacity }
-            .collectAsState(initial = 36).value
-    }
+    val visualStyle = rememberLyricVisualStylePreferences()
     val topRenderStyle = remember(
         viewLayoutProfile, primaryTextSizeSp, backgroundTextSizeSp, secondaryTextSizeSp,
         fontScale, secondaryFontScale, pronunciationAligned, pronunciationBelow,
         fauxWordTimingEnabled, wordSeekEnabled, showRuby, showPronunciation, showTranslation,
         wordLiftEnabled, sustainMotion, sustainThresholdMs, unsungWordAlpha,
-        unsungLineOpacityTenths, dimmedOpacityTenths,
-        rainbowEnabled, hdrHighlightEnabled, sharedUnsungOpacity
+        unsungLineOpacityTenths, dimmedOpacityTenths, visualStyle
     ) {
         LyricRenderStyle(
             layoutProfile = viewLayoutProfile,
@@ -245,9 +227,9 @@ internal fun AppleMusicLyricsView(
             unsungWordAlpha = unsungWordAlpha,
             untimedLineAlpha = unsungLineOpacityTenths / 1000f,
             inactiveOpacityBase = dimmedOpacityTenths / 1000f,
-            rainbowEnabled = rainbowEnabled,
-            hdrHighlightEnabled = hdrHighlightEnabled,
-            sharedUnsungOpacity = sharedUnsungOpacity
+            rainbowEnabled = visualStyle.rainbowEnabled,
+            hdrHighlightEnabled = visualStyle.hdrHighlightEnabled,
+            sharedUnsungOpacity = visualStyle.sharedUnsungOpacity
         )
     }
     if (renderedLyrics.isEmpty()) {
