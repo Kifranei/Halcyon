@@ -1443,7 +1443,8 @@ class ExoPlayerManager(private val context: Context) {
                 lastLyricClockDiagnosticAt = now
                 val clock = PlaybackClockSource.snapshot
                 Log.d("LyricClock", "controller=${mediaController?.currentPosition} service=${clock?.positionMs} " +
-                    "instance=${clock?.instance} segment=${clock?.segment} request=${clock?.requestId} stage=${clock?.seekState} " +
+                    "instance=${clock?.instance} segment=${clock?.segment} request=${clock?.requestId} " +
+                    "extrap=${clock?.canExtrapolate} direct=${clock?.directFollow} " +
                     "display=$display sinkAge=${clock?.sinkAgeMs} retries=${clock?.pairingRetries} readMs=${clock?.readDurationMs}")
             }
         }

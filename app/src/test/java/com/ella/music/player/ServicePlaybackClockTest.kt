@@ -32,7 +32,7 @@ class ServicePlaybackClockTest {
         assertEquals(sequence, a.sample.sequence)
     }
 
-    @Test fun serviceValidatesInstanceDeduplicatesRequestAndConfirmsPausedSeek() {
+    @Test fun serviceValidatesInstanceDeduplicatesRequestAndPublishesPausedSeek() {
         val player = TestPlayer()
         val clock = ServicePlaybackClock(player, { null }, { player })
         try {
@@ -43,99 +43,11 @@ class ServicePlaybackClockTest {
             assertEquals(1, player.seeks)
             assertTrue(clock.seek(1, instance, 1, 2_000))
             assertEquals(1, player.seeks)
-            assertEquals(SeekState.SETTLED, PlaybackClockSource.snapshot!!.seekState)
-        } finally {
-            clock.release()
-            player.release()
-        }
-    }
-
-    @Test fun playingSeekSettlesEvenWhenFirstTrustedReadExceedsTargetByMoreThan100MsAndNoNewGeneration() {
-        var nowMs = 1_000L
-        val published = mutableListOf<PlaybackClockSnapshot>()
-        val probe = AudioClockProbe()
-        var output: Any = "out-1"
-        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 10_000L)
-        var fallbackAction: Runnable? = null
-        val clock = ServicePlaybackClock(
-            sessionPlayer = player,
-            probe = { probe },
-            outputIdentity = { output },
-            clockMs = { nowMs },
-            onPublish = { published += it },
-            scheduleFallback = { _, action -> fallbackAction = action },
-            cancelFallback = { fallbackAction = null },
-            checkLooper = false
-        )
-        try {
-            val instance = published.last().instance
-            // Seek to 2000ms while playing
-            assertTrue(clock.seek(1, instance, 1, 2_000L))
-            assertEquals(SeekState.PENDING, published.last().seekState)
-            assertFalse(published.last().canExtrapolate)
-
-            // AudioSink does NOT increment generation, and first trusted read lands 180ms past target (2180ms)
-            nowMs += 40L
-            player.setPosition(2_180L)
-            probe.record(nowMs)
-            clock.publish()
-
-            // Next advancing trusted read settles immediately without deadlocking on +/-100ms or generation bump!
-            nowMs += 20L
-            player.setPosition(2_200L)
-            probe.record(nowMs)
-            clock.publish()
-
-            assertEquals(SeekState.SETTLED, published.last().seekState)
-            assertTrue(published.last().canExtrapolate)
-            assertEquals(2_200L, published.last().positionMs)
-        } finally {
-            clock.release()
-            player.release()
-        }
-    }
-
-    @Test fun playingSeekFallbackRecheckSettlesWhenBufferingClearsOrTrackChanges() {
-        var nowMs = 2_000L
-        val published = mutableListOf<PlaybackClockSnapshot>()
-        val probe = AudioClockProbe()
-        var output: Any = "out-1"
-        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_BUFFERING, initialPosMs = 10_000L)
-        var fallbackAction: Runnable? = null
-        val clock = ServicePlaybackClock(
-            sessionPlayer = player,
-            probe = { probe },
-            outputIdentity = { output },
-            clockMs = { nowMs },
-            onPublish = { published += it },
-            scheduleFallback = { _, action -> fallbackAction = action },
-            cancelFallback = { fallbackAction = null },
-            checkLooper = false
-        )
-        try {
-            val instance = published.last().instance
-            assertTrue(clock.seek(1, instance, 1, 4_000L))
-            assertEquals(SeekState.PENDING, published.last().seekState)
-            assertNotNull(fallbackAction)
-
-            // Long buffering ends and playback advances without extra callback
-            nowMs += 650L
-            player.setPlaybackState(Player.STATE_READY)
-            player.setPosition(4_080L)
-            probe.record(nowMs)
-            fallbackAction!!.run()
-
-            assertEquals(SeekState.SETTLED, published.last().seekState)
-            assertTrue(published.last().canExtrapolate)
-
-            // Resetting instance cancels any pending seek and fallback timer
-            assertTrue(clock.seek(1, instance, 2, 6_000L))
-            assertNotNull(fallbackAction)
-            output = "out-2"
-            clock.publish()
-            assertNull(fallbackAction)
-            assertEquals(SeekState.IDLE, published.last().seekState)
-            assertNotEquals(instance, published.last().instance)
+            val snap = PlaybackClockSource.snapshot!!
+            assertEquals(1L, snap.seekRequestId)
+            assertEquals(2_000L, snap.positionMs)
+            assertTrue(snap.directFollow)
+            assertFalse(snap.canExtrapolate)
         } finally {
             clock.release()
             player.release()
@@ -146,289 +58,433 @@ class ServicePlaybackClockTest {
         val player = TestPlayer()
         val clock = ServicePlaybackClock(player, { null }, { player })
         try {
-        val first = PlaybackClockSource.beginSeekPreview(5_000L)
-        assertNotNull(first)
-        assertEquals(5_000L, PlaybackClockSource.preview.value?.targetMs)
+            val first = PlaybackClockSource.beginSeekPreview(5_000L)
+            assertNotNull(first)
+            assertEquals(5_000L, PlaybackClockSource.preview.value?.targetMs)
 
-        val second = PlaybackClockSource.beginSeekPreview(8_000L)
-        assertNotNull(second)
-        assertEquals(8_000L, PlaybackClockSource.preview.value?.targetMs)
+            val second = PlaybackClockSource.beginSeekPreview(8_000L)
+            assertNotNull(second)
+            assertEquals(8_000L, PlaybackClockSource.preview.value?.targetMs)
 
-        // Late failure of first request must NOT cancel second preview
-        PlaybackClockSource.cancelSeekPreview(first!!.instance, first.requestId)
-        assertEquals(8_000L, PlaybackClockSource.preview.value?.targetMs)
+            // Late failure of first request must NOT cancel second preview
+            PlaybackClockSource.cancelSeekPreview(first!!.instance, first.requestId)
+            assertEquals(8_000L, PlaybackClockSource.preview.value?.targetMs)
 
-        // Failure of second request clears preview immediately
-        PlaybackClockSource.cancelSeekPreview(second!!.instance, second.requestId)
-        assertNull(PlaybackClockSource.preview.value)
-        } finally { clock.release(); player.release() }
-    }
-
-    @Test fun probelessBackwardSeekSettlesOnFirstForwardAdvanceWithoutWaiting600Ms() {
-        var nowMs = 1_000L
-        val published = mutableListOf<PlaybackClockSnapshot>()
-        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 92_000L, durationUs = 100_000_000L)
-        val clock = ServicePlaybackClock(
-            sessionPlayer = player,
-            probe = { null },
-            outputIdentity = { player },
-            clockMs = { nowMs },
-            onPublish = { published += it },
-            scheduleFallback = { _, _ -> },
-            cancelFallback = {},
-            checkLooper = false
-        )
-        try {
-            val instance = published.last().instance
-            published.clear()
-
-            assertTrue(clock.seek(1, instance, 1, 2_000L))
-            // Pre-seek acceptance snapshot must be PENDING (not SETTLED) and must not capture 92000ms as confirmed position.
-            assertTrue(published.size >= 2)
-            assertEquals(SeekState.PENDING, published.first().seekState)
-            assertFalse(published.first().canExtrapolate)
-            assertEquals(SeekState.PENDING, published.last().seekState)
-
-            // Advancing from 2000 -> 2100 at +100ms (well before 600ms timeout) settles immediately.
-            nowMs += 100L
-            player.setPosition(2_100L)
-            clock.publish()
-            assertEquals(SeekState.SETTLED, published.last().seekState)
-            assertTrue(published.last().canExtrapolate)
-            assertEquals(2_100L, published.last().positionMs)
+            // Failure of second request clears preview immediately
+            PlaybackClockSource.cancelSeekPreview(second!!.instance, second.requestId)
+            assertNull(PlaybackClockSource.preview.value)
         } finally {
             clock.release()
             player.release()
         }
     }
 
-    @Test fun probelessSeekToSongEndDoesNotSettleBeforeSeekToOrBeforePositionLands() {
-        var nowMs = 1_000L
-        val published = mutableListOf<PlaybackClockSnapshot>()
-        val player = TestPlayer(
-            playWhenReady = true,
-            playbackState = Player.STATE_READY,
-            initialPosMs = 2_600L,
-            durationUs = 100_000_000L,
-            deferSeekPositionUpdate = true
-        )
-        val clock = ServicePlaybackClock(
-            sessionPlayer = player,
-            probe = { null },
-            outputIdentity = { player },
-            clockMs = { nowMs },
-            onPublish = { published += it },
-            scheduleFallback = { _, _ -> },
-            cancelFallback = {},
-            checkLooper = false
-        )
-        try {
-            val instance = published.last().instance
-            published.clear()
+    @Test fun samePositionSeekStartsImmediatelyWithoutFlushAndReanchorsWhenFlushed() {
+        // Case A: AudioSink is NOT flushed — first forward player tick opens the gate immediately.
+        run {
+            var nowMs = 1_000L
+            val published = mutableListOf<PlaybackClockSnapshot>()
+            val probe = AudioClockProbe()
+            probe.record(nowMs)
+            val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 5_000L)
+            val clock = ServicePlaybackClock(player, { probe }, { "out-1" }, clockMs = { nowMs }, onPublish = { published += it }, checkLooper = false)
+            try {
+                val instance = published.last().instance
+                published.clear()
+                assertTrue(clock.seek(1, instance, 1, 5_000L))
+                assertEquals(1, published.size)
+                assertEquals(5_000L, published.last().positionMs)
+                assertFalse(published.last().canExtrapolate)
 
-            assertTrue(clock.seek(1, instance, 1, 100_000L))
-            // Neither the pre-seek nor the post-seek snapshot may settle while player is still at 2600ms / STATE_READY.
-            assertTrue(published.all { it.seekState == SeekState.PENDING })
-            assertTrue(published.all { !it.canExtrapolate })
+                nowMs += 30L
+                player.setPosition(5_040L)
+                probe.record(nowMs)
+                clock.publish()
+                assertTrue(published.last().canExtrapolate)
+                assertEquals(5_040L, published.last().positionMs)
+                assertEquals(nowMs, published.last().sampledAtMs)
+            } finally {
+                clock.release()
+                player.release()
+            }
+        }
 
-            // Once playback actually lands at end (or STATE_ENDED), it transitions to SETTLED.
-            nowMs += 80L
-            player.setPosition(100_000L)
-            player.setPlaybackState(Player.STATE_ENDED)
-            clock.publish()
-            assertEquals(SeekState.SETTLED, published.last().seekState)
-        } finally {
-            clock.release()
-            player.release()
+        // Case B: AudioSink IS flushed — first new-generation read re-anchors without opening gate.
+        run {
+            var nowMs = 1_000L
+            val published = mutableListOf<PlaybackClockSnapshot>()
+            val probe = AudioClockProbe()
+            probe.record(nowMs)
+            val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 5_000L)
+            val clock = ServicePlaybackClock(player, { probe }, { "out-1" }, clockMs = { nowMs }, onPublish = { published += it }, checkLooper = false)
+            try {
+                val instance = published.last().instance
+                published.clear()
+                assertTrue(clock.seek(1, instance, 1, 5_000L))
+                assertEquals(1, published.size)
+                assertFalse(published.last().canExtrapolate)
+
+                probe.invalidate()
+                nowMs += 40L
+                player.setPosition(5_020L)
+                probe.record(nowMs)
+                clock.publish()
+                assertFalse(published.last().canExtrapolate)
+                assertEquals(5_000L, published.last().positionMs)
+
+                nowMs += 30L
+                player.setPosition(5_035L)
+                probe.record(nowMs)
+                clock.publish()
+                assertTrue(published.last().canExtrapolate)
+                assertEquals(5_035L, published.last().positionMs)
+                assertEquals(nowMs, published.last().sampledAtMs)
+            } finally {
+                clock.release()
+                player.release()
+            }
         }
     }
 
-    @Test fun probelessAsyncBackwardSeekIgnoresOldTrackForwardAdvanceUntilTargetLands() {
+    @Test fun longBufferingOver1000MsStaysHeldOnFirstReadyFrameUntilSameGenerationAdvance() {
         var nowMs = 1_000L
         val published = mutableListOf<PlaybackClockSnapshot>()
-        val player = TestPlayer(
-            playWhenReady = true,
-            playbackState = Player.STATE_READY,
-            initialPosMs = 92_000L,
-            durationUs = 100_000_000L,
-            deferSeekPositionUpdate = true
-        )
-        val clock = ServicePlaybackClock(
-            sessionPlayer = player,
-            probe = { null },
-            outputIdentity = { player },
-            clockMs = { nowMs },
-            onPublish = { published += it },
-            scheduleFallback = { _, _ -> },
-            cancelFallback = {},
-            checkLooper = false
-        )
+        val probe = AudioClockProbe()
+        probe.record(nowMs)
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 10_000L)
+        val clock = ServicePlaybackClock(player, { probe }, { "out-1" }, clockMs = { nowMs }, onPublish = { published += it }, checkLooper = false)
         try {
             val instance = published.last().instance
-            published.clear()
-
-            assertTrue(clock.seek(1, instance, 1, 2_000L))
-            assertTrue(published.all { it.seekState == SeekState.PENDING && !it.canExtrapolate })
-
-            // Old pre-seek position continues advancing forward (92000 -> 92100) before remote seek arrives.
-            nowMs += 100L
-            player.setPosition(92_100L)
+            assertTrue(clock.seek(1, instance, 1, 4_000L))
+            // Enters buffering right after seek while waiting to start — must NOT overwrite pre-seek gateGeneration.
+            player.setPlaybackState(Player.STATE_BUFFERING)
             clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
             assertFalse(published.last().canExtrapolate)
 
-            // Remote seek lands at target (2000ms); anchors confirmation while staying PENDING until forward advance.
-            nowMs += 50L
-            player.setPosition(2_000L)
+            // Flush happens during long buffering (>1000ms)
+            nowMs += 20L
+            probe.invalidate()
+            nowMs += 1_200L
+            player.setPlaybackState(Player.STATE_READY)
+            player.setPosition(4_020L) // decoder alignment offset
+            probe.record(nowMs)
             clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(4_000L, published.last().positionMs)
 
-            // First forward tick after landing (2000 -> 2080) settles immediately.
-            nowMs += 80L
-            player.setPosition(2_080L)
+            // Repeating the same aligned position still holds
+            nowMs += 40L
+            probe.record(nowMs)
             clock.publish()
-            assertEquals(SeekState.SETTLED, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(4_000L, published.last().positionMs)
+
+            // First strictly greater position in the new generation opens extrapolation with paired sink timestamp
+            nowMs += 30L
+            val sinkTime = nowMs - 5L
+            player.setPosition(4_035L)
+            probe.record(sinkTime)
+            clock.publish()
             assertTrue(published.last().canExtrapolate)
-            assertEquals(2_080L, published.last().positionMs)
+            assertEquals(4_035L, published.last().positionMs)
+            assertEquals(sinkTime, published.last().sampledAtMs)
         } finally {
             clock.release()
             player.release()
         }
     }
 
-    @Test fun probelessAsyncSeekToSongEndIgnoresOldTrackForwardAdvanceUntilEndLands() {
-        var nowMs = 1_000L
+    @Test fun seekMasksSyncListenerCallbacksAndIgnoresStaleOldGenerationSample() {
+        var nowMs = 3_538L
         val published = mutableListOf<PlaybackClockSnapshot>()
-        val player = TestPlayer(
+        val probe = AudioClockProbe()
+        probe.record(nowMs)
+        lateinit var player: TestPlayer
+        lateinit var clock: ServicePlaybackClock
+        player = TestPlayer(
             playWhenReady = true,
             playbackState = Player.STATE_READY,
-            initialPosMs = 2_000L,
-            durationUs = 100_000_000L,
-            deferSeekPositionUpdate = true
+            initialPosMs = 93_919L,
+            durationUs = 120_000_000L,
+            onHandleSeek = { target ->
+                // Simulate stale old-generation probe read and synchronous discontinuity callback during seekTo()
+                nowMs = 3_539L
+                probe.record(nowMs)
+                val item = player.currentMediaItem
+                val oldInfo = Player.PositionInfo(null, 0, item, null, 0, 93_919L, 93_919L, C.INDEX_UNSET, C.INDEX_UNSET)
+                val newInfo = Player.PositionInfo(null, 0, item, null, 0, target, target, C.INDEX_UNSET, C.INDEX_UNSET)
+                clock.onPositionDiscontinuity(oldInfo, newInfo, Player.DISCONTINUITY_REASON_SEEK)
+            }
         )
-        val clock = ServicePlaybackClock(
-            sessionPlayer = player,
-            probe = { null },
-            outputIdentity = { player },
-            clockMs = { nowMs },
-            onPublish = { published += it },
-            scheduleFallback = { _, _ -> },
-            cancelFallback = {},
-            checkLooper = false
-        )
+        clock = ServicePlaybackClock(player, { probe }, { "out-1" }, clockMs = { nowMs }, onPublish = { published += it }, checkLooper = false)
         try {
             val instance = published.last().instance
+            val initialSegment = published.last().segment
             published.clear()
 
-            assertTrue(clock.seek(1, instance, 1, 100_000L))
-            assertTrue(published.all { it.seekState == SeekState.PENDING && !it.canExtrapolate })
+            nowMs = 3_540L
+            assertTrue(clock.seek(1, instance, 1, 2_000L))
+            // Only one post-seek snapshot is published and segment increments exactly once.
+            assertEquals(1, published.size)
+            assertEquals(initialSegment + 1, published.single().segment)
+            assertEquals(1L, published.single().seekRequestId)
+            assertEquals(2_000L, published.single().positionMs)
+            assertFalse(published.single().canExtrapolate)
 
-            // Old position advances forward (2000 -> 2100) while player is still READY.
-            nowMs += 100L
-            player.setPosition(2_100L)
+            // No fresh sample after the stale 3539ms read — stays held even if player reports alignment offset 2020ms.
+            nowMs = 3_550L
+            player.setPosition(2_020L)
             clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
             assertFalse(published.last().canExtrapolate)
+            assertEquals(2_000L, published.last().positionMs)
 
-            // Mid-flight jump not yet at song end (e.g. 99000ms, STATE_READY) still stays PENDING.
-            nowMs += 50L
-            player.setPosition(99_000L)
+            // Sink flushes and reports new generation at 2020ms (alignment offset) -> re-anchors, still held.
+            probe.invalidate()
+            nowMs = 3_580L
+            probe.record(nowMs)
             clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
-            nowMs += 50L
-            player.setPosition(99_100L)
-            clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(2_000L, published.last().positionMs)
 
-            // Actual landing at end (100000ms) settles cleanly.
-            nowMs += 50L
-            player.setPosition(100_000L)
+            // New generation advances 2020 -> 2029 -> opens extrapolation.
+            nowMs = 3_665L
+            player.setPosition(2_029L)
+            probe.record(nowMs)
             clock.publish()
-            assertEquals(SeekState.SETTLED, published.last().seekState)
+            assertTrue(published.last().canExtrapolate)
+            assertEquals(2_029L, published.last().positionMs)
         } finally {
             clock.release()
             player.release()
         }
     }
 
-    @Test fun probelessConsecutiveAsyncSeeksIgnorePriorSeekReadsUntilLatestTargetLands() {
+    @Test fun localShortAndFarConsecutiveSeeksHoldLatestTargetUntilSameGenerationAdvance() {
         var nowMs = 1_000L
         val published = mutableListOf<PlaybackClockSnapshot>()
         val display = PlaybackClock()
+        val probe = AudioClockProbe()
+        probe.record(nowMs)
         var instance = 0L
-        val player = TestPlayer(
-            playWhenReady = true,
-            playbackState = Player.STATE_READY,
-            initialPosMs = 92_000L,
-            durationUs = 100_000_000L,
-            deferSeekPositionUpdate = true
-        )
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 60_000L, durationUs = 100_000_000L)
         val clock = ServicePlaybackClock(
             sessionPlayer = player,
-            probe = { null },
-            outputIdentity = { player },
+            probe = { probe },
+            outputIdentity = { "out-1" },
             clockMs = { nowMs },
-            onPublish = { snapshot ->
-                instance = snapshot.instance
-                display.update(snapshot)
-                published += snapshot
+            onPublish = { snap ->
+                instance = snap.instance
+                display.update(snap)
+                published += snap
             },
-            scheduleFallback = { _, _ -> },
-            cancelFallback = {},
             checkLooper = false
         )
         try {
-            display.request(instance, 1, 60_000L, nowMs)
-            assertTrue(clock.seek(1, instance, 1, 60_000L))
-            assertEquals(SeekState.PENDING, published.last().seekState)
-            assertEquals(60_000L, display.position(nowMs))
+            // Far seek: 60000 -> 2700
+            display.request(instance, 1, 2_700L, nowMs)
+            assertTrue(clock.seek(1, instance, 1, 2_700L))
+            assertEquals(2_700L, display.position(nowMs))
+            assertFalse(published.last().canExtrapolate)
 
-            nowMs += 50L
+            // Short backward seek before audio advances: 2700 -> 2000
+            nowMs += 30L
             display.request(instance, 2, 2_000L, nowMs)
             assertTrue(clock.seek(1, instance, 2, 2_000L))
-            assertEquals(SeekState.PENDING, published.last().seekState)
             assertEquals(2_000L, display.position(nowMs))
+            assertNull(display.activePreview)
+            assertFalse(published.last().canExtrapolate)
 
-            // 92100: stale old track advance
-            nowMs += 100L
-            player.setPosition(92_100L)
+            // Flush + alignment offset at 2015ms -> still held at 2000ms
+            probe.invalidate()
+            nowMs += 40L
+            player.setPosition(2_015L)
+            probe.record(nowMs)
             clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
             assertFalse(published.last().canExtrapolate)
             assertEquals(2_000L, display.position(nowMs))
 
-            // 60000: delayed landing from seek 1
-            nowMs += 100L
-            player.setPosition(60_000L)
+            // First advance 2015 -> 2040 -> opens extrapolation
+            nowMs += 30L
+            player.setPosition(2_040L)
+            probe.record(nowMs)
             clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
-            assertFalse(published.last().canExtrapolate)
-            assertEquals(2_000L, display.position(nowMs))
-
-            // 60100: advance from seek 1 must NOT settle seek 2
-            nowMs += 100L
-            player.setPosition(60_100L)
-            clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
-            assertFalse(published.last().canExtrapolate)
-            assertEquals(2_000L, display.position(nowMs))
-
-            // 2000: landing at latest target anchors confirmation while staying PENDING
-            nowMs += 100L
-            player.setPosition(2_000L)
-            clock.publish()
-            assertEquals(SeekState.PENDING, published.last().seekState)
-            assertFalse(published.last().canExtrapolate)
-            assertEquals(2_000L, display.position(nowMs))
-
-            // 2100: first forward tick after latest landing settles and tracks display position
-            nowMs += 100L
-            player.setPosition(2_100L)
-            clock.publish()
-            assertEquals(SeekState.SETTLED, published.last().seekState)
             assertTrue(published.last().canExtrapolate)
-            assertEquals(2_100L, published.last().positionMs)
-            assertEquals(2_100L, display.position(nowMs))
+            assertEquals(2_040L, display.position(nowMs))
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun pauseOrRebufferDuringSteadyPlaybackResetsStartGateBeforeResuming() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val probe = AudioClockProbe()
+        probe.record(nowMs)
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 1_000L)
+        val clock = ServicePlaybackClock(player, { probe }, { "out-1" }, clockMs = { nowMs }, onPublish = { published += it }, checkLooper = false)
+        try {
+            // Reach steady moving playback
+            nowMs += 40L
+            player.setPosition(1_040L)
+            probe.record(nowMs)
+            clock.publish()
+            assertTrue(published.last().canExtrapolate)
+
+            // Pause resets gate; resuming holds until position advances past paused anchor
+            player.updatePlayWhenReady(false)
+            clock.publish()
+            assertFalse(published.last().canExtrapolate)
+            player.setPosition(1_500L)
+            clock.publish()
+            assertEquals(1_500L, published.last().positionMs)
+
+            nowMs += 40L
+            player.updatePlayWhenReady(true)
+            probe.record(nowMs)
+            clock.publish()
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(1_500L, published.last().positionMs)
+
+            nowMs += 40L
+            player.setPosition(1_540L)
+            probe.record(nowMs)
+            clock.publish()
+            assertTrue(published.last().canExtrapolate)
+
+            // Rebuffer during steady playback also resets gate
+            player.setPlaybackState(Player.STATE_BUFFERING)
+            clock.publish()
+            assertFalse(published.last().canExtrapolate)
+
+            nowMs += 40L
+            player.setPlaybackState(Player.STATE_READY)
+            probe.record(nowMs)
+            clock.publish()
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(1_540L, published.last().positionMs)
+
+            nowMs += 40L
+            player.setPosition(1_580L)
+            probe.record(nowMs)
+            clock.publish()
+            assertTrue(published.last().canExtrapolate)
+            assertEquals(1_580L, published.last().positionMs)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun missingProbeForOver1000MsDegradesToPlayerPositionWithoutExtrapolationAndRecovers() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val probe = AudioClockProbe()
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 2_000L)
+        val clock = ServicePlaybackClock(player, { probe }, { "out-1" }, clockMs = { nowMs }, onPublish = { published += it }, checkLooper = false)
+        try {
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(2_000L, published.last().positionMs)
+
+            // At +900ms still waiting on gate (not degraded yet)
+            nowMs += 900L
+            player.setPosition(2_900L)
+            clock.publish()
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(2_000L, published.last().positionMs)
+
+            // At +1100ms (>1000ms) degrades to raw player position, still canExtrapolate=false
+            nowMs += 200L
+            player.setPosition(3_100L)
+            clock.publish()
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(3_100L, published.last().positionMs)
+
+            // Probe returns: re-enters normal pairing (still needs forward tick in same gen before extrapolating)
+            nowMs += 40L
+            player.setPosition(3_140L)
+            probe.record(nowMs)
+            clock.publish()
+            assertTrue(published.last().probeTrusted)
+            assertTrue(published.last().canExtrapolate)
+            assertEquals(3_140L, published.last().positionMs)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun remoteProbelessClockUsesDirectFollowAndOutputSwitchResetsInstance() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val display = PlaybackClock()
+        var output: Any = "cast-1"
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 2_200L, durationUs = 100_000_000L)
+        val clock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { null },
+            outputIdentity = { output },
+            clockMs = { nowMs },
+            onPublish = { snap ->
+                display.update(snap)
+                published += snap
+            },
+            checkLooper = false
+        )
+        try {
+            val instance = published.last().instance
+            assertTrue(published.last().directFollow)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(2_200L, display.position(nowMs + 200L))
+
+            // Remote seek fails and player reports original 2200ms — display immediately falls back without clamping.
+            display.request(instance, 1, 5_000L, nowMs)
+            assertTrue(clock.seek(1, instance, 1, 5_000L))
+            assertEquals(5_000L, display.position(nowMs))
+            nowMs += 150L
+            player.setPosition(2_200L)
+            clock.publish()
+            assertEquals(2_200L, display.position(nowMs))
+
+            // Output identity switch creates a new playback instance.
+            output = "local-1"
+            clock.publish()
+            assertNotEquals(instance, published.last().instance)
+        } finally {
+            clock.release()
+            player.release()
+        }
+    }
+
+    @Test fun externalSeekUsesSameStartGate() {
+        var nowMs = 1_000L
+        val published = mutableListOf<PlaybackClockSnapshot>()
+        val probe = AudioClockProbe()
+        probe.record(nowMs)
+        val player = TestPlayer(playWhenReady = true, playbackState = Player.STATE_READY, initialPosMs = 1_000L)
+        val clock = ServicePlaybackClock(player, { probe }, { "out-1" }, clockMs = { nowMs }, onPublish = { published += it }, checkLooper = false)
+        try {
+            nowMs += 40L
+            player.setPosition(1_040L)
+            probe.record(nowMs)
+            clock.publish()
+            assertTrue(published.last().canExtrapolate)
+            val prevSegment = published.last().segment
+
+            player.setPosition(8_000L)
+            clock.externalSeek()
+            clock.publish()
+            assertEquals(prevSegment + 1, published.last().segment)
+            assertEquals(0L, published.last().seekRequestId)
+            assertFalse(published.last().canExtrapolate)
+            assertEquals(8_000L, published.last().positionMs)
+
+            nowMs += 40L
+            player.setPosition(8_040L)
+            probe.record(nowMs)
+            clock.publish()
+            assertTrue(published.last().canExtrapolate)
+            assertEquals(8_040L, published.last().positionMs)
         } finally {
             clock.release()
             player.release()
@@ -440,7 +496,7 @@ class ServicePlaybackClockTest {
         playbackState: Int = Player.STATE_READY,
         initialPosMs: Long = 1_000L,
         durationUs: Long = 30_000_000L,
-        private val deferSeekPositionUpdate: Boolean = false
+        private val onHandleSeek: ((Long) -> Unit)? = null
     ) : SimpleBasePlayer(Looper.getMainLooper()) {
         var seeks = 0
         private var state = State.Builder()
@@ -471,11 +527,15 @@ class ServicePlaybackClockTest {
             invalidateState()
         }
 
+        fun updatePlayWhenReady(playWhenReady: Boolean) {
+            state = state.buildUpon().setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST).build()
+            invalidateState()
+        }
+
         override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
             seeks++
-            if (!deferSeekPositionUpdate) {
-                state = state.buildUpon().setContentPositionMs(positionMs).build()
-            }
+            onHandleSeek?.invoke(positionMs)
+            state = state.buildUpon().setContentPositionMs(positionMs).build()
             return Futures.immediateVoidFuture()
         }
 

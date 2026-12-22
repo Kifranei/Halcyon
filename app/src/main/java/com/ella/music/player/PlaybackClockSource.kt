@@ -9,7 +9,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -127,28 +126,18 @@ internal class ServicePlaybackClock(
     private val currentPlayer: () -> Player = { sessionPlayer },
     private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
     private val onPublish: ((PlaybackClockSnapshot) -> Unit)? = null,
-    private val scheduleFallback: ((Long, Runnable) -> Unit)? = null,
-    private val cancelFallback: ((Runnable) -> Unit)? = null,
     private val checkLooper: Boolean = true
 ) : Player.Listener {
     private val player: Player get() = currentPlayer()
     private var observedPlayer: Player = player
-    private val fallbackHandler: Handler? by lazy {
-        if (scheduleFallback != null) null
-        else runCatching { player.applicationLooper?.let { Handler(it) } }.getOrNull()
-    }
-    private val seekFallbackRunnable = Runnable { onSeekFallbackTimeout() }
     private val sessionEvents = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) { publish() }
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (inAppSeek) return
+            publish()
+        }
     }
 
     fun currentMediaItem() = player.currentMediaItem
-
-    private enum class SeekPhase {
-        NONE,
-        AWAITING_LANDING,
-        AWAITING_ADVANCE
-    }
 
     private var instance = identities.incrementAndGet()
     private var segment = 0L
@@ -156,23 +145,25 @@ internal class ServicePlaybackClock(
     private var output = outputIdentity()
     private var minimumSequence = 0L
     private var minimumGeneration = 0L
-    private var allowStationary = false
     private var requestId = 0L
-    private var seekState = SeekState.IDLE
-    private var seekPhase = SeekPhase.NONE
-    private var seekTarget: Long? = null
-    private var seekIssuedAtMs = 0L
-    private var seekDiscontinuitySeen = false
-    private var seekLandedPosition: Long? = null
-    private var seekLandedSequence = 0L
+    private var inAppSeek = false
+
+    // Paired start gate (local probe path only): wait for player position to advance within the same sink generation.
+    private var gateGeneration = -1L
+    private var gateAnchor = 0L
+    private var gateHeld = 0L
+    private var gateMoving = false
+
     private var lastPosition: Long? = null
     private var trustedPosition: Long? = null
     private var trustedAt = 0L
     private var anchorAt = clockMs()
     private var lastState: Triple<Boolean, Boolean, Float>? = null
+    private var probeMissingSinceMs: Long? = null
     private val handledRequests = mutableMapOf<Int, Long>()
 
     init {
+        resetGate(probe()?.sample?.generation ?: -1L, player.currentPosition.coerceAtLeast(0L))
         observedPlayer.addListener(this)
         if (sessionPlayer !== observedPlayer) sessionPlayer.addListener(sessionEvents)
         if (onPublish == null) {
@@ -183,6 +174,7 @@ internal class ServicePlaybackClock(
     }
 
     override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+        if (inAppSeek) return
         if (mediaItem?.mediaId != player.currentMediaItem?.mediaId) return
         if (mediaId != player.currentMediaItem?.mediaId) resetInstance()
         else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) resetSegment()
@@ -194,83 +186,51 @@ internal class ServicePlaybackClock(
         newPosition: Player.PositionInfo,
         reason: Int
     ) {
+        if (inAppSeek) return
         if (newPosition.mediaItem?.mediaId != player.currentMediaItem?.mediaId) return
         if (mediaId != player.currentMediaItem?.mediaId) resetInstance()
-        else if (reason == Player.DISCONTINUITY_REASON_SEEK && seekState == SeekState.PENDING) {
-            val target = seekTarget
-            val elapsed = (clockMs() - seekIssuedAtMs).coerceAtLeast(0L)
-            if (target == null || isWithinSeekTargetWindow(
-                    positionMs = newPosition.positionMs.coerceAtLeast(0L),
-                    targetMs = target,
-                    elapsedSinceSeekMs = elapsed,
-                    speed = player.playbackParameters.speed
-                )
-            ) {
-                seekDiscontinuitySeen = true
-            }
-        } else if (reason != Player.DISCONTINUITY_REASON_INTERNAL &&
-            reason != Player.DISCONTINUITY_REASON_REMOVE &&
-            seekState != SeekState.PENDING
+        else if (reason != Player.DISCONTINUITY_REASON_INTERNAL &&
+            reason != Player.DISCONTINUITY_REASON_REMOVE
         ) {
             resetSegment()
         }
         publish()
     }
 
-    override fun onEvents(player: Player, events: Player.Events) { publish() }
-
-    private fun cancelSeekFallbackTimer() {
-        cancelFallback?.invoke(seekFallbackRunnable)
-            ?: fallbackHandler?.removeCallbacks(seekFallbackRunnable)
-    }
-
-    private fun scheduleSeekFallbackTimer() {
-        cancelSeekFallbackTimer()
-        scheduleFallback?.invoke(PlaybackClock.SEEK_TIMEOUT_MS, seekFallbackRunnable)
-            ?: fallbackHandler?.postDelayed(seekFallbackRunnable, PlaybackClock.SEEK_TIMEOUT_MS)
-    }
-
-    private fun onSeekFallbackTimeout() {
-        if (seekState != SeekState.PENDING) return
+    override fun onEvents(player: Player, events: Player.Events) {
+        if (inAppSeek) return
         publish()
     }
 
-    private fun clearSeekState() {
-        cancelSeekFallbackTimer()
-        requestId = 0L
-        seekTarget = null
-        seekState = SeekState.IDLE
-        seekPhase = SeekPhase.NONE
-        seekDiscontinuitySeen = false
-        seekLandedPosition = null
-        seekLandedSequence = 0L
-        allowStationary = false
-    }
-
-    private fun settleSeek() {
-        seekState = SeekState.SETTLED
-        seekPhase = SeekPhase.NONE
-        seekDiscontinuitySeen = false
-        cancelSeekFallbackTimer()
+    private fun resetGate(generation: Long, position: Long) {
+        gateGeneration = generation
+        gateAnchor = position
+        gateHeld = position
+        gateMoving = false
     }
 
     private fun resetInstance() {
         mediaId = player.currentMediaItem?.mediaId
         instance = identities.incrementAndGet()
-        clearSeekState()
+        requestId = 0L
         resetSegment()
     }
 
-    private fun resetSegment() {
+    private fun resetSegment(gateGen: Long = probe()?.sample?.generation ?: -1L) {
         segment++
-        minimumSequence = probe()?.sample?.sequence ?: 0L
-        minimumGeneration = probe()?.sample?.generation ?: 0L
+        val sample = probe()?.sample
+        minimumSequence = sample?.sequence ?: 0L
+        minimumGeneration = sample?.generation ?: 0L
         lastPosition = null
         trustedPosition = null
+        probeMissingSinceMs = null
+        anchorAt = clockMs()
+        lastState = null
+        resetGate(gateGen, player.currentPosition.coerceAtLeast(0L))
     }
 
     fun externalSeek() {
-        clearSeekState()
+        requestId = 0L
         if (onPublish == null) PlaybackClockSource.cancelRequest()
         resetSegment()
     }
@@ -282,26 +242,19 @@ internal class ServicePlaybackClock(
         handledRequests[caller] = id
         requestId = id
         val clampedTarget = positionMs.coerceIn(0L, player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
-        val originPos = player.currentPosition.coerceAtLeast(0L)
-        seekTarget = clampedTarget
-        allowStationary = abs(originPos - clampedTarget) <= 1L
-        seekState = SeekState.PENDING
-        seekPhase = SeekPhase.AWAITING_LANDING
-        seekDiscontinuitySeen = false
-        seekIssuedAtMs = clockMs()
-        seekLandedPosition = null
-        seekLandedSequence = 0L
-        resetSegment()
-        scheduleSeekFallbackTimer()
-        // Publish PENDING acceptance state BEFORE player.seekTo without feeding the stale pre-seek
-        // position into seekLandedPosition or atEnd settlement checks.
-        publish(evaluatePendingSeek = false)
-        player.seekTo(clampedTarget)
-        publish(evaluatePendingSeek = true)
+        val preSeekGeneration = probe()?.sample?.generation ?: -1L
+        inAppSeek = true
+        try {
+            player.seekTo(clampedTarget)
+        } finally {
+            inAppSeek = false
+        }
+        resetSegment(gateGen = preSeekGeneration)
+        publish()
         return true
     }
 
-    fun publish(evaluatePendingSeek: Boolean = true) {
+    fun publish() {
         if (checkLooper) {
             check(Looper.myLooper() == player.applicationLooper)
         }
@@ -318,6 +271,7 @@ internal class ServicePlaybackClock(
         }
 
         val currentProbe = probe()
+        val directFollow = currentProbe == null
         var retries = 0
         var before = currentProbe?.sample
         val readStart = clockMs()
@@ -336,86 +290,69 @@ internal class ServicePlaybackClock(
         }
         val sinkAge = freshSample?.let { (now - it.elapsedMs).coerceAtLeast(0L) }
         val state = Triple(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, player.playbackParameters.speed)
-        if (lastPosition != position || lastState != state) {
-            lastPosition = position
-            val sinkTime = freshSample?.elapsedMs
-            anchorAt = maxOf(anchorAt, if (lastState == state && state.first) sinkTime ?: now else now)
-            lastState = state
+        val playing = state.first
+        val buffering = state.second
+        val trusted = directFollow || (sinkAge != null && sinkAge <= PlaybackClock.MAX_EXTRAPOLATION_MS)
+
+        val noValidProbe = !directFollow && playing && !buffering && !trusted
+        val probeDegraded = if (noValidProbe) {
+            val since = probeMissingSinceMs ?: now.also { probeMissingSinceMs = it }
+            (now - since) > PROBE_MISSING_DEGRADE_MS
+        } else {
+            probeMissingSinceMs = null
+            false
         }
 
-        val trusted = currentProbe == null || (sinkAge != null && sinkAge <= PlaybackClock.MAX_EXTRAPOLATION_MS)
-
-        if (evaluatePendingSeek && seekState == SeekState.PENDING) {
-            val targetMs = seekTarget ?: position
-            val buffering = state.second
-            val speed = state.third.coerceAtLeast(0f)
-            val elapsedSinceSeek = (now - seekIssuedAtMs).coerceAtLeast(0L)
-            val timedOut = elapsedSinceSeek >= PlaybackClock.SEEK_TIMEOUT_MS
-            val isSeekToEnd = player.duration > 0L && targetMs >= player.duration
-            val atEnd = player.playbackState == Player.STATE_ENDED ||
-                (isSeekToEnd && abs(position - targetMs) <= 250L)
-            val inTargetWindow = isWithinSeekTargetWindow(position, targetMs, elapsedSinceSeek, speed)
-            val probeFlushed = freshSample != null && freshSample.generation > minimumGeneration
-            if (atEnd) {
-                settleSeek()
-            } else if (!player.playWhenReady) {
-                if (!buffering && (abs(position - targetMs) <= 250L || probeFlushed || seekDiscontinuitySeen || timedOut)) {
-                    settleSeek()
-                }
-            } else if (!buffering) {
-                if (trusted) {
-                    val seq = after?.sequence ?: 0L
-                    when (seekPhase) {
-                        SeekPhase.AWAITING_LANDING -> {
-                            val landed = if (currentProbe != null) {
-                                probeFlushed || seekDiscontinuitySeen
-                            } else {
-                                inTargetWindow
-                            }
-                            if (landed) {
-                                seekPhase = SeekPhase.AWAITING_ADVANCE
-                                seekLandedPosition = position
-                                seekLandedSequence = seq
-                                if ((!isSeekToEnd && allowStationary) || timedOut) {
-                                    settleSeek()
-                                }
-                            } else if (timedOut) {
-                                settleSeek()
-                            }
-                        }
-                        SeekPhase.AWAITING_ADVANCE -> {
-                            val landedPos = seekLandedPosition
-                            val acceptForTarget = currentProbe != null || inTargetWindow
-                            if (landedPos == null) {
-                                if (acceptForTarget) {
-                                    seekLandedPosition = position
-                                    seekLandedSequence = seq
-                                }
-                                if (timedOut) settleSeek()
-                            } else if (acceptForTarget && position < landedPos && abs(position - targetMs) < abs(landedPos - targetMs)) {
-                                seekLandedPosition = position
-                                seekLandedSequence = seq
-                                if (timedOut) settleSeek()
-                            } else if (!isSeekToEnd && acceptForTarget && position > landedPos && (currentProbe == null || seq > seekLandedSequence)) {
-                                settleSeek()
-                            } else if (timedOut) {
-                                settleSeek()
-                            }
-                        }
-                        SeekPhase.NONE -> if (timedOut) settleSeek()
+        var gateJustOpened = false
+        if (!directFollow) {
+            if (!playing || buffering) {
+                if (gateMoving) {
+                    resetGate(after?.generation ?: -1L, position)
+                } else {
+                    gateHeld = position
+                    if (!playing && !buffering) {
+                        gateAnchor = position
                     }
-                } else if (timedOut) {
-                    settleSeek()
+                }
+            } else if (freshSample != null && trusted && !gateMoving) {
+                if (freshSample.generation != gateGeneration) {
+                    gateGeneration = freshSample.generation
+                    gateAnchor = position
+                } else if (position > gateAnchor) {
+                    gateMoving = true
+                    gateJustOpened = true
                 }
             }
+        }
+
+        val stateChanged = lastState != state
+        val positionChanged = lastPosition != position
+        if (positionChanged || stateChanged || gateJustOpened) {
+            lastPosition = position
+            val sinkTime = freshSample?.elapsedMs
+            anchorAt = maxOf(
+                anchorAt,
+                if (!stateChanged && playing && trusted && sinkTime != null) sinkTime else now
+            )
+            lastState = state
         }
 
         if (trusted || !player.playWhenReady) {
             trustedPosition = position
             trustedAt = anchorAt
         }
-        val publishedPosition = if (!trusted && player.isPlaying) trustedPosition ?: position else position
-        val publishedAt = if (!trusted && player.isPlaying && trustedPosition != null) trustedAt else anchorAt
+        val publishedPosition = when {
+            directFollow || probeDegraded || !playing -> position
+            !gateMoving -> gateHeld
+            !trusted -> trustedPosition ?: position
+            else -> position
+        }
+        val publishedAt = when {
+            directFollow -> now
+            !trusted && playing && !probeDegraded && trustedPosition != null -> trustedAt
+            else -> anchorAt
+        }
+        val canExtrapolate = !directFollow && !probeDegraded && playing && !buffering && trusted && gateMoving
         val snapshot = PlaybackClockSnapshot(
             instance = instance,
             segment = segment,
@@ -423,14 +360,13 @@ internal class ServicePlaybackClock(
             positionMs = publishedPosition,
             sampledAtMs = publishedAt,
             speed = state.third,
-            playing = state.first,
-            buffering = state.second,
+            playing = playing,
+            buffering = buffering,
             durationMs = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE,
             probeTrusted = trusted,
-            canExtrapolate = trusted && seekState != SeekState.PENDING,
+            canExtrapolate = canExtrapolate,
+            directFollow = directFollow,
             seekRequestId = requestId,
-            seekTargetMs = seekTarget,
-            seekState = seekState,
             sinkSequence = after?.sequence ?: 0L,
             sinkAgeMs = sinkAge,
             pairingRetries = retries,
@@ -444,7 +380,6 @@ internal class ServicePlaybackClock(
     }
 
     fun release() {
-        cancelSeekFallbackTimer()
         observedPlayer.removeListener(this)
         sessionPlayer.removeListener(sessionEvents)
         if (onPublish == null) {
@@ -454,23 +389,6 @@ internal class ServicePlaybackClock(
 
     companion object {
         private val identities = AtomicLong()
-        private const val SEEK_TARGET_WINDOW_BEFORE_MS = 1_000L
-        private const val SEEK_TARGET_WINDOW_AFTER_MS = 1_000L
-        private const val SEEK_TARGET_WINDOW_DRIFT_MS = 500L
-
-        private fun isWithinSeekTargetWindow(
-            positionMs: Long,
-            targetMs: Long,
-            elapsedSinceSeekMs: Long,
-            speed: Float
-        ): Boolean {
-            val lower = (targetMs - SEEK_TARGET_WINDOW_BEFORE_MS).coerceAtLeast(0L)
-            val upperDelta = maxOf(
-                SEEK_TARGET_WINDOW_AFTER_MS,
-                (elapsedSinceSeekMs.coerceAtLeast(0L) * speed.coerceAtLeast(0f)).toLong() + SEEK_TARGET_WINDOW_DRIFT_MS
-            )
-            val upper = if (targetMs > Long.MAX_VALUE - upperDelta) Long.MAX_VALUE else targetMs + upperDelta
-            return positionMs in lower..upper
-        }
+        const val PROBE_MISSING_DEGRADE_MS = 1_000L
     }
 }

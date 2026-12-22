@@ -3,13 +3,6 @@ package com.ella.music.player
 import android.os.SystemClock
 import kotlinx.coroutines.flow.StateFlow
 
-internal enum class SeekState {
-    IDLE,
-    PENDING,
-    SETTLED,
-    FAILED
-}
-
 /** Immutable service-owned media time. All timestamps use elapsedRealtime, never wall time. */
 internal data class PlaybackClockSnapshot(
     val instance: Long,
@@ -23,15 +16,14 @@ internal data class PlaybackClockSnapshot(
     val durationMs: Long = Long.MAX_VALUE,
     val probeTrusted: Boolean = true,
     val canExtrapolate: Boolean = true,
+    val directFollow: Boolean = false,
     val seekRequestId: Long = 0L,
-    val seekTargetMs: Long? = null,
-    val seekState: SeekState = SeekState.IDLE,
     val sinkSequence: Long = 0L,
     val sinkAgeMs: Long? = null,
     val pairingRetries: Int = 0,
     val readDurationMs: Long = 0L
 ) {
-    /** Compatibility aliases for diagnostic readers and legacy tests. */
+    /** Compatibility alias for diagnostic readers. */
     val requestId: Long get() = seekRequestId
 }
 
@@ -94,8 +86,7 @@ internal class PlaybackClock {
         if (waiting != null) {
             val instanceChanged = waiting.instance != next.instance
             val requestResolved = waiting.instance == next.instance &&
-                next.seekRequestId == waiting.requestId &&
-                (next.seekState == SeekState.SETTLED || next.seekState == SeekState.FAILED)
+                next.seekRequestId >= waiting.requestId
             if (instanceChanged || requestResolved) {
                 pending = null
                 display = next.positionMs.toDouble()
@@ -103,7 +94,7 @@ internal class PlaybackClock {
                 wasStale = false
             }
         }
-        if (pending == null && (old == null || old.instance != next.instance || old.segment != next.segment || (!next.playing && !next.buffering))) {
+        if (pending == null && (old == null || old.instance != next.instance || old.segment != next.segment || next.directFollow || (!next.playing && !next.buffering))) {
             display = next.positionMs.toDouble()
             renderedAt = next.sampledAtMs
         }
@@ -114,15 +105,14 @@ internal class PlaybackClock {
         val sample = snapshot ?: return pending?.targetMs
         val waiting = pending
         if (waiting != null) {
-            val matching = sample.instance == waiting.instance && sample.seekRequestId == waiting.requestId
-            val resolved = matching && (sample.seekState == SeekState.SETTLED || sample.seekState == SeekState.FAILED)
-            if (!resolved && (nowMs - waiting.issuedAtMs < SEEK_TIMEOUT_MS || sample.buffering)) {
-                renderedAt = nowMs
-                return waiting.targetMs
-            }
-            pending = null
-            display = sample.positionMs.toDouble()
-            renderedAt = sample.sampledAtMs
+            renderedAt = nowMs
+            return waiting.targetMs
+        }
+        if (sample.directFollow) {
+            display = sample.positionMs.toDouble().coerceIn(0.0, sample.durationMs.coerceAtLeast(0L).toDouble())
+            renderedAt = nowMs
+            wasStale = false
+            return display.toLong()
         }
         val age = (nowMs - sample.sampledAtMs).coerceAtLeast(0L)
         val advancing = sample.playing && !sample.buffering && sample.canExtrapolate
@@ -154,6 +144,5 @@ internal class PlaybackClock {
 
     companion object {
         const val MAX_EXTRAPOLATION_MS = 350L
-        const val SEEK_TIMEOUT_MS = 600L
     }
 }
