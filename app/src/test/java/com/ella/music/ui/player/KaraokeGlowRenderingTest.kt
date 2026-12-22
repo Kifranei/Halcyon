@@ -3,9 +3,11 @@ package com.ella.music.ui.player
 import com.ella.music.data.model.toTimedTextParts
 
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -681,5 +683,54 @@ class KaraokeGlowRenderingTest {
             if (singing.getPixel(x, y) != golden.getPixel(x, y)) newlyLit++
         }
         assertTrue("The next glyph should light up only after its onset", newlyLit > 50)
+    }
+
+    private fun renderRainbowWord(sustainGlow: Float): (Long) -> Bitmap {
+        val clock = mutableLongStateOf(603L)
+        compose.setContent {
+            CompositionLocalProvider(LocalReferenceLyricMotion provides true) {
+                Box(Modifier.size(150.dp, 80.dp).background(Color.Black).testTag("rainbow")) {
+                    TimedLyricText(
+                        "生命", listOf(LyricWord("生命", 603, 1827)), 603, true,
+                        TextStyle(color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold),
+                        Color.White, false, sustainThresholdMs = 1200, sustainGlowScale = sustainGlow,
+                        unsungAlpha = 0.36f, positionClock = clock,
+                        renderStyle = LyricRenderStyle(rainbowEnabled = true)
+                    )
+                }
+            }
+        }
+        return { ms ->
+            compose.runOnIdle { clock.longValue = ms }
+            compose.onNodeWithTag("rainbow").captureToImage().asAndroidBitmap()
+        }
+    }
+
+    private fun Bitmap.rainbowPixels(): Int {
+        val pixels = IntArray(width * height)
+        getPixels(pixels, 0, width, 0, 0, width, height)
+        // Separate saturated rainbow strokes from the gray base and white halo.
+        return pixels.count { pixel ->
+            val r = android.graphics.Color.red(pixel)
+            val g = android.graphics.Color.green(pixel)
+            val b = android.graphics.Color.blue(pixel)
+            maxOf(r, g, b) - minOf(r, g, b) > 150
+        }
+    }
+
+    @Test fun rainbowLongNoteStaysOpaqueThroughItsGlowAndAfterItEnds() {
+        val frame = renderRainbowWord(1f)
+        // Keep the same layout through the halo release. A fresh layout hides paint leakage.
+        for (ms in listOf(1923L, 2240L, 2260L, 3151L)) {
+            val colored = frame(ms).rainbowPixels()
+            assertTrue("Expected visible rainbow text at $ms ms, got $colored colored pixels", colored > 100)
+        }
+    }
+
+    @Test fun rainbowPartialSweepPaintsItsRevealedHalfAtFullOpacity() {
+        val frame = renderRainbowWord(0f)
+        val partial = frame(1215L).rainbowPixels()
+        val completed = frame(3151L).rainbowPixels()
+        assertTrue("Expected some but not all glyphs to be bright: $partial of $completed", partial in 100 until completed)
     }
 }

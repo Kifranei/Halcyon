@@ -844,6 +844,8 @@ private fun VocalPlanCanvas(
                         }
 
                         val rowWidth = layoutPlan.rows.getOrNull(block.rowIndex)?.widthPx ?: layoutPlan.totalWidthPx
+                        // The gradient stops already carry opacity. Both brush draws must reset
+                        // the cached TextPaint alpha left by the halo or the dim base.
                         val lineRainbow = useRainbow && rowWidth > wordWidth + 0.5f
                         val lineOffsetX = if (lineRainbow) block.bounds.left else 0f
 
@@ -859,6 +861,7 @@ private fun VocalPlanCanvas(
                                         } else {
                                             karaokeRainbowBrush(rainbowAlpha, wordWidth, isRtl)
                                         },
+                                        alpha = 1f,
                                         shadow = glowShadow
                                     )
                                 } else {
@@ -880,7 +883,8 @@ private fun VocalPlanCanvas(
                                                 karaokeRainbowLineBrush(rainbowAlpha, rowWidth, lineOffsetX, isRtl)
                                             } else {
                                                 karaokeRainbowBrush(rainbowAlpha, wordWidth, isRtl)
-                                            }
+                                            },
+                                            alpha = 1f
                                         )
                                     } else {
                                         drawText(textLayoutResult = bodyLayout, color = fillColor)
