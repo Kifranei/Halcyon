@@ -27,9 +27,9 @@ class UntimedTtmlRegressionTest {
     @Test
     fun untimedLeadIsRetainedSkippedDuringPlaybackAndRequiresTimingUntilRepaired() {
         listOf(
-            "<p>Missing start</p>",
-            "<p>Missing start<span ttm:role=\"x-bg\" begin=\"00:03.000\" end=\"00:04.000\">(echo)</span></p>"
-        ).forEach { second ->
+            "<p>Missing start</p>" to listOf("First"),
+            "<p>Missing start<span ttm:role=\"x-bg\" begin=\"00:03.000\" end=\"00:04.000\">(echo)</span></p>" to listOf("First", "echo")
+        ).forEach { (second, expectedPlayableTexts) ->
             val loaded = TtmlReader.read(input(second), LyricSource.ExternalFile("/music/song.ttml", "song.ttml"))!!
             val document = loaded.document
             assertEquals(2, document.lines.size)
@@ -37,7 +37,12 @@ class UntimedTtmlRegressionTest {
             assertEquals("Missing start", line.primary!!.fullText())
             assertNull(line.startMs)
             assertNull(line.primary!!.startMs)
-            assertEquals(listOf("First"), projectDocumentForTest(document)!!.lyrics.map { it.text })
+            val projected = projectDocumentForTest(document)!!.lyrics
+            assertEquals(expectedPlayableTexts, projected.map { it.text })
+            projected.firstOrNull { it.text == "echo" }?.let { echo ->
+                assertEquals(3000L, echo.timeMs)
+                assertEquals(4000L, echo.endMs)
+            }
 
             val edited = document.copy(metadata = document.metadata.copy(title = "Edited"))
             val expected = ExportPlan.NeedsEdit(EditProblem(EditProblemReason.MISSING_REQUIRED_TIMING, ReadablePosition.LineNumber(2)))
