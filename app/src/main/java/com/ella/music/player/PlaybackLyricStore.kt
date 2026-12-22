@@ -11,8 +11,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+internal data class LyricSelectionState(
+    val formatOverrides: Map<String, Boolean?> = emptyMap(),
+    val pendingSourceMode: Int? = null
+)
+
 internal sealed interface LyricPreparationIntent {
     data class SelectFormatOverride(val songKey: String, val preferTtml: Boolean?) : LyricPreparationIntent
+    data class ApplySourceMode(val mode: Int, val clearOverrideSongKey: String?) : LyricPreparationIntent
     data class ForceReload(val songKey: String) : LyricPreparationIntent
 }
 
@@ -69,25 +75,61 @@ internal interface PlaybackLyricCoordinator {
 /** Same-process, versioned content. Window intents carry operations, never syllable serialization. */
 internal object PlaybackLyricStore : PlaybackLyricCoordinator {
     private val mutable = MutableStateFlow(PublishedPlaybackLyrics())
+    private val mutableSelection = MutableStateFlow(LyricSelectionState())
     private val mutableFormatOverrides = MutableStateFlow<Map<String, Boolean?>>(emptyMap())
     private val reloadSequence = AtomicLong(0L)
     private val mutableReloadTrigger = MutableStateFlow<Pair<String?, Long>>(null to 0L)
 
     override val state: StateFlow<PublishedPlaybackLyrics> = mutable.asStateFlow()
+    val selection: StateFlow<LyricSelectionState> = mutableSelection.asStateFlow()
     val formatOverrides: StateFlow<Map<String, Boolean?>> = mutableFormatOverrides.asStateFlow()
     val reloadTrigger: StateFlow<Pair<String?, Long>> = mutableReloadTrigger.asStateFlow()
+
+    private inline fun updateSelection(transform: (LyricSelectionState) -> LyricSelectionState) {
+        synchronized(this) {
+            val updated = transform(mutableSelection.value)
+            mutableSelection.value = updated
+            if (mutableFormatOverrides.value !== updated.formatOverrides) {
+                mutableFormatOverrides.value = updated.formatOverrides
+            }
+        }
+    }
 
     override fun submit(intent: LyricPreparationIntent) {
         when (intent) {
             is LyricPreparationIntent.SelectFormatOverride -> {
-                mutableFormatOverrides.update { current ->
-                    if (intent.preferTtml == null) current - intent.songKey
-                    else current + (intent.songKey to intent.preferTtml)
+                updateSelection { current ->
+                    val nextOverrides = if (intent.preferTtml == null) {
+                        current.formatOverrides - intent.songKey
+                    } else {
+                        current.formatOverrides + (intent.songKey to intent.preferTtml)
+                    }
+                    current.copy(formatOverrides = nextOverrides)
+                }
+            }
+            is LyricPreparationIntent.ApplySourceMode -> {
+                updateSelection { current ->
+                    val nextOverrides = if (intent.clearOverrideSongKey != null) {
+                        current.formatOverrides - intent.clearOverrideSongKey
+                    } else {
+                        current.formatOverrides
+                    }
+                    current.copy(
+                        formatOverrides = nextOverrides,
+                        pendingSourceMode = intent.mode
+                    )
                 }
             }
             is LyricPreparationIntent.ForceReload -> {
                 mutableReloadTrigger.value = intent.songKey to reloadSequence.incrementAndGet()
             }
+        }
+    }
+
+    fun clearPendingSourceMode(expectedMode: Int) {
+        updateSelection { current ->
+            if (current.pendingSourceMode == expectedMode) current.copy(pendingSourceMode = null)
+            else current
         }
     }
 
@@ -133,7 +175,10 @@ internal object PlaybackLyricStore : PlaybackLyricCoordinator {
 
     internal fun resetForTest() {
         mutable.value = PublishedPlaybackLyrics()
-        mutableFormatOverrides.value = emptyMap()
+        synchronized(this) {
+            mutableSelection.value = LyricSelectionState()
+            mutableFormatOverrides.value = emptyMap()
+        }
         mutableReloadTrigger.value = null to 0L
     }
 }

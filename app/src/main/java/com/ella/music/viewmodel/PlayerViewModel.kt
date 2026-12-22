@@ -2812,22 +2812,27 @@ internal suspend fun applyLyricSourceModeChange(
     currentSong: Song?,
     serviceOnline: Boolean,
     writeSourceMode: suspend (Int) -> Unit,
-    clearOverrideIfPresent: (String) -> Unit = { key ->
-        if (key in PlaybackLyricStore.formatOverrides.value) {
-            PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(key, null))
-        }
+    applySelection: (mode: Int, clearOverrideSongKey: String?) -> Unit = { targetMode, key ->
+        PlaybackLyricStore.submit(LyricPreparationIntent.ApplySourceMode(targetMode, key))
+    },
+    clearPendingMode: (Int) -> Unit = { targetMode ->
+        PlaybackLyricStore.clearPendingSourceMode(targetMode)
     },
     reloadOffline: suspend (Song) -> Unit
 ): Int {
     val safeMode = mode.coerceIn(SettingsManager.LYRIC_SOURCE_AUTO, SettingsManager.LYRIC_SOURCE_EMBEDDED)
-    currentSong?.lyricIdentityKey()?.let { key ->
-        if (serviceOnline) {
-            clearOverrideIfPresent(key)
-        } else {
-            PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(key, null))
-        }
+    val key = currentSong?.lyricIdentityKey()
+    if (serviceOnline) {
+        applySelection(safeMode, key)
+    } else if (key != null) {
+        PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(key, null))
     }
-    writeSourceMode(safeMode)
+    try {
+        writeSourceMode(safeMode)
+    } catch (t: Throwable) {
+        if (serviceOnline) clearPendingMode(safeMode)
+        throw t
+    }
     if (!serviceOnline && currentSong != null) {
         reloadOffline(currentSong)
     }

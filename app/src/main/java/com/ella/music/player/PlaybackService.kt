@@ -529,7 +529,7 @@ class PlaybackService : MediaLibraryService() {
                 sourceMode = settingsManager.lyricSourceMode,
                 sourcePriority = settingsManager.lyricSourcePriority,
                 ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags,
-                formatOverrides = PlaybackLyricStore.formatOverrides,
+                selection = PlaybackLyricStore.selection,
                 reloadTrigger = PlaybackLyricStore.reloadTrigger,
                 displayOptions = combine(
                     settingsManager.lyricOffsetOverrides,
@@ -1868,7 +1868,7 @@ internal suspend fun collectServicePlaybackLyrics(
     sourceMode: Flow<Int>,
     sourcePriority: Flow<String>,
     ignoreHeaderTags: Flow<Boolean>,
-    formatOverrides: Flow<Map<String, Boolean?>>,
+    selection: Flow<LyricSelectionState>,
     reloadTrigger: Flow<Pair<String?, Long>>,
     displayOptions: Flow<ServiceLyricDisplayInputs>,
     readyDurationMs: Flow<Long?>,
@@ -1876,6 +1876,7 @@ internal suspend fun collectServicePlaybackLyrics(
     loadByFormat: suspend (Song, Boolean) -> com.ella.music.data.lyrics.document.LoadedLyrics?,
     reloadLyrics: suspend (Song, Int) -> com.ella.music.data.lyrics.document.LoadedLyrics?,
     getLyrics: suspend (Song, Int) -> com.ella.music.data.lyrics.document.LoadedLyrics?,
+    onPendingSourceModeSettled: (Int) -> Unit = { PlaybackLyricStore.clearPendingSourceMode(it) },
     currentInstance: () -> Long? = { PlaybackClockSource.snapshot?.instance },
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
@@ -1885,25 +1886,30 @@ internal suspend fun collectServicePlaybackLyrics(
         sourceMode.distinctUntilChanged(),
         sourcePriority.distinctUntilChanged(),
         ignoreHeaderTags.distinctUntilChanged(),
-        formatOverrides,
+        selection,
         reloadTrigger
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val instancePair = values[0] as Pair<Long?, Song?>
         val song = instancePair.second
         val key = song?.lyricIdentityKey()
-        @Suppress("UNCHECKED_CAST")
-        val overrides = values[4] as Map<String, Boolean?>
+        val persistedMode = values[1] as Int
+        val currentSelection = values[4] as LyricSelectionState
+        val pendingMode = currentSelection.pendingSourceMode
+        if (pendingMode != null && persistedMode == pendingMode) {
+            onPendingSourceModeSettled(pendingMode)
+        }
+        val effectiveMode = pendingMode ?: persistedMode
         @Suppress("UNCHECKED_CAST")
         val reload = values[5] as Pair<String?, Long>
         ServiceLyricLoadInputs(
             instance = instancePair.first,
             song = song,
             songKey = key,
-            sourceMode = values[1] as Int,
+            sourceMode = effectiveMode,
             sourcePriority = values[2] as String,
             ignoreHeaderTags = values[3] as Boolean,
-            formatOverride = key?.let { overrides[it] },
+            formatOverride = key?.let { currentSelection.formatOverrides[it] },
             reloadTrigger = reload
         )
     }.distinctUntilChanged { a, b ->

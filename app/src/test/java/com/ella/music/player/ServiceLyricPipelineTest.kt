@@ -57,7 +57,7 @@ class ServiceLyricPipelineTest {
         val sourceMode = MutableStateFlow(SettingsManager.LYRIC_SOURCE_AUTO)
         val sourcePriority = MutableStateFlow(SettingsManager.DEFAULT_LYRIC_SOURCE_PRIORITY)
         val ignoreHeader = MutableStateFlow(false)
-        val formatOverrides = MutableStateFlow<Map<String, Boolean?>>(emptyMap())
+        val selection = MutableStateFlow(LyricSelectionState())
         val reloadTrigger = MutableStateFlow<Pair<String?, Long>>(null to 0L)
         val display = MutableStateFlow(ServiceLyricDisplayInputs(emptyMap(), emptyList(), false, "", false))
         val readyDuration = MutableStateFlow<Long?>(null)
@@ -69,7 +69,7 @@ class ServiceLyricPipelineTest {
                 sourceMode = sourceMode,
                 sourcePriority = sourcePriority,
                 ignoreHeaderTags = ignoreHeader,
-                formatOverrides = formatOverrides,
+                selection = selection,
                 reloadTrigger = reloadTrigger,
                 displayOptions = display,
                 readyDurationMs = readyDuration,
@@ -119,7 +119,7 @@ class ServiceLyricPipelineTest {
         val sourceMode = MutableStateFlow(SettingsManager.LYRIC_SOURCE_AUTO)
         val sourcePriority = MutableStateFlow(SettingsManager.DEFAULT_LYRIC_SOURCE_PRIORITY)
         val ignoreHeader = MutableStateFlow(false)
-        val formatOverrides = MutableStateFlow<Map<String, Boolean?>>(emptyMap())
+        val selection = MutableStateFlow(LyricSelectionState())
         val reloadTrigger = MutableStateFlow<Pair<String?, Long>>(null to 0L)
         val display = MutableStateFlow(ServiceLyricDisplayInputs(emptyMap(), emptyList(), false, "", false))
         val readyDuration = MutableStateFlow<Long?>(null)
@@ -131,7 +131,7 @@ class ServiceLyricPipelineTest {
                 sourceMode = sourceMode,
                 sourcePriority = sourcePriority,
                 ignoreHeaderTags = ignoreHeader,
-                formatOverrides = formatOverrides,
+                selection = selection,
                 reloadTrigger = reloadTrigger,
                 displayOptions = display,
                 readyDurationMs = readyDuration,
@@ -169,8 +169,7 @@ class ServiceLyricPipelineTest {
         val sourceMode = MutableStateFlow(SettingsManager.LYRIC_SOURCE_AUTO)
         val sourcePriority = MutableStateFlow(SettingsManager.DEFAULT_LYRIC_SOURCE_PRIORITY)
         val ignoreHeader = MutableStateFlow(false)
-        val formatOverrides = MutableStateFlow<Map<String, Boolean?>>(emptyMap())
-        val reloadTrigger = MutableStateFlow<Pair<String?, Long>>(null to 0L)
+        val reloadTrigger = PlaybackLyricStore.reloadTrigger
         val display = MutableStateFlow(ServiceLyricDisplayInputs(emptyMap(), emptyList(), false, "", false))
         val readyDuration = MutableStateFlow<Long?>(null)
 
@@ -183,7 +182,7 @@ class ServiceLyricPipelineTest {
                 sourceMode = sourceMode,
                 sourcePriority = sourcePriority,
                 ignoreHeaderTags = ignoreHeader,
-                formatOverrides = formatOverrides,
+                selection = PlaybackLyricStore.selection,
                 reloadTrigger = reloadTrigger,
                 displayOptions = display,
                 readyDurationMs = readyDuration,
@@ -208,16 +207,13 @@ class ServiceLyricPipelineTest {
         assertEquals(0, formatCalls)
         assertEquals(0, reloadCalls)
 
-        // Switching source mode online with no format override: writes setting only, zero ForceReload, 1 load.
+        // Switching source mode online with no format override: atomic intent + write, zero ForceReload, 1 load.
         val beforeReloadSeq = reloadTrigger.value.second
         applyLyricSourceModeChange(
             mode = SettingsManager.LYRIC_SOURCE_EMBEDDED,
             currentSong = songA,
             serviceOnline = true,
             writeSourceMode = { sourceMode.value = it },
-            clearOverrideIfPresent = { key ->
-                if (key in formatOverrides.value) formatOverrides.value = formatOverrides.value - key
-            },
             reloadOffline = { reloadCalls++ }
         )
         advanceUntilIdle()
@@ -225,6 +221,7 @@ class ServiceLyricPipelineTest {
         assertEquals(0, formatCalls)
         assertEquals(0, reloadCalls)
         assertEquals(beforeReloadSeq, reloadTrigger.value.second)
+        assertNull(PlaybackLyricStore.selection.value.pendingSourceMode)
 
         // Changing priority triggers exactly 1 load.
         sourcePriority.value = "embedded_plain,external_plain,embedded_ttml,external_ttml"
@@ -232,13 +229,13 @@ class ServiceLyricPipelineTest {
         assertEquals(3, getCalls)
 
         // Format override for songB must NOT reload songA.
-        formatOverrides.value = mapOf(songB.lyricIdentityKey() to true)
+        PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(songB.lyricIdentityKey(), true))
         advanceUntilIdle()
         assertEquals(3, getCalls)
         assertEquals(0, formatCalls)
 
         // Format override for songA triggers exactly 1 format load.
-        formatOverrides.value = formatOverrides.value + (songA.lyricIdentityKey() to false)
+        PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(songA.lyricIdentityKey(), false))
         advanceUntilIdle()
         assertEquals(3, getCalls)
         assertEquals(1, formatCalls)
@@ -269,7 +266,7 @@ class ServiceLyricPipelineTest {
                 sourceMode = MutableStateFlow(SettingsManager.LYRIC_SOURCE_AUTO),
                 sourcePriority = MutableStateFlow(SettingsManager.DEFAULT_LYRIC_SOURCE_PRIORITY),
                 ignoreHeaderTags = MutableStateFlow(false),
-                formatOverrides = MutableStateFlow(emptyMap()),
+                selection = MutableStateFlow(LyricSelectionState()),
                 reloadTrigger = MutableStateFlow(null to 0L),
                 displayOptions = display,
                 readyDurationMs = MutableStateFlow(null),
@@ -301,5 +298,143 @@ class ServiceLyricPipelineTest {
         assertEquals("Song A", selectPublishedLyricsForSong(vmActiveSongKey, PlaybackLyricStore.state.value)?.prepared?.lines?.single()?.text)
 
         job.cancel()
+    }
+
+    @Test
+    fun switchingSourceModeWithActiveFormatOverrideLoadsNewModeOnceWhenWriteSuspendsOrCompletesImmediately() = runTest {
+        suspend fun verify(suspendWrite: Boolean) {
+            PlaybackLyricStore.resetForTest()
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val instanceAndSong = MutableStateFlow<Pair<Long?, Song?>>(1L to songA)
+            val sourceMode = MutableStateFlow(SettingsManager.LYRIC_SOURCE_AUTO)
+            val display = MutableStateFlow(ServiceLyricDisplayInputs(emptyMap(), emptyList(), false, "", false))
+            val getModes = mutableListOf<Int>()
+            var formatCalls = 0
+            val job = launch {
+                collectServicePlaybackLyrics(
+                    instanceAndSong = instanceAndSong,
+                    sourceMode = sourceMode,
+                    sourcePriority = MutableStateFlow(SettingsManager.DEFAULT_LYRIC_SOURCE_PRIORITY),
+                    ignoreHeaderTags = MutableStateFlow(false),
+                    selection = PlaybackLyricStore.selection,
+                    reloadTrigger = PlaybackLyricStore.reloadTrigger,
+                    displayOptions = display,
+                    readyDurationMs = MutableStateFlow(null),
+                    getAvailability = { MusicRepository.LyricFormatAvailability(hasTtml = true, hasPlain = true) },
+                    loadByFormat = { _, preferTtml ->
+                        formatCalls++
+                        val text = if (preferTtml) "[00:01.00]TTML" else "[00:01.00]Plain"
+                        loadPlayableExternalLyricsByFormat(text, LyricSource.InMemory, false, false)
+                    },
+                    reloadLyrics = { _, _ -> null },
+                    getLyrics = { _, mode ->
+                        getModes += mode
+                        loadPlayableExternalLyricsByFormat("[00:01.00]Mode$mode", LyricSource.InMemory, false, false)
+                    },
+                    currentInstance = { instanceAndSong.value.first },
+                    ioDispatcher = dispatcher,
+                    defaultDispatcher = dispatcher
+                )
+            }
+            advanceUntilIdle()
+            PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(songA.lyricIdentityKey(), false))
+            advanceUntilIdle()
+            assertEquals(1, formatCalls)
+            getModes.clear()
+
+            applyLyricSourceModeChange(
+                mode = SettingsManager.LYRIC_SOURCE_EMBEDDED,
+                currentSong = songA,
+                serviceOnline = true,
+                writeSourceMode = {
+                    if (suspendWrite) kotlinx.coroutines.delay(10L)
+                    sourceMode.value = it
+                },
+                reloadOffline = {}
+            )
+            advanceUntilIdle()
+
+            assertEquals(listOf(SettingsManager.LYRIC_SOURCE_EMBEDDED), getModes)
+            assertEquals(1, formatCalls)
+            assertFalse(songA.lyricIdentityKey() in PlaybackLyricStore.formatOverrides.value)
+            assertNull(PlaybackLyricStore.selection.value.pendingSourceMode)
+            job.cancel()
+        }
+
+        verify(suspendWrite = true)
+        verify(suspendWrite = false)
+    }
+
+    @Test
+    fun clearingFormatOverrideWithoutChangingSourceModeReloadsOnce() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val instanceAndSong = MutableStateFlow<Pair<Long?, Song?>>(1L to songA)
+        val sourceMode = MutableStateFlow(SettingsManager.LYRIC_SOURCE_AUTO)
+        val display = MutableStateFlow(ServiceLyricDisplayInputs(emptyMap(), emptyList(), false, "", false))
+        val getModes = mutableListOf<Int>()
+        var formatCalls = 0
+        val job = launch {
+            collectServicePlaybackLyrics(
+                instanceAndSong = instanceAndSong,
+                sourceMode = sourceMode,
+                sourcePriority = MutableStateFlow(SettingsManager.DEFAULT_LYRIC_SOURCE_PRIORITY),
+                ignoreHeaderTags = MutableStateFlow(false),
+                selection = PlaybackLyricStore.selection,
+                reloadTrigger = PlaybackLyricStore.reloadTrigger,
+                displayOptions = display,
+                readyDurationMs = MutableStateFlow(null),
+                getAvailability = { MusicRepository.LyricFormatAvailability(hasTtml = true, hasPlain = true) },
+                loadByFormat = { _, _ ->
+                    formatCalls++
+                    loadPlayableExternalLyricsByFormat("[00:01.00]Plain", LyricSource.InMemory, false, false)
+                },
+                reloadLyrics = { _, _ -> null },
+                getLyrics = { _, mode ->
+                    getModes += mode
+                    loadPlayableExternalLyricsByFormat("[00:01.00]Auto", LyricSource.InMemory, false, false)
+                },
+                currentInstance = { instanceAndSong.value.first },
+                ioDispatcher = dispatcher,
+                defaultDispatcher = dispatcher
+            )
+        }
+        advanceUntilIdle()
+        PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride(songA.lyricIdentityKey(), false))
+        advanceUntilIdle()
+        getModes.clear()
+
+        // Same source mode (AUTO), only clears format override -> must reselect once.
+        applyLyricSourceModeChange(
+            mode = SettingsManager.LYRIC_SOURCE_AUTO,
+            currentSong = songA,
+            serviceOnline = true,
+            writeSourceMode = { sourceMode.value = it },
+            reloadOffline = {}
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf(SettingsManager.LYRIC_SOURCE_AUTO), getModes)
+        assertEquals(1, formatCalls)
+        assertFalse(songA.lyricIdentityKey() in PlaybackLyricStore.formatOverrides.value)
+        assertNull(PlaybackLyricStore.selection.value.pendingSourceMode)
+        job.cancel()
+    }
+
+    @Test
+    fun failedSourceModeWriteClearsPendingMode() = runTest {
+        var threw = false
+        try {
+            applyLyricSourceModeChange(
+                mode = SettingsManager.LYRIC_SOURCE_EMBEDDED,
+                currentSong = songA,
+                serviceOnline = true,
+                writeSourceMode = { error("disk full") },
+                reloadOffline = {}
+            )
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertNull(PlaybackLyricStore.selection.value.pendingSourceMode)
     }
 }

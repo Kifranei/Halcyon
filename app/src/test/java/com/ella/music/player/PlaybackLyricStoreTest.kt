@@ -80,6 +80,26 @@ class PlaybackLyricStoreTest {
         assertTrue(PlaybackLyricStore.reloadTrigger.value.second > beforeSeq)
     }
 
+    @Test fun applySourceModeAtomicallyClearsTargetOverrideAndSetsPendingMode() {
+        PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride("song-1", preferTtml = false))
+        PlaybackLyricStore.submit(LyricPreparationIntent.SelectFormatOverride("song-2", preferTtml = true))
+
+        PlaybackLyricStore.submit(LyricPreparationIntent.ApplySourceMode(mode = 2, clearOverrideSongKey = "song-1"))
+        val state = PlaybackLyricStore.selection.value
+        assertEquals(2, state.pendingSourceMode)
+        assertFalse("song-1" in state.formatOverrides)
+        assertEquals(true, state.formatOverrides["song-2"])
+        assertEquals(state.formatOverrides, PlaybackLyricStore.formatOverrides.value)
+
+        // Mismatched clear does not drop pendingSourceMode
+        PlaybackLyricStore.clearPendingSourceMode(expectedMode = 1)
+        assertEquals(2, PlaybackLyricStore.selection.value.pendingSourceMode)
+
+        // Matching clear drops pendingSourceMode
+        PlaybackLyricStore.clearPendingSourceMode(expectedMode = 2)
+        assertNull(PlaybackLyricStore.selection.value.pendingSourceMode)
+    }
+
     @Test fun selectPublishedLyricsHandlesServiceSwitchingAheadOfControllerAndReprojection() {
         val v1 = PlaybackLyricStore.begin(10L, "song-B", loading = true)
         assertTrue(
