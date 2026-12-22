@@ -398,4 +398,56 @@ class PlaybackLyricsDisplayPipelineTest {
         assertEquals(setOf(0), p4.timeline.frameAt(1_500L).singing)
         assertEquals(setOf(0, 1), p4.timeline.frameAt(2_500L).singing)
     }
+
+    @Test
+    fun mixedParagraphWithUntimedLeadStillKeepsTimedBackgroundVocals() {
+        val song = com.ella.music.data.model.Song(
+            id = 11L,
+            title = "UntimedLead",
+            artist = "Artist",
+            album = "Album",
+            duration = 250_000L,
+            path = "/music/untimed-lead.flac",
+            fileName = "untimed-lead.flac",
+            albumId = 1L
+        )
+        fun prepare(bgTag: String) = preparePlaybackLyrics(
+            loaded = loadTtml(
+                """
+                <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+                  <body><div>
+                    <p>Lead$bgTag</p>
+                    <p begin="7s">Next</p>
+                  </div></body>
+                </tt>
+                """.trimIndent()
+            ),
+            song = song
+        )
+
+        // Case 1: x-bg carries its own begin/end 2s..3s
+        val p1 = prepare("""<span ttm:role="x-bg" begin="2s" end="3s">ah</span>""")
+        assertEquals(listOf("ah", "Next"), p1.lines.map { it.text })
+        val bg1 = p1.lines[0]
+        assertEquals(VocalRole.BACKGROUND, bg1.role)
+        assertEquals(2_000L, bg1.sourceStartMs)
+        assertEquals(3_000L, bg1.sourceEndMs)
+        assertEquals(2_000L, bg1.timeMs)
+        assertEquals(3_000L, bg1.endMs)
+        assertEquals(setOf(0), p1.timeline.frameAt(2_500L).singing)
+        assertTrue(p1.timeline.frameAt(3_000L).singing.isEmpty())
+
+        // Case 2: only child word inside x-bg carries begin/end 2s..3s
+        val p2 = prepare("""<span ttm:role="x-bg"><span begin="2s" end="3s">ah</span></span>""")
+        assertEquals(listOf("ah", "Next"), p2.lines.map { it.text })
+        val bg2 = p2.lines[0]
+        assertEquals(VocalRole.BACKGROUND, bg2.role)
+        assertEquals(2_000L, bg2.sourceStartMs)
+        assertEquals(2_000L, bg2.timeMs)
+        assertEquals(3_000L, bg2.endMs)
+        assertEquals(2_000L, bg2.parts.single().sourceStartMs)
+        assertEquals(3_000L, bg2.parts.single().sourceEndMs)
+        assertEquals(setOf(0), p2.timeline.frameAt(2_500L).singing)
+        assertTrue(p2.timeline.frameAt(3_000L).singing.isEmpty())
+    }
 }

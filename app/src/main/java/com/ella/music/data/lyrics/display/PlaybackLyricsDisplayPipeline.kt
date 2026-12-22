@@ -405,12 +405,6 @@ private fun projectTtmlVocals(
         val groupId = "p:$pIndex"
         val lineEnd = docLine.endMs
         val preserveSpace = document.xmlSpacePreserve || docLine.xmlSpacePreserve
-        if (!document.isPlainTextFallback && !includeUntimed) {
-            val primary = docLine.primary
-            if (primary != null && primary.startMs == null && docLine.startMs == null && primary.units.none { it.startMs != null }) {
-                return@forEachIndexed
-            }
-        }
 
         fun projectOne(vocal: Vocal, vocalIndex: Int, isBackground: Boolean): LyricLine? {
             val inheritsParagraphBounds = !isBackground || docLine.primary == null
