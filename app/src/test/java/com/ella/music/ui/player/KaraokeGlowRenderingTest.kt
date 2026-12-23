@@ -1,6 +1,6 @@
 package com.ella.music.ui.player
 
-import com.ella.music.data.model.toTimedTextParts
+import com.ella.music.data.model.TimedTextPart
 
 import android.app.Application
 import android.graphics.Bitmap
@@ -27,7 +27,6 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.playlistIdentityKey
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.SettingsManager
 import com.ella.music.R
@@ -101,7 +100,15 @@ class KaraokeGlowRenderingTest {
 
     @Test fun stableClockFramesDoNotRecomposeOrRemeasureTheWholeLine() {
         val clock = mutableLongStateOf(1_100L)
-        val line = LyricLine(1_000,"stable sweep",parts = (listOf(LyricWord("stable ",1_000,2_000),LyricWord("sweep",2_000,3_000))).toTimedTextParts(),endMs=3_000)
+        val line = LyricLine(
+            timeMs = 1_000L,
+            text = "stable sweep",
+            parts = listOf(
+                TimedTextPart(0, 7, "stable ", 1_000L, 2_000L, 1_000L, 2_000L),
+                TimedTextPart(7, 12, "sweep", 2_000L, 3_000L, 2_000L, 3_000L)
+            ),
+            endMs = 3_000L
+        )
         compose.setContent {
             AppleMusicSingleLyricLine(line, Long.MIN_VALUE, false, false,
                 fontFamily=FontFamily.SansSerif, fontWeight=FontWeight.Bold,
@@ -126,7 +133,10 @@ class KaraokeGlowRenderingTest {
         compose.setContent {
             TimedReadingText(
                 text = "na na",
-                words = listOf(LyricWord("na", 100, 200), LyricWord("na", 400, 500)),
+                segments = listOf(
+                    PreparedPronSegment(0, 2, "na", SegmentTiming.Timed(100, 200)),
+                    PreparedPronSegment(3, 5, "na", SegmentTiming.Timed(400, 500))
+                ),
                 position = clock,
                 active = true,
                 style = TextStyle(color = Color.White, fontSize = 30.sp),
@@ -422,8 +432,16 @@ class KaraokeGlowRenderingTest {
             compose.waitForIdle()
             val layoutMeasurer = ComposeLyricTextMeasurer(textMeasurer, base, rubyStyle)
             val maxWidthPx = with(density) { 640.dp.toPx() }
+            val prepared = prepareVocalForRender(
+                lines[index],
+                VocalRenderConfig(
+                    showRuby = true,
+                    showPronunciation = true,
+                    alignPronunciation = true
+                )
+            )
             val plan = LyricLayoutEngine.layoutVocal(
-                line = lines[index],
+                prepared = prepared,
                 maxWidthPx = maxWidthPx,
                 style = renderStyle,
                 measurer = layoutMeasurer,
@@ -448,7 +466,7 @@ class KaraokeGlowRenderingTest {
         val latinReading = lines.first().copy(
             pronunciationTrack = com.ella.music.data.model.SelectedCompanionTrack(
                 text = "lie lie lie lie",
-                parts = lines.first().pronunciationWords.map { it.copy(text = "lie") }.toTimedTextParts()
+                parts = lines.first().pronunciationTrack!!.parts.map { it.copy(text = "lie") }
             )
         )
         compose.runOnIdle { line.value = latinReading }
@@ -473,15 +491,15 @@ class KaraokeGlowRenderingTest {
         val layoutMeasurer = ComposeLyricTextMeasurer(textMeasurer, base, rubyStyle)
         val maxWidthPx = with(density) { 640.dp.toPx() }
         for (mark in listOf(",", "?", "，", "？")) for (rubyBelow in listOf(false, true)) {
+            val fullText = "Lie$mark "
             val line = LyricLine(
                 timeMs = 16147,
                 endMs = 16340,
-                text = "Lie$mark ",
-                parts = listOf(LyricWord("Lie$mark ", 16147, 16340)).toTimedTextParts(),
-                hasExplicitWordTiming = true,
+                text = fullText,
+                parts = listOf(TimedTextPart(0, fullText.length, fullText, 16147, 16340, 16147, 16340)),
                 pronunciationTrack = com.ella.music.data.model.SelectedCompanionTrack(
                     text = "ライ",
-                    parts = listOf(LyricWord("ライ", 16147, 16291)).toTimedTextParts()
+                    parts = listOf(TimedTextPart(0, 2, "ライ", 16147, 16291, 16147, 16291))
                 )
             )
             val renderStyle = LyricRenderStyle(
@@ -493,8 +511,12 @@ class KaraokeGlowRenderingTest {
                 pronunciationAligned = true,
                 pronunciationBelow = rubyBelow
             )
+            val prepared = prepareVocalForRender(
+                line,
+                VocalRenderConfig(showRuby = false, showPronunciation = true, alignPronunciation = true)
+            )
             val plan = LyricLayoutEngine.layoutVocal(
-                line = line,
+                prepared = prepared,
                 maxWidthPx = maxWidthPx,
                 style = renderStyle,
                 measurer = layoutMeasurer,
@@ -525,24 +547,34 @@ class KaraokeGlowRenderingTest {
             timeMs = 77130,
             endMs = 79880,
             text = "So 桜",
-            parts = listOf(LyricWord("So", 77130, 77320), LyricWord(" 桜", 78970, 79880)).toTimedTextParts(),
-            hasExplicitWordTiming = true,
+            parts = listOf(
+                TimedTextPart(0, 2, "So", 77130, 77320, 77130, 77320),
+                TimedTextPart(2, 4, " 桜", 78970, 79880, 78970, 79880)
+            ),
             pronunciationTrack = com.ella.music.data.model.SelectedCompanionTrack(
                 text = "ソー さくら",
-                parts = listOf(LyricWord("ソー", 77130, 77320), LyricWord("さくら", 78970, 79880)).toTimedTextParts()
+                parts = listOf(
+                    TimedTextPart(0, 2, "ソー", 77130, 77320, 77130, 77320),
+                    TimedTextPart(3, 6, "さくら", 78970, 79880, 78970, 79880)
+                )
             )
+        )
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showRuby = false, showPronunciation = true, alignPronunciation = true)
         )
         compose.setContent {
             textMeasurer = rememberTextMeasurer()
             density = androidx.compose.ui.platform.LocalDensity.current
             expectedHalfWidth = textMeasurer.measure("So", base).size.width / 2f
             Box(Modifier.size(640.dp, 180.dp).background(Color.Black)) {
-                TimedLyricText("So 桜", listOf(LyricWord("So", 77130, 77320), LyricWord(" 桜", 78970, 79880)),
+                TimedLyricText(
+                    prepared = prepared,
                     positionMs = 78000, active = false, style = base, contentColor = Color.White,
-                    wordLiftEnabled = false, singleLine = true, pronunciation = "ソー さくら",
-                    pronunciationWords = listOf(LyricWord("ソー", 77130, 77320), LyricWord("さくら", 78970, 79880)),
+                    wordLiftEnabled = false, singleLine = true,
                     rubyStyle = rubyStyle, rubyBelow = below.value,
-                    modifier = Modifier.testTag("ruby-line"))
+                    modifier = Modifier.testTag("ruby-line")
+                )
             }
         }
         fun checkAlignment(rubyBelow: Boolean) {
@@ -559,7 +591,7 @@ class KaraokeGlowRenderingTest {
                 pronunciationBelow = rubyBelow
             )
             val plan = LyricLayoutEngine.layoutVocal(
-                line = line,
+                prepared = prepared,
                 maxWidthPx = maxWidthPx,
                 style = renderStyle,
                 measurer = layoutMeasurer,
@@ -590,9 +622,17 @@ class KaraokeGlowRenderingTest {
         val style = mutableStateOf(PosterLyricStyle.Glow)
         val position = mutableLongStateOf(1000L)
         val time = mutableFloatStateOf(0f)
-        val line = LyricLine(0, "Weave that prosaic poem", parts = (listOf(
-            LyricWord("Weave ", 0, 800), LyricWord("that ", 800, 1500),
-            LyricWord("prosaic ", 1500, 2500), LyricWord("poem", 2500, 3500))).toTimedTextParts(), endMs = 3500)
+        val line = LyricLine(
+            timeMs = 0L,
+            text = "Weave that prosaic poem",
+            parts = listOf(
+                TimedTextPart(0, 6, "Weave ", 0, 800, 0, 800),
+                TimedTextPart(6, 11, "that ", 800, 1500, 800, 1500),
+                TimedTextPart(11, 19, "prosaic ", 1500, 2500, 1500, 2500),
+                TimedTextPart(19, 23, "poem", 2500, 3500, 2500, 3500)
+            ),
+            endMs = 3500
+        )
         fun rainbow(enabled: Boolean) {
             println("theater palette scene=${style.value} rainbow=$enabled: begin")
             boundedSettings {
@@ -624,9 +664,11 @@ class KaraokeGlowRenderingTest {
     @Test fun goldenGlowWaitsUntilTheRevealActuallyReachesAGlyphStroke() {
         val glow = mutableStateOf(false)
         val position = mutableLongStateOf(40L)
+        val glowLine = LyricLine(0, "M", parts = listOf(TimedTextPart(0, 1, "M", 0, 4000, 0, 4000)), endMs = 4000)
+        val glowPrepared = prepareVocalForRender(glowLine, VocalRenderConfig())
         compose.setContent {
             Box(Modifier.size(240.dp, 100.dp).background(Color.Black).testTag("glow-onset")) {
-                TimedLyricText("M", listOf(LyricWord("M", 0, 4000)), 40, true,
+                TimedLyricText(glowPrepared, 40, true,
                     TextStyle(color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold),
                     Color.White, false, positionClock = position,
                     glowColor = if (glow.value) Color(0xFFFFDF92) else null, glowRadius = 36f)
@@ -651,12 +693,22 @@ class KaraokeGlowRenderingTest {
         val glow = mutableStateOf(false)
         val position = mutableLongStateOf(1000)
         var wordWidth = 0
+        val haloLine = LyricLine(
+            timeMs = 0L,
+            endMs = 3500L,
+            text = "错错",
+            parts = listOf(
+                TimedTextPart(0, 1, "错", 0, 100, 0, 100),
+                TimedTextPart(1, 2, "错", 2000, 3500, 2000, 3500)
+            )
+        )
+        val haloPrepared = prepareVocalForRender(haloLine, VocalRenderConfig())
         compose.setContent {
             val style = TextStyle(color = Color.White, fontSize = 42.sp,
                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
             wordWidth = rememberTextMeasurer().measure("错", style).size.width
             Box(Modifier.size(240.dp, 100.dp).background(Color.Black).testTag("glow-render")) {
-                TimedLyricText("错错", listOf(LyricWord("错", 0, 100), LyricWord("错", 2000, 3500)),
+                TimedLyricText(haloPrepared,
                     1000, true, style, Color.White, false, positionClock = position,
                     glowColor = if (glow.value) Color(0xFFFFDF92) else null, glowRadius = 36f)
             }
@@ -687,11 +739,18 @@ class KaraokeGlowRenderingTest {
 
     private fun renderRainbowWord(sustainGlow: Float): (Long) -> Bitmap {
         val clock = mutableLongStateOf(603L)
+        val rainbowLine = LyricLine(
+            timeMs = 603L,
+            endMs = 1827L,
+            text = "生命",
+            parts = listOf(TimedTextPart(0, 2, "生命", 603, 1827, 603, 1827))
+        )
+        val rainbowPrepared = prepareVocalForRender(rainbowLine, VocalRenderConfig())
         compose.setContent {
             CompositionLocalProvider(LocalReferenceLyricMotion provides true) {
                 Box(Modifier.size(150.dp, 80.dp).background(Color.Black).testTag("rainbow")) {
                     TimedLyricText(
-                        "生命", listOf(LyricWord("生命", 603, 1827)), 603, true,
+                        rainbowPrepared, 603, true,
                         TextStyle(color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold),
                         Color.White, false, sustainThresholdMs = 1200, sustainGlowScale = sustainGlow,
                         unsungAlpha = 0.36f, positionClock = clock,

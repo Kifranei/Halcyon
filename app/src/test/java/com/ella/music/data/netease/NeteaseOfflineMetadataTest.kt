@@ -42,8 +42,8 @@ class NeteaseOfflineMetadataTest {
             PlaybackDisplayPreferences()
         ).single()
         assertEquals("A&B", parsed.text)
-        assertEquals(1000L, parsed.words.first().startMs)
-        assertEquals(2000L, parsed.words.last().endMs)
+        assertEquals(1000L, parsed.parts.first().startMs)
+        assertEquals(2000L, parsed.parts.last().endMs)
         assertEquals("翻译", parsed.translation)
         assertEquals("roman", parsed.pronunciation)
     }

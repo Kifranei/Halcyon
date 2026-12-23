@@ -4,6 +4,8 @@ import com.ella.music.data.lyrics.loadAndProjectTtml
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.TimedTextPart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -11,48 +13,102 @@ import org.junit.Test
 
 /** Apple Music TTML transliterations: "nan" spans exactly the word "なん" (JANE DOE, line 2). */
 class AppleTtmlRubyAlignmentTest {
+    private fun List<LyricRubyPart>.toPronSegments(): List<PreparedPronSegment> {
+        var cursor = 0
+        return map { part ->
+            val from = cursor
+            val until = from + part.text.length
+            cursor = until + 1
+            val timing = if (part.startMs != null && part.endMs != null && part.endMs >= part.startMs) {
+                SegmentTiming.Timed(part.startMs, part.endMs)
+            } else {
+                SegmentTiming.Static
+            }
+            PreparedPronSegment(from, until, part.text, timing)
+        }
+    }
+
     @Test fun repeatedReadingsKeepTheirOwnOffsetsAndTimingGaps() {
         val parts = listOf(LyricRubyPart("na", 100L, 200L), LyricRubyPart("na", 300L, 400L))
         assertEquals(
             listOf(ReadingSpan(0, 2, 100L, 200L), ReadingSpan(3, 5, 300L, 400L)),
-            readingSpans("na na", parts.timedReadingWords())
+            readingSpans("na na", parts.toPronSegments())
         )
-        assertTrue(readingSpans("na", parts.timedReadingWords()).isEmpty())
-        assertEquals(2, readingSpans("na na na", (parts + LyricRubyPart("na")).timedReadingWords()).size)
-        assertTrue(readingSpans("na na", parts.reversed().timedReadingWords()).isEmpty())
-        assertTrue(readingSpans("na", listOf(LyricRubyPart("na", endMs = 500)).timedReadingWords()).isEmpty())
+        assertTrue(readingSpans("na", parts.toPronSegments()).isEmpty())
+        assertEquals(2, readingSpans("na na na", (parts + LyricRubyPart("na")).toPronSegments()).size)
+        assertTrue(readingSpans("na na", parts.reversed().toPronSegments()).isEmpty())
+        assertTrue(readingSpans("na", listOf(LyricRubyPart("na", endMs = 500)).toPronSegments()).isEmpty())
     }
 
     private val ttml = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word" xml:lang="ja"><head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="ja-Latn"><text for="L2"><span begin="25.165" end="26.056" xmlns="http://www.w3.org/ns/ttml">nan</span><span begin="26.056" end="26.917" xmlns="http://www.w3.org/ns/ttml">te</span> <span begin="26.917" end="27.840" xmlns="http://www.w3.org/ns/ttml">suko</span><span begin="27.840" end="28.365" xmlns="http://www.w3.org/ns/ttml">shi</span></text></transliteration></transliterations></iTunesMetadata></metadata></head><body><div><p begin="25.165" end="28.365" itunes:key="L2" ttm:agent="v1"><span begin="25.165" end="26.056">なん</span><span begin="26.056" end="26.917">て</span><span begin="26.917" end="27.840">少</span><span begin="27.840" end="28.365">し</span></p></div></body></tt>"""
 
     @Test fun wholeWordReadingsStayOnTheirWords() {
-        val line = loadAndProjectTtml(ttml)!!.lyrics.single { it.words.isNotEmpty() }
-        assertEquals(listOf("なん", "て", "少", "し"), line.words.map { it.text.trim() })
-        assertTrue(rubySpansAlignWithWords(line.words, line.pronunciationWords))
-        val rubies = rubiesForTimedWords(line.words, line.pronunciationWords, "")
-        assertEquals(listOf("nan", "te", "suko", "shi"), rubies)
+        val line = loadAndProjectTtml(ttml)!!.lyrics.single { it.parts.isNotEmpty() }
+        assertEquals(listOf("なん", "て", "少", "し"), line.parts.map { it.text.trim() })
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
+        )
+        assertTrue(prepared.pronunciation is PreparedPronunciation.Inline)
+        assertEquals(
+            listOf("nan", "te", "suko", "shi"),
+            prepared.segments.map { seg -> seg.inlinePronRuns.joinToString(" ") { it.text } }
+        )
     }
 
     @Test fun splitCharactersStillUsedWhenReadingsDoNotAlign() {
-        val line = loadAndProjectTtml(ttml)!!.lyrics.single { it.words.isNotEmpty() }
-        val single = listOf(line.pronunciationWords.first().copy(endMs = line.words.last().endMs, text = "nantesukoshi"))
-        assertTrue(!rubySpansAlignWithWords(line.words, single))
+        val line = loadAndProjectTtml(ttml)!!.lyrics.single { it.parts.isNotEmpty() }
+        val firstPron = line.pronunciationTrack!!.parts.first()
+        val unaligned = line.copy(
+            pronunciationTrack = SelectedCompanionTrack(
+                text = "nantesukoshi",
+                parts = listOf(
+                    firstPron.copy(
+                        from = 0,
+                        until = 12,
+                        text = "nantesukoshi",
+                        sourceEndMs = line.parts.last().endMs,
+                        endMs = line.parts.last().endMs
+                    )
+                )
+            )
+        )
+        val prepared = prepareVocalForRender(
+            unaligned,
+            VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
+        )
+        assertTrue(prepared.pronunciation is PreparedPronunciation.SeparateRow)
     }
 
     @Test fun severalReadingsInsideOneWordAreJoined() {
-        val words = listOf(
-            com.ella.music.data.model.LyricWord("を", 24001, 24505),
-            com.ella.music.data.model.LyricWord(" 今も", 24953, 26141),
-            com.ella.music.data.model.LyricWord("思い", 26141, 26815)
+        val line = LyricLine(
+            timeMs = 24_001L,
+            endMs = 26_815L,
+            text = "を 今も思い",
+            parts = listOf(
+                TimedTextPart(0, 1, "を", 24001, 24505, 24001, 24505),
+                TimedTextPart(1, 4, " 今も", 24953, 26141, 24953, 26141),
+                TimedTextPart(4, 6, "思い", 26141, 26815, 26141, 26815)
+            ),
+            pronunciationTrack = SelectedCompanionTrack(
+                text = "o ima mo omoi",
+                parts = listOf(
+                    TimedTextPart(0, 1, "o", 24001, 24505, 24001, 24505),
+                    TimedTextPart(2, 5, "ima", 24953, 25547, 24953, 25547),
+                    TimedTextPart(6, 8, "mo", 25547, 26141, 25547, 26141),
+                    TimedTextPart(9, 13, "omoi", 26141, 26815, 26141, 26815)
+                )
+            )
         )
-        val readings = listOf(
-            com.ella.music.data.model.LyricWord("o", 24001, 24505),
-            com.ella.music.data.model.LyricWord("ima", 24953, 25547),
-            com.ella.music.data.model.LyricWord("mo", 25547, 26141),
-            com.ella.music.data.model.LyricWord("omoi", 26141, 26815)
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
         )
-        assertTrue(rubySpansAlignWithWords(words, readings))
-        assertEquals(listOf("o", "ima mo", "omoi"), rubiesForTimedWords(words, readings, ""))
+        assertTrue(prepared.pronunciation is PreparedPronunciation.Inline)
+        assertEquals(
+            listOf("o", "ima mo", "omoi"),
+            prepared.segments.map { seg -> seg.inlinePronRuns.joinToString(" ") { it.text } }
+        )
     }
 
     // Exact word and reading spans from the supplied Hallelujah FLAC, including Latin "So".
@@ -77,19 +133,28 @@ class AppleTtmlRubyAlignmentTest {
 
     @Test fun kanaReadingOfLatinSoKeepsItsSourceWordTiming() {
         val line = hallelujahLine()
-        assertEquals("ソー", line.pronunciationWords.first().text)
-        assertEquals(77_130L, line.pronunciationWords.first().startMs)
-        assertEquals(77_320L, line.pronunciationWords.first().endMs)
+        val firstPron = line.pronunciationTrack!!.parts.filter { it.text.isNotBlank() }.first()
+        assertEquals("ソー", firstPron.text.trim())
+        assertEquals(77_130L, firstPron.startMs)
+        assertEquals(77_320L, firstPron.endMs)
     }
 
     @Test fun sparseReadingsAndCompoundMomijiStayOnTheirOriginalWords() {
         val line = hallelujahLine()
-        val words = line.words.moveLeadingSpacesToPreviousWord()
-        assertTrue(rubySpansAlignWithWords(words, line.pronunciationWords))
-        assertEquals(listOf("ソー", "", "", "", "", "", "", "さくら", "うみ", "もみじ", "ゆき", "け", "しょう"),
-            rubiesForTimedWords(words, line.pronunciationWords, line.pronunciation.orEmpty()))
-        assertEquals(80_370L, line.pronunciationWords[3].startMs)
-        assertEquals(81_090L, line.pronunciationWords[3].endMs)
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
+        )
+        assertTrue(prepared.pronunciation is PreparedPronunciation.Inline)
+        assertEquals(
+            listOf("ソー", "", "", "", "", "", "", "さくら", "うみ", "もみじ", "ゆき", "け", "しょう"),
+            prepared.segments.filter { it.text.isNotBlank() }.map { seg ->
+                seg.inlinePronRuns.joinToString(" ") { it.text }
+            }
+        )
+        val pronParts = line.pronunciationTrack!!.parts.filter { it.text.isNotBlank() }
+        assertEquals(80_370L, pronParts[3].startMs)
+        assertEquals(81_090L, pronParts[3].endMs)
     }
 
     @Test fun kanaKeepsOriginalWordTimesWhenDisplayWordsIncludeTimedPunctuation() {
@@ -105,38 +170,45 @@ class AppleTtmlRubyAlignmentTest {
                 listOf(18301L, 18605L, 19295L, 19720L),
                 listOf(34137L, 34289L, 34907L, 35547L)
             )
-            lines.forEachIndexed { index, line ->
-                assertEquals(expectedReadings[index], line.pronunciationWords.map { it.text })
-                assertEquals(expectedEnds[index], line.pronunciationWords.map { it.endMs })
-                val words = line.words.moveLeadingSpacesToPreviousWord()
-                assertEquals(line.text, words.joinToString("") { it.text })
-                assertTrue(rubySpansAlignWithWords(words, line.pronunciationWords))
+            val preparedLines = lines.mapIndexed { index, line ->
+                val pronParts = line.pronunciationTrack!!.parts.filter { it.text.isNotBlank() }
+                assertEquals(expectedReadings[index], pronParts.map { it.text.trim() })
+                assertEquals(expectedEnds[index], pronParts.map { it.endMs })
+                assertEquals(line.text, line.parts.joinToString("") { it.text })
+                prepareVocalForRender(
+                    line,
+                    VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
+                ).also { assertTrue(it.pronunciation is PreparedPronunciation.Inline) }
             }
             assertEquals(
                 listOf(16291L, 16340L, 16730L, 16861L, 17389L, 17450L, 17790L, 17866L),
-                lines[0].words.map { it.endMs }
+                lines[0].parts.filter { it.text.isNotBlank() }.map { it.endMs }
             )
             assertEquals(
                 listOf("ライ", "", "ライ", "", "ライ", "", "ライ", ""),
-                rubiesForTimedWords(lines[0].words, lines[0].pronunciationWords, lines[0].pronunciation.orEmpty())
+                preparedLines[0].segments.filter { it.text.isNotBlank() }.map { seg -> seg.inlinePronRuns.joinToString("") { it.text } }
             )
             assertEquals(
                 listOf("ワイ", "", "ワイ", "", "ワイ", "", "ワイ", ""),
-                rubiesForTimedWords(lines[1].words, lines[1].pronunciationWords, lines[1].pronunciation.orEmpty())
+                preparedLines[1].segments.filter { it.text.isNotBlank() }.map { seg -> seg.inlinePronRuns.joinToString("") { it.text } }
             )
-            assertEquals(listOf("あい", "まい", "", "マイ", "", "マイン"),
-                rubiesForTimedWords(lines[2].words, lines[2].pronunciationWords, ""))
+            assertEquals(
+                listOf("あい", "まい", "", "マイ", "", "マイン"),
+                preparedLines[2].segments.filter { it.text.isNotBlank() }.map { seg -> seg.inlinePronRuns.joinToString("") { it.text } }
+            )
         }
     }
 
     @Test fun punctuationExceptionDoesNotAcceptAPartialPhraseOrKanjiReading() {
-        val reading = listOf(LyricWord("ライ", 0, 200))
+        val reading = listOf(TimedTextPart(0, 2, "ライ", 0, 200, 0, 200))
         for (punctuation in listOf(",", "?", "，", "？", "!", "…")) {
-            assertEquals(listOf("ライ"), groupRubySpansByWord(
-                listOf(LyricWord("Lie$punctuation ", 0, 400)), reading))
+            val seg = PreparedBodySegment(0, 0, 4 + punctuation.length, "Lie$punctuation ", SegmentTiming.Timed(0, 400), 0, emptyList(), emptyList())
+            val aligned = alignPronunciationToBodySegments(listOf(seg), reading)
+            assertEquals(listOf("ライ"), aligned?.get(0)?.map { it.text })
         }
         for (text in listOf("Lie", "Hello world?", "紅葉？")) {
-            assertNull(groupRubySpansByWord(listOf(LyricWord(text, 0, 400)), reading))
+            val seg = PreparedBodySegment(0, 0, text.length, text, SegmentTiming.Timed(0, 400), 0, emptyList(), emptyList())
+            assertNull(alignPronunciationToBodySegments(listOf(seg), reading))
         }
     }
 }

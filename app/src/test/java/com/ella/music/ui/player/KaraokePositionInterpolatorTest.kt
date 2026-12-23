@@ -35,8 +35,8 @@ class KaraokePositionInterpolatorTest {
     }
     @Test fun aStalledPlayerCannotRevealTheNextSustainedWord() {
         val clock=PlaybackClock();clock.update(sample(1_000,playing=false,buffering=true))
-        val word=AppleMusicRenderWord(com.ella.music.data.model.LyricWord("again",1_200,3_000),3_000)
-        for(ms in 16L..3000L step 16) assertEquals(0f,word.karaokeProgress(clock.position(ms)!!,true),0f)
+        val seg=SweepSegment(androidx.compose.ui.geometry.Rect.Zero,false,1_200.0,3_000.0)
+        for(ms in 16L..3000L step 16) assertEquals(0f,seg.fraction(clock.position(ms)!!),0f)
     }
     @Test fun interpolationRecoversWhenSamplesResumeAndStillHandlesBackwardSeeks() {
         val clock=PlaybackClock();clock.update(sample(1_000));clock.position(0);clock.position(600)

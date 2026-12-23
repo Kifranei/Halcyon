@@ -1,9 +1,8 @@
 package com.ella.music.viewmodel
 
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -51,7 +50,7 @@ class LyricIndexPolicyTest {
         val line1 = LyricLine(
             timeMs = 0L,
             text = "Main 1",
-            parts = listOf(LyricWord("Main 1", 0L, 2_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 6, "Main 1", 0L, 2_000L, 0L, 2_000L)),
             endMs = 2_000L,
             role = VocalRole.PRIMARY,
             groupId = "g0",
@@ -60,7 +59,7 @@ class LyricIndexPolicyTest {
         val bg1 = LyricLine(
             timeMs = 1_500L,
             text = "(Bg 1)",
-            parts = listOf(LyricWord("(Bg 1)", 1_500L, 5_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 6, "(Bg 1)", 1_500L, 5_000L, 1_500L, 5_000L)),
             endMs = 5_000L,
             role = VocalRole.BACKGROUND,
             groupId = "g0",
@@ -69,7 +68,7 @@ class LyricIndexPolicyTest {
         val line2 = LyricLine(
             timeMs = 3_000L,
             text = "Main 2",
-            parts = listOf(LyricWord("Main 2", 3_000L, 4_500L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 6, "Main 2", 3_000L, 4_500L, 3_000L, 4_500L)),
             endMs = 4_500L,
             role = VocalRole.PRIMARY,
             groupId = "g1",
@@ -101,7 +100,7 @@ class LyricIndexPolicyTest {
         val bg = LyricLine(
             timeMs = 1_000L,
             text = "(Intro)",
-            parts = listOf(LyricWord("(Intro)", 1_000L, 1_800L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 7, "(Intro)", 1_000L, 1_800L, 1_000L, 1_800L)),
             endMs = 1_800L,
             role = VocalRole.BACKGROUND,
             groupId = "g0",
@@ -110,7 +109,7 @@ class LyricIndexPolicyTest {
         val primary = LyricLine(
             timeMs = 3_000L,
             text = "Main",
-            parts = listOf(LyricWord("Main", 3_000L, 4_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 4, "Main", 3_000L, 4_000L, 3_000L, 4_000L)),
             endMs = 4_000L,
             role = VocalRole.PRIMARY,
             groupId = "g0",
@@ -132,7 +131,7 @@ class LyricIndexPolicyTest {
         val bgOnly = LyricLine(
             timeMs = 1_000L,
             text = "(Bg)",
-            parts = listOf(LyricWord("(Bg)", 1_000L, 4_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 4, "(Bg)", 1_000L, 4_000L, 1_000L, 4_000L)),
             endMs = 4_000L,
             role = VocalRole.BACKGROUND,
             isTtml = true
@@ -140,7 +139,7 @@ class LyricIndexPolicyTest {
         val primary = LyricLine(
             timeMs = 2_000L,
             text = "Lead",
-            parts = listOf(LyricWord("Lead", 2_000L, 3_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 4, "Lead", 2_000L, 3_000L, 2_000L, 3_000L)),
             endMs = 3_000L,
             role = VocalRole.PRIMARY,
             isTtml = true
@@ -157,7 +156,7 @@ class LyricIndexPolicyTest {
         val primary = LyricLine(
             timeMs = 1_000L,
             text = "Lead line",
-            parts = listOf(LyricWord("Lead line", 1_000L, 6_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 9, "Lead line", 1_000L, 6_000L, 1_000L, 6_000L)),
             endMs = 6_000L,
             role = VocalRole.PRIMARY,
             isTtml = true
@@ -165,7 +164,7 @@ class LyricIndexPolicyTest {
         val bgA = LyricLine(
             timeMs = 2_000L,
             text = "Echo A",
-            parts = listOf(LyricWord("Echo A", 2_000L, 4_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 6, "Echo A", 2_000L, 4_000L, 2_000L, 4_000L)),
             endMs = 4_000L,
             role = VocalRole.BACKGROUND,
             isTtml = true
@@ -173,7 +172,7 @@ class LyricIndexPolicyTest {
         val bgB = LyricLine(
             timeMs = 3_000L,
             text = "Echo B",
-            parts = listOf(LyricWord("Echo B", 3_000L, 5_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 6, "Echo B", 3_000L, 5_000L, 3_000L, 5_000L)),
             endMs = 5_000L,
             role = VocalRole.BACKGROUND,
             isTtml = true
@@ -188,7 +187,7 @@ class LyricIndexPolicyTest {
         val bg = LyricLine(
             timeMs = 1_000L,
             text = "Bg intro",
-            parts = listOf(LyricWord("Bg intro", 1_000L, 2_500L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 8, "Bg intro", 1_000L, 2_500L, 1_000L, 2_500L)),
             endMs = 2_500L,
             role = VocalRole.BACKGROUND,
             groupId = "g0",
@@ -197,7 +196,7 @@ class LyricIndexPolicyTest {
         val primary = LyricLine(
             timeMs = 3_000L,
             text = "Lead vocal",
-            parts = listOf(LyricWord("Lead vocal", 3_000L, 5_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 10, "Lead vocal", 3_000L, 5_000L, 3_000L, 5_000L)),
             endMs = 5_000L,
             role = VocalRole.PRIMARY,
             groupId = "g0",

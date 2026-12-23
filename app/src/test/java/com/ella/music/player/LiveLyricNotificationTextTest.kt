@@ -4,8 +4,8 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -61,10 +61,10 @@ class LiveLyricNotificationTextTest {
             timeMs = 0L,
             text = "one supercalifragilistic word",
             parts = listOf(
-                LyricWord("one", 0L, 500L),
-                LyricWord("supercalifragilistic", 500L, 1_000L),
-                LyricWord("word", 1_000L, 1_500L)
-            ).toTimedTextParts()
+                TimedTextPart(0, 3, "one", 0L, 500L, 0L, 500L),
+                TimedTextPart(4, 24, "supercalifragilistic", 500L, 1_000L, 500L, 1_000L),
+                TimedTextPart(25, 29, "word", 1_000L, 1_500L, 1_000L, 1_500L)
+            )
         )
 
         val display = buildLiveLyricNotificationText(
@@ -90,10 +90,18 @@ class LiveLyricNotificationTextTest {
                 endMs = startMs + 500L
             )
         }
+        val lineText = words.joinToString(" ") { it.text }
+        var cursor = 0
+        val parts = words.map { w ->
+            val from = cursor
+            val until = from + w.text.length
+            cursor = until + 1
+            TimedTextPart(from, until, w.text, w.startMs, w.endMs, w.startMs, w.endMs)
+        }
         val line = LyricLine(
             timeMs = 0L,
-            text = words.joinToString(" ") { it.text },
-            parts = words.toTimedTextParts()
+            text = lineText,
+            parts = parts
         )
 
         val display = buildLiveLyricNotificationText(
@@ -135,13 +143,13 @@ class LiveLyricNotificationTextTest {
             timeMs = 0L,
             text = "我想和你看海",
             parts = listOf(
-                LyricWord("我", 0L, 300L),
-                LyricWord("想", 300L, 600L),
-                LyricWord("和", 600L, 900L),
-                LyricWord("你", 900L, 1_200L),
-                LyricWord("看", 1_200L, 1_500L),
-                LyricWord("海", 1_500L, 1_800L)
-            ).toTimedTextParts()
+                TimedTextPart(0, 1, "我", 0L, 300L, 0L, 300L),
+                TimedTextPart(1, 2, "想", 300L, 600L, 300L, 600L),
+                TimedTextPart(2, 3, "和", 600L, 900L, 600L, 900L),
+                TimedTextPart(3, 4, "你", 900L, 1_200L, 900L, 1_200L),
+                TimedTextPart(4, 5, "看", 1_200L, 1_500L, 1_200L, 1_500L),
+                TimedTextPart(5, 6, "海", 1_500L, 1_800L, 1_500L, 1_800L)
+            )
         )
 
         val display = buildLiveLyricNotificationText(
@@ -162,9 +170,9 @@ class LiveLyricNotificationTextTest {
             timeMs = 0L,
             text = "hello world",
             parts = listOf(
-                LyricWord("hello", 0L, 500L),
-                LyricWord("world", 500L, 1_000L)
-            ).toTimedTextParts(),
+                TimedTextPart(0, 5, "hello", 0L, 500L, 0L, 500L),
+                TimedTextPart(6, 11, "world", 500L, 1_000L, 500L, 1_000L)
+            ),
             translationTrack = SelectedCompanionTrack(text = "你好，世界")
         )
 
@@ -192,13 +200,13 @@ class LiveLyricNotificationTextTest {
         val line = LyricLine(
             timeMs = 0L,
             text = "你好",
-            parts = listOf(LyricWord("你好", 0L, 1_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 2, "你好", 0L, 1_000L, 0L, 1_000L)),
             pronunciationTrack = SelectedCompanionTrack(
                 text = "ni hao",
                 parts = listOf(
-                    LyricWord("ni", 0L, 400L),
-                    LyricWord("hao", 400L, 800L)
-                ).toTimedTextParts()
+                    TimedTextPart(0, 2, "ni", 0L, 400L, 0L, 400L),
+                    TimedTextPart(3, 6, "hao", 400L, 800L, 400L, 800L)
+                )
             ),
             translationTrack = SelectedCompanionTrack(text = "你好")
         )
@@ -241,7 +249,7 @@ class LiveLyricNotificationTextTest {
             timeMs = 129_880L,
             endMs = 132_646L,
             text = "誰が望んでた",
-            parts = listOf(LyricWord("誰が望んでた", 129_880L, 132_646L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 6, "誰が望んでた", 129_880L, 132_646L, 129_880L, 132_646L)),
             translationTrack = null,
             role = VocalRole.PRIMARY,
             groupId = "g0",
@@ -251,7 +259,7 @@ class LiveLyricNotificationTextTest {
             timeMs = 128_603L,
             endMs = 129_400L,
             text = "君を",
-            parts = listOf(LyricWord("君を", 128_603L, 129_400L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 2, "君を", 128_603L, 129_400L, 128_603L, 129_400L)),
             translationTrack = SelectedCompanionTrack(text = "((对你))"),
             role = VocalRole.BACKGROUND,
             groupId = "g0",

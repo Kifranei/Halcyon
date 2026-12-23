@@ -9,7 +9,7 @@ class LyricLineTimingTest {
         val line = LyricLine(
             timeMs = 0L,
             text = "main",
-            parts = listOf(LyricWord("main", 0L, 2_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 4, "main", 0L, 2_000L, 0L, 2_000L)),
             endMs = 3_000L,
             sourceStartMs = 0L,
             sourceEndMs = 3_000L,
@@ -17,7 +17,7 @@ class LyricLineTimingTest {
         )
 
         assertEquals(3_000L, line.primaryEndMs(nextLineStartMs = 3_000L))
-        assertEquals(2_000L, line.words.single().endMs)
+        assertEquals(2_000L, line.parts.single().endMs)
     }
 
     @Test
@@ -25,7 +25,7 @@ class LyricLineTimingTest {
         val primary = LyricLine(
             timeMs = 0L,
             text = "main",
-            parts = listOf(LyricWord("main", 0L, 2_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 4, "main", 0L, 2_000L, 0L, 2_000L)),
             endMs = 2_000L,
             role = VocalRole.PRIMARY,
             groupId = "g0",
@@ -34,7 +34,7 @@ class LyricLineTimingTest {
         val background = LyricLine(
             timeMs = 1_500L,
             text = "ah",
-            parts = listOf(LyricWord("ah", 1_500L, 2_800L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 2, "ah", 1_500L, 2_800L, 1_500L, 2_800L)),
             endMs = 2_800L,
             role = VocalRole.BACKGROUND,
             groupId = "g0",
@@ -68,14 +68,14 @@ class LyricLineTimingTest {
         val current = LyricLine(
             timeMs = 1_000L,
             text = "hello there",
-            parts = listOf(LyricWord("hello there", 1_000L, 2_400L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 11, "hello there", 1_000L, 2_400L, 1_000L, 2_400L)),
             agent = "v1",
             isTtml = true
         )
         val next = LyricLine(
             timeMs = 2_000L,
             text = "answer back",
-            parts = listOf(LyricWord("answer back", 2_000L, 2_900L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 11, "answer back", 2_000L, 2_900L, 2_000L, 2_900L)),
             agent = "v2",
             isTtml = true
         )
@@ -88,13 +88,13 @@ class LyricLineTimingTest {
         val current = LyricLine(
             timeMs = 1_000L,
             text = "same line",
-            parts = listOf(LyricWord("same line", 1_000L, 2_400L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 9, "same line", 1_000L, 2_400L, 1_000L, 2_400L)),
             agent = "v1"
         )
         val next = LyricLine(
             timeMs = 2_000L,
             text = "same line",
-            parts = listOf(LyricWord("same line", 2_000L, 2_900L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 9, "same line", 2_000L, 2_900L, 2_000L, 2_900L)),
             agent = "v2"
         )
 

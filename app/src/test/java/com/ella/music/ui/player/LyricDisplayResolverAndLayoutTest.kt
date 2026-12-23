@@ -4,11 +4,9 @@ import androidx.compose.ui.text.style.TextAlign
 import com.ella.music.data.lyrics.display.preparePlaybackLyricsFromLines
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -154,26 +152,25 @@ class LyricDisplayResolverAndLayoutTest {
     }
 
     @Test fun tallFourRowLineInTwoRowViewportTracksActiveRowAcrossFirstLastAndBackwardSeek() {
-        val words = listOf(
-            LyricWord("Alpha ", 1_000L, 2_000L),
-            LyricWord("Bravo ", 2_000L, 3_000L),
-            LyricWord("Charlie ", 3_000L, 4_000L),
-            LyricWord("Delta ", 4_000L, 5_000L),
-            LyricWord("Echo ", 5_000L, 6_000L),
-            LyricWord("Foxtrot ", 6_000L, 7_000L),
-            LyricWord("Golf ", 7_000L, 8_000L),
-            LyricWord("Hotel", 8_000L, 9_000L)
+        val parts = listOf(
+            TimedTextPart(0, 6, "Alpha ", 1_000L, 2_000L, 1_000L, 2_000L),
+            TimedTextPart(6, 12, "Bravo ", 2_000L, 3_000L, 2_000L, 3_000L),
+            TimedTextPart(12, 20, "Charlie ", 3_000L, 4_000L, 3_000L, 4_000L),
+            TimedTextPart(20, 26, "Delta ", 4_000L, 5_000L, 4_000L, 5_000L),
+            TimedTextPart(26, 31, "Echo ", 5_000L, 6_000L, 5_000L, 6_000L),
+            TimedTextPart(31, 39, "Foxtrot ", 6_000L, 7_000L, 6_000L, 7_000L),
+            TimedTextPart(39, 44, "Golf ", 7_000L, 8_000L, 7_000L, 8_000L),
+            TimedTextPart(44, 49, "Hotel", 8_000L, 9_000L, 8_000L, 9_000L)
         )
         val line = LyricLine(
             timeMs = 1_000L,
             endMs = 9_000L,
-            text = words.joinToString("") { it.text },
-            parts = words.toTimedTextParts(),
-            hasExplicitWordTiming = true
+            text = parts.joinToString("") { it.text },
+            parts = parts
         )
         val renderStyle = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f)
         val plan = LyricLayoutEngine.layoutVocal(
-            line = line,
+            prepared = prepareVocalForRender(line, VocalRenderConfig()),
             maxWidthPx = 140f,
             style = renderStyle,
             measurer = fixedWidthMeasurer,
@@ -203,6 +200,8 @@ class LyricDisplayResolverAndLayoutTest {
             from = 0,
             until = 2,
             text = "生命",
+            sourceStartMs = 1_000L,
+            sourceEndMs = 3_000L,
             startMs = 1_000L,
             endMs = 3_000L,
             ruby = listOf(
@@ -215,12 +214,12 @@ class LyricDisplayResolverAndLayoutTest {
             timeMs = 1_000L,
             endMs = 3_000L,
             text = "生命",
-            parts = listOf(part),
-            hasExplicitWordTiming = true
+            parts = listOf(part)
         )
         val style = LyricRenderStyle(primarySizeSp = 20f, fontScale = 1f, showRuby = true)
-        val layout = LyricLayoutEngine.layoutVocal(line, maxWidthPx = 400f, style = style, measurer = fixedWidthMeasurer)
-        val sweep = LyricLayoutEngine.buildSweepPlan(line, layout, fauxWordTimingEnabled = false)
+        val prepared = prepareVocalForRender(line, VocalRenderConfig(showRuby = true))
+        val layout = LyricLayoutEngine.layoutVocal(prepared, maxWidthPx = 400f, style = style, measurer = fixedWidthMeasurer)
+        val sweep = LyricLayoutEngine.buildSweepPlan(prepared, layout)
 
         assertEquals(1, sweep.body.segments.size)
         assertEquals(3, sweep.ruby!!.segments.size)
@@ -235,11 +234,13 @@ class LyricDisplayResolverAndLayoutTest {
 
     @Test fun dualLayerExplicitRubyAndAlignedInlinePronunciationCoexistWithoutOverlap() {
         val parts = listOf(
-            TimedTextPart(from = 0, until = 2, text = "この", startMs = 1_000L, endMs = 1_500L),
+            TimedTextPart(from = 0, until = 2, text = "この", sourceStartMs = 1_000L, sourceEndMs = 1_500L, startMs = 1_000L, endMs = 1_500L),
             TimedTextPart(
                 from = 2,
                 until = 3,
                 text = "歌",
+                sourceStartMs = 1_500L,
+                sourceEndMs = 2_000L,
                 startMs = 1_500L,
                 endMs = 2_000L,
                 ruby = listOf(LyricRubyPart("うた", 1_500L, 2_000L))
@@ -248,8 +249,8 @@ class LyricDisplayResolverAndLayoutTest {
         val pronTrack = com.ella.music.data.model.SelectedCompanionTrack(
             text = "kono uta",
             parts = listOf(
-                TimedTextPart(from = 0, until = 4, text = "kono", startMs = 1_000L, endMs = 1_500L),
-                TimedTextPart(from = 5, until = 8, text = "uta", startMs = 1_500L, endMs = 2_000L)
+                TimedTextPart(from = 0, until = 4, text = "kono", sourceStartMs = 1_000L, sourceEndMs = 1_500L, startMs = 1_000L, endMs = 1_500L),
+                TimedTextPart(from = 5, until = 8, text = "uta", sourceStartMs = 1_500L, sourceEndMs = 2_000L, startMs = 1_500L, endMs = 2_000L)
             )
         )
         val line = LyricLine(
@@ -257,8 +258,11 @@ class LyricDisplayResolverAndLayoutTest {
             endMs = 2_000L,
             text = "この歌",
             parts = parts,
-            hasExplicitWordTiming = true,
             pronunciationTrack = pronTrack
+        )
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showRuby = true, showPronunciation = true, alignPronunciation = true)
         )
         val aboveStyle = LyricRenderStyle(
             primarySizeSp = 20f,
@@ -268,7 +272,7 @@ class LyricDisplayResolverAndLayoutTest {
             pronunciationAligned = true,
             pronunciationBelow = false
         )
-        val aboveLayout = LyricLayoutEngine.layoutVocal(line, 400f, aboveStyle, fixedWidthMeasurer)
+        val aboveLayout = LyricLayoutEngine.layoutVocal(prepared, 400f, aboveStyle, fixedWidthMeasurer)
         val utaBlock = aboveLayout.blocks[1]
         assertTrue(aboveLayout.pronunciationInlineAligned)
         assertEquals(1, utaBlock.rubyRuns.size)
@@ -278,32 +282,31 @@ class LyricDisplayResolverAndLayoutTest {
         assertTrue(utaBlock.inlinePronunciationRuns.single().bounds.bottom <= utaBlock.bounds.top + 0.01f)
 
         val belowStyle = aboveStyle.copy(pronunciationBelow = true)
-        val belowLayout = LyricLayoutEngine.layoutVocal(line, 400f, belowStyle, fixedWidthMeasurer)
+        val belowLayout = LyricLayoutEngine.layoutVocal(prepared, 400f, belowStyle, fixedWidthMeasurer)
         val utaBelow = belowLayout.blocks[1]
         assertTrue(utaBelow.rubyRuns.single().bounds.bottom <= utaBelow.bounds.top + 0.01f)
         assertTrue(utaBelow.inlinePronunciationRuns.single().bounds.top >= utaBelow.bounds.bottom - 0.01f)
 
-        val sweep = LyricLayoutEngine.buildSweepPlan(line, aboveLayout, fauxWordTimingEnabled = false)
+        val sweep = LyricLayoutEngine.buildSweepPlan(prepared, aboveLayout)
         assertEquals(1, sweep.ruby!!.segments.size)
         assertEquals(2, sweep.pronunciation!!.segments.size)
     }
 
     @Test fun activeRowVerticalBoundsIncludesUpperStandaloneBlockPrimaryTopOffset() {
-        val words = listOf(
-            LyricWord("Alpha ", 1_000L, 2_000L),
-            LyricWord("Bravo ", 2_000L, 3_000L),
-            LyricWord("Charlie ", 3_000L, 4_000L),
-            LyricWord("Delta", 4_000L, 5_000L)
+        val parts = listOf(
+            TimedTextPart(0, 6, "Alpha ", 1_000L, 2_000L, 1_000L, 2_000L),
+            TimedTextPart(6, 12, "Bravo ", 2_000L, 3_000L, 2_000L, 3_000L),
+            TimedTextPart(12, 20, "Charlie ", 3_000L, 4_000L, 3_000L, 4_000L),
+            TimedTextPart(20, 25, "Delta", 4_000L, 5_000L, 4_000L, 5_000L)
         )
         val line = LyricLine(
             timeMs = 1_000L,
             endMs = 5_000L,
-            text = words.joinToString("") { it.text },
-            parts = words.toTimedTextParts(),
-            hasExplicitWordTiming = true
+            text = parts.joinToString("") { it.text },
+            parts = parts
         )
         val plan = LyricLayoutEngine.layoutVocal(
-            line = line,
+            prepared = prepareVocalForRender(line, VocalRenderConfig()),
             maxWidthPx = 100f,
             style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
             measurer = fixedWidthMeasurer

@@ -5,6 +5,9 @@ import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.model.GroupBackgroundMode
 import com.ella.music.data.model.VocalRole
 import com.ella.music.data.model.primaryVocalEndMs
+import com.ella.music.ui.player.PreparedPronunciation
+import com.ella.music.ui.player.VocalRenderConfig
+import com.ella.music.ui.player.prepareVocalForRender
 import com.ella.music.viewmodel.activeVocalsAt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,19 +70,25 @@ class PlaybackLyricsDisplayPipelineTest {
         assertEquals("kono uta", line.pronunciation)
         assertEquals("只有这句歌词想让它响彻", line.translation)
 
-        val rubyWord = line.words.first { it.text == "歌" }
+        val rubyWord = line.parts.first { it.text == "歌" }
         assertEquals("うた", rubyWord.ruby.joinToString("") { it.text })
 
         // When inline transliteration is enabled and word-level binding is reliable, allow dual-layer
         // display alongside explicit Ruby; when inline is disabled, keep transliteration as a separate row.
-        assertEquals(
-            PronunciationPlacement.INLINE_RUBY,
-            resolvePronunciationPlacement(line, showPronunciation = true, allowInlineRuby = true)
+        val inlinePrepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showRuby = true, showPronunciation = true, alignPronunciation = true)
         )
-        assertEquals(
-            PronunciationPlacement.SEPARATE_ROW,
-            resolvePronunciationPlacement(line, showPronunciation = true, allowInlineRuby = false)
+        assertTrue(inlinePrepared.pronunciation is PreparedPronunciation.Inline)
+        val rubySeg = inlinePrepared.segments.first { it.text == "歌" }
+        assertEquals(listOf("うた"), rubySeg.rubyRuns.map { it.text })
+        assertEquals(listOf("uta"), rubySeg.inlinePronRuns.map { it.text })
+
+        val separatePrepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showRuby = true, showPronunciation = true, alignPronunciation = false)
         )
+        assertTrue(separatePrepared.pronunciation is PreparedPronunciation.SeparateRow)
     }
 
     @Test
@@ -105,7 +114,7 @@ class PlaybackLyricsDisplayPipelineTest {
         assertFalse(prepared.songHasPronunciation)
         assertFalse(prepared.songHasTranslation)
         assertEquals("花火", prepared.lines.single().text)
-        assertEquals("はなび", prepared.lines.single().words.single().ruby.joinToString("") { it.text })
+        assertEquals("はなび", prepared.lines.single().parts.single().ruby.joinToString("") { it.text })
     }
 
     @Test

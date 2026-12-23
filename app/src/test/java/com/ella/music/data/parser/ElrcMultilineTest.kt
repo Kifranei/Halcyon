@@ -12,7 +12,7 @@ class ElrcMultilineTest {
             [00:01.00]<00:01.00>Answer <00:02.50>back<00:05.00>
         """.trimIndent()).lyrics
         assertEquals(2, lyrics.size)
-        assertTrue(lyrics.all { it.words.isNotEmpty() && it.translation == null })
+        assertTrue(lyrics.all { it.hasAuthoredBodyTiming && it.translation == null })
         assertEquals(4000L, lyrics[0].primaryEndMs(nextLine = lyrics[1]))
     }
     @Test fun staggeredTimedRowsPreserveSungEnd() {

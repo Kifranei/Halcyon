@@ -2,11 +2,10 @@ package com.ella.music.player
 
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,9 +23,9 @@ class OPlusLyricPayloadTest {
                     timeMs = 1_000L,
                     text = "Hello world",
                     parts = listOf(
-                        LyricWord("Hello", 1_000L, 1_500L),
-                        LyricWord("world", 1_500L, 2_200L)
-                    ).toTimedTextParts(),
+                        TimedTextPart(0, 5, "Hello", 1_000L, 1_500L, 1_000L, 1_500L),
+                        TimedTextPart(6, 11, "world", 1_500L, 2_200L, 1_500L, 2_200L)
+                    ),
                     translationTrack = SelectedCompanionTrack(text = "你好世界"),
                     endMs = 2_200L
                 )
@@ -51,9 +50,9 @@ class OPlusLyricPayloadTest {
                     timeMs = 1_000L,
                     text = "Hello world",
                     parts = listOf(
-                        LyricWord("Hello", 1_000L, 1_500L),
-                        LyricWord("world", 1_500L, 2_200L)
-                    ).toTimedTextParts(),
+                        TimedTextPart(0, 5, "Hello", 1_000L, 1_500L, 1_000L, 1_500L),
+                        TimedTextPart(6, 11, "world", 1_500L, 2_200L, 1_500L, 2_200L)
+                    ),
                     translationTrack = SelectedCompanionTrack(text = "你好世界"),
                     endMs = 2_200L
                 )
@@ -94,36 +93,36 @@ class OPlusLyricPayloadTest {
                 LyricLine(
                     timeMs = 0L,
                     text = "dorothea - Taylor Swift (泰勒·斯威夫特)",
-                    parts = listOf(LyricWord("dorothea - Taylor Swift (泰勒·斯威夫特)", 0L, 2_120L)).toTimedTextParts(),
+                    parts = listOf(TimedTextPart(0, 38, "dorothea - Taylor Swift (泰勒·斯威夫特)", 0L, 2_120L, 0L, 2_120L)),
                     translationTrack = SelectedCompanionTrack(text = "TME享有本翻译作品的著作权"),
                     endMs = 2_120L
                 ),
                 LyricLine(
                     timeMs = 2_120L,
                     text = "Lyrics by: Aaron Dessner/Taylor Swift",
-                    parts = listOf(LyricWord("Lyrics by: Aaron Dessner/Taylor Swift", 2_120L, 4_250L)).toTimedTextParts(),
+                    parts = listOf(TimedTextPart(0, 36, "Lyrics by: Aaron Dessner/Taylor Swift", 2_120L, 4_250L, 2_120L, 4_250L)),
                     endMs = 4_250L
                 ),
                 LyricLine(
                     timeMs = 4_250L,
                     text = "Composed by: Aaron Dessner/Taylor Swift",
-                    parts = listOf(LyricWord("Composed by: Aaron Dessner/Taylor Swift", 4_250L, 6_380L)).toTimedTextParts(),
+                    parts = listOf(TimedTextPart(0, 38, "Composed by: Aaron Dessner/Taylor Swift", 4_250L, 6_380L, 4_250L, 6_380L)),
                     endMs = 6_380L
                 ),
                 LyricLine(
                     timeMs = 6_380L,
                     text = "Produced by: Aaron Dessner",
-                    parts = listOf(LyricWord("Produced by: Aaron Dessner", 6_380L, 8_500L)).toTimedTextParts(),
+                    parts = listOf(TimedTextPart(0, 26, "Produced by: Aaron Dessner", 6_380L, 8_500L, 6_380L, 8_500L)),
                     endMs = 8_500L
                 ),
                 LyricLine(
                     timeMs = 8_509L,
                     text = "Hey Dorothea do you ever stop and think about me",
                     parts = listOf(
-                        LyricWord("Hey ", 8_509L, 8_756L),
-                        LyricWord("Dorothea ", 8_756L, 9_790L),
-                        LyricWord("do you ever stop and think about me", 9_790L, 13_335L)
-                    ).toTimedTextParts(),
+                        TimedTextPart(0, 4, "Hey ", 8_509L, 8_756L, 8_509L, 8_756L),
+                        TimedTextPart(4, 13, "Dorothea ", 8_756L, 9_790L, 8_756L, 9_790L),
+                        TimedTextPart(13, 49, "do you ever stop and think about me", 9_790L, 13_335L, 9_790L, 13_335L)
+                    ),
                     translationTrack = SelectedCompanionTrack(text = "嘿 多萝西娅 你是否停下过脚步 思念起我"),
                     endMs = 13_335L
                 )
@@ -174,7 +173,7 @@ class OPlusLyricPayloadTest {
                 LyricLine(
                     timeMs = 1_235L,
                     text = "Hello",
-                    parts = listOf(LyricWord("Hello", 1_500L, 2_000L)).toTimedTextParts(),
+                    parts = listOf(TimedTextPart(0, 5, "Hello", 1_500L, 2_000L, 1_500L, 2_000L)),
                     translationTrack = SelectedCompanionTrack(text = "你好"),
                     endMs = 2_100L
                 )
@@ -195,7 +194,7 @@ class OPlusLyricPayloadTest {
                 LyricLine(
                     timeMs = 1_000L,
                     text = "First",
-                    parts = listOf(LyricWord("First", 1_000L, 1_800L)).toTimedTextParts(),
+                    parts = listOf(TimedTextPart(0, 5, "First", 1_000L, 1_800L, 1_000L, 1_800L)),
                     translationTrack = SelectedCompanionTrack(text = "第一句")
                 )
             )
@@ -230,9 +229,9 @@ class OPlusLyricPayloadTest {
             endMs = 241_820L,
             text = "あの日見た花火",
             parts = listOf(
-                LyricWord("あの日", 235_842L, 238_000L),
-                LyricWord("見た花火", 238_000L, 241_820L)
-            ).toTimedTextParts(),
+                TimedTextPart(0, 3, "あの日", 235_842L, 238_000L, 235_842L, 238_000L),
+                TimedTextPart(3, 7, "見た花火", 238_000L, 241_820L, 238_000L, 241_820L)
+            ),
             translationTrack = SelectedCompanionTrack(text = "那天见到的烟火"),
             role = VocalRole.BACKGROUND,
             isTtml = true
@@ -241,7 +240,7 @@ class OPlusLyricPayloadTest {
             timeMs = 129_880L,
             endMs = 132_646L,
             text = "誰が望んでた",
-            parts = listOf(LyricWord("誰が望んでた", 129_880L, 132_646L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 6, "誰が望んでた", 129_880L, 132_646L, 129_880L, 132_646L)),
             translationTrack = SelectedCompanionTrack(text = "是谁曾期盼着"),
             role = VocalRole.PRIMARY,
             isTtml = true

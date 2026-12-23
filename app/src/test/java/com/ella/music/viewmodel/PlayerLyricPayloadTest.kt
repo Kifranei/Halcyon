@@ -2,10 +2,9 @@ package com.ella.music.viewmodel
 
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -58,9 +57,8 @@ class PlayerLyricPayloadTest {
                 timeMs = 1_000L,
                 text = "花火",
                 parts = listOf(
-                    LyricWord("花火", 1_000L, 2_000L, ruby = listOf(LyricRubyPart("はなび", 1_000L, 2_000L)))
-                ).toTimedTextParts(),
-                hasExplicitRuby = true,
+                    TimedTextPart(0, 2, "花火", 1_000L, 2_000L, 1_000L, 2_000L, ruby = listOf(LyricRubyPart("はなび", 1_000L, 2_000L)))
+                ),
                 pronunciationTrack = null,
                 translationTrack = SelectedCompanionTrack(text = "烟花"),
                 isTtml = true
@@ -77,7 +75,7 @@ class PlayerLyricPayloadTest {
             timeMs = 1_000L,
             endMs = 2_500L,
             text = "Bg intro",
-            parts = listOf(LyricWord("Bg intro", 1_000L, 2_500L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 8, "Bg intro", 1_000L, 2_500L, 1_000L, 2_500L)),
             pronunciationTrack = SelectedCompanionTrack(text = "bg-pron"),
             translationTrack = SelectedCompanionTrack(text = "背景译文"),
             role = VocalRole.BACKGROUND,
@@ -88,7 +86,7 @@ class PlayerLyricPayloadTest {
             timeMs = 3_000L,
             endMs = 5_000L,
             text = "Lead vocal",
-            parts = listOf(LyricWord("Lead vocal", 3_000L, 5_000L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 10, "Lead vocal", 3_000L, 5_000L, 3_000L, 5_000L)),
             pronunciationTrack = SelectedCompanionTrack(text = "lead-pron"),
             translationTrack = SelectedCompanionTrack(text = "主唱译文"),
             role = VocalRole.PRIMARY,

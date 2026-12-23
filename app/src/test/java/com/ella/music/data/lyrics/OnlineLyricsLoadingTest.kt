@@ -103,10 +103,11 @@ class OnlineLyricsLoadingTest {
         val line = projected!!.lyrics.single()
         assertEquals("烟花", line.translation)
         assertNotNull(line.pronunciation)
-        assertTrue("Expected timed pronunciationWords in legacy projection", line.pronunciationWords.size >= 3)
-        assertEquals(1000L, line.pronunciationWords[0].startMs)
-        assertEquals(2000L, line.pronunciationWords[1].startMs)
-        assertEquals(2500L, line.pronunciationWords[2].startMs)
+        val pronParts = line.pronunciationTrack?.parts.orEmpty()
+        assertTrue("Expected timed pronunciation parts in projection", pronParts.size >= 3)
+        assertEquals(1000L, pronParts[0].startMs)
+        assertEquals(2000L, pronParts[1].startMs)
+        assertEquals(2500L, pronParts[2].startMs)
     }
 
     @Test

@@ -1,12 +1,9 @@
 package com.ella.music.player
 
-import com.ella.music.data.model.toTimedTextParts
-
 import com.ella.music.data.model.SelectedCompanionTrack
-
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.TimedTextPart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -35,7 +32,10 @@ class SuperLyricRetryPolicyTest {
             LyricLine(
                 timeMs = 1_000L,
                 text = "Hello world",
-                parts = (listOf(LyricWord("Hello", 1_000L, 1_500L), LyricWord("world", 1_500L, 2_000L))).toTimedTextParts(),
+                parts = listOf(
+                    TimedTextPart(0, 5, "Hello", 1_000L, 1_500L, 1_000L, 1_500L),
+                    TimedTextPart(6, 11, "world", 1_500L, 2_000L, 1_500L, 2_000L)
+                ),
                 endMs = 2_000L,
                 translationTrack = ("你好世界")?.let { SelectedCompanionTrack(text = it) }),
             positionMs = 1_750L,

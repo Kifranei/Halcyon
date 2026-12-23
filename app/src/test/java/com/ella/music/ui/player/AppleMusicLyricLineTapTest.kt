@@ -21,8 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
-import com.ella.music.data.model.toTimedTextParts
+import com.ella.music.data.model.TimedTextPart
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -39,16 +38,14 @@ class AppleMusicLyricLineTapTest {
     val compose = createComposeRule()
 
     private fun sampleLine(): LyricLine {
-        val words = listOf(
-            LyricWord("Alpha ", 1_000L, 2_000L),
-            LyricWord("Bravo", 2_000L, 3_500L)
-        )
         return LyricLine(
             timeMs = 1_000L,
             endMs = 3_500L,
             text = "Alpha Bravo",
-            parts = words.toTimedTextParts(),
-            hasExplicitWordTiming = true,
+            parts = listOf(
+                TimedTextPart(0, 6, "Alpha ", 1_000L, 2_000L, 1_000L, 2_000L),
+                TimedTextPart(6, 11, "Bravo", 2_000L, 3_500L, 2_000L, 3_500L)
+            ),
             translationTrack = com.ella.music.data.model.SelectedCompanionTrack(text = "译文示例")
         )
     }

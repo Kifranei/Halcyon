@@ -5,6 +5,7 @@ import com.ella.music.data.lyrics.display.visibleSingableGraphemeCount
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
+import com.ella.music.data.parser.needsPhoneticAnnotation
 import kotlin.math.abs
 
 private val prepGraphemeRegex = Regex("\\X")
@@ -460,7 +461,10 @@ internal fun prepareVocalForRender(
         PreparedPronunciation.None
     } else {
         val pronTrack = line.pronunciationTrack
-        val aligned = if (config.alignPronunciation && pronTrack != null) {
+        val nonBlankProns = pronTrack?.parts?.filter { it.text.isNotBlank() }.orEmpty()
+        val allowInlineByScript = line.text.needsPhoneticAnnotation() ||
+            (nonBlankProns.isNotEmpty() && nonBlankProns.all { isInlineRubyPronunciation(it.text) })
+        val aligned = if (config.alignPronunciation && pronTrack != null && allowInlineByScript) {
             alignPronunciationToBodySegments(rawBodySegments, pronTrack.parts)
         } else {
             null

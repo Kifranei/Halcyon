@@ -1,6 +1,8 @@
 package com.ella.music.ui.player
 
-import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.TimedTextPart
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,122 +44,128 @@ class AppleMusicLyricSpacingTest {
     }
 
     @Test
-    fun kanaPronunciationSitsOnTheFirstKanjiWordNotTheLatinPrefix() {
-        val words = listOf(
-            LyricWord("OK! ", 0L, 400L),
-            LyricWord("風が ", 400L, 800L),
-            LyricWord("変わっても", 800L, 1_400L)
+    fun untimedKanaPronunciationFallsBackToSeparateRowWithoutSplittingBody() {
+        val line = LyricLine(
+            timeMs = 0L,
+            endMs = 1_400L,
+            text = "OK! 風が 変わっても",
+            parts = listOf(
+                TimedTextPart(0, 4, "OK! ", 0L, 400L, 0L, 400L),
+                TimedTextPart(4, 7, "風が ", 400L, 800L, 400L, 800L),
+                TimedTextPart(7, 12, "変わっても", 800L, 1_400L, 800L, 1_400L)
+            ),
+            pronunciationTrack = SelectedCompanionTrack(text = "かぜがかわっても")
         )
-        assertEquals(
-            listOf("", "かぜ", "か"),
-            rubiesForTimedWords(words, emptyList(), "かぜがかわっても")
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(
+                fauxWordTimingEnabled = false,
+                showPronunciation = true,
+                alignPronunciation = true
+            )
         )
+        assertTrue(prepared.pronunciation is PreparedPronunciation.SeparateRow)
+        assertEquals(3, prepared.segments.size)
+        assertTrue(prepared.segments.all { it.inlinePronRuns.isEmpty() })
         assertTrue(isInlineRubyPronunciation("かぜが"))
         assertFalse(isInlineRubyPronunciation("ka ku se i READY OK"))
     }
 
     @Test
-    fun kanaRubyMapsOntoMatchingKanjiNotTheFollowingKana() {
-        val words = listOf(
-            LyricWord("風", 0L, 300L),
-            LyricWord("が", 300L, 400L),
-            LyricWord("変", 400L, 700L),
-            LyricWord("わっても", 700L, 1_400L)
-        )
-        assertEquals(
-            listOf("かぜ", "", "か", ""),
-            attachRubyByCorrespondence(words, "かぜがかわっても")
-        )
-    }
-
-    @Test
-    fun consecutiveKanjiSplitReadingsInsteadOfPilingThem() {
-        val words = listOf(
-            LyricWord("見", 0L, 100L),
-            LyricWord("守", 100L, 500L),
-            LyricWord("ってくれてるよ", 500L, 1_000L)
-        )
-        assertEquals(
-            listOf("み", "まも", ""),
-            attachRubyByCorrespondence(words, "みまも")
-        )
-        assertEquals(
-            listOf("み", "まも", ""),
-            attachRubyByCorrespondence(words, "みまもってくれてるよ")
-        )
-    }
-
-    @Test
     fun appleMusicTimedFuriganaStaysOnEachKanjiSpan() {
-        val words = listOf(
-            LyricWord("OK! ", 17_601L, 18_114L),
-            LyricWord("風", 18_718L, 19_254L),
-            LyricWord("が ", 19_254L, 19_459L),
-            LyricWord("変", 19_459L, 19_775L),
-            LyricWord("わっ", 19_775L, 20_179L),
-            LyricWord("て", 20_179L, 20_506L),
-            LyricWord("も", 20_506L, 20_913L)
+        val line = LyricLine(
+            timeMs = 17_601L,
+            endMs = 20_913L,
+            text = "OK! 風が 変わっても",
+            parts = listOf(
+                TimedTextPart(0, 4, "OK! ", 17_601L, 18_114L, 17_601L, 18_114L),
+                TimedTextPart(4, 5, "風", 18_718L, 19_254L, 18_718L, 19_254L),
+                TimedTextPart(5, 7, "が ", 19_254L, 19_459L, 19_254L, 19_459L),
+                TimedTextPart(7, 8, "変", 19_459L, 19_775L, 19_459L, 19_775L),
+                TimedTextPart(8, 10, "わっ", 19_775L, 20_179L, 19_775L, 20_179L),
+                TimedTextPart(10, 11, "て", 20_179L, 20_506L, 20_179L, 20_506L),
+                TimedTextPart(11, 12, "も", 20_506L, 20_913L, 20_506L, 20_913L)
+            ),
+            pronunciationTrack = SelectedCompanionTrack(
+                text = "かぜか",
+                parts = listOf(
+                    TimedTextPart(0, 2, "かぜ", 18_718L, 19_254L, 18_718L, 19_254L),
+                    TimedTextPart(2, 3, "か", 19_459L, 19_775L, 19_459L, 19_775L)
+                )
+            )
         )
-        val ruby = listOf(
-            LyricWord("かぜ", 18_718L, 19_254L),
-            LyricWord("か", 19_459L, 19_775L)
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
         )
+        assertTrue(prepared.pronunciation is PreparedPronunciation.Inline)
         assertEquals(
             listOf("", "かぜ", "", "か", "", "", ""),
-            rubiesForTimedWords(words, ruby, "かぜか")
+            prepared.segments.map { seg -> seg.inlinePronRuns.joinToString("") { it.text } }
         )
     }
 
     @Test
     fun appleMusicTimedFuriganaDoesNotSwallowTheSecondKanji() {
-        val words = listOf(
-            LyricWord("みん", 59_292L, 59_493L),
-            LyricWord("な", 59_493L, 59_595L),
-            LyricWord("を ", 59_595L, 59_806L),
-            LyricWord("見", 59_806L, 59_907L),
-            LyricWord("守", 59_907L, 60_444L),
-            LyricWord("っ", 60_444L, 60_457L),
-            LyricWord("てくれてるよ", 60_457L, 63_362L)
+        val line = LyricLine(
+            timeMs = 59_292L,
+            endMs = 63_362L,
+            text = "みんなを 見守ってくれてるよ",
+            parts = listOf(
+                TimedTextPart(0, 2, "みん", 59_292L, 59_493L, 59_292L, 59_493L),
+                TimedTextPart(2, 3, "な", 59_493L, 59_595L, 59_493L, 59_595L),
+                TimedTextPart(3, 5, "を ", 59_595L, 59_806L, 59_595L, 59_806L),
+                TimedTextPart(5, 6, "見", 59_806L, 59_907L, 59_806L, 59_907L),
+                TimedTextPart(6, 7, "守", 59_907L, 60_444L, 59_907L, 60_444L),
+                TimedTextPart(7, 8, "っ", 60_444L, 60_457L, 60_444L, 60_457L),
+                TimedTextPart(8, 14, "てくれてるよ", 60_457L, 63_362L, 60_457L, 63_362L)
+            ),
+            pronunciationTrack = SelectedCompanionTrack(
+                text = "みまも",
+                parts = listOf(
+                    TimedTextPart(0, 1, "み", 59_806L, 59_907L, 59_806L, 59_907L),
+                    TimedTextPart(1, 3, "まも", 59_907L, 60_444L, 59_907L, 60_444L)
+                )
+            )
         )
-        val ruby = listOf(
-            LyricWord("み", 59_806L, 59_907L),
-            LyricWord("まも", 59_907L, 60_444L)
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
         )
+        assertTrue(prepared.pronunciation is PreparedPronunciation.Inline)
         assertEquals(
             listOf("", "", "", "み", "まも", "", ""),
-            rubiesForTimedWords(words, ruby, "みまも")
+            prepared.segments.map { seg -> seg.inlinePronRuns.joinToString("") { it.text } }
         )
     }
 
     @Test
     fun timedPronunciationWordsStayOnMatchingMainWords() {
-        val words = listOf(
-            LyricWord("風", 0L, 400L),
-            LyricWord("が", 400L, 600L),
-            LyricWord("変わって", 600L, 1_000L)
+        val line = LyricLine(
+            timeMs = 0L,
+            endMs = 1_000L,
+            text = "風が変わって",
+            parts = listOf(
+                TimedTextPart(0, 1, "風", 0L, 400L, 0L, 400L),
+                TimedTextPart(1, 2, "が", 400L, 600L, 400L, 600L),
+                TimedTextPart(2, 6, "変わって", 600L, 1_000L, 600L, 1_000L)
+            ),
+            pronunciationTrack = SelectedCompanionTrack(
+                text = "かぜかわ",
+                parts = listOf(
+                    TimedTextPart(0, 2, "かぜ", 0L, 400L, 0L, 400L),
+                    TimedTextPart(2, 4, "かわ", 600L, 1_000L, 600L, 1_000L)
+                )
+            )
         )
-        val ruby = listOf(
-            LyricWord("かぜ", 0L, 400L),
-            LyricWord("かわ", 600L, 1_000L)
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
         )
+        assertTrue(prepared.pronunciation is PreparedPronunciation.Inline)
         assertEquals(
             listOf("かぜ", "", "かわ"),
-            rubiesForTimedWords(words, ruby, "かぜかわ")
-        )
-    }
-
-    @Test
-    fun leadingWordSpacesMoveToPreviousWordForFlushWrappedRows() {
-        val words = listOf(
-            LyricWord("It's", 0L, 400L),
-            LyricWord(" been", 400L, 800L),
-            LyricWord(" a", 800L, 1_000L),
-            LyricWord(" long", 1_000L, 1_500L)
-        )
-
-        assertEquals(
-            listOf("It's ", "been ", "a ", "long"),
-            words.moveLeadingSpacesToPreviousWord().map { it.text }
+            prepared.segments.map { seg -> seg.inlinePronRuns.joinToString("") { it.text } }
         )
     }
 
@@ -314,18 +322,6 @@ class AppleMusicLyricSpacingTest {
     }
 
     @Test
-    fun longCjkTimedPhraseIsSplitForSequentialWrappedRows() {
-        assertTrue(
-            LyricWord("星空下拥抱着快凋零的温存", 0L, 4_000L)
-                .shouldSplitForAppleMusicCharacters()
-        )
-        assertFalse(
-            LyricWord("星空", 0L, 800L)
-                .shouldSplitForAppleMusicCharacters()
-        )
-    }
-
-    @Test
     fun syllableTimedEnglishWrapsAsWholeWords() {
         val texts = listOf("但", "你", "是", "一", "个", "heart", "brea", "ker", " sun", "dow", "ner")
         val widths = intArrayOf(10, 10, 10, 10, 10, 25, 20, 15, 20, 15, 15)
@@ -348,18 +344,6 @@ class AppleMusicLyricSpacingTest {
     }
 
     @Test
-    fun englishWordsAreNeverSplitIntoCharacters() {
-        assertFalse(
-            LyricWord("stranger", 0L, 4_000L)
-                .shouldSplitForAppleMusicCharacters()
-        )
-        assertFalse(
-            LyricWord("falling in love in stranger", 0L, 4_000L)
-                .shouldSplitForAppleMusicCharacters()
-        )
-    }
-
-    @Test
     fun minorPlaybackRegressionIsIgnoredButSeekJumpIsAccepted() {
         assertTrue(
             shouldIgnoreMinorPlaybackRegression(
@@ -379,18 +363,33 @@ class AppleMusicLyricSpacingTest {
 
     @Test
     fun timedWordsWithPronunciationWordsMapDirectly() {
-        val words = listOf(
-            LyricWord("なんで", 0L, 500L),
-            LyricWord("少しだけ", 500L, 1_000L),
-            LyricWord("夢をみた", 1_000L, 2_000L)
+        val line = LyricLine(
+            timeMs = 0L,
+            endMs = 2_000L,
+            text = "なんで少しだけ夢をみた",
+            parts = listOf(
+                TimedTextPart(0, 3, "なんで", 0L, 500L, 0L, 500L),
+                TimedTextPart(3, 7, "少しだけ", 500L, 1_000L, 500L, 1_000L),
+                TimedTextPart(7, 11, "夢をみた", 1_000L, 2_000L, 1_000L, 2_000L)
+            ),
+            pronunciationTrack = SelectedCompanionTrack(
+                text = "nante sukoshi dake yumeo mita",
+                parts = listOf(
+                    TimedTextPart(0, 5, "nante", 0L, 500L, 0L, 500L),
+                    TimedTextPart(6, 18, "sukoshi dake", 500L, 1_000L, 500L, 1_000L),
+                    TimedTextPart(19, 29, "yumeo mita", 1_000L, 2_000L, 1_000L, 2_000L)
+                )
+            )
         )
-        val pronunciationWords = listOf(
-            LyricWord("nante", 0L, 500L),
-            LyricWord("sukoshi dake", 500L, 1_000L),
-            LyricWord("yumeo mita", 1_000L, 2_000L)
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showPronunciation = true, alignPronunciation = true)
         )
-        val rubies = rubiesForTimedWords(words, pronunciationWords, "")
-        assertEquals(listOf("nante", "sukoshi dake", "yumeo mita"), rubies)
+        assertTrue(prepared.pronunciation is PreparedPronunciation.Inline)
+        assertEquals(
+            listOf("nante", "sukoshi dake", "yumeo mita"),
+            prepared.segments.map { seg -> seg.inlinePronRuns.joinToString(" ") { it.text } }
+        )
     }
 
     @Test

@@ -228,7 +228,7 @@ class LrcDocumentReaderTest {
             assertEquals("(Ride on)", bgLine.text)
             assertEquals(67_811L, bgLine.timeMs)
             assertEquals(68_580L, bgLine.endMs)
-            assertEquals(67_811L, bgLine.words.first().startMs)
+            assertEquals(67_811L, bgLine.parts.first().startMs)
         }
     }
 
@@ -257,7 +257,7 @@ class LrcDocumentReaderTest {
             val projectedBg = projectDocumentForTest(doc)!!.lyrics.single { it.role == VocalRole.BACKGROUND }
             assertEquals(58_632L, projectedBg.timeMs)
             assertEquals(60_751L, projectedBg.endMs)
-            assertEquals(58_632L, projectedBg.words.first().startMs)
+            assertEquals(58_632L, projectedBg.parts.first().startMs)
         }
     }
 

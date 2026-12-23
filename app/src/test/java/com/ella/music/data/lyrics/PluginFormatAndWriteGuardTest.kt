@@ -85,7 +85,7 @@ class PluginFormatAndWriteGuardTest {
         val reread = LyricDocumentLoader.load(wordLrc, LyricSource.Online("plugin"))!!
         val projected = projectDocumentToLines(reread.document, PlaybackDisplayPreferences()).single()
         assertEquals("Hello world", projected.text)
-        assertEquals(2, projected.words.size)
+        assertEquals(2, projected.parts.filter { it.text.isNotBlank() }.size)
         assertEquals("你好", projected.translation)
     }
 

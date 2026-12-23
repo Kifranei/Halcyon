@@ -43,7 +43,7 @@ class TtmlTimingTest {
 
         assertEquals(listOf(2_000L, 5_000L), plain.lyrics.map { it.timeMs })
         assertEquals(listOf(1_500L, 4_500L), shifted.lyrics.map { it.timeMs })
-        assertEquals(listOf(1_500L, 2_000L), shifted.lyrics.first().words.map { it.startMs })
+        assertEquals(listOf(1_500L, 2_000L), shifted.lyrics.first().parts.filter { it.text.isNotBlank() }.map { it.startMs })
         assertEquals(500L, shifted.offset)
 
         // Same sign convention as LRC: [offset:500] makes lyrics appear 500 ms earlier.
@@ -87,7 +87,7 @@ class TtmlTimingTest {
         val bg = result.lyrics.single { it.isBackground }
         assertEquals(listOf(1_000L, 3_000L), primaries.map { it.timeMs })
         assertEquals(listOf(2_000L, 4_000L), primaries.map { it.endMs })
-        assertEquals(listOf(1_000L, 1_500L), primaries.first().words.map { it.startMs })
+        assertEquals(listOf(1_000L, 1_500L), primaries.first().parts.filter { it.text.isNotBlank() }.map { it.startMs })
         assertEquals(3_200L, bg.timeMs)
         assertEquals(3_800L, bg.endMs)
     }
@@ -107,7 +107,7 @@ class TtmlTimingTest {
             """.trimIndent()
         )
         assertEquals(listOf(10_000L, 15_000L), result.lyrics.map { it.timeMs })
-        assertEquals(listOf(10_000L, 11_000L), result.lyrics.first().words.map { it.startMs })
+        assertEquals(listOf(10_000L, 11_000L), result.lyrics.first().parts.filter { it.text.isNotBlank() }.map { it.startMs })
     }
 
     @Test
@@ -166,9 +166,9 @@ class TtmlTimingTest {
         val bg = result.lyrics.single { it.isBackground }
         assertEquals(listOf(4_120L, 62_345L), primaries.map { it.timeMs })
         assertEquals(listOf(6_500L, 64_000L), primaries.map { it.endMs })
-        assertEquals(listOf(4_120L, 5_000L), primaries[0].words.map { it.startMs })
-        assertEquals(listOf(5_000L, 6_500L), primaries[0].words.map { it.endMs })
-        assertEquals(listOf(62_345L, 63_000L), primaries[1].words.map { it.startMs })
+        assertEquals(listOf(4_120L, 5_000L), primaries[0].parts.filter { it.text.isNotBlank() }.map { it.startMs })
+        assertEquals(listOf(5_000L, 6_500L), primaries[0].parts.filter { it.text.isNotBlank() }.map { it.endMs })
+        assertEquals(listOf(62_345L, 63_000L), primaries[1].parts.filter { it.text.isNotBlank() }.map { it.startMs })
         assertEquals(63_100L, bg.timeMs)
         assertEquals(63_900L, bg.endMs)
         assertEquals(0L, result.offset)

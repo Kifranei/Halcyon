@@ -108,8 +108,8 @@ class TtmlBaselineCompatibilityTest {
         assertEquals(4_000L, pureTimed.sourceEndMs)
         assertEquals(1_000L, pureTimed.timeMs)
         assertEquals(4_000L, pureTimed.endMs)
-        assertEquals(2_000L, pureTimed.words.single().startMs)
-        assertEquals(3_000L, pureTimed.words.single().endMs)
+        assertEquals(2_000L, pureTimed.parts.single().startMs)
+        assertEquals(3_000L, pureTimed.parts.single().endMs)
     }
 
     @Test
@@ -119,7 +119,7 @@ class TtmlBaselineCompatibilityTest {
         val line = parsed!!.lyrics.single()
         assertTrue(line.text.replace(" ", "") == "運命なら")
         assertEquals("终归是消散的命运的话", line.translation)
-        assertTrue(line.pronunciationWords.isNotEmpty())
+        assertTrue(line.pronunciationTrack?.parts.orEmpty().isNotEmpty())
     }
 
     @Test

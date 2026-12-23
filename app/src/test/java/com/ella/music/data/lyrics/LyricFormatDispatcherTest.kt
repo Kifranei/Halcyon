@@ -16,9 +16,9 @@ class LyricFormatDispatcherTest {
         val parsed = loadAndProjectLyrics(qrc)
         val line = parsed.lyrics.single()
         assertEquals("中文", line.text)
-        assertEquals(listOf("中", "文"), line.words.map { it.text })
-        assertEquals(listOf(475L, 575L), line.words.map { it.startMs })
-        assertEquals(listOf(575L, 775L), line.words.map { it.endMs })
+        assertEquals(listOf("中", "文"), line.parts.map { it.text })
+        assertEquals(listOf(475L, 575L), line.parts.map { it.startMs })
+        assertEquals(listOf(575L, 775L), line.parts.map { it.endMs })
         assertEquals(875L, line.endMs)
     }
 
@@ -30,33 +30,33 @@ class LyricFormatDispatcherTest {
         val parsed = loadAndProjectLyrics(krc)
         val line = parsed.lyrics.single()
         assertEquals("Hello", line.text)
-        assertEquals(listOf("Hel", "lo"), line.words.map { it.text })
-        assertEquals(listOf(1_000L, 1_500L), line.words.map { it.startMs })
-        assertEquals(listOf(1_500L, 2_000L), line.words.map { it.endMs })
+        assertEquals(listOf("Hel", "lo"), line.parts.map { it.text })
+        assertEquals(listOf(1_000L, 1_500L), line.parts.map { it.startMs })
+        assertEquals(listOf(1_500L, 2_000L), line.parts.map { it.endMs })
 
         val krcWithParen = "[1000,500]<0,100,0>值(100,20)<100,400,0>末"
         assertEquals(LyricFormat.KRC, LyricFormatDispatcher.detect(krcWithParen))
         val parenLine = loadAndProjectLyrics(krcWithParen).lyrics.single()
         assertEquals("值(100,20)末", parenLine.text)
-        assertEquals(listOf(1_000L, 1_100L), parenLine.words.map { it.startMs })
+        assertEquals(listOf(1_000L, 1_100L), parenLine.parts.map { it.startMs })
     }
 
     @Test
     fun leadingLineLevelHeaderDoesNotSwallowSubsequentQrcOrKrcOrYrcLines() {
         val qrcWithIntro = "[0,500]Intro\n[500,400]中(500,100)文(600,200)"
         assertEquals(LyricFormat.QRC, LyricFormatDispatcher.detect(qrcWithIntro))
-        assertEquals(listOf("中", "文"), loadAndProjectLyrics(qrcWithIntro).lyrics.last().words.map { it.text })
+        assertEquals(listOf("中", "文"), loadAndProjectLyrics(qrcWithIntro).lyrics.last().parts.map { it.text })
 
         val krcWithIntro = "[0,500]Intro\n[1000,1000]<0,400,0>A<400,600,0>B"
         assertEquals(LyricFormat.KRC, LyricFormatDispatcher.detect(krcWithIntro))
-        assertEquals(listOf("A", "B"), loadAndProjectLyrics(krcWithIntro).lyrics.last().words.map { it.text })
+        assertEquals(listOf("A", "B"), loadAndProjectLyrics(krcWithIntro).lyrics.last().parts.map { it.text })
 
         val yrcMixed = "[0,500]Intro\n[500,400](500,100,0)中(600,200,0)文"
         assertEquals(LyricFormat.YRC, LyricFormatDispatcher.detect(yrcMixed))
         val yrcLines = loadAndProjectLyrics(yrcMixed).lyrics
         assertEquals(2, yrcLines.size)
         assertEquals("Intro", yrcLines[0].text)
-        assertEquals(listOf("中", "文"), yrcLines[1].words.map { it.text })
+        assertEquals(listOf("中", "文"), yrcLines[1].parts.map { it.text })
     }
 
     @Test

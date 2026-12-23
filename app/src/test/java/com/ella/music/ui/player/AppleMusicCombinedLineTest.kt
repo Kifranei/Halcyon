@@ -1,9 +1,8 @@
 package com.ella.music.ui.player
 
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import com.ella.music.viewmodel.activeVocalWindowForLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,7 +18,7 @@ class AppleMusicCombinedLineTest {
             timeMs = 128_603L,
             endMs = 129_400L,
             text = "君を",
-            parts = listOf(LyricWord("君を", 128_603L, 129_400L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 2, "君を", 128_603L, 129_400L, 128_603L, 129_400L)),
             role = VocalRole.BACKGROUND,
             groupId = "g0",
             isTtml = true
@@ -28,7 +27,7 @@ class AppleMusicCombinedLineTest {
             timeMs = 129_880L,
             endMs = 132_646L,
             text = "ただ抱きしめていたくて",
-            parts = listOf(LyricWord("ただ抱きしめていたくて", 129_880L, 132_646L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 11, "ただ抱きしめていたくて", 129_880L, 132_646L, 129_880L, 132_646L)),
             role = VocalRole.PRIMARY,
             groupId = "g0",
             isTtml = true
@@ -114,7 +113,7 @@ class AppleMusicCombinedLineTest {
             timeMs = 128_603L,
             endMs = 129_400L,
             text = "君を",
-            parts = listOf(LyricWord("君を", 128_603L, 129_400L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 2, "君を", 128_603L, 129_400L, 128_603L, 129_400L)),
             role = VocalRole.BACKGROUND,
             groupId = "g0",
             isTtml = true
@@ -123,7 +122,7 @@ class AppleMusicCombinedLineTest {
             timeMs = 129_880L,
             endMs = 132_646L,
             text = "誰が望んでた",
-            parts = listOf(LyricWord("誰が望んでた", 129_880L, 132_646L)).toTimedTextParts(),
+            parts = listOf(TimedTextPart(0, 6, "誰が望んでた", 129_880L, 132_646L, 129_880L, 132_646L)),
             role = VocalRole.PRIMARY,
             groupId = "g0",
             isTtml = true

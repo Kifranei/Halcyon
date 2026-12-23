@@ -4,8 +4,8 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,6 +32,10 @@ class MiniPlayerVocalPresentationTest {
             LyricWord("君を", 235_842L, 238_000L),
             LyricWord("想う", 238_000L, 241_820L)
         )
+        val bgParts = listOf(
+            TimedTextPart(0, 2, "君を", 235_842L, 238_000L, 235_842L, 238_000L),
+            TimedTextPart(2, 4, "想う", 238_000L, 241_820L, 238_000L, 241_820L)
+        )
         val lyrics = listOf(
             LyricLine(
                 timeMs = 230_000L,
@@ -44,7 +48,7 @@ class MiniPlayerVocalPresentationTest {
                 timeMs = 235_842L,
                 endMs = 241_820L,
                 text = "君を想う",
-                parts = bgWords.toTimedTextParts(),
+                parts = bgParts,
                 translationTrack = SelectedCompanionTrack(text = "思念着你"),
                 pronunciationTrack = SelectedCompanionTrack(text = "kimi wo omou"),
                 role = VocalRole.BACKGROUND,
@@ -77,7 +81,7 @@ class MiniPlayerVocalPresentationTest {
                 timeMs = 128_603L,
                 endMs = 129_400L,
                 text = "君を",
-                parts = bgWords.toTimedTextParts(),
+                parts = listOf(TimedTextPart(0, 2, "君を", 128_603L, 129_400L, 128_603L, 129_400L)),
                 translationTrack = SelectedCompanionTrack(text = "将你"),
                 pronunciationTrack = SelectedCompanionTrack(text = "kimi wo"),
                 role = VocalRole.BACKGROUND,
@@ -88,7 +92,7 @@ class MiniPlayerVocalPresentationTest {
                 timeMs = 129_880L,
                 endMs = 132_646L,
                 text = "ただ抱きしめていたくて",
-                parts = leadWords.toTimedTextParts(),
+                parts = listOf(TimedTextPart(0, 11, "ただ抱きしめていたくて", 129_880L, 132_646L, 129_880L, 132_646L)),
                 translationTrack = SelectedCompanionTrack(text = "只是想紧抱着你"),
                 pronunciationTrack = SelectedCompanionTrack(text = "tada dakishimete itakute"),
                 role = VocalRole.PRIMARY,

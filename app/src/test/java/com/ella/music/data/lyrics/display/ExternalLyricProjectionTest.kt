@@ -3,8 +3,8 @@ package com.ella.music.data.lyrics.display
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import com.ella.music.viewmodel.CompactVocalRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -19,17 +19,25 @@ class ExternalLyricProjectionTest {
             LyricWord("あの日", 235_842L, 238_000L),
             LyricWord("見た花火", 238_000L, 241_820L)
         )
+        val bgParts = listOf(
+            TimedTextPart(0, 3, "あの日", 235_842L, 238_000L, 235_842L, 238_000L),
+            TimedTextPart(3, 7, "見た花火", 238_000L, 241_820L, 238_000L, 241_820L)
+        )
         val pronWords = listOf(
             LyricWord("ano hi", 235_842L, 238_000L),
             LyricWord("mita hanabi", 238_000L, 241_820L)
+        )
+        val pronParts = listOf(
+            TimedTextPart(0, 6, "ano hi", 235_842L, 238_000L, 235_842L, 238_000L),
+            TimedTextPart(7, 18, "mita hanabi", 238_000L, 241_820L, 238_000L, 241_820L)
         )
         val standalone = LyricLine(
             timeMs = 235_842L,
             endMs = 241_820L,
             text = "あの日見た花火",
-            parts = bgWords.toTimedTextParts(),
+            parts = bgParts,
             translationTrack = SelectedCompanionTrack(text = "那天见到的烟火"),
-            pronunciationTrack = SelectedCompanionTrack(text = "ano hi mita hanabi", parts = pronWords.toTimedTextParts()),
+            pronunciationTrack = SelectedCompanionTrack(text = "ano hi mita hanabi", parts = pronParts),
             role = VocalRole.BACKGROUND,
             isTtml = true
         )
@@ -50,19 +58,23 @@ class ExternalLyricProjectionTest {
 
     @Test
     fun companionBackgroundSeparatesPrimaryAndSecondaryWithoutTranslationLeakOrSharedTiming() {
-        val leadWords = listOf(
-            LyricWord("誰が", 129_880L, 130_900L),
-            LyricWord("望んでた", 130_900L, 132_646L)
+        val leadParts = listOf(
+            TimedTextPart(0, 2, "誰が", 129_880L, 130_900L, 129_880L, 130_900L),
+            TimedTextPart(2, 6, "望んでた", 130_900L, 132_646L, 130_900L, 132_646L)
         )
         val bgWords = listOf(
             LyricWord("君", 128_603L, 129_020L),
             LyricWord("を", 129_020L, 129_400L)
         )
+        val bgParts = listOf(
+            TimedTextPart(0, 1, "君", 128_603L, 129_020L, 128_603L, 129_020L),
+            TimedTextPart(1, 2, "を", 129_020L, 129_400L, 129_020L, 129_400L)
+        )
         val primary = LyricLine(
             timeMs = 129_880L,
             endMs = 132_646L,
             text = "誰が望んでた",
-            parts = leadWords.toTimedTextParts(),
+            parts = leadParts,
             translationTrack = null,
             pronunciationTrack = SelectedCompanionTrack(text = "dare ga nozondeta"),
             role = VocalRole.PRIMARY,
@@ -73,7 +85,7 @@ class ExternalLyricProjectionTest {
             timeMs = 128_603L,
             endMs = 129_400L,
             text = "君を",
-            parts = bgWords.toTimedTextParts(),
+            parts = bgParts,
             translationTrack = SelectedCompanionTrack(text = "((对你))"),
             pronunciationTrack = SelectedCompanionTrack(text = "kimi wo"),
             role = VocalRole.BACKGROUND,
@@ -118,9 +130,9 @@ class ExternalLyricProjectionTest {
             endMs = 3_000L,
             text = "Hello   world!",
             parts = listOf(
-                LyricWord("Hello", 1_000L, 1_500L),
-                LyricWord("world", 1_500L, 2_500L)
-            ).toTimedTextParts()
+                TimedTextPart(0, 5, "Hello", 1_000L, 1_500L, 1_000L, 1_500L),
+                TimedTextPart(8, 13, "world", 1_500L, 2_500L, 1_500L, 2_500L)
+            )
         )
 
         val spaced = line.toExternalLyricLine()!!.primary.wordsWithLineSpacing()

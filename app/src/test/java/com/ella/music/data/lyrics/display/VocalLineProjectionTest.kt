@@ -235,6 +235,7 @@ class VocalLineProjectionTest {
         )
         val hikaruDoc = LyricDocument(
             LyricFormat.TTML,
+            timingKind = LyricTimingKind.WORD,
             lines = listOf(DocumentLine("l51", startMs = 224_615, endMs = 228_130, primary = hikaruVocal))
         )
         val hikaruPrepared = preparePlaybackLyrics(LoadedLyrics(hikaruDoc, LyricSource.InMemory))
@@ -248,6 +249,7 @@ class VocalLineProjectionTest {
     @Test fun standaloneBackgroundMissingEndAndFileOffsetSourceConsistency() {
         val doc = LyricDocument(
             LyricFormat.TTML,
+            timingKind = LyricTimingKind.WORD,
             fileOffsetMs = 200L,
             lines = listOf(
                 DocumentLine("bgMid", backgrounds = listOf(Vocal("b1", startMs = 2_000, endMs = null, units = listOf(TextUnit("mid", 2_000, null))))),

@@ -1,11 +1,10 @@
 package com.ella.music.player
 
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import com.ella.music.viewmodel.compactLyricLineAt
 import com.ella.music.viewmodel.currentLyricIndexAt
 import org.junit.After
@@ -32,7 +31,7 @@ class OriginOsMediaIslandLyricsTest {
             song,
             line.copy(
                 translationTrack = SelectedCompanionTrack(text = "Another translation"),
-                parts = listOf(LyricWord("第一行", 1000, 2000)).toTimedTextParts()
+                parts = listOf(TimedTextPart(0, 3, "第一行", 1000, 2000, 1000, 2000))
             )
         )
         assertSame(first, OriginOsMediaIslandLyrics.current.value)
@@ -75,7 +74,7 @@ class OriginOsMediaIslandLyricsTest {
                 timeMs = 128_603L,
                 endMs = 129_400L,
                 text = "君を",
-                parts = listOf(LyricWord("君を", 128_603L, 129_400L)).toTimedTextParts(),
+                parts = listOf(TimedTextPart(0, 2, "君を", 128_603L, 129_400L, 128_603L, 129_400L)),
                 role = VocalRole.BACKGROUND,
                 groupId = "g1",
                 isTtml = true
@@ -84,7 +83,7 @@ class OriginOsMediaIslandLyricsTest {
                 timeMs = 129_880L,
                 endMs = 132_646L,
                 text = "誰が望んでた",
-                parts = listOf(LyricWord("誰が望んでた", 129_880L, 132_646L)).toTimedTextParts(),
+                parts = listOf(TimedTextPart(0, 6, "誰が望んでた", 129_880L, 132_646L, 129_880L, 132_646L)),
                 role = VocalRole.PRIMARY,
                 groupId = "g1",
                 isTtml = true
@@ -94,16 +93,16 @@ class OriginOsMediaIslandLyricsTest {
         assertEquals(1, currentLyricIndexAt(129_000L, lyrics, suppressLeadingZero = false).index)
         val bgResolved = compactLyricLineAt(129_000L, lyrics)!!
         assertEquals("君を", bgResolved.text)
-        assertEquals(128_603L, bgResolved.words.first().startMs)
-        assertEquals(129_400L, bgResolved.words.last().endMs)
+        assertEquals(128_603L, bgResolved.parts.first().startMs)
+        assertEquals(129_400L, bgResolved.parts.last().endMs)
         OriginOsMediaIslandLyrics.update(song, bgResolved)
         assertEquals("君を", OriginOsMediaIslandLyrics.current.value!!.text)
 
         assertEquals(2, currentLyricIndexAt(129_880L, lyrics, suppressLeadingZero = false).index)
         val leadResolved = compactLyricLineAt(129_880L, lyrics)!!
         assertEquals("誰が望んでた", leadResolved.text)
-        assertEquals(129_880L, leadResolved.words.first().startMs)
-        assertEquals(132_646L, leadResolved.words.last().endMs)
+        assertEquals(129_880L, leadResolved.parts.first().startMs)
+        assertEquals(132_646L, leadResolved.parts.last().endMs)
         OriginOsMediaIslandLyrics.update(song, leadResolved)
         assertEquals("誰が望んでた", OriginOsMediaIslandLyrics.current.value!!.text)
     }
@@ -115,7 +114,7 @@ class OriginOsMediaIslandLyricsTest {
                 timeMs = 169_900L,
                 endMs = 173_100L,
                 text = "伴唱A",
-                parts = listOf(LyricWord("伴唱A", 169_900L, 173_100L)).toTimedTextParts(),
+                parts = listOf(TimedTextPart(0, 3, "伴唱A", 169_900L, 173_100L, 169_900L, 173_100L)),
                 role = VocalRole.BACKGROUND,
                 isTtml = true
             ),
@@ -123,7 +122,7 @@ class OriginOsMediaIslandLyricsTest {
                 timeMs = 170_791L,
                 endMs = 173_400L,
                 text = "伴唱B",
-                parts = listOf(LyricWord("伴唱B", 170_791L, 173_400L)).toTimedTextParts(),
+                parts = listOf(TimedTextPart(0, 3, "伴唱B", 170_791L, 173_400L, 170_791L, 173_400L)),
                 role = VocalRole.BACKGROUND,
                 isTtml = true
             ),
@@ -131,7 +130,7 @@ class OriginOsMediaIslandLyricsTest {
                 timeMs = 171_640L,
                 endMs = 176_861L,
                 text = "主唱旋律",
-                parts = listOf(LyricWord("主唱旋律", 171_640L, 176_861L)).toTimedTextParts(),
+                parts = listOf(TimedTextPart(0, 4, "主唱旋律", 171_640L, 176_861L, 171_640L, 176_861L)),
                 role = VocalRole.PRIMARY,
                 isTtml = true
             )
@@ -139,13 +138,13 @@ class OriginOsMediaIslandLyricsTest {
 
         val bgBResolved = compactLyricLineAt(171_000L, lyrics)!!
         assertEquals("伴唱B", bgBResolved.text)
-        assertEquals(170_791L, bgBResolved.words.first().startMs)
+        assertEquals(170_791L, bgBResolved.parts.first().startMs)
         OriginOsMediaIslandLyrics.update(song, bgBResolved)
         assertEquals("伴唱B", OriginOsMediaIslandLyrics.current.value!!.text)
 
         val leadResolved = compactLyricLineAt(172_000L, lyrics)!!
         assertEquals("主唱旋律", leadResolved.text)
-        assertEquals(171_640L, leadResolved.words.first().startMs)
+        assertEquals(171_640L, leadResolved.parts.first().startMs)
         OriginOsMediaIslandLyrics.update(song, leadResolved)
         assertEquals("主唱旋律", OriginOsMediaIslandLyrics.current.value!!.text)
     }

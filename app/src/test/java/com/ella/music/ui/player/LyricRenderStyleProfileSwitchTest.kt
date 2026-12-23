@@ -20,8 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
-import com.ella.music.data.model.toTimedTextParts
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.player.LyricRenderMetrics
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -112,22 +111,20 @@ class LyricRenderStyleProfileSwitchTest {
                 endMs = 4_000L,
                 text = "夜空に咲いた花火",
                 parts = listOf(
-                    LyricWord("夜空に", 1_000L, 2_000L),
-                    LyricWord("咲いた", 2_000L, 3_000L),
-                    LyricWord("花火", 3_000L, 4_000L)
-                ).toTimedTextParts(),
-                hasExplicitWordTiming = true
+                    TimedTextPart(0, 3, "夜空に", 1_000L, 2_000L, 1_000L, 2_000L),
+                    TimedTextPart(3, 6, "咲いた", 2_000L, 3_000L, 2_000L, 3_000L),
+                    TimedTextPart(6, 8, "花火", 3_000L, 4_000L, 3_000L, 4_000L)
+                )
             ),
             LyricLine(
                 timeMs = 5_000L,
                 endMs = 8_000L,
                 text = "静かに消えてゆく",
                 parts = listOf(
-                    LyricWord("静かに", 5_000L, 6_000L),
-                    LyricWord("消えて", 6_000L, 7_000L),
-                    LyricWord("ゆく", 7_000L, 8_000L)
-                ).toTimedTextParts(),
-                hasExplicitWordTiming = true
+                    TimedTextPart(0, 3, "静かに", 5_000L, 6_000L, 5_000L, 6_000L),
+                    TimedTextPart(3, 6, "消えて", 6_000L, 7_000L, 6_000L, 7_000L),
+                    TimedTextPart(6, 8, "ゆく", 7_000L, 8_000L, 7_000L, 8_000L)
+                )
             )
         )
         val positionState = mutableLongStateOf(1_200L)
@@ -183,11 +180,10 @@ class LyricRenderStyleProfileSwitchTest {
             endMs = 4_000L,
             text = "夜空に咲いた花火",
             parts = listOf(
-                LyricWord("夜空に", 1_000L, 2_000L),
-                LyricWord("咲いた", 2_000L, 3_000L),
-                LyricWord("花火", 3_000L, 4_000L)
-            ).toTimedTextParts(),
-            hasExplicitWordTiming = true
+                TimedTextPart(0, 3, "夜空に", 1_000L, 2_000L, 1_000L, 2_000L),
+                TimedTextPart(3, 6, "咲いた", 2_000L, 3_000L, 2_000L, 3_000L),
+                TimedTextPart(6, 8, "花火", 3_000L, 4_000L, 3_000L, 4_000L)
+            )
         )
         var resolvedStyle: LyricVisualStylePreferences? = null
         val rainbowOverride = mutableStateOf<Boolean?>(null)

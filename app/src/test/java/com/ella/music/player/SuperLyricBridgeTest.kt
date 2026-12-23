@@ -1,11 +1,10 @@
 package com.ella.music.player
 
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import com.ella.music.viewmodel.CompactVocalRole
 import com.ella.music.viewmodel.compactLyricIndexAt
 import org.junit.Assert.assertEquals
@@ -33,15 +32,15 @@ class SuperLyricBridgeTest {
     )
 
     private fun worldsPainLeadLine(leadTranslation: String? = "是谁曾期盼着"): LyricLine {
-        val leadWords = listOf(
-            LyricWord("誰が", 129_880L, 130_900L),
-            LyricWord("望んでた", 130_900L, 132_646L)
+        val leadParts = listOf(
+            TimedTextPart(0, 2, "誰が", 129_880L, 130_900L, 129_880L, 130_900L),
+            TimedTextPart(2, 6, "望んでた", 130_900L, 132_646L, 130_900L, 132_646L)
         )
         return LyricLine(
             timeMs = 129_880L,
             endMs = 132_646L,
             text = "誰が望んでた",
-            parts = leadWords.toTimedTextParts(),
+            parts = leadParts,
             translationTrack = leadTranslation?.let { SelectedCompanionTrack(text = it) },
             pronunciationTrack = SelectedCompanionTrack(text = "dare ga nozondeta"),
             role = VocalRole.PRIMARY,
@@ -51,15 +50,15 @@ class SuperLyricBridgeTest {
     }
 
     private fun worldsPainBgLine(): LyricLine {
-        val bgWords = listOf(
-            LyricWord("君", 128_603L, 129_020L),
-            LyricWord("を", 129_020L, 129_400L)
+        val bgParts = listOf(
+            TimedTextPart(0, 1, "君", 128_603L, 129_020L, 128_603L, 129_020L),
+            TimedTextPart(1, 2, "を", 129_020L, 129_400L, 129_020L, 129_400L)
         )
         return LyricLine(
             timeMs = 128_603L,
             endMs = 129_400L,
             text = "君を",
-            parts = bgWords.toTimedTextParts(),
+            parts = bgParts,
             translationTrack = SelectedCompanionTrack(text = "((对你))"),
             pronunciationTrack = SelectedCompanionTrack(text = "kimi wo"),
             role = VocalRole.BACKGROUND,
@@ -134,11 +133,11 @@ class SuperLyricBridgeTest {
         val identicalKey = bridge.dedupKeyFor(currentSong, worldsPainLeadLine(), showTranslation = true)
         assertEquals(baseKey, identicalKey)
 
-        val shiftedLeadWords = listOf(
-            LyricWord("誰が", 129_880L, 131_200L),
-            LyricWord("望んでた", 131_200L, 132_646L)
+        val shiftedLeadParts = listOf(
+            TimedTextPart(0, 2, "誰が", 129_880L, 131_200L, 129_880L, 131_200L),
+            TimedTextPart(2, 6, "望んでた", 131_200L, 132_646L, 131_200L, 132_646L)
         )
-        val modifiedLeadLine = base.copy(parts = shiftedLeadWords.toTimedTextParts())
+        val modifiedLeadLine = base.copy(parts = shiftedLeadParts)
         assertNotEquals(baseKey, bridge.dedupKeyFor(currentSong, modifiedLeadLine, showTranslation = true))
     }
 }

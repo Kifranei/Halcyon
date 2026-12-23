@@ -1,14 +1,16 @@
 package com.ella.music.data.parser
 
+import androidx.compose.ui.geometry.Rect
 import com.ella.music.data.lyrics.loadAndProjectLyrics
 import com.ella.music.data.model.VocalRole
 import com.ella.music.data.model.isSingingAt
 import com.ella.music.data.model.primaryEndMs
+import com.ella.music.ui.player.SegmentTiming
+import com.ella.music.ui.player.SweepSegment
+import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.player.activeBackingVocalIndex
 import com.ella.music.ui.player.backingVocalSpans
-import com.ella.music.ui.player.karaokeProgress
-import com.ella.music.ui.player.moveLeadingSpacesToPreviousWord
-import com.ella.music.ui.player.toAppleMusicRenderWords
+import com.ella.music.ui.player.prepareVocalForRender
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -28,7 +30,7 @@ class SuppliedSongLyricsRegressionTest {
         assertEquals(170889L, bg.endMs)
         assertEquals(170889L, bg.primaryEndMs(nextLine = nextLine))
         assertTrue(bg.isSingingAt(170500L, nextLine))
-        assertEquals(170889L, bg.words.last().endMs)
+        assertEquals(170889L, bg.parts.last().endMs)
     }
 
     @Test
@@ -63,8 +65,8 @@ class SuppliedSongLyricsRegressionTest {
                 lines.single()
             }
             assertEquals("Me-e-e", line.text)
-            assertEquals(listOf(1000L, 2000L, 3000L), line.words.map { it.startMs })
-            assertEquals(listOf(2000L, 3000L, 4000L), line.words.map { it.endMs })
+            assertEquals(listOf(1000L, 2000L, 3000L), line.parts.map { it.startMs })
+            assertEquals(listOf(2000L, 3000L, 4000L), line.parts.map { it.endMs })
         }
         val bgLine = loadAndProjectLyrics(
             syllableTtml(true).replace("Me-", "Eeh-").replace(">e-<", ">eeh-<").replace(">e<", ">eeh<")
@@ -76,7 +78,7 @@ class SuppliedSongLyricsRegressionTest {
     fun elrcSyllablesStayJoinedWhileIndependentWordsStaySeparated() {
         val line = loadAndProjectLyrics("[00:01.000]<00:01.000>Me-<00:02.000>e-<00:03.000>e<00:04.000>").lyrics.single()
         assertEquals("Me-e-e", line.text)
-        assertEquals(listOf(1000L, 2000L, 3000L), line.words.map { it.startMs })
+        assertEquals(listOf(1000L, 2000L, 3000L), line.parts.map { it.startMs })
         val separate = loadAndProjectLyrics("[00:01.000]<00:01.000>Hello <00:02.000>world<00:03.000>").lyrics.single()
         assertEquals("Hello world", separate.text)
     }
@@ -93,12 +95,14 @@ class SuppliedSongLyricsRegressionTest {
         """.trimIndent()).lyrics
         assertEquals(listOf("词：ユーズ", "曲：ユーズ Monch/RYLL"), lines.map { it.text })
         for (line in lines) {
-            val render = line.words.moveLeadingSpacesToPreviousWord().toAppleMusicRenderWords(line.text, 1200)
-            assertEquals(line.text, render.joinToString("") { it.word.text })
-            val colon = render.single { it.word.text == "：" }
-            assertEquals(colon.word.startMs, colon.word.endMs)
-            assertEquals(0f, colon.karaokeProgress(colon.word.startMs - 1L, active = true), 0f)
-            assertEquals(1f, colon.karaokeProgress(colon.word.startMs, active = true), 0f)
+            val prepared = prepareVocalForRender(line, VocalRenderConfig())
+            assertEquals(line.text, prepared.segments.joinToString("") { it.text })
+            val colon = prepared.segments.single { it.text == "：" }
+            val timing = colon.timing as SegmentTiming.Timed
+            assertEquals(timing.startMs, timing.endMs)
+            val sweepSeg = SweepSegment(Rect.Zero, false, timing.startMs.toDouble(), timing.endMs.toDouble())
+            assertEquals(0f, sweepSeg.fraction(timing.startMs - 1L), 0f)
+            assertEquals(1f, sweepSeg.fraction(timing.startMs), 0f)
         }
     }
 }

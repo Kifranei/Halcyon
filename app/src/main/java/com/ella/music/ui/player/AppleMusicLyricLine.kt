@@ -367,7 +367,25 @@ internal fun AppleMusicLyricLine(
         )
     }
     val preparedPrimaryForDisplay = remember(preparedPrimary) {
-        if (preparedPrimary.text.isBlank()) preparedPrimary.copy(text = "♪") else preparedPrimary
+        if (preparedPrimary.text.isBlank()) {
+            preparedPrimary.copy(
+                text = "♪",
+                segments = listOf(
+                    PreparedBodySegment(
+                        sourcePartIndex = 0,
+                        from = 0,
+                        until = 1,
+                        text = "♪",
+                        timing = SegmentTiming.Static,
+                        seekStartMs = null,
+                        rubyRuns = emptyList(),
+                        inlinePronRuns = emptyList()
+                    )
+                )
+            )
+        } else {
+            preparedPrimary
+        }
     }
     // A mini player is a primary-vocal surface. Do not leave a blank row behind when the source
     // contains an accompaniment-only x-bg line that has intentionally been hidden.
@@ -781,6 +799,8 @@ internal fun AppleMusicLyricLine(
                 wordLiftEnabled = wordLiftEnabled,
                 wordLiftScale = wordLiftScale,
                 sustainThresholdMs = sustainThresholdMs,
+                unsungAlpha = unsungAlpha,
+                renderStyle = resolvedRenderStyle,
                 textAlign = textAlign
             )
         } else if (showPrimaryText && hasInlineSecondary) {
@@ -814,6 +834,8 @@ internal fun AppleMusicLyricLine(
                 secondaryPronunciation = statusBarSeparatePron,
                 secondaryProgressProvider = statusBarPronProgressProvider,
                 unsungAlpha = readingAlpha,
+                primaryUnsungAlpha = unsungAlpha,
+                renderStyle = resolvedRenderStyle,
                 positionMs = currentPositionMs,
                 positionClock = readingClock,
                 active = effectivePrimaryActive,
@@ -1094,6 +1116,8 @@ private fun StatusBarSeparatedTimedLyricLines(
     secondaryPronunciation: PreparedPronunciation.SeparateRow?,
     secondaryProgressProvider: ((Long) -> Float)?,
     unsungAlpha: Float,
+    primaryUnsungAlpha: Float?,
+    renderStyle: LyricRenderStyle?,
     positionMs: Long,
     positionClock: State<Long>,
     active: Boolean,
@@ -1117,6 +1141,8 @@ private fun StatusBarSeparatedTimedLyricLines(
             wordLiftEnabled = wordLiftEnabled,
             wordLiftScale = wordLiftScale,
             sustainThresholdMs = sustainThresholdMs,
+            unsungAlpha = primaryUnsungAlpha,
+            renderStyle = renderStyle,
             singleLine = true,
             statusBarMarquee = statusBarMarquee,
             followWordFocus = followWordFocus,
@@ -1166,6 +1192,8 @@ private fun StatusBarMergedTimedLyricRow(
     wordLiftEnabled: Boolean,
     wordLiftScale: Float,
     sustainThresholdMs: Int,
+    unsungAlpha: Float?,
+    renderStyle: LyricRenderStyle?,
     textAlign: TextAlign
 ) {
     val primaryEndMs = remember(primary) {
@@ -1207,6 +1235,8 @@ private fun StatusBarMergedTimedLyricRow(
                 wordLiftEnabled = wordLiftEnabled,
                 wordLiftScale = wordLiftScale,
                 sustainThresholdMs = sustainThresholdMs,
+                unsungAlpha = unsungAlpha,
+                renderStyle = renderStyle,
                 singleLine = true,
                 modifier = Modifier.wrapContentWidth(unbounded = true)
             )

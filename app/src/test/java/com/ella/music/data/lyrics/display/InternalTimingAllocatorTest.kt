@@ -34,7 +34,7 @@ class InternalTimingAllocatorTest {
         val line = prepared.lines.single()
 
         assertEquals("前甲中乙后", line.text)
-        assertTrue(line.hasExplicitWordTiming)
+        assertTrue(line.hasAuthoredBodyTiming)
         assertEquals(listOf("前", "甲", "中", "乙", "后"), line.parts.map { it.text })
         assertEquals(
             listOf("前", "甲", "中", "乙", "后"),

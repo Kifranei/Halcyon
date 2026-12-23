@@ -305,8 +305,8 @@ class LrcSameTimestampGroupingTest {
         val line = projected.lyrics.single()
         assertEquals("花火", line.text)
         assertEquals("hanabi", line.pronunciation)
-        assertEquals(listOf("ha", "na", "bi"), line.pronunciationWords.map { it.text })
-        assertEquals(listOf(1000L, 1400L, 1800L), line.pronunciationWords.map { it.startMs })
+        assertEquals(listOf("ha", "na", "bi"), line.pronunciationTrack!!.parts.map { it.text })
+        assertEquals(listOf(1000L, 1400L, 1800L), line.pronunciationTrack!!.parts.map { it.startMs })
         assertEquals("はなび", line.translation)
     }
 
@@ -384,7 +384,7 @@ class LrcSameTimestampGroupingTest {
         assertEquals("译文", primary.translation)
         assertEquals(2, bgs.size)
         assertEquals("Echo", bgs[0].text)
-        assertTrue(bgs[0].words.isEmpty())
+        assertTrue(!bgs[0].hasAuthoredBodyTiming)
         assertEquals(1_000L, bgs[0].timeMs)
         assertNull(bgs[0].sourceEndMs)
         assertEquals("Other Word", bgs[1].text)

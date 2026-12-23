@@ -17,7 +17,7 @@ class EnhancedLrcRegressionTest {
         assertEquals("二人を近付けるよ Day by day", result.lyrics.single().text)
         assertEquals(
             listOf("二", "人を", "近", "付", "け", "る", "よ", " Day", " by", " day"),
-            result.lyrics.single().words.map { it.text }
+            result.lyrics.single().parts.map { it.text }
         )
     }
 
@@ -35,7 +35,7 @@ class EnhancedLrcRegressionTest {
         assertEquals(37_133L, line.timeMs)
         assertEquals("I'm walking fast", line.text)
         assertEquals("快步穿梭", line.translation)
-        assertEquals(listOf("I'm ", "walking ", "fast"), line.words.map { it.text })
+        assertEquals(listOf("I'm ", "walking ", "fast"), line.parts.map { it.text })
         assertFalse(line.isTtml)
     }
 
@@ -48,7 +48,7 @@ class EnhancedLrcRegressionTest {
         val line = result.lyrics.single()
         assertEquals(10_000L, line.timeMs)
         assertEquals("Lead wordend", line.text)
-        assertEquals(listOf("Lead ", "word", "end"), line.words.map { it.text })
-        assertEquals(listOf(10_000L, 10_500L, 11_000L), line.words.map { it.startMs })
+        assertEquals(listOf("Lead ", "word", "end"), line.parts.map { it.text })
+        assertEquals(listOf(10_000L, 10_500L, 11_000L), line.parts.map { it.startMs })
     }
 }

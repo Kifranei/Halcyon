@@ -37,7 +37,8 @@ class OverwideWrapLayoutTest {
         val line = preparePlaybackLyrics(loadTtml(ttml)).lines.single()
         val style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f)
         val maxWidth = 120f // fits 12 CJK chars
-        val plan = LyricLayoutEngine.layoutVocal(line, maxWidthPx = maxWidth, style = style, measurer = fixedMeasurer)
+        val prepared = prepareVocalForRender(line, VocalRenderConfig())
+        val plan = LyricLayoutEngine.layoutVocal(prepared, maxWidthPx = maxWidth, style = style, measurer = fixedMeasurer)
 
         assertEquals(2, plan.rows.size)
         assertTrue("All rows must fit maxWidth=$maxWidth, got ${plan.rows.map { it.widthPx }}", plan.rows.all { it.widthPx <= maxWidth })
@@ -61,7 +62,8 @@ class OverwideWrapLayoutTest {
         val line = preparePlaybackLyrics(loadTtml(ttml)).lines.single()
         val style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f)
         val maxWidth = 220f // fits 22 ASCII chars
-        val plan = LyricLayoutEngine.layoutVocal(line, maxWidthPx = maxWidth, style = style, measurer = fixedMeasurer)
+        val prepared = prepareVocalForRender(line, VocalRenderConfig())
+        val plan = LyricLayoutEngine.layoutVocal(prepared, maxWidthPx = maxWidth, style = style, measurer = fixedMeasurer)
 
         assertTrue("Expected >= 3 rows, got ${plan.rows.size}", plan.rows.size >= 3)
         assertTrue("All rows must fit maxWidth=$maxWidth, got ${plan.rows.map { it.widthPx }}", plan.rows.all { it.widthPx <= maxWidth })
@@ -87,13 +89,12 @@ class OverwideWrapLayoutTest {
             parts = listOf(
                 TimedTextPart(0, text.length, text, 26_000L, 34_000L, 26_000L, 34_000L),
                 TimedTextPart(text.length, text.length + 1, "!", 34_000L, 35_000L, 34_000L, 35_000L)
-            ),
-            hasExplicitWordTiming = true
+            )
         )
         // "nine ten eleven twelve" is 22 chars = 220px (exact limit), so reserving "!" (10px)
         // pulls "twelve" onto the final row together with "!".
         val plan = LyricLayoutEngine.layoutVocal(
-            line, maxWidthPx = 220f,
+            prepareVocalForRender(line, VocalRenderConfig()), maxWidthPx = 220f,
             style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
             measurer = fixedMeasurer
         )
@@ -119,12 +120,11 @@ class OverwideWrapLayoutTest {
             text = text,
             parts = listOf(
                 TimedTextPart(0, text.length, text, sourceStartMs = 1_000L, sourceEndMs = 8_000L, startMs = 1_000L, endMs = 8_000L, ruby = rubies)
-            ),
-            hasExplicitWordTiming = true,
-            hasExplicitRuby = true
+            )
         )
         val style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f, showRuby = true)
-        val plan = LyricLayoutEngine.layoutVocal(line, maxWidthPx = 40f, style = style, measurer = fixedMeasurer)
+        val prepared = prepareVocalForRender(line, VocalRenderConfig(showRuby = true))
+        val plan = LyricLayoutEngine.layoutVocal(prepared, maxWidthPx = 40f, style = style, measurer = fixedMeasurer)
 
         assertEquals(2, plan.rows.size)
         assertEquals("春风又绿", plan.blocks[0].text)
@@ -142,7 +142,7 @@ class OverwideWrapLayoutTest {
         assertEquals(1_000L, plan.wordTargets.first { it.rowIndex == 1 }.startMs)
 
         // Late 5th Ruby syllable waits until 6500ms in sweep plan.
-        val sweep = LyricLayoutEngine.buildSweepPlan(line, plan, fauxWordTimingEnabled = false)
+        val sweep = LyricLayoutEngine.buildSweepPlan(prepared, plan)
         val fifthSeg = sweep.ruby!!.segments.first { it.blockIndex == 1 && it.runIndex == 0 }
         assertEquals(6_500.0, fifthSeg.fromMs, 0.1)
         assertEquals(7_000.0, fifthSeg.untilMs, 0.1)
@@ -158,12 +158,10 @@ class OverwideWrapLayoutTest {
             timeMs = 1_000L,
             endMs = 7_000L,
             text = text,
-            parts = listOf(TimedTextPart(0, text.length, text, 1_000L, 7_000L, 1_000L, 7_000L, rubies)),
-            hasExplicitWordTiming = true,
-            hasExplicitRuby = true
+            parts = listOf(TimedTextPart(0, text.length, text, 1_000L, 7_000L, 1_000L, 7_000L, rubies))
         )
         val style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f, showRuby = true)
-        val plan = LyricLayoutEngine.layoutVocal(line, maxWidthPx = 40f, style = style, measurer = fixedMeasurer)
+        val plan = LyricLayoutEngine.layoutVocal(prepareVocalForRender(line, VocalRenderConfig(showRuby = true)), maxWidthPx = 40f, style = style, measurer = fixedMeasurer)
 
         assertEquals(2, plan.rows.size)
         assertTrue(plan.rows.all { it.widthPx <= 40f })
@@ -181,13 +179,11 @@ class OverwideWrapLayoutTest {
             timeMs = 1_000L,
             endMs = 5_000L,
             text = text,
-            parts = listOf(TimedTextPart(0, text.length, text, 1_000L, 5_000L, 1_000L, 5_000L, rubies)),
-            hasExplicitWordTiming = true,
-            hasExplicitRuby = true
+            parts = listOf(TimedTextPart(0, text.length, text, 1_000L, 5_000L, 1_000L, 5_000L, rubies))
         )
         // Body is 2 * 10 = 20px (fits easily in 80px), while Ruby is 4 * 3 * 8.5 = 102px (> 80px).
         val style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f, rubyScale = 0.85f, showRuby = true)
-        val plan = LyricLayoutEngine.layoutVocal(line, maxWidthPx = 80f, style = style, measurer = fixedMeasurer)
+        val plan = LyricLayoutEngine.layoutVocal(prepareVocalForRender(line, VocalRenderConfig(showRuby = true)), maxWidthPx = 80f, style = style, measurer = fixedMeasurer)
 
         assertEquals(2, plan.rows.size)
         assertTrue("Expected every row <= 80px, got ${plan.rows.map { it.widthPx }}", plan.rows.all { it.widthPx <= 80f })
@@ -204,21 +200,21 @@ class OverwideWrapLayoutTest {
             timeMs = 1_000L,
             endMs = 5_000L,
             text = text,
-            parts = listOf(TimedTextPart(0, text.length, text, 1_000L, 5_000L, 1_000L, 5_000L)),
-            hasExplicitWordTiming = true
+            parts = listOf(TimedTextPart(0, text.length, text, 1_000L, 5_000L, 1_000L, 5_000L))
         )
+        val prepared = prepareVocalForRender(line, VocalRenderConfig())
         val small = LyricLayoutEngine.layoutVocal(
-            line, maxWidthPx = 100f,
+            prepared, maxWidthPx = 100f,
             style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
             measurer = fixedMeasurer
         )
         val large = LyricLayoutEngine.layoutVocal(
-            line, maxWidthPx = 100f,
+            prepared, maxWidthPx = 100f,
             style = LyricRenderStyle(primarySizeSp = 20f, fontScale = 1f),
             measurer = fixedMeasurer
         )
         val single = LyricLayoutEngine.layoutVocal(
-            line, maxWidthPx = 100f,
+            prepared, maxWidthPx = 100f,
             style = LyricRenderStyle(primarySizeSp = 20f, fontScale = 1f),
             measurer = fixedMeasurer,
             singleLine = true
@@ -238,11 +234,10 @@ class OverwideWrapLayoutTest {
             parts = listOf(
                 TimedTextPart(0, 3, "你好 ", 1_000L, 2_000L, 1_000L, 2_000L),
                 TimedTextPart(3, 7, "美好世界", 2_000L, 5_000L, 2_000L, 5_000L)
-            ),
-            hasExplicitWordTiming = true
+            )
         )
         val plan = LyricLayoutEngine.layoutVocal(
-            line, maxWidthPx = 50f, // fits 5 chars: "你好 " (3) + "美好世界" (4) > 5, but "美好世界" (4) fits whole on row 2
+            prepareVocalForRender(line, VocalRenderConfig()), maxWidthPx = 50f, // fits 5 chars: "你好 " (3) + "美好世界" (4) > 5, but "美好世界" (4) fits whole on row 2
             style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
             measurer = fixedMeasurer
         )

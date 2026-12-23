@@ -20,16 +20,51 @@ class LyricLayoutPlanTest {
         assertEquals(listOf(0..0,1..2), balancedLyricRows(intArrayOf(1,1,1),booleanArrayOf(true,true,true),10,listOf("a\n","b","c")))
     }
     @Test fun phraseFragmentsUseMeasuredDistanceAndKeepSourceSeekTimeAndGraphemes() {
-        val word = com.ella.music.data.model.LyricWord("iii WWW", 1_000, 5_000)
-        val parts = listOf(word).toAppleMusicRenderWords(word.text, 100) { if(it.trim()=="iii") 10.0 else 30.0 }
-        assertEquals(2, parts.size)
-        assertEquals(2_000L, parts[0].word.endMs)
-        assertEquals(2_000L, parts[1].word.startMs)
-        assertTrue(parts.all { it.seekStartMs == 1_000L })
+        val customMeasurer = object : LyricTextMeasurer {
+            override fun measureRun(text: String, style: MeasuredTextStyle): MeasuredRun {
+                val width = when {
+                    text.trim() == "iii" -> 10f
+                    text.trim() == "WWW" -> 30f
+                    else -> text.length * 10f
+                }
+                return MeasuredRun(width, style.lineHeightSp, style.fontSizeSp, isRtl = false)
+            }
+        }
+        val phraseLine = com.ella.music.data.model.LyricLine(
+            timeMs = 1_000L,
+            endMs = 5_000L,
+            text = "iii WWW",
+            parts = listOf(
+                com.ella.music.data.model.TimedTextPart(0, 7, "iii WWW", 1_000L, 5_000L, 1_000L, 5_000L)
+            )
+        )
+        val phrasePrepared = prepareVocalForRender(phraseLine, VocalRenderConfig())
+        val phrasePlan = LyricLayoutEngine.layoutVocal(
+            prepared = phrasePrepared,
+            maxWidthPx = 35f,
+            style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
+            measurer = customMeasurer
+        )
+        assertEquals(2, phrasePlan.blocks.size)
+        assertTrue(phrasePlan.blocks.all { it.seekStartMs == 1_000L })
+
         val family = "生命👨‍👩‍👧‍👦"
-        val clusters = listOf(com.ella.music.data.model.LyricWord(family, 0, 4_000)).toAppleMusicRenderWords(family,100)
-        assertEquals(3,clusters.size)
-        assertEquals(family,clusters.joinToString("") { it.word.text })
+        val familyLine = com.ella.music.data.model.LyricLine(
+            timeMs = 0L,
+            endMs = 4_000L,
+            text = family,
+            parts = listOf(
+                com.ella.music.data.model.TimedTextPart(0, family.length, family, 0L, 4_000L, 0L, 4_000L)
+            )
+        )
+        val familyPlan = LyricLayoutEngine.layoutVocal(
+            prepared = prepareVocalForRender(familyLine, VocalRenderConfig()),
+            maxWidthPx = 10f,
+            style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
+            measurer = customMeasurer
+        )
+        assertEquals(3, familyPlan.blocks.size)
+        assertEquals(family, familyPlan.blocks.joinToString("") { it.text })
     }
     @Test fun candidateBudgetHandlesLongLinesAndReportsCost() {
         val began = System.nanoTime()
@@ -44,8 +79,14 @@ class LyricLayoutPlanTest {
         assertEquals(0f,rtl.fraction(50),0f)
         assertEquals(.5f,rtl.fraction(200),0f)
         assertEquals(1f,rtl.fraction(400),0f)
-        val spans = readingSpans("na na un", listOf(com.ella.music.data.model.LyricWord("na",100,200),
-            com.ella.music.data.model.LyricWord("na",300,400),com.ella.music.data.model.LyricWord("un",0,0)))
+        val spans = readingSpans(
+            "na na un",
+            listOf(
+                PreparedPronSegment(0, 2, "na", SegmentTiming.Timed(100, 200)),
+                PreparedPronSegment(3, 5, "na", SegmentTiming.Timed(300, 400)),
+                PreparedPronSegment(6, 8, "un", SegmentTiming.Static)
+            )
+        )
         assertEquals(listOf(ReadingSpan(0,2,100,200),ReadingSpan(3,5,300,400)),spans)
     }
 }

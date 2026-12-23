@@ -19,8 +19,8 @@ class TtmlOverlappingVocalsTest {
         assertFalse(lyrics[0].isSingingAt(8000, lyrics[1]))
     }
     @Test fun sameAgentWithDifferentTextRetainsOwnEnd() {
-        val first = LyricLine(1000,"again", endMs = 4000, parts = listOf(LyricWord("again",1000,4000)).toTimedTextParts(), agent="v1", isTtml=true)
-        val next = LyricLine(3000,"oh", endMs = 5000, parts = listOf(LyricWord("oh",3000,5000)).toTimedTextParts(), agent="v1", isTtml=true)
+        val first = LyricLine(1000,"again", endMs = 4000, parts = listOf(TimedTextPart(0,5,"again",1000,4000,1000,4000)), agent="v1", isTtml=true)
+        val next = LyricLine(3000,"oh", endMs = 5000, parts = listOf(TimedTextPart(0,2,"oh",3000,5000,3000,5000)), agent="v1", isTtml=true)
         assertEquals(4000L, first.primaryEndMs(nextLine=next))
         assertTrue(first.isSingingAt(3500,next))
         assertTrue(next.isSingingAt(3500))

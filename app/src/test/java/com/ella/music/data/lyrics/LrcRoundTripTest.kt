@@ -349,7 +349,7 @@ class LrcRoundTripTest {
         assertEquals(listOf(1000L, 1500L, 2000L), parts.map { it.startMs })
         // Playback timeline = file - (-500) = 1500, 2000, 2500 (applied once!)
         val projected = projectDocumentForTest(loadedNeg.document)!!
-        assertEquals(listOf(1500L, 2000L, 2500L), projected.lyrics.single().pronunciationWords.map { it.startMs })
+        assertEquals(listOf(1500L, 2000L, 2500L), projected.lyrics.single().pronunciationTrack!!.parts.map { it.startMs })
     }
 
     @Test
@@ -433,7 +433,7 @@ class LrcRoundTripTest {
         // Playback uses ONE coherent track (word-timed romaji preferred within same language, never mixed with kana text)
         val playback = projectDocumentForTest(loaded.document)!!
         assertEquals("ha na bi", playback.lyrics.single().pronunciation)
-        assertEquals(listOf("ha", "na", "bi"), playback.lyrics.single().pronunciationWords.map { it.text.trim() })
+        assertEquals(listOf("ha", "na", "bi"), playback.lyrics.single().pronunciationTrack!!.parts.filter { it.text.isNotBlank() }.map { it.text.trim() })
 
         // Exporting to TTML preserves BOTH distinct transliteration tracks on round-trip!
         val ttmlPlan = ExportPlanner.planExport(
@@ -474,7 +474,7 @@ class LrcRoundTripTest {
         assertEquals(listOf(1000L, 2000L, 2500L), sameTracks.single().parts.mapNotNull { it.startMs })
         val samePlayback = projectDocumentForTest(loadedSame.document)!!
         assertEquals("ha na bi", samePlayback.lyrics.single().pronunciation)
-        assertEquals(listOf("ha", "na", "bi"), samePlayback.lyrics.single().pronunciationWords.map { it.text.trim() })
+        assertEquals(listOf("ha", "na", "bi"), samePlayback.lyrics.single().pronunciationTrack!!.parts.filter { it.text.isNotBlank() }.map { it.text.trim() })
     }
 
     @Test
