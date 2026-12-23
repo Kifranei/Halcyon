@@ -6,10 +6,6 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
-import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.TimedTextPart
-import com.ella.music.data.model.toDisplayWords
-import com.ella.music.data.model.toPronunciationWords
 import com.ella.music.data.parser.isRtlText
 import kotlin.math.ceil
 import kotlin.math.max
@@ -68,7 +64,7 @@ internal data class PlacedWordBlock(
     val rubyRuns: List<PlacedAnnotationRun> = emptyList(),
     val inlinePronunciationRuns: List<PlacedAnnotationRun> = emptyList(),
     val layoutResult: TextLayoutResult? = null,
-    val seekStartMs: Long = startMs ?: 0L,
+    val seekStartMs: Long? = startMs,
     val sustainEndMs: Long? = if (sustainEligible) endMs else null
 )
 
@@ -166,12 +162,6 @@ internal class ComposeLyricTextMeasurer(
     }
 }
 
-private data class PlacedPronSource(
-    val text: String,
-    val startMs: Long?,
-    val endMs: Long?
-)
-
 private data class LayoutUnitEntry(
     val sourcePartIndex: Int,
     val from: Int,
@@ -179,12 +169,12 @@ private data class LayoutUnitEntry(
     val text: String,
     val startMs: Long?,
     val endMs: Long?,
-    val seekStartMs: Long,
+    val seekStartMs: Long?,
     val sustainEligible: Boolean,
     val sustainEndMs: Long?,
     val primaryRun: MeasuredRun,
-    val rubyRuns: List<Pair<com.ella.music.data.model.LyricRubyPart, MeasuredRun>>,
-    val pronRuns: List<Pair<PlacedPronSource, MeasuredRun>>,
+    val rubyRuns: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
+    val pronRuns: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
     val widthPx: Int
 )
 
@@ -197,18 +187,17 @@ private val layoutGraphemeRegex = Regex("\\X")
  * syllable is dropped or duplicated, preserving every syllable's authored timestamps.
  */
 private fun splitOverwideLayoutUnit(
-    sourcePartIndex: Int,
-    part: TimedTextPart,
-    lineStartMs: Long,
+    segment: PreparedBodySegment,
     availableWidthPx: Float,
     trailingAttachedWidthPx: Float = 0f,
     primaryStyle: MeasuredTextStyle,
-    rubyList: List<Pair<com.ella.music.data.model.LyricRubyPart, MeasuredRun>>,
-    pronList: List<Pair<PlacedPronSource, MeasuredRun>>,
+    rubyList: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
+    pronList: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
     sustainEligible: Boolean,
     measurer: LyricTextMeasurer
 ): List<LayoutUnitEntry> {
-    val cleanText = part.text.trimEnd('\r', '\n')
+    val cleanText = segment.text.trimEnd('\r', '\n')
+    val segTimed = segment.timing as? SegmentTiming.Timed
     val baseUnits = staticLyricLayoutUnits(cleanText)
     val subUnits = buildList {
         baseUnits.forEach { token ->
@@ -227,15 +216,15 @@ private fun splitOverwideLayoutUnit(
         val pronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
         return listOf(
             LayoutUnitEntry(
-                sourcePartIndex = sourcePartIndex,
-                from = part.from,
-                until = part.until,
+                sourcePartIndex = segment.sourcePartIndex,
+                from = segment.from,
+                until = segment.until,
                 text = cleanText,
-                startMs = part.startMs,
-                endMs = part.endMs,
-                seekStartMs = part.startMs ?: lineStartMs,
+                startMs = segTimed?.startMs,
+                endMs = segTimed?.endMs,
+                seekStartMs = segment.seekStartMs,
                 sustainEligible = sustainEligible,
-                sustainEndMs = if (sustainEligible) part.endMs else null,
+                sustainEndMs = if (sustainEligible) segTimed?.endMs else null,
                 primaryRun = run,
                 rubyRuns = rubyList,
                 pronRuns = pronList,
@@ -309,27 +298,25 @@ private fun splitOverwideLayoutUnit(
         val pronW = chunkPron.sumOf { it.second.widthPx.toDouble() }.toFloat()
         val chunkW = ceil(maxOf(chunkRun.widthPx, rubyW, pronW)).toInt().coerceAtLeast(0)
 
-        val pStartMs = part.startMs
-        val pEndMs = part.endMs
         val chunkStartMs: Long?
         val chunkEndMs: Long?
-        if (pStartMs != null && pEndMs != null) {
-            val dur = (pEndMs - pStartMs).coerceAtLeast(0L)
-            chunkStartMs = pStartMs + (dur * weights[startSub]) / totalWeight
-            chunkEndMs = if (isLastChunk) pEndMs else pStartMs + (dur * weights[chosenEnd]) / totalWeight
+        if (segTimed != null) {
+            val dur = (segTimed.endMs - segTimed.startMs).coerceAtLeast(0L)
+            chunkStartMs = segTimed.startMs + (dur * weights[startSub]) / totalWeight
+            chunkEndMs = if (isLastChunk) segTimed.endMs else segTimed.startMs + (dur * weights[chosenEnd]) / totalWeight
         } else {
             chunkStartMs = null
             chunkEndMs = null
         }
 
         result += LayoutUnitEntry(
-            sourcePartIndex = sourcePartIndex,
-            from = part.from + cumChars[startSub],
-            until = part.from + cumChars[chosenEnd],
+            sourcePartIndex = segment.sourcePartIndex,
+            from = segment.from + cumChars[startSub],
+            until = segment.from + cumChars[chosenEnd],
             text = chunkText,
             startMs = chunkStartMs,
             endMs = chunkEndMs,
-            seekStartMs = part.startMs ?: lineStartMs,
+            seekStartMs = segment.seekStartMs,
             sustainEligible = false,
             sustainEndMs = null,
             primaryRun = chunkRun,
@@ -375,14 +362,14 @@ internal object LyricLayoutEngine {
     }
 
     fun layoutVocal(
-        line: LyricLine,
+        prepared: PreparedVocalRenderModel,
         maxWidthPx: Float,
         style: LyricRenderStyle,
         measurer: LyricTextMeasurer,
         singleLine: Boolean = false,
         textAlign: TextAlign = TextAlign.Start
     ): VocalLayoutPlan {
-        val effectivePrimarySp = if (line.isBackground) {
+        val effectivePrimarySp = if (prepared.isBackground) {
             style.backgroundSizeSp
         } else {
             style.primarySizeSp * style.fontScale
@@ -400,26 +387,10 @@ internal object LyricLayoutEngine {
             letterSpacingSp = -0.25f
         )
 
-        val parts: List<TimedTextPart> = if (line.parts.isNotEmpty()) {
-            line.parts
-        } else {
-            val units = staticLyricLayoutUnits(line.text)
-            var cursor = 0
-            units.map { unit ->
-                val start = cursor
-                cursor += unit.length
-                TimedTextPart(
-                    from = start,
-                    until = cursor,
-                    text = unit,
-                    startMs = null,
-                    endMs = null
-                )
-            }
-        }
-        if (parts.isEmpty()) {
+        val segments = prepared.segments
+        if (segments.isEmpty()) {
             return VocalLayoutPlan(
-                lineId = line.id,
+                lineId = prepared.lineId,
                 totalWidthPx = 0f,
                 totalHeightPx = 0f,
                 primaryTopPx = 0f,
@@ -431,81 +402,49 @@ internal object LyricLayoutEngine {
             )
         }
 
-        val lineRtl = line.text.isRtlText()
-        val displayWords = line.toDisplayWords()
-        val pronWords = line.toPronunciationWords()
-        val alignedInlinePron = if (style.showPronunciation && style.pronunciationAligned &&
-            displayWords.isNotEmpty() && pronWords.isNotEmpty()
-        ) {
-            alignedRubyWords(displayWords, pronWords, 25L)
-        } else {
-            null
-        }
-        val fallbackInlineRubies = if (alignedInlinePron == null &&
-            style.showPronunciation && style.pronunciationAligned &&
-            !line.hasExplicitRuby && !line.pronunciation.isNullOrBlank() && displayWords.isNotEmpty()
-        ) {
-            rubiesForTimedWords(
-                words = displayWords,
-                pronunciationWords = pronWords,
-                pronunciation = line.pronunciation.orEmpty()
-            )
-        } else {
-            null
-        }
+        val lineRtl = prepared.text.isRtlText()
+        val inlineAligned = prepared.pronunciation is PreparedPronunciation.Inline
 
-        val primaryRuns = parts.map { part ->
-            measurer.measureRun(part.text.trimEnd('\r', '\n'), primaryMeasuredStyle)
+        val primaryRuns = segments.map { segment ->
+            measurer.measureRun(segment.text.trimEnd('\r', '\n'), primaryMeasuredStyle)
         }
-        val rubyMeasurements = parts.map { part ->
-            if (style.showRuby && part.ruby.isNotEmpty()) {
-                part.ruby.map { rubyPart ->
-                    rubyPart to measurer.measureRun(rubyPart.text, rubyMeasuredStyle)
+        val rubyMeasurements = segments.map { segment ->
+            if (style.showRuby && segment.rubyRuns.isNotEmpty()) {
+                segment.rubyRuns.map { run ->
+                    run to measurer.measureRun(run.text, rubyMeasuredStyle)
                 }
             } else {
                 emptyList()
             }
         }
-        val inlinePronMeasurements = parts.mapIndexed { index, part ->
-            val matched = alignedInlinePron?.getOrNull(index).orEmpty()
-            if (matched.isNotEmpty()) {
-                matched.map { word ->
-                    PlacedPronSource(word.text, word.startMs, word.endMs) to measurer.measureRun(word.text, rubyMeasuredStyle)
+        val inlinePronMeasurements = segments.map { segment ->
+            if (style.showPronunciation && style.pronunciationAligned && segment.inlinePronRuns.isNotEmpty()) {
+                segment.inlinePronRuns.map { run ->
+                    run to measurer.measureRun(run.text, rubyMeasuredStyle)
                 }
             } else {
-                val fallbackText = fallbackInlineRubies?.getOrNull(index).orEmpty()
-                if (fallbackText.isNotBlank()) {
-                    // Keep fallback inline pronunciation untimed so faux-word-timing controls it.
-                    listOf(
-                        PlacedPronSource(
-                            text = fallbackText,
-                            startMs = null,
-                            endMs = null
-                        ) to measurer.measureRun(fallbackText, rubyMeasuredStyle)
-                    )
-                } else {
-                    emptyList()
-                }
+                emptyList()
             }
         }
 
         val unitEntries = if (singleLine || maxWidthPx <= 0f) {
-            parts.mapIndexed { index, part ->
+            segments.mapIndexed { index, segment ->
                 val rubyW = rubyMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
                 val pronW = inlinePronMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
                 val cellW = ceil(maxOf(primaryRuns[index].widthPx, rubyW, pronW)).toInt().coerceAtLeast(0)
-                val startMs = part.startMs
-                val endMs = part.endMs
-                val durationMs = if (startMs != null && endMs != null) (endMs - startMs).coerceAtLeast(0L) else 0L
-                val sustainEligible = startMs != null && durationMs >= style.sustainThresholdMs
+                val timed = segment.timing as? SegmentTiming.Timed
+                val startMs = timed?.startMs
+                val endMs = timed?.endMs
+                val durationMs = if (timed != null) (timed.endMs - timed.startMs).coerceAtLeast(0L) else 0L
+                val sustainEligible = timed != null && durationMs >= style.sustainThresholdMs
                 LayoutUnitEntry(
-                    sourcePartIndex = index,
-                    from = part.from,
-                    until = part.until,
-                    text = part.text.trimEnd('\r', '\n'),
+                    sourcePartIndex = segment.sourcePartIndex,
+                    from = segment.from,
+                    until = segment.until,
+                    text = segment.text.trimEnd('\r', '\n'),
                     startMs = startMs,
                     endMs = endMs,
-                    seekStartMs = startMs ?: line.timeMs,
+                    seekStartMs = segment.seekStartMs,
                     sustainEligible = sustainEligible,
                     sustainEndMs = if (sustainEligible) endMs else null,
                     primaryRun = primaryRuns[index],
@@ -517,27 +456,28 @@ internal object LyricLayoutEngine {
         } else {
             val availableWidthPx = maxWidthPx.coerceAtLeast(1f)
             buildList {
-                parts.forEachIndexed { index, part ->
+                segments.forEachIndexed { index, segment ->
                     val rubyList = rubyMeasurements[index]
                     val pronList = inlinePronMeasurements[index]
                     val bodyW = primaryRuns[index].widthPx
                     val rubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
                     val pronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
                     val cellW = ceil(maxOf(bodyW, rubyW, pronW)).toInt().coerceAtLeast(0)
-                    val startMs = part.startMs
-                    val endMs = part.endMs
-                    val durationMs = if (startMs != null && endMs != null) (endMs - startMs).coerceAtLeast(0L) else 0L
-                    val sustainEligible = startMs != null && durationMs >= style.sustainThresholdMs
+                    val timed = segment.timing as? SegmentTiming.Timed
+                    val startMs = timed?.startMs
+                    val endMs = timed?.endMs
+                    val durationMs = if (timed != null) (timed.endMs - timed.startMs).coerceAtLeast(0L) else 0L
+                    val sustainEligible = timed != null && durationMs >= style.sustainThresholdMs
                     if (cellW <= availableWidthPx) {
                         add(
                             LayoutUnitEntry(
-                                sourcePartIndex = index,
-                                from = part.from,
-                                until = part.until,
-                                text = part.text.trimEnd('\r', '\n'),
+                                sourcePartIndex = segment.sourcePartIndex,
+                                from = segment.from,
+                                until = segment.until,
+                                text = segment.text.trimEnd('\r', '\n'),
                                 startMs = startMs,
                                 endMs = endMs,
-                                seekStartMs = startMs ?: line.timeMs,
+                                seekStartMs = segment.seekStartMs,
                                 sustainEligible = sustainEligible,
                                 sustainEndMs = if (sustainEligible) endMs else null,
                                 primaryRun = primaryRuns[index],
@@ -548,9 +488,9 @@ internal object LyricLayoutEngine {
                         )
                     } else {
                         var trailingAttachedW = 0f
-                        for (nextIdx in (index + 1) until parts.size) {
-                            val prevT = parts[nextIdx - 1].text
-                            val nextT = parts[nextIdx].text
+                        for (nextIdx in (index + 1) until segments.size) {
+                            val prevT = segments[nextIdx - 1].text
+                            val nextT = segments[nextIdx].text
                             if (nextT.isEmpty()) continue
                             val firstCh = nextT.first()
                             if (firstCh in "，。！？、；：,.!?;:)]}）】」』" && prevT.isNotEmpty()) {
@@ -564,9 +504,7 @@ internal object LyricLayoutEngine {
                         }
                         addAll(
                             splitOverwideLayoutUnit(
-                                sourcePartIndex = index,
-                                part = part,
-                                lineStartMs = line.timeMs,
+                                segment = segment,
                                 availableWidthPx = availableWidthPx,
                                 trailingAttachedWidthPx = trailingAttachedW,
                                 primaryStyle = primaryMeasuredStyle,
@@ -660,17 +598,18 @@ internal object LyricLayoutEngine {
                     val totalRubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
                     var rx = (anchorCenterX - totalRubyW / 2f)
                         .coerceIn(xCursor, (xCursor + cellWidth - totalRubyW).coerceAtLeast(xCursor))
-                    rubyList.map { (rubyPart, rRun) ->
+                    rubyList.map { (rubyRun, rRun) ->
                         val rTop = yCursor + (maxRubyHeight - rRun.heightPx)
                         val rBounds = Rect(rx, rTop, rx + rRun.widthPx, rTop + rRun.heightPx)
+                        val rTimed = rubyRun.timing as? SegmentTiming.Timed
                         rx += rRun.widthPx
                         PlacedAnnotationRun(
-                            text = rubyPart.text,
+                            text = rubyRun.text,
                             bounds = rBounds,
                             baselinePx = rTop + rRun.baselinePx,
                             isRtl = rRun.isRtl,
-                            startMs = rubyPart.startMs,
-                            endMs = rubyPart.endMs,
+                            startMs = rTimed?.startMs,
+                            endMs = rTimed?.endMs,
                             layoutResult = rRun.layoutResult
                         )
                     }
@@ -689,16 +628,17 @@ internal object LyricLayoutEngine {
                     } else {
                         yCursor + maxRubyHeight
                     }
-                    pronList.map { (pWord, pRun) ->
+                    pronList.map { (pAnn, pRun) ->
                         val pBounds = Rect(px, pronBaseTop, px + pRun.widthPx, pronBaseTop + pRun.heightPx)
+                        val pTimed = pAnn.timing as? SegmentTiming.Timed
                         px += pRun.widthPx
                         PlacedAnnotationRun(
-                            text = pWord.text,
+                            text = pAnn.text,
                             bounds = pBounds,
                             baselinePx = pronBaseTop + pRun.baselinePx,
                             isRtl = pRun.isRtl,
-                            startMs = pWord.startMs,
-                            endMs = pWord.endMs,
+                            startMs = pTimed?.startMs,
+                            endMs = pTimed?.endMs,
                             layoutResult = pRun.layoutResult
                         )
                     }
@@ -723,7 +663,7 @@ internal object LyricLayoutEngine {
                     sustainEndMs = entry.sustainEndMs
                 )
 
-                if (entry.startMs != null && !line.isOpeningMetadata) {
+                if (entry.seekStartMs != null) {
                     hitTargets += WordHitTarget(
                         partIndex = entry.sourcePartIndex,
                         rowIndex = rowIndex,
@@ -757,7 +697,7 @@ internal object LyricLayoutEngine {
 
         val totalWidth = if (singleLine || maxWidthPx <= 0f) maxRowWidth else maxWidthPx
         return VocalLayoutPlan(
-            lineId = line.id,
+            lineId = prepared.lineId,
             totalWidthPx = totalWidth,
             totalHeightPx = yCursor,
             primaryTopPx = 0f,
@@ -765,22 +705,16 @@ internal object LyricLayoutEngine {
             rows = rows,
             blocks = blocks,
             wordTargets = hitTargets,
-            pronunciationInlineAligned = alignedInlinePron != null || fallbackInlineRubies != null
+            pronunciationInlineAligned = inlineAligned
         )
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun buildSweepPlan(
-        line: LyricLine,
-        layout: VocalLayoutPlan,
-        fauxWordTimingEnabled: Boolean
+        prepared: PreparedVocalRenderModel,
+        layout: VocalLayoutPlan
     ): VocalSweepPlan {
         com.ella.music.player.LyricRenderMetrics.trajectoryBuilt()
-        val effectiveLine = if (fauxWordTimingEnabled && !line.hasExplicitWordTiming && line.hasTiming) {
-            line.withPlayerFauxWordTiming()
-        } else {
-            line
-        }
-        val fauxParts = effectiveLine.parts
 
         val bodySegments = mutableListOf<SweepSegment>()
         val bodyStatic = mutableListOf<Rect>()
@@ -790,16 +724,8 @@ internal object LyricLayoutEngine {
         val pronStatic = mutableListOf<Rect>()
 
         layout.blocks.forEachIndexed { blockIndex, block ->
-            val bodyStart = when {
-                line.hasExplicitWordTiming -> block.startMs
-                fauxWordTimingEnabled && line.hasTiming -> block.startMs ?: fauxParts.getOrNull(block.partIndex)?.startMs ?: line.timeMs
-                else -> null
-            }
-            val bodyEnd = when {
-                line.hasExplicitWordTiming -> block.endMs
-                fauxWordTimingEnabled && line.hasTiming -> block.endMs ?: fauxParts.getOrNull(block.partIndex)?.endMs ?: line.endMs
-                else -> null
-            }
+            val bodyStart = block.startMs
+            val bodyEnd = block.endMs
             if (bodyStart != null && bodyEnd != null && bodyEnd >= bodyStart) {
                 bodySegments += SweepSegment(
                     bounds = block.bounds,
@@ -813,89 +739,39 @@ internal object LyricLayoutEngine {
                 bodyStatic += block.bounds
             }
 
-            // Ruby group is checked independently from the body:
-            // - Any authored timing in this word's Ruby group -> keep real times regardless of faux toggle.
-            // - Completely untimed Ruby group -> static when faux is OFF, evenly split over owning word when ON.
-            val rubyHasAnyTiming = block.rubyRuns.any { it.startMs != null || it.endMs != null }
-            if (block.rubyRuns.isNotEmpty()) {
-                if (rubyHasAnyTiming) {
-                    block.rubyRuns.forEachIndexed { runIdx, ruby ->
-                        val rStart = ruby.startMs
-                        val rEnd = ruby.endMs
-                        if (rStart != null && rEnd != null && rEnd >= rStart) {
-                            rubySegments += SweepSegment(
-                                bounds = ruby.bounds,
-                                rtl = ruby.isRtl,
-                                fromMs = rStart.toDouble(),
-                                untilMs = rEnd.toDouble(),
-                                blockIndex = blockIndex,
-                                rowIndex = block.rowIndex,
-                                runIndex = runIdx
-                            )
-                        } else {
-                            rubyStatic += ruby.bounds
-                        }
-                    }
-                } else if (fauxWordTimingEnabled && bodyStart != null && bodyEnd != null && bodyEnd >= bodyStart) {
-                    val count = block.rubyRuns.size
-                    val span = (bodyEnd - bodyStart).coerceAtLeast(0L)
-                    block.rubyRuns.forEachIndexed { runIdx, ruby ->
-                        val rStart = bodyStart + (span * runIdx) / count
-                        val rEnd = if (runIdx == count - 1) bodyEnd else bodyStart + (span * (runIdx + 1)) / count
-                        rubySegments += SweepSegment(
-                            bounds = ruby.bounds,
-                            rtl = ruby.isRtl,
-                            fromMs = rStart.toDouble(),
-                            untilMs = rEnd.coerceAtLeast(rStart).toDouble(),
-                            blockIndex = blockIndex,
-                            rowIndex = block.rowIndex,
-                            runIndex = runIdx
-                        )
-                    }
+            block.rubyRuns.forEachIndexed { runIdx, ruby ->
+                val rStart = ruby.startMs
+                val rEnd = ruby.endMs
+                if (rStart != null && rEnd != null && rEnd >= rStart) {
+                    rubySegments += SweepSegment(
+                        bounds = ruby.bounds,
+                        rtl = ruby.isRtl,
+                        fromMs = rStart.toDouble(),
+                        untilMs = rEnd.toDouble(),
+                        blockIndex = blockIndex,
+                        rowIndex = block.rowIndex,
+                        runIndex = runIdx
+                    )
                 } else {
-                    block.rubyRuns.forEach { rubyStatic += it.bounds }
+                    rubyStatic += ruby.bounds
                 }
             }
 
-            // Inline pronunciation group is checked independently from the body as well.
-            val pronHasAnyTiming = block.inlinePronunciationRuns.any { it.startMs != null || it.endMs != null }
-            if (block.inlinePronunciationRuns.isNotEmpty()) {
-                if (pronHasAnyTiming) {
-                    block.inlinePronunciationRuns.forEachIndexed { runIdx, pron ->
-                        val pStart = pron.startMs
-                        val pEnd = pron.endMs
-                        if (pStart != null && pEnd != null && pEnd >= pStart) {
-                            pronSegments += SweepSegment(
-                                bounds = pron.bounds,
-                                rtl = pron.isRtl,
-                                fromMs = pStart.toDouble(),
-                                untilMs = pEnd.toDouble(),
-                                blockIndex = blockIndex,
-                                rowIndex = block.rowIndex,
-                                runIndex = runIdx
-                            )
-                        } else {
-                            pronStatic += pron.bounds
-                        }
-                    }
-                } else if (fauxWordTimingEnabled && bodyStart != null && bodyEnd != null && bodyEnd >= bodyStart) {
-                    val count = block.inlinePronunciationRuns.size
-                    val span = (bodyEnd - bodyStart).coerceAtLeast(0L)
-                    block.inlinePronunciationRuns.forEachIndexed { runIdx, pron ->
-                        val pStart = bodyStart + (span * runIdx) / count
-                        val pEnd = if (runIdx == count - 1) bodyEnd else bodyStart + (span * (runIdx + 1)) / count
-                        pronSegments += SweepSegment(
-                            bounds = pron.bounds,
-                            rtl = pron.isRtl,
-                            fromMs = pStart.toDouble(),
-                            untilMs = pEnd.coerceAtLeast(pStart).toDouble(),
-                            blockIndex = blockIndex,
-                            rowIndex = block.rowIndex,
-                            runIndex = runIdx
-                        )
-                    }
+            block.inlinePronunciationRuns.forEachIndexed { runIdx, pron ->
+                val pStart = pron.startMs
+                val pEnd = pron.endMs
+                if (pStart != null && pEnd != null && pEnd >= pStart) {
+                    pronSegments += SweepSegment(
+                        bounds = pron.bounds,
+                        rtl = pron.isRtl,
+                        fromMs = pStart.toDouble(),
+                        untilMs = pEnd.toDouble(),
+                        blockIndex = blockIndex,
+                        rowIndex = block.rowIndex,
+                        runIndex = runIdx
+                    )
                 } else {
-                    block.inlinePronunciationRuns.forEach { pronStatic += it.bounds }
+                    pronStatic += pron.bounds
                 }
             }
         }

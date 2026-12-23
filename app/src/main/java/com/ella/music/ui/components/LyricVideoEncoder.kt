@@ -16,7 +16,7 @@ import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import com.ella.music.R
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.toDisplayWords
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -262,7 +262,7 @@ private fun muxVideoAndAudio(
 
     val globalStartMs = lines.first().timeMs
     val globalEndMs = lines.last().let { line ->
-        val wordEnd = line.toDisplayWords().maxOfOrNull { it.endMs }
+        val wordEnd = line.toExternalVocalTrack()?.words?.maxOfOrNull { it.endMs }
         wordEnd ?: line.endMs
     } + LyricVideoRenderer.DISSOLVE_MS + 300L
 

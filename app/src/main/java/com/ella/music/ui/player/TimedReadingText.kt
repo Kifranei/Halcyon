@@ -23,7 +23,6 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.ella.music.data.model.LyricWord
 
 internal val LocalLyricTextOutline = compositionLocalOf<Color?> { null }
 
@@ -58,20 +57,29 @@ internal fun LyricAuxiliaryText(
 
 internal data class ReadingSpan(val start: Int, val end: Int, val fromMs: Long, val untilMs: Long)
 
-internal fun readingSpans(text: String, words: List<LyricWord>): List<ReadingSpan> {
+internal fun readingSpans(
+    text: String,
+    segments: List<PreparedPronSegment>
+): List<ReadingSpan> {
     var cursor = 0
     var previousStart = Long.MIN_VALUE
     val result = mutableListOf<ReadingSpan>()
-    for (word in words) {
-        val token = word.text.trim()
+    for (segment in segments) {
+        val token = segment.text.trim()
         while (cursor < text.length && text[cursor].isWhitespace()) cursor++
         if (token.isEmpty()) continue
-        if (!text.regionMatches(cursor, token, 0, token.length) || word.startMs < previousStart && word.endMs > word.startMs) return emptyList()
+        val timed = segment.timing as? SegmentTiming.Timed
+        val validTimed = timed != null && timed.endMs >= timed.startMs
+        if (!text.regionMatches(cursor, token, 0, token.length) ||
+            (validTimed && timed.startMs < previousStart)
+        ) {
+            return emptyList()
+        }
         val start = cursor
         cursor += token.length
-        if (word.endMs > word.startMs) {
-            previousStart = word.startMs
-            result += ReadingSpan(start, cursor, word.startMs, word.endMs)
+        if (validTimed) {
+            previousStart = timed.startMs
+            result += ReadingSpan(start, cursor, timed.startMs, timed.endMs)
         }
     }
     return result
@@ -110,22 +118,17 @@ internal fun readingSpansFromParts(
 @Composable
 internal fun TimedReadingText(
     text: String,
-    words: List<LyricWord>,
+    segments: List<PreparedPronSegment> = emptyList(),
     position: State<Long>,
     active: Boolean,
     style: TextStyle,
     unsungAlpha: Float,
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
-    progressProvider: ((Long) -> Float)? = null,
-    timedParts: List<com.ella.music.data.model.TimedTextPart> = emptyList()
+    progressProvider: ((Long) -> Float)? = null
 ) {
-    val spans = remember(text, words, timedParts) {
-        if (timedParts.any { it.startMs != null && it.endMs != null }) {
-            readingSpansFromParts(text, timedParts)
-        } else {
-            readingSpans(text, words)
-        }
+    val spans = remember(text, segments) {
+        readingSpans(text, segments)
     }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     var track by remember(text, spans) { mutableStateOf<SweepTrack?>(null) }

@@ -119,8 +119,7 @@ internal fun List<LyricLine>.withOpeningMetadataLine(
                 groupId = "opening",
                 role = VocalRole.OPENING_METADATA,
                 hasTiming = true,
-                parts = parts,
-                hasExplicitWordTiming = parts.size > 1
+                parts = parts
             )
         )
     }
@@ -136,8 +135,7 @@ internal fun List<LyricLine>.withOpeningMetadataLine(
         groupId = "opening",
         role = VocalRole.OPENING_METADATA,
         hasTiming = true,
-        parts = parts,
-        hasExplicitWordTiming = parts.size > 1
+        parts = parts
     )
     return listOf(opening) + this
 }

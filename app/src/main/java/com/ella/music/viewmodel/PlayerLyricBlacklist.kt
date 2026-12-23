@@ -57,8 +57,6 @@ internal fun LyricLine.withoutBlacklistedParts(
     val filtered = copy(
         text = promotedText,
         parts = if (textMutated) emptyList() else parts,
-        hasExplicitWordTiming = if (textMutated) false else hasExplicitWordTiming,
-        hasExplicitRuby = if (textMutated) false else hasExplicitRuby,
         translationTrack = remainingTranslation.takeUnless { promotedFromTranslation },
         pronunciationTrack = remainingPronunciation.takeUnless { promotedFromPronunciation }
     )

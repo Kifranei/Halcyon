@@ -546,11 +546,6 @@ private fun projectTtmlVocals(
             )
             val displayText = alignedText.ifBlank { cleanedText }
 
-            val hasExplicitRuby = vocal.hasRuby()
-            val hasWordTiming = !forceLineTiming &&
-                !document.isPlainTextFallback &&
-                rawParts.any { it.sourceStartMs != null || it.sourceEndMs != null }
-
             val parts = rawParts
 
             val rawSourceStart = if (document.isPlainTextFallback) null else rawStartMs
@@ -603,8 +598,6 @@ private fun projectTtmlVocals(
                 inferredEnd = shiftedSourceEnd == null,
                 isTtml = true,
                 parts = parts,
-                hasExplicitWordTiming = hasWordTiming,
-                hasExplicitRuby = hasExplicitRuby,
                 pronunciationTrack = pronunciationTrack,
                 translationTrack = translationTrack
             )
@@ -681,11 +674,8 @@ private fun projectLrcVocals(
             val displayText = alignedText.ifBlank { cleanedText }
             if (displayText.isBlank() || displayText.isIgnorableLyricText()) return null
 
-            val hasWordTiming = !document.isPlainTextFallback &&
-                rawParts.any { it.sourceStartMs != null || it.sourceEndMs != null }
             val parts = rawParts
 
-            val hasExplicitRuby = vocal.hasRuby()
             val rawSourceStart = if (document.isPlainTextFallback) null else rawStart
             val rawSourceEnd = if (document.isPlainTextFallback) null else rawEnd
             val shiftedStart = shiftFileOffset(rawStart, fileOffsetMs)
@@ -744,8 +734,6 @@ private fun projectLrcVocals(
                     inferredEnd = shiftedSourceEnd == null,
                     isTtml = false,
                     parts = parts,
-                    hasExplicitWordTiming = hasWordTiming,
-                    hasExplicitRuby = hasExplicitRuby,
                     pronunciationTrack = pronunciationTrack,
                     translationTrack = translationTrack
                 ),
@@ -812,11 +800,8 @@ private fun projectGenericVocals(
                 else -> rawLineStart
             }
             val rawEnd = vocal.endMs ?: if (!isBackground) rawLineEnd else null
-            val hasWordTiming = !document.isPlainTextFallback &&
-                rawParts.any { it.sourceStartMs != null || it.sourceEndMs != null }
             val parts = rawParts
 
-            val hasExplicitRuby = vocal.hasRuby()
             val rawSourceStart = if (document.isPlainTextFallback) null else rawStart
             val rawSourceEnd = if (document.isPlainTextFallback) null else rawEnd
             val shiftedStart = shiftFileOffset(rawStart, fileOffsetMs)
@@ -862,8 +847,6 @@ private fun projectGenericVocals(
                 inferredEnd = shiftedSourceEnd == null,
                 isTtml = false,
                 parts = parts,
-                hasExplicitWordTiming = hasWordTiming,
-                hasExplicitRuby = hasExplicitRuby,
                 pronunciationTrack = pronunciationTrack,
                 translationTrack = translationTrack
             )

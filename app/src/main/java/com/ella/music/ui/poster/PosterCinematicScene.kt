@@ -22,7 +22,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.toPronunciationWords
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.*
 import kotlin.random.Random
@@ -126,7 +125,7 @@ internal fun PosterCinematicScene(
         if (active != null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.8f)
             .padding(bottom = with(density) { (viewport.height * 0.11f).toDp() }), horizontalAlignment = Alignment.CenterHorizontally) {
             val activePron = active.pronunciation
-            if (showPronunciation && active.toPronunciationWords().isEmpty() && !activePron.isNullOrBlank())
+            if (showPronunciation && active.pronunciationTrack?.hasTimedParts != true && !activePron.isNullOrBlank())
                 Text(activePron, color = Color.White.copy(alpha = 0.42f), fontFamily = translationFontFamily,
                     fontSize = 13.sp * fontScale, maxLines = 2, textAlign = TextAlign.Center)
             val activeTrans = active.translation

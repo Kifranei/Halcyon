@@ -18,12 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
-import com.ella.music.data.model.SelectedCompanionTrack
-import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.VocalRole
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
@@ -74,9 +69,6 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
-import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.TimedTextPart
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.parser.isKanjiOrHangul
 import com.ella.music.data.parser.isRtlText
 import kotlin.math.cos
@@ -112,8 +104,7 @@ internal fun appleMusicKaraokeLiftPx(
 
 @Composable
 internal fun TimedLyricText(
-    text: String,
-    words: List<LyricWord>,
+    prepared: PreparedVocalRenderModel,
     positionMs: Long,
     active: Boolean,
     style: TextStyle,
@@ -138,15 +129,9 @@ internal fun TimedLyricText(
      * stops once the line's right end is in view. Takes precedence over [lineProgressScroll].
      */
     wordFocusScroll: Boolean = false,
-    lineStartMs: Long = 0L,
-    lineEndMs: Long = 0L,
-    pronunciation: String = "",
-    pronunciationWords: List<LyricWord> = emptyList(),
     rubyBelow: Boolean = false,
-    splitRubyByCharacter: Boolean = false,
     rubyStyle: TextStyle? = null,
     showRuby: Boolean = true,
-    explicitRubySegments: List<TimedTextPart> = emptyList(),
     outlineColor: Color? = null,
     outlineWidth: Float = 0f,
     glowColor: Color? = null,
@@ -155,18 +140,9 @@ internal fun TimedLyricText(
     onLayoutPlan: ((VocalLayoutPlan) -> Unit)? = null,
     onCanvasPositioned: ((androidx.compose.ui.layout.LayoutCoordinates) -> Unit)? = null,
     renderStyle: LyricRenderStyle? = null,
-    isOpeningMetadata: Boolean = false,
-    sourceParts: List<TimedTextPart> = emptyList(),
-    sourceHasExplicitWordTiming: Boolean? = null,
     modifier: Modifier = Modifier
 ) {
-    val sourceWords = remember(text, words, splitRubyByCharacter, pronunciationWords) {
-        words.moveLeadingSpacesToPreviousWord().let { source ->
-            if (splitRubyByCharacter && !rubySpansAlignWithWords(source, pronunciationWords)) {
-                source.splitForAppleMusicRuby()
-            } else source
-        }
-    }
+    val text = prepared.text
     val textMeasurer = rememberTextMeasurer()
     val measureStyle = style.copy(color = Color.Unspecified, shadow = null)
     val density = LocalDensity.current
@@ -189,15 +165,10 @@ internal fun TimedLyricText(
         ComposeLyricTextMeasurer(textMeasurer, measureStyle, rubyStyle)
     }
 
-    val hasExplicitRuby = remember(sourceWords, sourceParts, explicitRubySegments) {
-        sourceWords.any { it.ruby.isNotEmpty() } ||
-            sourceParts.any { it.ruby.isNotEmpty() } ||
-            explicitRubySegments.any { it.ruby.isNotEmpty() }
-    }
-    val hasStaticExplicitRuby = sourceWords.isEmpty() && showRuby && rubyStyle != null &&
-        (sourceParts.any { it.ruby.isNotEmpty() } || explicitRubySegments.any { it.ruby.isNotEmpty() }) &&
-        !(singleLine && (wordFocusScroll || lineProgressScroll))
-    val useUnifiedPlan = sourceParts.isNotEmpty() || sourceWords.isNotEmpty() || hasStaticExplicitRuby
+    val useUnifiedPlan = prepared.isBodyKaraoke ||
+        prepared.hasExplicitRuby ||
+        prepared.pronunciation is PreparedPronunciation.Inline ||
+        prepared.segments.any { it.rubyRuns.isNotEmpty() || it.inlinePronRuns.isNotEmpty() }
     val positionState = positionClock ?: rememberUpdatedState(positionMs)
 
     // Pure untimed text with no explicit Ruby: render shaped whole-row static text via LyricLayoutEngine.layoutStaticRows.
@@ -205,9 +176,9 @@ internal fun TimedLyricText(
         if (singleLine && wordFocusScroll) {
             WordFocusScrollViewport(
                 positionMs = positionState,
-                lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs,
-                words = emptyList(),
+                lineStartMs = prepared.timeMs,
+                lineEndMs = prepared.endMs,
+                spans = emptyList(),
                 modifier = modifier
             ) {
                 UntimedScrollableText(
@@ -224,8 +195,8 @@ internal fun TimedLyricText(
         if (singleLine && lineProgressScroll) {
             LineProgressScrollViewport(
                 positionMs = positionState,
-                lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs,
+                lineStartMs = prepared.timeMs,
+                lineEndMs = prepared.endMs,
                 textAlign = style.textAlign,
                 modifier = modifier
             ) {
@@ -365,65 +336,7 @@ internal fun TimedLyricText(
     }
     val unsungDimAlpha = unsungAlpha?.coerceIn(0f, 1f) ?: (sharedUnsungOpacity / 100f)
 
-    val planLine = remember(
-        text, sourceWords, sourceParts, sourceHasExplicitWordTiming, explicitRubySegments, lineStartMs, lineEndMs,
-        pronunciation, pronunciationWords, hasExplicitRuby, isOpeningMetadata
-    ) {
-        val parts = if (sourceParts.isNotEmpty()) {
-            sourceParts
-        } else if (sourceWords.isNotEmpty()) {
-            var cursor = 0
-            sourceWords.map { w ->
-                val start = cursor
-                cursor += w.text.length
-                TimedTextPart(
-                    from = start,
-                    until = cursor,
-                    text = w.text,
-                    startMs = w.startMs,
-                    endMs = w.endMs,
-                    sourceStartMs = w.startMs,
-                    sourceEndMs = w.endMs,
-                    ruby = w.ruby
-                )
-            }
-        } else {
-            explicitRubySegments
-        }
-        val pronTrack = if (pronunciation.isNotBlank() || pronunciationWords.isNotEmpty()) {
-            var pCursor = 0
-            val pronParts = pronunciationWords.map { pw ->
-                val pStart = pCursor
-                pCursor += pw.text.length
-                TimedTextPart(
-                    from = pStart,
-                    until = pCursor,
-                    text = pw.text,
-                    startMs = pw.startMs,
-                    endMs = pw.endMs,
-                    sourceStartMs = pw.startMs,
-                    sourceEndMs = pw.endMs
-                )
-            }
-            SelectedCompanionTrack(
-                text = pronunciation.ifBlank { pronunciationWords.joinToString(" ") { it.text } },
-                parts = pronParts
-            )
-        } else {
-            null
-        }
-        LyricLine(
-            timeMs = lineStartMs,
-            endMs = lineEndMs,
-            text = text,
-            parts = parts,
-            hasExplicitWordTiming = sourceHasExplicitWordTiming ?: sourceWords.isNotEmpty(),
-            pronunciationTrack = pronTrack,
-            role = if (isOpeningMetadata) VocalRole.OPENING_METADATA else VocalRole.PRIMARY
-        )
-    }
-
-    val effectiveInlinePron = pronunciation.isNotBlank() || pronunciationWords.isNotEmpty()
+    val effectiveInlinePron = prepared.pronunciation is PreparedPronunciation.Inline
     val effectiveRenderStyle = remember(
         renderStyle, style.fontSize, rubyStyle?.fontSize, showRuby,
         effectiveInlinePron, rubyBelow, sustainThresholdMs, wordLiftEnabled
@@ -447,16 +360,32 @@ internal fun TimedLyricText(
         TextAlign.Center -> Arrangement.Center
         else -> Arrangement.Start
     }
+    val focusEntries = remember(prepared.segments, singleLine, wordFocusScroll) {
+        if (singleLine && wordFocusScroll) {
+            prepared.segments.mapIndexedNotNull { index, seg ->
+                val timed = seg.timing as? SegmentTiming.Timed ?: return@mapIndexedNotNull null
+                index to WordFocusSpan(timed.startMs, timed.endMs)
+            }
+        } else {
+            emptyList()
+        }
+    }
+    val focusSpans = remember(focusEntries) { focusEntries.map { it.second } }
+    val focusSegmentToSlot = remember(focusEntries, prepared.segments.size) {
+        IntArray(prepared.segments.size) { -1 }.also { arr ->
+            focusEntries.forEachIndexed { slot, (segIdx, _) -> arr[segIdx] = slot }
+        }
+    }
     val focusGeometry = if (singleLine && wordFocusScroll) {
-        remember(planLine.parts.size) { WordFocusGeometry(planLine.parts.size) }
+        remember(focusSpans.size) { WordFocusGeometry(focusSpans.size) }
     } else null
     val latestOnLayoutPlan = rememberUpdatedState(onLayoutPlan)
     val hdrTypeface = resolvedTypeface as? android.graphics.Typeface
 
     if (singleLine) {
-        val singlePlan = remember(planLine, effectiveRenderStyle, lyricMeasurer, style.textAlign) {
+        val singlePlan = remember(prepared, effectiveRenderStyle, lyricMeasurer, style.textAlign) {
             LyricLayoutEngine.layoutVocal(
-                line = planLine,
+                prepared = prepared,
                 maxWidthPx = 0f,
                 style = effectiveRenderStyle,
                 measurer = lyricMeasurer,
@@ -464,13 +393,18 @@ internal fun TimedLyricText(
                 textAlign = style.textAlign
             )
         }
-        val singleSweep = remember(planLine, singlePlan, effectiveRenderStyle.fauxWordTimingEnabled) {
-            LyricLayoutEngine.buildSweepPlan(planLine, singlePlan, effectiveRenderStyle.fauxWordTimingEnabled)
+        val singleSweep = remember(prepared, singlePlan) {
+            LyricLayoutEngine.buildSweepPlan(prepared, singlePlan)
         }
         SideEffect {
             focusGeometry?.let { geo ->
                 singlePlan.blocks.forEach { block ->
-                    geo.set(block.partIndex, block.bounds.left, block.bounds.width)
+                    val slot = if (block.partIndex in focusSegmentToSlot.indices) {
+                        focusSegmentToSlot[block.partIndex]
+                    } else -1
+                    if (slot >= 0) {
+                        geo.set(slot, block.bounds.left, block.bounds.width)
+                    }
                 }
             }
             latestOnLayoutPlan.value?.invoke(singlePlan)
@@ -513,9 +447,9 @@ internal fun TimedLyricText(
         } else if (wordFocusScroll) {
             WordFocusScrollViewport(
                 positionMs = positionState,
-                lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs,
-                words = sourceWords,
+                lineStartMs = prepared.timeMs,
+                lineEndMs = prepared.endMs,
+                spans = focusSpans,
                 geometry = focusGeometry,
                 modifier = modifier,
                 content = canvasContent
@@ -523,8 +457,8 @@ internal fun TimedLyricText(
         } else if (lineProgressScroll) {
             LineProgressScrollViewport(
                 positionMs = positionState,
-                lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs,
+                lineStartMs = prepared.timeMs,
+                lineEndMs = prepared.endMs,
                 textAlign = style.textAlign,
                 modifier = modifier,
                 content = canvasContent
@@ -541,9 +475,9 @@ internal fun TimedLyricText(
     } else {
         BoxWithConstraints(modifier = modifier) {
             val maxWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val multiPlan = remember(planLine, maxWidthPx, effectiveRenderStyle, lyricMeasurer, style.textAlign) {
+            val multiPlan = remember(prepared, maxWidthPx, effectiveRenderStyle, lyricMeasurer, style.textAlign) {
                 LyricLayoutEngine.layoutVocal(
-                    line = planLine,
+                    prepared = prepared,
                     maxWidthPx = maxWidthPx,
                     style = effectiveRenderStyle,
                     measurer = lyricMeasurer,
@@ -551,8 +485,8 @@ internal fun TimedLyricText(
                     textAlign = style.textAlign
                 )
             }
-            val multiSweep = remember(planLine, multiPlan, effectiveRenderStyle.fauxWordTimingEnabled) {
-                LyricLayoutEngine.buildSweepPlan(planLine, multiPlan, effectiveRenderStyle.fauxWordTimingEnabled)
+            val multiSweep = remember(prepared, multiPlan) {
+                LyricLayoutEngine.buildSweepPlan(prepared, multiPlan)
             }
             SideEffect {
                 latestOnLayoutPlan.value?.invoke(multiPlan)
@@ -1082,7 +1016,7 @@ private fun WordFocusScrollViewport(
     positionMs: State<Long>,
     lineStartMs: Long,
     lineEndMs: Long,
-    words: List<LyricWord>,
+    spans: List<WordFocusSpan>,
     geometry: WordFocusGeometry? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
@@ -1092,14 +1026,14 @@ private fun WordFocusScrollViewport(
         var contentWidthPx by remember(lineStartMs, lineEndMs) { mutableIntStateOf(0) }
         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         // The geometry arrays are live references mutated by the units' layout pass, so this
-        // spec only needs rebuilding when the words, line or viewport change.
-        val spec = remember(words, lineStartMs, lineEndMs, viewportWidthPx, contentWidthPx) {
+        // spec only needs rebuilding when the spans, line or viewport change.
+        val spec = remember(spans, lineStartMs, lineEndMs, viewportWidthPx, contentWidthPx) {
             LyricWordFocusScrollSpec(
                 viewportWidthPx = viewportWidthPx,
                 contentWidthPx = contentWidthPx.toFloat(),
                 wordLeftsPx = geometry?.lefts ?: FloatArray(0),
                 wordWidthsPx = geometry?.widths ?: FloatArray(0),
-                words = words,
+                spans = spans,
                 lineStartMs = lineStartMs,
                 lineEndMs = lineEndMs
             )
@@ -1301,18 +1235,6 @@ private fun Char.isLyricPunctuation(): Boolean = when (Character.getType(this)) 
 }
 
 
-internal fun AppleMusicRenderWord.karaokeProgress(positionMs: Long, active: Boolean): Float =
-    if (active) {
-        if (word.endMs == word.startMs) {
-            if (positionMs >= word.startMs) 1f else 0f
-        } else {
-            ((positionMs - word.startMs).toFloat() / (word.endMs - word.startMs).coerceAtLeast(1L))
-                .coerceIn(0f, 1f)
-        }
-    } else {
-        0f
-    }
-
 internal const val DefaultKaraokeDimAlphaFactor = 0.36f
 internal const val DefaultKaraokeFeather = 0.15f
 
@@ -1466,483 +1388,6 @@ internal fun karaokeFillStops(
     }
 }
 
-internal fun rubiesForTimedWords(
-    words: List<LyricWord>,
-    pronunciationWords: List<LyricWord>,
-    pronunciation: String
-): List<String> {
-    if (words.isEmpty()) return emptyList()
-    val blanks = List(words.size) { "" }
-    val rubyWords = pronunciationWords
-        .map { it.copy(text = it.text.trim()) }
-        .filter { it.text.isNotBlank() && it.endMs > it.startMs }
-    val rubyText = pronunciation.trim()
-    if (rubyWords.isEmpty() && rubyText.isBlank()) return blanks
-
-    if (rubyWords.isNotEmpty()) {
-        groupRubySpansByWord(words, rubyWords)?.let { return it }
-        val spansAllWords = rubyWords.size == 1 &&
-            words.size > 1 &&
-            words.all { word -> timedRangesOverlap(word, rubyWords.first()) }
-        if (spansAllWords) {
-            return attachRubyByCorrespondence(words, rubyWords.first().text)
-        }
-        val assigned = assignRubySpansToWords(words, rubyWords)
-        if (assigned.any { it.isNotBlank() }) return assigned
-        return attachRubyByCorrespondence(words, rubyWords.joinToString("") { it.text })
-    }
-    return attachRubyByCorrespondence(words, rubyText)
-}
-
-/**
- * Groups timed readings under whole words when they line up with them: every reading lies inside
- * one word, and each word's readings together start and end with that word (within [toleranceMs]).
- * A Latin word's trailing punctuation may extend its display timing beyond its reading.
- * A word may carry several readings ("ima" + "mo" over "今も"); they are joined with a space.
- * Returns null when the readings do not follow word boundaries.
- */
-internal fun groupRubySpansByWord(
-    words: List<LyricWord>,
-    pronunciationWords: List<LyricWord>,
-    toleranceMs: Long = 25L
-): List<String>? = alignedRubyWords(words, pronunciationWords, toleranceMs)
-    ?.map { group -> group.joinToString(" ") { it.text } }
-
-internal fun List<LyricRubyPart>.timedReadingWords(): List<LyricWord> = map { part ->
-    val from = part.startMs ?: 0L
-    val until = if (part.startMs != null && part.endMs != null) part.endMs else from
-    LyricWord(part.text, from, until)
-}
-
-internal fun alignedRubyWords(
-    words: List<LyricWord>,
-    pronunciationWords: List<LyricWord>,
-    toleranceMs: Long
-): List<List<LyricWord>>? {
-    val rubies = pronunciationWords
-        .map { it.copy(text = it.text.trim()) }
-        .filter { it.text.isNotBlank() && it.endMs > it.startMs }
-    if (rubies.isEmpty() || words.isEmpty()) return null
-    val grouped = List(words.size) { mutableListOf<LyricWord>() }
-    for (ruby in rubies) {
-        val candidates = words.indices.filter { i ->
-            val trailingEnd = maxOf(words[i].endMs, words.getOrNull(i + 1)?.startMs ?: words[i].endMs)
-            ruby.startMs >= words[i].startMs - toleranceMs && ruby.startMs < words[i].endMs + toleranceMs &&
-                ruby.endMs <= trailingEnd + toleranceMs
-        }
-        val exact = candidates.filter { i -> ruby.endMs <= words[i].endMs + toleranceMs }
-        val owner = exact.singleOrNull() ?: candidates.singleOrNull() ?: return null
-        grouped[owner] += ruby
-    }
-
-    grouped.forEachIndexed { i, group ->
-        if (group.isEmpty()) return@forEachIndexed
-        if (kotlin.math.abs(group.first().startMs - words[i].startMs) > toleranceMs) return null
-        val end = group.last().endMs
-        val inTrailingPause = end >= words[i].endMs && end <= (words.getOrNull(i+1)?.startMs ?: words[i].endMs) + toleranceMs
-        if (kotlin.math.abs(end - words[i].endMs) > toleranceMs && !inTrailingPause) {
-            val text = words[i].text.trim()
-            val stem = text.dropLastWhile { it.isLyricPunctuation() }
-            val punctuatedLatinWord = stem.length < text.length &&
-                stem.any { it.isAppleMusicLatinLetter() } &&
-                stem.all { it.isLetterOrDigit() || it in "'’-" }
-            if (!punctuatedLatinWord) return null
-        }
-    }
-    return grouped
-}
-
-/** True when timed readings follow whole-word boundaries and must not be redistributed per character. */
-internal fun rubySpansAlignWithWords(
-    words: List<LyricWord>,
-    pronunciationWords: List<LyricWord>,
-    toleranceMs: Long = 25L
-): Boolean = groupRubySpansByWord(words, pronunciationWords, toleranceMs) != null
-
-internal fun assignRubySpansToWords(
-    words: List<LyricWord>,
-    rubyWords: List<LyricWord>
-): List<String> {
-    if (rubyWords.size == words.size) return rubyWords.map { it.text }
-    val result = MutableList(words.size) { "" }
-    val usedWords = BooleanArray(words.size)
-    rubyWords.forEach { ruby ->
-        val match = words.indices
-            .filter { index -> !usedWords[index] }
-            .maxWithOrNull(
-                compareBy<Int> { overlapMs(words[it], ruby) }
-                    .thenBy { -kotlin.math.abs(words[it].startMs - ruby.startMs) }
-            )
-            ?.takeIf { index ->
-                overlapMs(words[index], ruby) > 0L ||
-                    kotlin.math.abs(words[index].startMs - ruby.startMs) <= 25L
-            }
-        if (match != null) {
-            usedWords[match] = true
-            result[match] = ruby.text
-        }
-    }
-    return result
-}
-
-private fun attachRubyBySyllables(words: List<LyricWord>, reading: String): List<String> {
-    val tokens = reading.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
-    if (tokens.isEmpty()) return List(words.size) { "" }
-
-    val charToWord = mutableListOf<Int>()
-    val surface = buildString {
-        words.forEachIndexed { index, word ->
-            word.text.forEach { character ->
-                append(character)
-                charToWord += index
-            }
-        }
-    }
-    val rubyByWord = MutableList(words.size) { mutableListOf<String>() }
-    var sIdx = 0
-    var tIdx = 0
-
-    while (sIdx < surface.length) {
-        val character = surface[sIdx]
-        if (character.isWhitespace()) {
-            sIdx++
-            continue
-        }
-
-        if (character.isKanjiOrHangul()) {
-            var runEnd = sIdx + 1
-            while (runEnd < surface.length && surface[runEnd].isKanjiOrHangul()) {
-                runEnd++
-            }
-            val runLength = runEnd - sIdx
-
-            // Look ahead for the next Latin anchor in surface
-            var nextLatinMatch: Int? = null
-            var restIdx = runEnd
-            while (restIdx < surface.length) {
-                val restChar = surface[restIdx]
-                if (restChar.isAppleMusicLatinLetter()) {
-                    var wordEnd = restIdx + 1
-                    while (wordEnd < surface.length && (surface[wordEnd].isAppleMusicLatinLetter() || surface[wordEnd] in "'’-")) {
-                        wordEnd++
-                    }
-                    val latinWord = surface.substring(restIdx, wordEnd).filter { it.isAppleMusicLatinLetter() }.lowercase()
-                    if (latinWord.isNotEmpty()) {
-                        for (tokI in tIdx until tokens.size) {
-                            val normTok = tokens[tokI].filter { it.isAppleMusicLatinLetter() }.lowercase()
-                            if (normTok == latinWord) {
-                                nextLatinMatch = tokI
-                                break
-                            }
-                        }
-                    }
-                    break
-                }
-                restIdx++
-            }
-
-            val consumed = if (nextLatinMatch != null) {
-                maxOf(1, nextLatinMatch - tIdx)
-            } else {
-                val remTokens = tokens.size - tIdx
-                val remKanji = (runEnd until surface.length).count { surface[it].isKanjiOrHangul() }
-                if (remKanji > 0) {
-                    maxOf(1, minOf(runLength, remTokens - remKanji))
-                } else {
-                    remTokens
-                }
-            }
-
-            val tokEnd = minOf(tokens.size, tIdx + consumed)
-            val assignedTokens = tokens.subList(tIdx, tokEnd)
-            tIdx = tokEnd
-
-            if (assignedTokens.size == runLength) {
-                assignedTokens.forEachIndexed { i, tok ->
-                    rubyByWord[charToWord[sIdx + i]].add(tok)
-                }
-            } else if (assignedTokens.size == 1) {
-                rubyByWord[charToWord[sIdx]].add(assignedTokens[0])
-            } else {
-                for (i in 0 until minOf(runLength, assignedTokens.size)) {
-                    val tok = if (i == runLength - 1 && assignedTokens.size > runLength) {
-                        assignedTokens.subList(i, assignedTokens.size).joinToString(" ")
-                    } else {
-                        assignedTokens[i]
-                    }
-                    rubyByWord[charToWord[sIdx + i]].add(tok)
-                }
-            }
-            sIdx = runEnd
-        } else if (character.isAppleMusicLatinLetter()) {
-            var wordEnd = sIdx + 1
-            while (wordEnd < surface.length && (surface[wordEnd].isAppleMusicLatinLetter() || surface[wordEnd] in "'’-")) {
-                wordEnd++
-            }
-            val latinWord = surface.substring(sIdx, wordEnd).filter { it.isAppleMusicLatinLetter() }.lowercase()
-            if (tIdx < tokens.size) {
-                val normTok = tokens[tIdx].filter { it.isAppleMusicLatinLetter() }.lowercase()
-                if (normTok == latinWord) {
-                    tIdx++
-                }
-            }
-            sIdx = wordEnd
-        } else {
-            if (tIdx < tokens.size && tokens[tIdx] == character.toString()) {
-                tIdx++
-            }
-            sIdx++
-        }
-    }
-
-    return rubyByWord.map { it.joinToString(" ") }
-}
-
-internal fun attachRubyByCorrespondence(words: List<LyricWord>, reading: String): List<String> {
-    if (words.isEmpty()) return emptyList()
-    val cleanReading = reading.trim()
-    if (cleanReading.isBlank()) return List(words.size) { "" }
-
-    if (cleanReading.contains(' ') || cleanReading.any { it.isAppleMusicLatinLetter() }) {
-        val syllableAligned = attachRubyBySyllables(words, cleanReading)
-        if (syllableAligned.any { it.isNotBlank() }) {
-            return syllableAligned
-        }
-    }
-
-    val readingChars = cleanReading.filterNot { it.isWhitespace() }.toList()
-    if (readingChars.isEmpty()) return List(words.size) { "" }
-
-    val charToWord = mutableListOf<Int>()
-    val surface = buildString {
-        words.forEachIndexed { index, word ->
-            word.text.forEach { character ->
-                append(character)
-                charToWord += index
-            }
-        }
-    }
-    val rubyByWord = MutableList(words.size) { StringBuilder() }
-    var surfaceIndex = 0
-    var readingIndex = 0
-    while (surfaceIndex < surface.length) {
-        val character = surface[surfaceIndex]
-        when {
-            character.isWhitespace() -> surfaceIndex++
-            character.isAppleMusicCjkIdeograph() -> {
-                var runEnd = surfaceIndex + 1
-                while (runEnd < surface.length && surface[runEnd].isAppleMusicCjkIdeograph()) {
-                    runEnd++
-                }
-                val consumed = readingConsumedForKanjiRun(
-                    rest = surface.substring(runEnd),
-                    reading = readingChars,
-                    readingIndex = readingIndex
-                )
-                val rubyEnd = (readingIndex + consumed).coerceAtMost(readingChars.size)
-                val runLength = runEnd - surfaceIndex
-                val pieces = splitReadingAcrossKanji(
-                    reading = readingChars.subList(readingIndex, rubyEnd),
-                    kanjiCount = runLength
-                )
-                pieces.forEachIndexed { offset, piece ->
-                    if (piece.isNotEmpty()) {
-                        rubyByWord[charToWord[surfaceIndex + offset]].append(piece)
-                    }
-                }
-                readingIndex = rubyEnd
-                surfaceIndex = runEnd
-            }
-            character.isAppleMusicKana() || character.isAppleMusicLatinLetter() || character.isDigit() -> {
-                if (readingIndex < readingChars.size && kanaEquals(character, readingChars[readingIndex])) {
-                    readingIndex++
-                }
-                surfaceIndex++
-            }
-            else -> {
-                if (readingIndex < readingChars.size && character == readingChars[readingIndex]) {
-                    readingIndex++
-                }
-                surfaceIndex++
-            }
-        }
-    }
-    if (readingIndex < readingChars.size) {
-        val leftover = readingChars.subList(readingIndex, readingChars.size).joinToString("")
-        val target = rubyByWord.indices.lastOrNull { rubyByWord[it].isNotEmpty() }
-            ?: words.indexOfLast { word -> word.text.any { it.isAppleMusicCjkIdeograph() } }
-                .takeIf { it >= 0 }
-            ?: 0
-        rubyByWord[target].append(leftover)
-    }
-    return rubyByWord.map { it.toString() }
-}
-
-private fun readingConsumedForKanjiRun(
-    rest: String,
-    reading: List<Char>,
-    readingIndex: Int
-): Int {
-    val remaining = reading.size - readingIndex
-    if (remaining <= 0) return 0
-    val laterKanjiRuns = countIdeographRuns(rest)
-    val nextAnchor = rest.firstOrNull { character ->
-        character.isAppleMusicKana() || character.isAppleMusicLatinLetter() || character.isDigit()
-    }
-    if (nextAnchor == null) {
-        return if (laterKanjiRuns > 0) {
-            (remaining - laterKanjiRuns).coerceAtLeast(1).coerceAtMost(remaining)
-        } else {
-            remaining
-        }
-    }
-    val anchorAt = reading.subList(readingIndex, reading.size).indexOfFirst { kanaEquals(it, nextAnchor) }
-    if (anchorAt >= 0) return anchorAt
-    if (laterKanjiRuns <= 0) return remaining
-    val keep = laterKanjiRuns.coerceAtMost(remaining - 1)
-    return (remaining - keep).coerceAtLeast(1)
-}
-
-private fun countIdeographRuns(text: String): Int {
-    var count = 0
-    var inRun = false
-    text.forEach { character ->
-        val ideograph = character.isAppleMusicCjkIdeograph()
-        if (ideograph && !inRun) count++
-        inRun = ideograph
-    }
-    return count
-}
-
-private fun splitReadingAcrossKanji(reading: List<Char>, kanjiCount: Int): List<String> {
-    if (kanjiCount <= 0) return emptyList()
-    if (kanjiCount == 1) return listOf(reading.joinToString(""))
-    if (reading.isEmpty()) return List(kanjiCount) { "" }
-    val pieces = MutableList(kanjiCount) { StringBuilder() }
-    val guaranteed = minOf(kanjiCount, reading.size)
-    repeat(guaranteed) { index -> pieces[index].append(reading[index]) }
-    if (reading.size > guaranteed) {
-        pieces[kanjiCount - 1].append(reading.subList(guaranteed, reading.size).joinToString(""))
-    }
-    return pieces.map { it.toString() }
-}
-
-private fun kanaEquals(first: Char, second: Char): Boolean {
-    fun fold(character: Char): Char {
-        if (character in '\u30A1'..'\u30F6') return (character.code - 0x60).toChar()
-        return character
-    }
-    return fold(first) == fold(second)
-}
-
-private fun timedRangesOverlap(first: LyricWord, second: LyricWord): Boolean =
-    minOf(first.endMs, second.endMs) > maxOf(first.startMs, second.startMs)
-
-private fun overlapMs(first: LyricWord, second: LyricWord): Long =
-    (minOf(first.endMs, second.endMs) - maxOf(first.startMs, second.startMs)).coerceAtLeast(0L)
-
-private fun Char.isAppleMusicCjkIdeograph(): Boolean = isKanjiOrHangul()
-
-private fun AppleMusicRenderWord.sustainGlowAlpha(positionMs: Long, active: Boolean): Float {
-    val sustainEndMs = sustainEndMs ?: return 0f
-    if (!active || positionMs !in word.startMs until sustainEndMs) return 0f
-    val duration = sustainEndMs - word.startMs
-    val elapsed = positionMs - word.startMs
-    // ConePlayer starts the held-note envelope at the beginning of the marked word; it does not
-    // wait for a separate attack delay. This is why its halo is already visible around the first
-    // sung glyph in a long "Oh" rather than appearing halfway through the word.
-    val progress = (elapsed.toFloat() / duration.coerceAtLeast(1L))
-        .coerceIn(0f, 1f)
-    return if (progress < 0.7f) {
-        sin((progress / 0.7f) * (PI.toFloat() / 2f))
-    } else {
-        cos(((progress - 0.7f) / 0.3f) * (PI.toFloat() / 2f))
-    }.coerceIn(0f, 1f)
-}
-
-internal data class AppleMusicRenderWord(
-    val word: LyricWord,
-    val sustainEndMs: Long? = null,
-    val seekStartMs: Long = word.startMs
-) {
-    val sustainDurationMs: Long get() = (sustainEndMs ?: word.endMs) - word.startMs
-}
-
-internal fun List<LyricWord>.toAppleMusicRenderWords(
-    lineText: String,
-    sustainThresholdMs: Int
-): List<AppleMusicRenderWord> = toAppleMusicRenderWords(lineText, sustainThresholdMs, null)
-
-internal fun List<LyricWord>.toAppleMusicRenderWords(
-    lineText: String,
-    sustainThresholdMs: Int,
-    measureAdvance: ((String) -> Double)?
-): List<AppleMusicRenderWord> {
-    if (isEmpty() || lineText.isBlank()) return emptyList()
-    val result = mutableListOf<AppleMusicRenderWord>()
-    var cursor = 0
-    forEachIndexed { index, word ->
-        // TTML credit punctuation often has begin == end. Keep it visible and reveal it
-        // at that timestamp instead of silently dropping the colon/slash from the line.
-        if (word.text.isBlank() || word.endMs < word.startMs) return@forEachIndexed
-        val start = lineText.indexOf(word.text, cursor)
-        if (start < 0) return emptyList()
-        val end = start + word.text.length
-        val nextStart = getOrNull(index + 1)?.text?.let { next -> lineText.indexOf(next, end) } ?: -1
-        val suffix = when {
-            nextStart > end -> lineText.substring(end, nextStart)
-            index == lastIndex && end < lineText.length -> lineText.substring(end)
-            else -> ""
-        }
-        val duration = word.endMs - word.startMs
-        val splitForCharacters = word.shouldSplitForAppleMusicCharacters(sustainThresholdMs)
-        if (splitForCharacters) {
-            val chars = staticLyricLayoutUnits(word.text)
-            val weights = chars.map { measureAdvance?.invoke(it) ?: 1.0 }
-            val totalWeight = weights.sum().coerceAtLeast(1.0)
-            var elapsed = 0.0
-            chars.forEachIndexed { charIndex, char ->
-                val segmentStart = word.startMs + (duration * elapsed / totalWeight).toLong()
-                elapsed += weights[charIndex]
-                val segmentEnd = if (charIndex == chars.lastIndex) word.endMs
-                    else word.startMs + (duration * elapsed / totalWeight).toLong()
-                result += AppleMusicRenderWord(
-                    word = LyricWord(char + if (charIndex == chars.lastIndex) suffix else "", segmentStart, segmentEnd),
-                    sustainEndMs = word.endMs, seekStartMs = word.startMs
-                )
-            }
-        } else {
-            // TTML providers sometimes put a short English phrase in a single timed span.
-            // Split it at word boundaries so each word gets its own progressive feather.
-            result += AppleMusicRenderWord(
-                word = word.copy(text = word.text + suffix),
-                sustainEndMs = word.endMs.takeIf { duration >= sustainThresholdMs.coerceAtLeast(0) }
-            )
-                .splitEnglishPhraseForAppleMusic(measureAdvance)
-        }
-        cursor = end + suffix.length
-    }
-    return result
-}
-
-/**
- * A TTML/LRC provider may put a whole long CJK phrase in one timed span. If that span wraps in
- * the player, a single BasicText child gives every visual row the same progress. Split long
- * timed phrases into character-sized children so wrapped rows can complete from top to bottom.
- */
-internal fun LyricWord.shouldSplitForAppleMusicCharacters(
-    sustainThresholdMs: Int = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS
-): Boolean {
-    if (ruby.isNotEmpty()) return false
-    if (endMs - startMs < sustainThresholdMs.coerceAtLeast(0).toLong() || text.length <= 1) return false
-    // Latin words should never be split into characters across line wraps.
-    // Whole words are kept intact so that "stranger" never breaks into "stra" and "nger".
-    if (text.any { it.isAppleMusicLatinLetter() }) return false
-    return text.any { it.isAppleMusicCjkCharacter() }
-}
-
-private fun Char.isAppleMusicLatinLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
-
 /**
  * Apple word-timed lyrics split English into sung syllables (`heart` / `brea` / `ker`).
  * Those pieces must wrap as one word. A break is allowed only at whitespace or where a
@@ -1979,93 +1424,7 @@ internal fun wrapLyricUnitRows(
     return balancedLyricRows(widths, breakBefore, availableWidth)
 }
 
-private fun Char.isAppleMusicCjkCharacter(): Boolean {
-    val block = Character.UnicodeBlock.of(this)
-    return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
-        block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
-        block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B ||
-        block == Character.UnicodeBlock.HIRAGANA ||
-        block == Character.UnicodeBlock.KATAKANA ||
-        block == Character.UnicodeBlock.HANGUL_SYLLABLES
-}
-
-private fun AppleMusicRenderWord.splitEnglishPhraseForAppleMusic(measureAdvance: ((String) -> Double)? = null): List<AppleMusicRenderWord> {
-    if (word.ruby.isNotEmpty()) return listOf(this)
-    val sourceText = word.text
-    if (!sourceText.any { it in 'a'..'z' || it in 'A'..'Z' } || !sourceText.any(Char::isWhitespace)) {
-        return listOf(this)
-    }
-    val segments = Regex("\\S+\\s*").findAll(sourceText).map { it.value }.toList()
-    if (segments.size < 2) return listOf(this)
-
-    val weights = segments.map { segment -> measureAdvance?.invoke(segment) ?: segment.count { it.isLetterOrDigit() }.coerceAtLeast(1).toDouble() }
-    val totalWeight = weights.sum().coerceAtLeast(1.0)
-    val duration = (word.endMs - word.startMs).coerceAtLeast(0L)
-    var elapsed = 0.0
-    return segments.mapIndexed { index, segment ->
-        val startMs = word.startMs + (duration * elapsed / totalWeight).toLong()
-        elapsed += weights[index]
-        val endMs = if (index == segments.lastIndex) word.endMs
-            else word.startMs + (duration * elapsed / totalWeight).toLong()
-        AppleMusicRenderWord(LyricWord(segment, startMs, endMs),
-            sustainEndMs = sustainEndMs?.takeIf { index == segments.lastIndex }, seekStartMs = seekStartMs)
-    }
-}
-
-/** Keep inter-word whitespace on the previous unit so a wrapped row starts at the shared edge. */
-internal fun List<LyricWord>.moveLeadingSpacesToPreviousWord(): List<LyricWord> {
-    val result = mutableListOf<LyricWord>()
-    forEach { word ->
-        val leadingWhitespace = word.text.takeWhile(Char::isWhitespace)
-        if (leadingWhitespace.isNotEmpty() && result.isNotEmpty()) {
-            val previous = result.removeAt(result.lastIndex)
-            result += previous.copy(text = previous.text + leadingWhitespace)
-        }
-        val visibleText = word.text.drop(leadingWhitespace.length)
-        if (visibleText.isNotEmpty()) result += word.copy(text = visibleText)
-    }
-    return result
-}
-
-/**
- * TTML ruby often arrives as one timed span for a whole Japanese phrase. Split that span into
- * character-sized timed units before attaching ruby text so the reading can sit below its own
- * character instead of becoming one second line under the whole phrase.
- */
-internal fun List<LyricWord>.splitForAppleMusicRuby(): List<LyricWord> {
-    if (isEmpty()) return this
-    return flatMap { word ->
-        if (word.ruby.isNotEmpty()) return@flatMap listOf(word)
-        val pieces = mutableListOf<StringBuilder>()
-        word.text.forEach { character ->
-            if (character.isWhitespace() && pieces.isNotEmpty()) {
-                pieces.last().append(character)
-            } else {
-                pieces += StringBuilder().append(character)
-            }
-        }
-        val hasMultipleCjkCharacters = pieces.size > 1 &&
-            pieces.any { piece -> piece.any { it.isAppleMusicCjkCharacter() } }
-        val duration = word.endMs - word.startMs
-        if (!hasMultipleCjkCharacters || duration < pieces.size.toLong()) {
-            listOf(word)
-        } else {
-            pieces.mapIndexed { index, piece ->
-                val start = word.startMs + duration * index / pieces.size
-                val end = if (index == pieces.lastIndex) {
-                    word.endMs
-                } else {
-                    word.startMs + duration * (index + 1) / pieces.size
-                }
-                LyricWord(
-                    text = piece.toString(),
-                    startMs = start,
-                    endMs = end.coerceAtLeast(start + 1L)
-                )
-            }
-        }
-    }
-}
+private fun Char.isAppleMusicLatinLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 
 /**
  * Extended-range sustain halo. Draws the word's real glyphs (same typeface, size and line layout
@@ -2113,18 +1472,8 @@ internal class HdrGlyphHalo {
     }
 }
 
-/** Flamingo applies the letter wave to held words of 2–10 characters lasting at least one second. */
-private fun flamingoWaveEligible(referenceMotion: Boolean, renderWord: AppleMusicRenderWord, letterCount: Int): Boolean =
-    referenceMotion && renderWord.sustainEndMs != null &&
-        renderWord.sustainDurationMs >= 1000L && letterCount in 2..10
-
 /** smoothstep((duration - 1000) / 2000): longer notes get the fuller 1.12× swell. */
 internal fun flamingoWaveStrength(durationMs: Long): Float {
     val t = ((durationMs - 1000L) / 2000f).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
-
-/** Unsung and completed units need one text pass, rather than one full pass per letter. */
-internal fun flamingoWaveActiveAt(referenceMotion: Boolean, renderWord: AppleMusicRenderWord, letterCount: Int, positionMs: Long): Boolean =
-    flamingoWaveEligible(referenceMotion, renderWord, letterCount) &&
-        positionMs > renderWord.word.startMs && positionMs < (renderWord.sustainEndMs ?: renderWord.word.endMs)

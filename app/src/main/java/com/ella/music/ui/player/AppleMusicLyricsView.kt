@@ -49,8 +49,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.isSingingAt
-import com.ella.music.data.lyrics.display.PronunciationPlacement
-import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.model.primaryEndMs
@@ -176,9 +174,8 @@ internal fun AppleMusicLyricsView(
     )
     // #781 「逐行歌词逐字化」: line-timed rows can be swept like real karaoke once each line
     // carries synthesized per-word timings.
-    val renderedLyrics = remember(lyrics, fauxWordTimingEnabled, linePresentation) {
-        val timed = if (fauxWordTimingEnabled) lyrics.withPlayerFauxWordTiming() else lyrics
-        if (linePresentation == null) timed.withAssociatedBackgroundOrder() else timed
+    val renderedLyrics = remember(lyrics, linePresentation) {
+        if (linePresentation == null) lyrics.withAssociatedBackgroundOrder() else lyrics
     }
     val sustainThresholdMs by remember(context) {
         SettingsManager.getInstance(context).appleMusicLyricsSustainThresholdMs
@@ -247,7 +244,7 @@ internal fun AppleMusicLyricsView(
     // pinning the first row to the normal lyric focus offset.
     val sourceUntimed = renderedLyrics.all { line -> !line.hasTiming }
     val singleTimestampTimeline = sourceUntimed || renderedLyrics.firstOrNull()?.timeMs?.let { timestamp ->
-        renderedLyrics.all { it.timeMs == timestamp && !it.hasExplicitWordTiming && it.sourceStartMs == null }
+        renderedLyrics.all { it.timeMs == timestamp && !it.hasAuthoredBodyTiming && !it.isOpeningMetadata && it.sourceStartMs == null }
     } == true
     if (singleTimestampTimeline) {
         Box(modifier = modifier.fillMaxSize().lyricViewportEdges(edgeFeatherEnabled, userScrollEnabled).playerLyricPerspective(perspectiveEffectEnabled, perspectiveYAngle, lyricTextAlign), contentAlignment = Alignment.Center) {
@@ -487,7 +484,10 @@ internal fun AppleMusicLyricsView(
                     pronunciationBelow = pronunciationBelow,
                     showBackground = hasVisibleBackground(scrollTargetIndex),
                     secondaryRowPx = secondaryRowPx,
-                    backgroundRowPx = secondaryRowPx
+                    backgroundRowPx = secondaryRowPx,
+                    alignPronunciation = pronunciationAligned,
+                    fauxWordTimingEnabled = fauxWordTimingEnabled,
+                    showRuby = showRuby
                 )
             } ?: (0f to 0f)
             resolvePlayerLyricBlockAnchorPx(
@@ -890,15 +890,23 @@ internal fun estimatePlayerLyricBlockSectionsPx(
     pronunciationBelow: Boolean,
     showBackground: Boolean,
     secondaryRowPx: Float,
-    backgroundRowPx: Float
+    backgroundRowPx: Float,
+    alignPronunciation: Boolean = false,
+    fauxWordTimingEnabled: Boolean = false,
+    showRuby: Boolean = true
 ): Pair<Float, Float> {
     var abovePx = 0f
     var belowPx = 0f
-    val placement = resolvePronunciationPlacement(
-        line = line,
-        showPronunciation = showPronunciation
+    val prepared = prepareVocalForRender(
+        line,
+        VocalRenderConfig(
+            fauxWordTimingEnabled = fauxWordTimingEnabled,
+            showRuby = showRuby,
+            showPronunciation = showPronunciation,
+            alignPronunciation = alignPronunciation
+        )
     )
-    if (placement == PronunciationPlacement.SEPARATE_ROW) {
+    if (prepared.pronunciation is PreparedPronunciation.SeparateRow) {
         if (pronunciationBelow) belowPx += secondaryRowPx else abovePx += secondaryRowPx
     }
     if (showTranslation && !line.translation.isNullOrBlank()) belowPx += secondaryRowPx

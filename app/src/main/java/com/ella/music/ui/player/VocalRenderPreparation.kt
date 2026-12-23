@@ -283,7 +283,7 @@ internal fun prepareVocalForRender(
     }
 
     val rawBodySegments: List<PreparedBodySegment> = when {
-        line.hasAuthoredBodyTiming || line.isOpeningMetadata -> {
+        line.hasAuthoredBodyTiming || line.hasTimedBodyParts || line.isOpeningMetadata -> {
             if (line.parts.isNotEmpty()) {
                 line.parts.mapIndexed { index, part ->
                     val timing = if (part.startMs != null && part.endMs != null && part.endMs >= part.startMs) {
@@ -401,16 +401,18 @@ internal fun prepareVocalForRender(
                 }
                 val totalWeight = weights.sum().coerceAtLeast(1)
                 var elapsedWeight = 0
+                var cursor = startMs
                 ranges.mapIndexed { index, range ->
-                    val segStart = startMs + duration * elapsedWeight / totalWeight
+                    val segStart = cursor
                     elapsedWeight += weights[index]
                     val segEnd = if (index == ranges.lastIndex) {
-                        endMs
+                        endMs.coerceAtLeast(segStart)
                     } else {
                         (startMs + duration * elapsedWeight / totalWeight)
                             .coerceAtLeast(segStart + 1L)
                             .coerceAtMost(endMs)
                     }
+                    cursor = segEnd
                     val timing = SegmentTiming.Timed(segStart, segEnd)
                     PreparedBodySegment(
                         sourcePartIndex = index,

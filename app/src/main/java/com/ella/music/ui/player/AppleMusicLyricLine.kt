@@ -55,13 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
-import com.ella.music.data.lyrics.display.PronunciationPlacement
-import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
-import com.ella.music.data.model.toDisplayWords
-import com.ella.music.data.model.toPronunciationWords
-import com.ella.music.data.parser.needsPhoneticAnnotation
 import com.ella.music.data.parser.isRtlText
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -101,7 +95,7 @@ internal fun AppleMusicSingleLyricLine(
     wordLiftScale: Float = 1f,
     singleLine: Boolean,
     inlineStaticSecondaryText: String = "",
-    inlineStaticSecondaryWords: List<LyricWord> = emptyList(),
+    inlineStaticSecondaryIsPronunciation: Boolean = false,
     mergeInlineSecondary: Boolean = false,
     statusBarMarquee: Boolean = false,
     followWordFocus: Boolean = false,
@@ -220,7 +214,7 @@ internal fun AppleMusicSingleLyricLine(
         wordLiftScale = wordLiftScale,
         singleLine = singleLine,
         inlineStaticSecondaryText = inlineStaticSecondaryText,
-        inlineStaticSecondaryWords = inlineStaticSecondaryWords,
+        inlineStaticSecondaryIsPronunciation = inlineStaticSecondaryIsPronunciation,
         mergeInlineSecondary = mergeInlineSecondary,
         statusBarMarquee = statusBarMarquee,
         followWordFocus = followWordFocus,
@@ -276,7 +270,7 @@ internal fun AppleMusicLyricLine(
     wordLiftScale: Float = 1f,
     singleLine: Boolean = false,
     inlineStaticSecondaryText: String = "",
-    inlineStaticSecondaryWords: List<LyricWord> = emptyList(),
+    inlineStaticSecondaryIsPronunciation: Boolean = false,
     mergeInlineSecondary: Boolean = false,
     statusBarMarquee: Boolean = false,
     followWordFocus: Boolean = false,
@@ -361,6 +355,20 @@ internal fun AppleMusicLyricLine(
     val simulateReading = resolvedRenderStyle.fauxWordTimingEnabled
     val alignPronunciation = resolvedRenderStyle.pronunciationAligned
     val backgroundSizeSp = resolvedRenderStyle.backgroundSizeSp
+    val preparedPrimary = remember(line, simulateReading, showRuby, showPronunciation, alignPronunciation) {
+        prepareVocalForRender(
+            line,
+            VocalRenderConfig(
+                fauxWordTimingEnabled = simulateReading,
+                showRuby = showRuby,
+                showPronunciation = showPronunciation,
+                alignPronunciation = alignPronunciation
+            )
+        )
+    }
+    val preparedPrimaryForDisplay = remember(preparedPrimary) {
+        if (preparedPrimary.text.isBlank()) preparedPrimary.copy(text = "♪") else preparedPrimary
+    }
     // A mini player is a primary-vocal surface. Do not leave a blank row behind when the source
     // contains an accompaniment-only x-bg line that has intentionally been hidden.
     if (!showBackgroundText && line.text.isBlank() &&
@@ -388,7 +396,7 @@ internal fun AppleMusicLyricLine(
             paused -> 1f
             // #781: a line-timed current line has no karaoke reveal of its own, so its whole
             // row takes the configured unsung opacity; word-timed rows stay at full brightness.
-            active && !line.hasExplicitWordTiming -> untimedLineAlpha.coerceIn(0f, 1f)
+            active && !preparedPrimary.isBodyKaraoke -> untimedLineAlpha.coerceIn(0f, 1f)
             active -> 1f
             // The original curve was `0.24 - |distance| * 0.025`, floored at 0.13. Scale the
             // base, decay and floor together so custom opacities keep the same fade shape.
@@ -556,25 +564,23 @@ internal fun AppleMusicLyricLine(
         val readingAlpha = unsungAlpha ?: DefaultKaraokeDimAlphaFactor
         val renderBackgroundBlock: @Composable (Boolean) -> Unit = { abovePrimary ->
             val bgLine = companionBackground!!
-            val bgWords = remember(bgLine) { bgLine.toDisplayWords() }
+            val preparedBg = remember(bgLine, simulateReading, showRuby, showPronunciation, alignPronunciation) {
+                prepareVocalForRender(
+                    bgLine,
+                    VocalRenderConfig(
+                        fauxWordTimingEnabled = simulateReading,
+                        showRuby = showRuby,
+                        showPronunciation = showPronunciation,
+                        alignPronunciation = alignPronunciation
+                    )
+                )
+            }
             val bgTranslation = bgLine.translation
                 ?.takeIf { showTranslation && it.isNotBlank() }
-            val bgPronunciation = bgLine.pronunciation.orEmpty()
-            val bgPronWords = remember(bgLine) { bgLine.toPronunciationWords() }
-            val bgHasExplicitRuby = bgLine.hasExplicitRuby
-            val bgRubySegments = bgLine.parts
-            val bgPlacement = resolvePronunciationPlacement(
-                baseText = backgroundBlockText,
-                primaryWords = bgWords,
-                pronunciation = bgPronunciation,
-                pronunciationWords = bgPronWords,
-                hasExplicitRuby = bgHasExplicitRuby,
-                showPronunciation = showPronunciation,
-                allowInlineRuby = alignPronunciation
-            )
-            val bgInlineRuby = bgPlacement == PronunciationPlacement.INLINE_RUBY
-            val bgShowPronAbove = bgPlacement == PronunciationPlacement.SEPARATE_ROW && !pronunciationBelow
-            val bgShowPronBelow = bgPlacement == PronunciationPlacement.SEPARATE_ROW && pronunciationBelow
+            val bgSeparatePron = preparedBg.pronunciation as? PreparedPronunciation.SeparateRow
+            val bgInlineRuby = preparedBg.pronunciation is PreparedPronunciation.Inline
+            val bgShowPronAbove = bgSeparatePron != null && !pronunciationBelow
+            val bgShowPronBelow = bgSeparatePron != null && pronunciationBelow
             val bgRubyFontSize = (backgroundSizeSp * 0.56f).coerceIn(8.5f, 11.5f)
             val bgRubyStyle = rubyStyle.copy(
                 fontSize = bgRubyFontSize.sp,
@@ -584,7 +590,7 @@ internal fun AppleMusicLyricLine(
             val bgAuxTextStyle = secondaryStyle.copy(color = contentColor.copy(alpha = 0.62f * bgAuxAlphaFactor))
             val bgPrimaryTextStyle = secondaryStyle.copy(
                 fontSize = backgroundSizeSp.sp, lineHeight = (backgroundSizeSp * 1.18f).sp,
-                color = contentColor.copy(alpha = 0.72f * if (bgWords.isEmpty()) bgAuxAlphaFactor else 1f)
+                color = contentColor.copy(alpha = 0.72f * if (!preparedBg.isBodyKaraoke) bgAuxAlphaFactor else 1f)
             )
             Column(
                 modifier = Modifier
@@ -620,23 +626,21 @@ internal fun AppleMusicLyricLine(
                     .padding(top = if (abovePrimary) 0.dp else 4.dp, bottom = if (abovePrimary) 4.dp else 0.dp)
             ) {
                 if (bgShowPronAbove) {
-                    val bgPronFollowBody = bgPronWords.isEmpty() && simulateReading && bgPronunciation.isNotBlank()
+                    val bgPron = bgSeparatePron
                     TimedReadingText(
-                        text = bgPronunciation,
-                        words = bgPronWords,
+                        text = bgPron.text,
+                        segments = bgPron.segments,
                         position = readingClock,
                         active = backgroundActive,
                         unsungAlpha = readingAlpha,
                         style = bgAuxTextStyle,
                         singleLine = singleLine,
-                        progressProvider = if (bgPronFollowBody) { clock -> vocalBodySungCharFraction(bgLine, clock) } else null,
-                        timedParts = bgLine.pronunciationTrack?.parts.orEmpty(),
+                        progressProvider = if (bgPron.followBodyProgress) { clock -> preparedBg.bodySungFractionAt(clock) } else null,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
                     )
                 }
                 TimedLyricText(
-                    text = backgroundBlockText,
-                    words = bgWords,
+                    prepared = preparedBg,
                     positionMs = currentPositionMs,
                     positionClock = currentPositionState,
                     active = backgroundActive,
@@ -647,36 +651,28 @@ internal fun AppleMusicLyricLine(
                     wordLiftScale = wordLiftScale,
                     sustainGlowScale = sustainGlowScale,
                     unsungAlpha = unsungAlpha,
-                    pronunciation = if (bgInlineRuby) bgPronunciation else "",
-                    pronunciationWords = if (bgInlineRuby) bgPronWords else emptyList(),
-                    rubyStyle = if (bgInlineRuby || (bgHasExplicitRuby && showRuby)) bgRubyStyle else null,
+                    rubyStyle = if (bgInlineRuby || (preparedBg.hasExplicitRuby && showRuby)) bgRubyStyle else null,
                     rubyBelow = if (bgInlineRuby) pronunciationBelow else false,
-                    splitRubyByCharacter = bgInlineRuby && !bgHasExplicitRuby && (bgWords.isNotEmpty() || bgPronWords.isNotEmpty()),
                     showRuby = showRuby,
-                    explicitRubySegments = bgRubySegments,
                     outlineColor = primaryOutlineColor,
                     outlineWidth = primaryOutlineWidth,
                     singleLine = singleLine,
                     onLayoutPlan = { plan -> bgHitState.plan = plan },
                     onCanvasPositioned = { coords -> bgHitState.canvasCoords = coords },
                     renderStyle = resolvedRenderStyle,
-                    isOpeningMetadata = bgLine.isOpeningMetadata,
-                    sourceParts = if (bgLine.hasExplicitWordTiming || bgLine.hasExplicitRuby || bgLine.isOpeningMetadata) bgLine.parts else emptyList(),
-                    sourceHasExplicitWordTiming = bgLine.hasExplicitWordTiming || bgLine.isOpeningMetadata,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (bgShowPronBelow) {
-                    val bgPronFollowBody = bgPronWords.isEmpty() && simulateReading && bgPronunciation.isNotBlank()
+                    val bgPron = bgSeparatePron
                     TimedReadingText(
-                        text = bgPronunciation,
-                        words = bgPronWords,
+                        text = bgPron.text,
+                        segments = bgPron.segments,
                         position = readingClock,
                         active = backgroundActive,
                         unsungAlpha = readingAlpha,
                         style = bgAuxTextStyle,
                         singleLine = singleLine,
-                        progressProvider = if (bgPronFollowBody) { clock -> vocalBodySungCharFraction(bgLine, clock) } else null,
-                        timedParts = bgLine.pronunciationTrack?.parts.orEmpty(),
+                        progressProvider = if (bgPron.followBodyProgress) { clock -> preparedBg.bodySungFractionAt(clock) } else null,
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                     )
                 }
@@ -696,15 +692,13 @@ internal fun AppleMusicLyricLine(
         }
 
         val isBackgroundOnlyLine = line.isBackground
-        val lineDisplayWords = remember(line) { line.toDisplayWords() }
-        val linePronWords = remember(line) { line.toPronunciationWords() }
         val effectivePrimaryStyle = if (isBackgroundOnlyLine) {
             secondaryStyle.copy(
                 fontSize = backgroundSizeSp.sp, lineHeight = (backgroundSizeSp * 1.18f).sp,
                 fontWeight = if (backgroundActive) fontWeight else FontWeight.SemiBold,
                 color = contentColor.copy(alpha = 0.72f)
             )
-        } else if (primaryAuxAlphaFactor < 1f && lineDisplayWords.isEmpty()) {
+        } else if (primaryAuxAlphaFactor < 1f && !preparedPrimary.isBodyKaraoke) {
             primaryStyle.copy(color = primaryStyle.color.copy(alpha = primaryStyle.color.alpha * primaryAuxAlphaFactor))
         } else {
             primaryStyle
@@ -735,33 +729,28 @@ internal fun AppleMusicLyricLine(
         }
         val effectivePrimaryActive = if (isBackgroundOnlyLine) backgroundActive else primaryActive
         val pronunciation = line.pronunciation.orEmpty()
-        val drawPronunciationWords = linePronWords
-        val pronProgressProvider: ((Long) -> Float)? = remember(line, linePronWords, simulateReading, pronunciation) {
-            if (linePronWords.isEmpty() && simulateReading && pronunciation.isNotBlank()) {
-                { clock -> vocalBodySungCharFraction(line, clock) }
+        val separatePron = preparedPrimary.pronunciation as? PreparedPronunciation.SeparateRow
+        val inlineRuby = preparedPrimary.pronunciation is PreparedPronunciation.Inline
+        val showPronunciationAbove = separatePron != null && !pronunciationBelow
+        val showPronunciationBelow = separatePron != null && pronunciationBelow
+        val pronProgressProvider: ((Long) -> Float)? = remember(preparedPrimary, separatePron) {
+            if (separatePron != null && separatePron.followBodyProgress) {
+                { clock -> preparedPrimary.bodySungFractionAt(clock) }
             } else {
                 null
             }
         }
-        val pronPlacement = resolvePronunciationPlacement(
-            line = line,
-            showPronunciation = showPronunciation,
-            allowInlineRuby = alignPronunciation
-        )
-        val inlineRuby = pronPlacement == PronunciationPlacement.INLINE_RUBY
-        val showPronunciationAbove = pronPlacement == PronunciationPlacement.SEPARATE_ROW && !pronunciationBelow
-        val showPronunciationBelow = pronPlacement == PronunciationPlacement.SEPARATE_ROW && pronunciationBelow
         if (showPronunciationAbove) {
+            val pron = separatePron
             TimedReadingText(
-                text = pronunciation,
-                words = drawPronunciationWords,
+                text = pron.text,
+                segments = pron.segments,
                 position = readingClock,
                 active = effectivePrimaryActive,
                 unsungAlpha = readingAlpha,
                 style = effectiveSecondaryStyle,
                 singleLine = singleLine,
                 progressProvider = pronProgressProvider,
-                timedParts = line.pronunciationTrack?.parts.orEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = true))
@@ -775,26 +764,13 @@ internal fun AppleMusicLyricLine(
             // text does not bounce up into it on lines without one (#727).
             ReservedSecondaryRow(secondaryStyle = secondaryStyle, aboveOriginal = true)
         }
-        val primaryText = line.text.ifBlank { "♪" }
-        val primaryWords = if (inlineRuby && linePronWords.size > 1 && lineDisplayWords.isEmpty() && primaryText.isNotBlank()) {
-            listOf(
-                LyricWord(
-                    text = primaryText,
-                    startMs = line.timeMs,
-                    endMs = line.endMs
-                )
-            )
-        } else {
-            lineDisplayWords
-        }
         var primaryTopOffsetPx by remember(line) { mutableFloatStateOf(0f) }
         val hasInlineSecondary = singleLine && inlineStaticSecondaryText.isNotBlank()
         if (showPrimaryText && hasInlineSecondary && mergeInlineSecondary) {
             // "Merge secondary into primary" is a presentation mode, not an end-of-line effect:
             // it must stay inline from the first word for both word-timed and line-timed lyrics.
             StatusBarMergedTimedLyricRow(
-                primaryText = primaryText,
-                primaryWords = primaryWords,
+                primary = preparedPrimaryForDisplay,
                 secondaryText = inlineStaticSecondaryText,
                 positionMs = currentPositionMs,
                 positionClock = currentPositionState,
@@ -808,13 +784,38 @@ internal fun AppleMusicLyricLine(
                 textAlign = textAlign
             )
         } else if (showPrimaryText && hasInlineSecondary) {
+            val statusBarSeparatePron = remember(
+                line, simulateReading, inlineStaticSecondaryIsPronunciation
+            ) {
+                if (inlineStaticSecondaryIsPronunciation) {
+                    prepareVocalForRender(
+                        line,
+                        VocalRenderConfig(
+                            fauxWordTimingEnabled = simulateReading,
+                            showRuby = false,
+                            showPronunciation = true,
+                            alignPronunciation = false
+                        )
+                    ).pronunciation as? PreparedPronunciation.SeparateRow
+                } else {
+                    null
+                }
+            }
+            val statusBarPronProgressProvider: ((Long) -> Float)? = remember(preparedPrimary, statusBarSeparatePron) {
+                if (statusBarSeparatePron != null && statusBarSeparatePron.followBodyProgress) {
+                    { clock -> preparedPrimary.bodySungFractionAt(clock) }
+                } else {
+                    null
+                }
+            }
             StatusBarSeparatedTimedLyricLines(
-                primaryText = primaryText,
-                primaryWords = primaryWords,
+                primary = preparedPrimaryForDisplay,
                 secondaryText = inlineStaticSecondaryText,
-                secondaryWords = inlineStaticSecondaryWords,
+                secondaryPronunciation = statusBarSeparatePron,
+                secondaryProgressProvider = statusBarPronProgressProvider,
+                unsungAlpha = readingAlpha,
                 positionMs = currentPositionMs,
-                positionClock = currentPositionState,
+                positionClock = readingClock,
                 active = effectivePrimaryActive,
                 primaryStyle = primaryStyle,
                 secondaryStyle = secondaryStyle,
@@ -827,8 +828,7 @@ internal fun AppleMusicLyricLine(
             )
         } else if (showPrimaryText) {
             TimedLyricText(
-                text = primaryText,
-                words = primaryWords,
+                prepared = preparedPrimaryForDisplay,
                 positionMs = currentPositionMs,
                 positionClock = currentPositionState,
                 active = effectivePrimaryActive,
@@ -844,15 +844,9 @@ internal fun AppleMusicLyricLine(
                 unsungAlpha = unsungAlpha,
                 lineProgressScroll = lineProgressScroll,
                 wordFocusScroll = wordFocusScroll,
-                lineStartMs = line.timeMs,
-                lineEndMs = line.endMs,
-                pronunciation = if (inlineRuby) pronunciation else "",
-                pronunciationWords = if (inlineRuby) linePronWords else emptyList(),
-                rubyStyle = if (inlineRuby || (line.hasExplicitRuby && showRuby)) effectiveRubyStyle else null,
+                rubyStyle = if (inlineRuby || (preparedPrimary.hasExplicitRuby && showRuby)) effectiveRubyStyle else null,
                 rubyBelow = if (inlineRuby) pronunciationBelow else false,
-                splitRubyByCharacter = inlineRuby && !line.hasExplicitRuby && (lineDisplayWords.isNotEmpty() || linePronWords.isNotEmpty()),
                 showRuby = showRuby,
-                explicitRubySegments = line.parts,
                 outlineColor = primaryOutlineColor,
                 outlineWidth = primaryOutlineWidth,
                 glowColor = primaryGlowColor,
@@ -868,13 +862,6 @@ internal fun AppleMusicLyricLine(
                     )
                 },
                 renderStyle = resolvedRenderStyle,
-                isOpeningMetadata = line.isOpeningMetadata,
-                sourceParts = if (
-                    primaryWords === lineDisplayWords &&
-                    !(inlineRuby && !line.hasExplicitRuby && (lineDisplayWords.isNotEmpty() || linePronWords.isNotEmpty())) &&
-                    (line.hasExplicitWordTiming || line.hasExplicitRuby || line.isOpeningMetadata)
-                ) line.parts else emptyList(),
-                sourceHasExplicitWordTiming = if (primaryWords === lineDisplayWords) (line.hasExplicitWordTiming || line.isOpeningMetadata) else primaryWords.isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onGloballyPositioned { coords ->
@@ -883,16 +870,16 @@ internal fun AppleMusicLyricLine(
             )
         }
         if (showPronunciationBelow) {
+            val pron = separatePron
             TimedReadingText(
-                text = pronunciation,
-                words = drawPronunciationWords,
+                text = pron.text,
+                segments = pron.segments,
                 position = readingClock,
                 active = effectivePrimaryActive,
                 unsungAlpha = readingAlpha,
                 style = effectiveSecondaryStyle,
                 singleLine = singleLine,
                 progressProvider = pronProgressProvider,
-                timedParts = line.pronunciationTrack?.parts.orEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = false))
@@ -1102,12 +1089,13 @@ internal fun Modifier.appleMusicTouchRipple(
 
 @Composable
 private fun StatusBarSeparatedTimedLyricLines(
-    primaryText: String,
-    primaryWords: List<LyricWord>,
+    primary: PreparedVocalRenderModel,
     secondaryText: String,
-    secondaryWords: List<LyricWord>,
+    secondaryPronunciation: PreparedPronunciation.SeparateRow?,
+    secondaryProgressProvider: ((Long) -> Float)?,
+    unsungAlpha: Float,
     positionMs: Long,
-    positionClock: State<Long>?,
+    positionClock: State<Long>,
     active: Boolean,
     primaryStyle: TextStyle,
     secondaryStyle: TextStyle,
@@ -1120,8 +1108,7 @@ private fun StatusBarSeparatedTimedLyricLines(
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         TimedLyricText(
-            text = primaryText,
-            words = primaryWords,
+            prepared = primary,
             positionMs = positionMs,
             positionClock = positionClock,
             active = active,
@@ -1135,30 +1122,40 @@ private fun StatusBarSeparatedTimedLyricLines(
             followWordFocus = followWordFocus,
             modifier = Modifier.fillMaxWidth()
         )
-        TimedLyricText(
-            text = secondaryText,
-            words = secondaryWords,
-            positionMs = positionMs,
-            positionClock = positionClock,
-            active = active,
-            style = secondaryStyle,
-            contentColor = contentColor,
-            wordLiftEnabled = wordLiftEnabled,
-            wordLiftScale = wordLiftScale,
-            sustainThresholdMs = sustainThresholdMs,
-            singleLine = true,
-            statusBarMarquee = statusBarMarquee,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp)
-        )
+        if (secondaryPronunciation != null) {
+            TimedReadingText(
+                text = secondaryPronunciation.text.ifBlank { secondaryText },
+                segments = secondaryPronunciation.segments,
+                position = positionClock,
+                active = active,
+                style = secondaryStyle,
+                unsungAlpha = unsungAlpha,
+                singleLine = true,
+                progressProvider = secondaryProgressProvider,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
+                    .then(if (statusBarMarquee) Modifier.basicMarquee() else Modifier)
+            )
+        } else {
+            LyricAuxiliaryText(
+                text = secondaryText,
+                style = secondaryStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
+                    .then(if (statusBarMarquee) Modifier.basicMarquee() else Modifier)
+            )
+        }
     }
 }
 
 @Composable
 private fun StatusBarMergedTimedLyricRow(
-    primaryText: String,
-    primaryWords: List<LyricWord>,
+    primary: PreparedVocalRenderModel,
     secondaryText: String,
     positionMs: Long,
     positionClock: State<Long>?,
@@ -1171,7 +1168,9 @@ private fun StatusBarMergedTimedLyricRow(
     sustainThresholdMs: Int,
     textAlign: TextAlign
 ) {
-    val primaryEndMs = remember(primaryWords) { primaryWords.maxOfOrNull { it.endMs } }
+    val primaryEndMs = remember(primary) {
+        primary.segments.mapNotNull { (it.timing as? SegmentTiming.Timed)?.endMs }.maxOrNull()
+    }
     val secondaryLiftDistance = with(LocalDensity.current) {
         maxOf(primaryStyle.fontSize.toPx() * 0.06f, 5f) * wordLiftScale.coerceIn(0f, 1f)
     }
@@ -1199,10 +1198,9 @@ private fun StatusBarMergedTimedLyricRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TimedLyricText(
-                text = primaryText,
-                words = primaryWords,
+                prepared = primary,
                 positionMs = positionMs,
-            positionClock = positionClock,
+                positionClock = positionClock,
                 active = active,
                 style = primaryStyle,
                 contentColor = contentColor,

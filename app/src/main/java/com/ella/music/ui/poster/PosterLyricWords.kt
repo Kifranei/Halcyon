@@ -215,7 +215,6 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
         } else {
             timed
         }
-        val tokenHasExplicitRuby = enrichedTimed.any { it.ruby.isNotEmpty() }
         val pronTrack = if (readings.isNotEmpty()) {
             var pronOffset = 0
             val pronParts = readings.map { r ->
@@ -236,8 +235,6 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
             text = text.substring(range),
             endMs = enrichedTimed.maxOf { it.endMs ?: lineFallbackEndMs },
             parts = enrichedTimed,
-            hasExplicitWordTiming = enrichedTimed.isNotEmpty(),
-            hasExplicitRuby = tokenHasExplicitRuby,
             pronunciationTrack = pronTrack,
             translationTrack = null
         )

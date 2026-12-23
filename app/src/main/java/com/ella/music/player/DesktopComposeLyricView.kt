@@ -58,20 +58,18 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.SettingsManager
-import com.ella.music.data.lyrics.display.PronunciationPlacement
-import com.ella.music.data.lyrics.display.resolvePronunciationPlacement
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.TimedTextPart
-import com.ella.music.data.model.toPronunciationWords
 import com.ella.music.ui.components.loadAndroidTypeface
 import com.ella.music.ui.player.AppleMusicLyricSecondaryRowSpacing
 import com.ella.music.ui.player.AppleMusicSingleLyricLine
 import com.ella.music.ui.player.LocalLyricSustainTailExtended
 import com.ella.music.ui.player.LocalLyricTextOutline
 import com.ella.music.ui.player.LocalReferenceLyricMotion
-import com.ella.music.ui.player.isInlineRubyPronunciation
-import com.ella.music.ui.player.withPlayerFauxWordTiming
+import com.ella.music.ui.player.PreparedPronunciation
+import com.ella.music.ui.player.VocalRenderConfig
+import com.ella.music.ui.player.prepareVocalForRender
 import kotlin.math.roundToInt
 
 /** Compose-backed renderer for the system overlay and status-bar lyric surfaces. */
@@ -288,16 +286,16 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                 com.ella.music.ui.player.LyricDisplayResolver.resolve(shared.prepared, position.value)
             }
         }
-        val desktopPair = remember(shared, displayState.desktopPrimaryIndex, displayState.desktopCompanionIndex, presentation, currentLine, fauxWordTimingEnabled) {
-            val rawPair = if (shared.instance != 0L) {
+        val pronunciationAligned by remember(context) {
+            SettingsManager.getInstance(context).lyricPronunciationWordAligned
+        }.collectAsState(initial = false)
+        val desktopPair = remember(shared, displayState.desktopPrimaryIndex, displayState.desktopCompanionIndex, presentation, currentLine) {
+            if (shared.instance != 0L) {
                 shared.desktopPair(displayState.desktopPrimaryIndex, presentation.first, presentation.second)
                     ?: (LyricLine(0, "") to null)
             } else {
                 currentLine to null
             }
-            val primary = if (fauxWordTimingEnabled) rawPair.first.withPlayerFauxWordTiming() else rawPair.first
-            val bg = rawPair.second?.let { if (fauxWordTimingEnabled) it.withPlayerFauxWordTiming() else it }
-            primary to bg
         }
         val line = desktopPair.first
         val companionBackground = desktopPair.second
@@ -306,13 +304,8 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
             SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION -> line.pronunciation.orEmpty()
             else -> ""
         }
-        val statusBarSecondaryWords = if (
+        val statusBarSecondaryIsPronunciation =
             statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION
-        ) {
-            line.toPronunciationWords()
-        } else {
-            emptyList()
-        }
 
         val waiting = if (shared.instance != 0L) displayState.activeInterlude else currentInterlude
         val waitingActive by remember(waiting, position) {
@@ -362,10 +355,20 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                 (14f * fontScale * translationScale * 1.28f).sp.toPx()
             }
             val rowGapPx = with(density) { AppleMusicLyricSecondaryRowSpacing.toPx() }
-            val placement = resolvePronunciationPlacement(line = line, showPronunciation = true)
-            val inlineRuby = placement == PronunciationPlacement.INLINE_RUBY
+            val preparedForAnchor = remember(line, fauxWordTimingEnabled, presentation.third, pronunciationAligned) {
+                prepareVocalForRender(
+                    line,
+                    VocalRenderConfig(
+                        fauxWordTimingEnabled = fauxWordTimingEnabled,
+                        showRuby = presentation.third,
+                        showPronunciation = true,
+                        alignPronunciation = pronunciationAligned
+                    )
+                )
+            }
+            val inlineRuby = preparedForAnchor.pronunciation is PreparedPronunciation.Inline
             var aboveSlotPx = if (!inlineRuby &&
-                (placement == PronunciationPlacement.SEPARATE_ROW || shared.prepared.songHasPronunciation)) {
+                (preparedForAnchor.pronunciation is PreparedPronunciation.SeparateRow || shared.prepared.songHasPronunciation)) {
                 secondaryRowPx + rowGapPx
             } else 0f
             var belowSlotPx = if (!line.translation.isNullOrBlank() || shared.prepared.songHasTranslation) {
@@ -484,7 +487,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                     // can never commit a premature seek mid-gesture.
                     interactive = false,
                     inlineStaticSecondaryText = if (statusBarMode) statusBarSecondaryText else "",
-                    inlineStaticSecondaryWords = if (statusBarMode) statusBarSecondaryWords else emptyList(),
+                    inlineStaticSecondaryIsPronunciation = statusBarMode && statusBarSecondaryIsPronunciation,
                     mergeInlineSecondary = statusBarMode && statusBarMergeSecondary,
                     statusBarMarquee = statusBarMode,
                     secondaryAlpha = if (statusBarMode) statusBarSecondaryOpacity / 100f else 0.74f,

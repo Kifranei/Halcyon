@@ -15,7 +15,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.toDisplayWords
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.primaryEndMs
 import com.ella.music.ui.player.createAppleFlowFrameBitmap
@@ -289,7 +289,8 @@ internal class LyricVideoRenderer(
 
         val saveAlpha = canvas.saveLayerAlpha(0f, 0f, VIDEO_SIZE.toFloat(), VIDEO_SIZE.toFloat(), (alpha * 255).toInt())
 
-        if (line.toDisplayWords().isNotEmpty()) {
+        val words = line.toExternalVocalTrack()?.words.orEmpty()
+        if (words.isNotEmpty()) {
             drawKaraokeText(
                 canvas = canvas,
                 line = line,
@@ -325,7 +326,7 @@ internal class LyricVideoRenderer(
     ) {
         val globalStartMs = lines.first().timeMs
         val absoluteTimeMs = timeMs + globalStartMs
-        val words = line.toDisplayWords()
+        val words = line.toExternalVocalTrack()?.words.orEmpty()
         val wordInfos = layoutWords(words, mainPaint, startX, startY + (-mainPaint.fontMetrics.ascent), availableWidth)
         if (wordInfos.isEmpty()) return
 

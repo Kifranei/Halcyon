@@ -1,9 +1,9 @@
 package com.ella.music.ui.components
 
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.primaryEndMs
-import com.ella.music.data.model.toDisplayWords
 import com.ella.music.isMusicSymbolOnly
 import com.ella.music.viewmodel.CompactVocalRole
 import com.ella.music.viewmodel.compactLyricIndexAt
@@ -61,7 +61,7 @@ internal fun resolveMiniPlayerLyricPresentation(
             else -> null
         }
     }
-    val activeBgWords = activeSiblingBg?.toDisplayWords().orEmpty()
+    val activeBgWords = activeSiblingBg?.toExternalVocalTrack()?.words.orEmpty()
     val lineStartMs = rawLine.timeMs
     val lineEndMs = rawLine.primaryEndMs(nextLine = nextLine, fallbackDurationMs = 5_000L)
 
@@ -71,7 +71,7 @@ internal fun resolveMiniPlayerLyricPresentation(
         timing = MiniPlayerLyricTiming(
             lineStartMs = lineStartMs,
             lineEndMs = lineEndMs,
-            words = rawLine.toDisplayWords(),
+            words = rawLine.toExternalVocalTrack(nextLine = nextLine, fallbackDurationMs = 5_000L)?.words.orEmpty(),
             agent = rawLine.agent,
             backgroundWords = activeBgWords,
             backgroundText = backingText
