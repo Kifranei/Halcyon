@@ -172,6 +172,170 @@ private data class PlacedPronSource(
     val endMs: Long?
 )
 
+private data class LayoutUnitEntry(
+    val sourcePartIndex: Int,
+    val from: Int,
+    val until: Int,
+    val text: String,
+    val startMs: Long?,
+    val endMs: Long?,
+    val seekStartMs: Long,
+    val sustainEligible: Boolean,
+    val sustainEndMs: Long?,
+    val primaryRun: MeasuredRun,
+    val rubyRuns: List<Pair<com.ella.music.data.model.LyricRubyPart, MeasuredRun>>,
+    val pronRuns: List<Pair<PlacedPronSource, MeasuredRun>>,
+    val widthPx: Int
+)
+
+private val layoutGraphemeRegex = Regex("\\X")
+
+/**
+ * Splits a single overwide multi-line unit into row-sized chunks without breaking grapheme
+ * clusters (and preferring whitespace/legal boundaries for Latin phrases). Whole-phrase Ruby
+ * and inline pronunciation runs are partitioned cumulatively by `round(k * M / N)` so no
+ * syllable is dropped or duplicated, preserving every syllable's authored timestamps.
+ */
+private fun splitOverwideLayoutUnit(
+    sourcePartIndex: Int,
+    part: TimedTextPart,
+    lineStartMs: Long,
+    availableWidthPx: Float,
+    primaryStyle: MeasuredTextStyle,
+    rubyList: List<Pair<com.ella.music.data.model.LyricRubyPart, MeasuredRun>>,
+    pronList: List<Pair<PlacedPronSource, MeasuredRun>>,
+    sustainEligible: Boolean,
+    measurer: LyricTextMeasurer
+): List<LayoutUnitEntry> {
+    val cleanText = part.text.trimEnd('\r', '\n')
+    val baseUnits = staticLyricLayoutUnits(cleanText)
+    val subUnits = buildList {
+        baseUnits.forEach { token ->
+            val tokenW = measurer.measureRun(token.trimEnd('\r', '\n', ' '), primaryStyle).widthPx
+            if (tokenW <= availableWidthPx || token.length <= 1) {
+                add(token)
+            } else {
+                val clusters = layoutGraphemeRegex.findAll(token).map { it.value }.toList()
+                if (clusters.size > 1) addAll(clusters) else add(token)
+            }
+        }
+    }
+    if (subUnits.size <= 1) {
+        val run = measurer.measureRun(cleanText, primaryStyle)
+        val rubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
+        val pronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
+        return listOf(
+            LayoutUnitEntry(
+                sourcePartIndex = sourcePartIndex,
+                from = part.from,
+                until = part.until,
+                text = cleanText,
+                startMs = part.startMs,
+                endMs = part.endMs,
+                seekStartMs = part.startMs ?: lineStartMs,
+                sustainEligible = sustainEligible,
+                sustainEndMs = if (sustainEligible) part.endMs else null,
+                primaryRun = run,
+                rubyRuns = rubyList,
+                pronRuns = pronList,
+                widthPx = ceil(maxOf(run.widthPx, rubyW, pronW)).toInt().coerceAtLeast(0)
+            )
+        )
+    }
+
+    val subCount = subUnits.size
+    val subBreakAllowed = lyricUnitBreakAllowedBefore(subUnits)
+    val cumChars = IntArray(subCount + 1)
+    val cumVisible = IntArray(subCount + 1)
+    val cumAllGraphemes = IntArray(subCount + 1)
+    for (i in 0 until subCount) {
+        val u = subUnits[i]
+        cumChars[i + 1] = cumChars[i] + u.length
+        val clusters = layoutGraphemeRegex.findAll(u).map { it.value }.toList()
+        cumAllGraphemes[i + 1] = cumAllGraphemes[i] + clusters.size
+        cumVisible[i + 1] = cumVisible[i] + clusters.count { !it.all(Char::isWhitespace) }
+    }
+    val useVisible = cumVisible[subCount] > 0
+    val weights = if (useVisible) cumVisible else cumAllGraphemes
+    val totalWeight = weights[subCount].coerceAtLeast(1)
+
+    val rubyCount = rubyList.size
+    val pronCount = pronList.size
+    fun sliceEnd(cumWeight: Int, count: Int, isLast: Boolean): Int =
+        if (isLast) count else kotlin.math.round(cumWeight.toDouble() * count / totalWeight).toInt().coerceIn(0, count)
+
+    val result = mutableListOf<LayoutUnitEntry>()
+    var startSub = 0
+    while (startSub < subCount) {
+        val rStart = sliceEnd(weights[startSub], rubyCount, isLast = false)
+        val pStart = sliceEnd(weights[startSub], pronCount, isLast = false)
+
+        var bestFitEnd = startSub + 1
+        var bestLegalEnd = -1
+        for (endSub in (startSub + 1)..subCount) {
+            val isLast = endSub == subCount
+            val rEnd = sliceEnd(weights[endSub], rubyCount, isLast = isLast).coerceIn(rStart, rubyCount)
+            val pEnd = sliceEnd(weights[endSub], pronCount, isLast = isLast).coerceIn(pStart, pronCount)
+            val candidateText = subUnits.subList(startSub, endSub).joinToString("")
+            val fitBodyW = measurer.measureRun(candidateText.trimEnd(' '), primaryStyle).widthPx
+            val fitRubyW = rubyList.subList(rStart, rEnd).sumOf { it.second.widthPx.toDouble() }.toFloat()
+            val fitPronW = pronList.subList(pStart, pEnd).sumOf { it.second.widthPx.toDouble() }.toFloat()
+            val fits = maxOf(fitBodyW, fitRubyW, fitPronW) <= availableWidthPx
+            if (fits) {
+                bestFitEnd = endSub
+                if (isLast || subBreakAllowed[endSub]) {
+                    bestLegalEnd = endSub
+                }
+            } else if (endSub > startSub + 1) {
+                break
+            }
+        }
+
+        val chosenEnd = if (bestLegalEnd > startSub) bestLegalEnd else bestFitEnd
+        val isLastChunk = chosenEnd == subCount
+        val chunkText = subUnits.subList(startSub, chosenEnd).joinToString("")
+        val chunkRun = measurer.measureRun(chunkText.trimEnd(' '), primaryStyle)
+        val rEnd = sliceEnd(weights[chosenEnd], rubyCount, isLast = isLastChunk).coerceIn(rStart, rubyCount)
+        val pEnd = sliceEnd(weights[chosenEnd], pronCount, isLast = isLastChunk).coerceIn(pStart, pronCount)
+        val chunkRuby = rubyList.subList(rStart, rEnd)
+        val chunkPron = pronList.subList(pStart, pEnd)
+        val rubyW = chunkRuby.sumOf { it.second.widthPx.toDouble() }.toFloat()
+        val pronW = chunkPron.sumOf { it.second.widthPx.toDouble() }.toFloat()
+        val chunkW = ceil(maxOf(chunkRun.widthPx, rubyW, pronW)).toInt().coerceAtLeast(0)
+
+        val pStartMs = part.startMs
+        val pEndMs = part.endMs
+        val chunkStartMs: Long?
+        val chunkEndMs: Long?
+        if (pStartMs != null && pEndMs != null) {
+            val dur = (pEndMs - pStartMs).coerceAtLeast(0L)
+            chunkStartMs = pStartMs + (dur * weights[startSub]) / totalWeight
+            chunkEndMs = if (isLastChunk) pEndMs else pStartMs + (dur * weights[chosenEnd]) / totalWeight
+        } else {
+            chunkStartMs = null
+            chunkEndMs = null
+        }
+
+        result += LayoutUnitEntry(
+            sourcePartIndex = sourcePartIndex,
+            from = part.from + cumChars[startSub],
+            until = part.from + cumChars[chosenEnd],
+            text = chunkText,
+            startMs = chunkStartMs,
+            endMs = chunkEndMs,
+            seekStartMs = part.startMs ?: lineStartMs,
+            sustainEligible = sustainEligible,
+            sustainEndMs = if (sustainEligible) part.endMs else null,
+            primaryRun = chunkRun,
+            rubyRuns = chunkRuby,
+            pronRuns = chunkPron,
+            widthPx = chunkW
+        )
+        startSub = chosenEnd
+    }
+    return result
+}
+
 internal object LyricLayoutEngine {
     /**
      * Computes balanced visual row strings for static multi-line lyrics so each row is rendered
@@ -319,19 +483,98 @@ internal object LyricLayoutEngine {
             }
         }
 
-        val unitWidths = IntArray(parts.size) { index ->
-            val bodyW = primaryRuns[index].widthPx
-            val rubyW = rubyMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
-            val pronW = inlinePronMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
-            ceil(maxOf(bodyW, rubyW, pronW)).toInt().coerceAtLeast(0)
+        val unitEntries = if (singleLine || maxWidthPx <= 0f) {
+            parts.mapIndexed { index, part ->
+                val rubyW = rubyMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
+                val pronW = inlinePronMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
+                val cellW = ceil(maxOf(primaryRuns[index].widthPx, rubyW, pronW)).toInt().coerceAtLeast(0)
+                val startMs = part.startMs
+                val endMs = part.endMs
+                val durationMs = if (startMs != null && endMs != null) (endMs - startMs).coerceAtLeast(0L) else 0L
+                val sustainEligible = startMs != null && durationMs >= style.sustainThresholdMs
+                LayoutUnitEntry(
+                    sourcePartIndex = index,
+                    from = part.from,
+                    until = part.until,
+                    text = part.text.trimEnd('\r', '\n'),
+                    startMs = startMs,
+                    endMs = endMs,
+                    seekStartMs = startMs ?: line.timeMs,
+                    sustainEligible = sustainEligible,
+                    sustainEndMs = if (sustainEligible) endMs else null,
+                    primaryRun = primaryRuns[index],
+                    rubyRuns = rubyMeasurements[index],
+                    pronRuns = inlinePronMeasurements[index],
+                    widthPx = cellW
+                )
+            }
+        } else {
+            val availableWidthPx = maxWidthPx.coerceAtLeast(1f)
+            buildList {
+                parts.forEachIndexed { index, part ->
+                    val rubyList = rubyMeasurements[index]
+                    val pronList = inlinePronMeasurements[index]
+                    val bodyW = primaryRuns[index].widthPx
+                    val rubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
+                    val pronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
+                    val cellW = ceil(maxOf(bodyW, rubyW, pronW)).toInt().coerceAtLeast(0)
+                    val startMs = part.startMs
+                    val endMs = part.endMs
+                    val durationMs = if (startMs != null && endMs != null) (endMs - startMs).coerceAtLeast(0L) else 0L
+                    val sustainEligible = startMs != null && durationMs >= style.sustainThresholdMs
+                    if (cellW <= availableWidthPx) {
+                        add(
+                            LayoutUnitEntry(
+                                sourcePartIndex = index,
+                                from = part.from,
+                                until = part.until,
+                                text = part.text.trimEnd('\r', '\n'),
+                                startMs = startMs,
+                                endMs = endMs,
+                                seekStartMs = startMs ?: line.timeMs,
+                                sustainEligible = sustainEligible,
+                                sustainEndMs = if (sustainEligible) endMs else null,
+                                primaryRun = primaryRuns[index],
+                                rubyRuns = rubyList,
+                                pronRuns = pronList,
+                                widthPx = cellW
+                            )
+                        )
+                    } else {
+                        addAll(
+                            splitOverwideLayoutUnit(
+                                sourcePartIndex = index,
+                                part = part,
+                                lineStartMs = line.timeMs,
+                                availableWidthPx = availableWidthPx,
+                                primaryStyle = primaryMeasuredStyle,
+                                rubyList = rubyList,
+                                pronList = pronList,
+                                sustainEligible = sustainEligible,
+                                measurer = measurer
+                            )
+                        )
+                    }
+                }
+            }
         }
-        val texts = parts.map { it.text }
+
+        val unitWidths = IntArray(unitEntries.size) { index -> unitEntries[index].widthPx }
+        val texts = unitEntries.map { it.text }
+        val breakBefore = lyricUnitBreakAllowedBefore(texts).also { arr ->
+            for (i in 1 until unitEntries.size) {
+                // Always allow wrapping between internal chunks produced from the same overwide unit.
+                if (unitEntries[i].sourcePartIndex == unitEntries[i - 1].sourcePartIndex) {
+                    arr[i] = true
+                }
+            }
+        }
         val rowRanges = if (singleLine || maxWidthPx <= 0f) {
-            listOf(parts.indices)
+            listOf(unitEntries.indices)
         } else {
             balancedLyricRows(
                 widths = unitWidths,
-                breakBefore = lyricUnitBreakAllowedBefore(texts),
+                breakBefore = breakBefore,
                 availableWidth = maxWidthPx.toInt().coerceAtLeast(1),
                 texts = texts
             )
@@ -349,13 +592,13 @@ internal object LyricLayoutEngine {
             maxRowWidth = max(maxRowWidth, rowWidth)
 
             val maxRubyHeight = rowUnits.maxOfOrNull { idx ->
-                rubyMeasurements[idx].maxOfOrNull { it.second.heightPx } ?: 0f
+                unitEntries[idx].rubyRuns.maxOfOrNull { it.second.heightPx } ?: 0f
             } ?: 0f
             val maxInlinePronHeight = rowUnits.maxOfOrNull { idx ->
-                inlinePronMeasurements[idx].maxOfOrNull { it.second.heightPx } ?: 0f
+                unitEntries[idx].pronRuns.maxOfOrNull { it.second.heightPx } ?: 0f
             } ?: 0f
-            val maxBodyHeight = rowUnits.maxOfOrNull { idx -> primaryRuns[idx].heightPx } ?: 0f
-            val maxBodyBaseline = rowUnits.maxOfOrNull { idx -> primaryRuns[idx].baselinePx } ?: maxBodyHeight
+            val maxBodyHeight = rowUnits.maxOfOrNull { idx -> unitEntries[idx].primaryRun.heightPx } ?: 0f
+            val maxBodyBaseline = rowUnits.maxOfOrNull { idx -> unitEntries[idx].primaryRun.baselinePx } ?: maxBodyHeight
 
             val aboveHeight = maxRubyHeight + if (!style.pronunciationBelow) maxInlinePronHeight else 0f
             val belowHeight = if (style.pronunciationBelow) maxInlinePronHeight else 0f
@@ -374,10 +617,10 @@ internal object LyricLayoutEngine {
             val firstBlockIndex = blocks.size
             val bodyTop = yCursor + aboveHeight
 
-            orderedUnits.forEach { partIndex ->
-                val part = parts[partIndex]
-                val run = primaryRuns[partIndex]
-                val cellWidth = unitWidths[partIndex].toFloat()
+            orderedUnits.forEach { entryIndex ->
+                val entry = unitEntries[entryIndex]
+                val run = entry.primaryRun
+                val cellWidth = entry.widthPx.toFloat()
                 val bodyLeft = xCursor + (cellWidth - run.widthPx) / 2f
                 val bodyBounds = Rect(
                     left = bodyLeft,
@@ -390,7 +633,7 @@ internal object LyricLayoutEngine {
                 val anchorCenterX = bodyLeft + run.visibleCenterX
 
                 // Place explicit Ruby runs above the primary word block.
-                val rubyList = rubyMeasurements[partIndex]
+                val rubyList = entry.rubyRuns
                 val placedRuby = if (rubyList.isNotEmpty()) {
                     val totalRubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
                     var rx = (anchorCenterX - totalRubyW / 2f)
@@ -414,7 +657,7 @@ internal object LyricLayoutEngine {
                 }
 
                 // Place inline pronunciation runs above (under Ruby) or below body.
-                val pronList = inlinePronMeasurements[partIndex]
+                val pronList = entry.pronRuns
                 val placedPron = if (pronList.isNotEmpty()) {
                     val totalPronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
                     var px = (anchorCenterX - totalPronW / 2f)
@@ -441,33 +684,28 @@ internal object LyricLayoutEngine {
                     emptyList()
                 }
 
-                val startMs = part.startMs
-                val endMs = part.endMs
-                val durationMs = if (startMs != null && endMs != null) (endMs - startMs).coerceAtLeast(0L) else 0L
-                val sustainEligible = startMs != null && durationMs >= style.sustainThresholdMs
-
                 blocks += PlacedWordBlock(
-                    partIndex = partIndex,
+                    partIndex = entry.sourcePartIndex,
                     rowIndex = rowIndex,
-                    text = part.text.trimEnd('\r', '\n'),
+                    text = entry.text,
                     bounds = bodyBounds,
                     baselinePx = bodyTop + run.baselinePx,
                     isRtl = run.isRtl,
-                    startMs = startMs,
-                    endMs = endMs,
-                    sustainEligible = sustainEligible,
+                    startMs = entry.startMs,
+                    endMs = entry.endMs,
+                    sustainEligible = entry.sustainEligible,
                     rubyRuns = placedRuby,
                     inlinePronunciationRuns = placedPron,
                     layoutResult = run.layoutResult,
-                    seekStartMs = startMs ?: line.timeMs,
-                    sustainEndMs = if (sustainEligible) endMs else null
+                    seekStartMs = entry.seekStartMs,
+                    sustainEndMs = entry.sustainEndMs
                 )
 
-                if (startMs != null && !line.isOpeningMetadata) {
+                if (entry.startMs != null && !line.isOpeningMetadata) {
                     hitTargets += WordHitTarget(
-                        partIndex = partIndex,
+                        partIndex = entry.sourcePartIndex,
                         rowIndex = rowIndex,
-                        startMs = startMs,
+                        startMs = entry.seekStartMs,
                         bounds = Rect(
                             left = xCursor,
                             top = yCursor,
@@ -481,8 +719,8 @@ internal object LyricLayoutEngine {
             }
 
             val lastBlockIndex = (blocks.size - 1).coerceAtLeast(firstBlockIndex)
-            val charStart = parts[range.first].from
-            val charEnd = (parts[range.last].until - 1).coerceAtLeast(charStart)
+            val charStart = unitEntries[range.first].from
+            val charEnd = (unitEntries[range.last].until - 1).coerceAtLeast(charStart)
             rows += VisualRow(
                 rowIndex = rowIndex,
                 topPx = yCursor,
