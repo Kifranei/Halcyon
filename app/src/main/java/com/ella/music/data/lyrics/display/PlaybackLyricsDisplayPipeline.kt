@@ -25,11 +25,9 @@ import com.ella.music.data.parser.cleanLyricSecondaryText
 import com.ella.music.data.parser.cleanLyricText
 import com.ella.music.data.parser.estimateDuration
 import com.ella.music.data.parser.hasCjk
-import com.ella.music.data.parser.hasMultipleSingableUnits
 import com.ella.music.data.parser.isIgnorableLyricText
 import com.ella.music.data.parser.joinLatinLyricUnits
 import com.ella.music.data.parser.joinLyricText
-import com.ella.music.data.parser.toDisplayWords
 import com.ella.music.ui.player.AppleMusicInterlude
 import com.ella.music.ui.player.interludes
 import com.ella.music.viewmodel.LyricBlacklistRule
@@ -271,7 +269,7 @@ private fun buildSelectedCompanionTrack(
     if (cleanedText == null && timedSourceParts.isEmpty()) return null
 
     var offset = 0
-    val hasAnyPartTime = timedSourceParts.any { it.startMs != null }
+    val hasAnyPartTime = timedSourceParts.any { it.startMs != null || it.endMs != null }
     val builtParts = if (timedSourceParts.isNotEmpty() && hasAnyPartTime) {
         timedSourceParts.map { part ->
             val partText = part.text
@@ -527,7 +525,9 @@ private fun projectTtmlVocals(
             val playbackStartMs = rawStartMs ?: docLine.startMs
             if (!document.isPlainTextFallback && !includeUntimed && playbackStartMs == null) return null
 
-            val timedUnitCount = vocal.units.count { !it.isLineBreak && it.startMs != null && it.text.isNotEmpty() }
+            val timedUnitCount = vocal.units.count {
+                !it.isLineBreak && (it.startMs != null || it.endMs != null) && it.text.isNotEmpty()
+            }
             val insertLatinSpaces = !isBackground &&
                 cleanedText.isNotBlank() &&
                 !preserveSpace &&
@@ -541,26 +541,15 @@ private fun projectTtmlVocals(
                 fileOffsetMs = fileOffsetMs,
                 isPlainTextFallback = document.isPlainTextFallback,
                 insertLatinSpaces = insertLatinSpaces,
-                stripBodyTiming = document.isPlainTextFallback,
+                stripBodyTiming = document.isPlainTextFallback || forceLineTiming,
                 collapseWhitespace = true
             )
             val displayText = alignedText.ifBlank { cleanedText }
 
             val hasExplicitRuby = vocal.hasRuby()
-            val timedBodyParts = rawParts.filter { it.sourceStartMs != null && it.text.hasSingableContent() }
-            val isSingleWholeLineSpan = if (!hasExplicitRuby && timedBodyParts.size == 1 && rawParts.all { it === timedBodyParts[0] || !it.text.hasSingableContent() }) {
-                val only = timedBodyParts.single()
-                val sameStart = playbackStartMs != null && abs((only.sourceStartMs ?: -1L) - playbackStartMs) <= 25L
-                val effectiveOnlyEnd = only.sourceEndMs ?: effectiveEnd
-                val sameEnd = effectiveEnd == null || (effectiveOnlyEnd != null && abs(effectiveOnlyEnd - effectiveEnd) <= 25L)
-                sameStart && sameEnd && displayText.hasMultipleSingableUnits()
-            } else {
-                false
-            }
             val hasWordTiming = !forceLineTiming &&
                 !document.isPlainTextFallback &&
-                !isSingleWholeLineSpan &&
-                (timedBodyParts.isNotEmpty() || (hasExplicitRuby && rawParts.any { it.sourceStartMs != null }))
+                rawParts.any { it.sourceStartMs != null || it.sourceEndMs != null }
 
             val parts = rawParts
 
@@ -568,7 +557,8 @@ private fun projectTtmlVocals(
             val rawSourceEnd = if (document.isPlainTextFallback) null else (vocal.endMs ?: if (inheritsParagraphBounds) docLine.endMs else null)
             val shiftedStart = shiftFileOffset(playbackStartMs, fileOffsetMs)
             val shiftedSourceEnd = shiftFileOffset(rawSourceEnd, fileOffsetMs)
-            val hasTiming = !document.isPlainTextFallback && (playbackStartMs != null || parts.any { it.startMs != null })
+            val hasTiming = !document.isPlainTextFallback &&
+                (playbackStartMs != null || parts.any { it.startMs != null || it.endMs != null })
             val timeMs = shiftedStart ?: 0L
             val resolvedEnd = (shiftedSourceEnd ?: (timeMs + 4_000L)).coerceAtLeast(timeMs + 1L)
 
@@ -670,45 +660,38 @@ private fun projectLrcVocals(
             if (!document.isPlainTextFallback && !includeUntimed && rawStart == null) return null
             val rawEnd = vocal.endMs ?: if (!isBackground) rawLineEnd else null
             val hasExplicitWords = vocal.hasExplicitWordTiming()
-            val lrcTimedUnitCount = vocal.units.count { !it.isLineBreak && it.startMs != null && it.text.isNotEmpty() }
+            val lrcTimedUnitCount = vocal.units.count {
+                !it.isLineBreak && (it.startMs != null || it.endMs != null) && it.text.isNotEmpty()
+            }
             val lrcInsertLatinSpaces = hasExplicitWords &&
                 !document.isPlainTextFallback &&
                 cleanedText.isNotBlank() &&
                 !cleanedText.contains(' ') &&
                 !cleanedText.hasCjk() &&
                 lrcTimedUnitCount > 1
-            val (alignedText, rawParts) = if (hasExplicitWords && !document.isPlainTextFallback) {
-                buildAlignedSourceParts(
-                    vocal = vocal,
-                    stripBackgroundParens = false,
-                    fileOffsetMs = fileOffsetMs,
-                    isPlainTextFallback = false,
-                    insertLatinSpaces = lrcInsertLatinSpaces,
-                    collapseWhitespace = true
-                )
-            } else {
-                cleanedText to buildSourceUnitParts(vocal, stripBackgroundParens = false, fileOffsetMs, document.isPlainTextFallback)
-            }
+            val (alignedText, rawParts) = buildAlignedSourceParts(
+                vocal = vocal,
+                stripBackgroundParens = false,
+                fileOffsetMs = fileOffsetMs,
+                isPlainTextFallback = document.isPlainTextFallback,
+                insertLatinSpaces = lrcInsertLatinSpaces,
+                stripBodyTiming = document.isPlainTextFallback || !hasExplicitWords,
+                collapseWhitespace = true
+            )
             val displayText = alignedText.ifBlank { cleanedText }
             if (displayText.isBlank() || displayText.isIgnorableLyricText()) return null
 
-            val timedContentCount = rawParts.count { it.sourceStartMs != null && it.text.hasSingableContent() }
-            val contentPartCount = rawParts.count { it.text.hasSingableContent() }
-            val hasWordTiming = hasExplicitWords && !document.isPlainTextFallback && (
-                timedContentCount > 1 ||
-                    (contentPartCount > 1 && timedContentCount >= 1) ||
-                    (timedContentCount == 1 && !displayText.hasMultipleSingableUnits())
-                )
-            val parts = if (hasWordTiming) rawParts else rawParts.map {
-                it.copy(sourceStartMs = null, sourceEndMs = null, startMs = null, endMs = null)
-            }
+            val hasWordTiming = !document.isPlainTextFallback &&
+                rawParts.any { it.sourceStartMs != null || it.sourceEndMs != null }
+            val parts = rawParts
 
             val hasExplicitRuby = vocal.hasRuby()
             val rawSourceStart = if (document.isPlainTextFallback) null else rawStart
             val rawSourceEnd = if (document.isPlainTextFallback) null else rawEnd
             val shiftedStart = shiftFileOffset(rawStart, fileOffsetMs)
             val shiftedSourceEnd = shiftFileOffset(rawSourceEnd, fileOffsetMs)
-            val hasTiming = !document.isPlainTextFallback && (rawStart != null || parts.any { it.startMs != null })
+            val hasTiming = !document.isPlainTextFallback &&
+                (rawStart != null || parts.any { it.startMs != null || it.endMs != null })
             val timeMs = shiftedStart ?: 0L
             val resolvedEnd = (shiftedSourceEnd ?: (timeMs + 4_000L)).coerceAtLeast(timeMs + 1L)
 
@@ -784,7 +767,6 @@ private fun projectLrcVocals(
     if (rawEntries.isEmpty()) return emptyList()
 
     val grouped = groupSameTimestampLrcEntries(rawEntries)
-        .stripWholeLineOnlyWordTimingOnParts()
     return if (agentInfo.isNotEmpty()) assignDuetSides(grouped, agentInfo) else grouped
 }
 
@@ -830,23 +812,17 @@ private fun projectGenericVocals(
                 else -> rawLineStart
             }
             val rawEnd = vocal.endMs ?: if (!isBackground) rawLineEnd else null
-            val timedContentParts = rawParts.filter { it.sourceStartMs != null && it.text.hasSingableContent() }
-            val contentPartCount = rawParts.count { it.text.hasSingableContent() }
-            val hasWordTiming = hasExplicitWords && !document.isPlainTextFallback && (
-                timedContentParts.size > 1 ||
-                    (contentPartCount > 1 && timedContentParts.isNotEmpty()) ||
-                    (timedContentParts.size == 1 && (timedContentParts[0].sourceEndMs ?: rawEnd ?: 0L) >= (timedContentParts[0].sourceStartMs ?: 0L))
-                )
-            val parts = if (hasWordTiming) rawParts else rawParts.map {
-                it.copy(sourceStartMs = null, sourceEndMs = null, startMs = null, endMs = null)
-            }
+            val hasWordTiming = !document.isPlainTextFallback &&
+                rawParts.any { it.sourceStartMs != null || it.sourceEndMs != null }
+            val parts = rawParts
 
             val hasExplicitRuby = vocal.hasRuby()
             val rawSourceStart = if (document.isPlainTextFallback) null else rawStart
             val rawSourceEnd = if (document.isPlainTextFallback) null else rawEnd
             val shiftedStart = shiftFileOffset(rawStart, fileOffsetMs)
             val shiftedSourceEnd = shiftFileOffset(rawSourceEnd, fileOffsetMs)
-            val hasTiming = !document.isPlainTextFallback && (rawStart != null || parts.any { it.startMs != null })
+            val hasTiming = !document.isPlainTextFallback &&
+                (rawStart != null || parts.any { it.startMs != null || it.endMs != null })
             val timeMs = shiftedStart ?: 0L
             val resolvedEnd = (shiftedSourceEnd ?: (timeMs + 4_000L)).coerceAtLeast(timeMs + 1L)
 
@@ -902,23 +878,8 @@ private fun projectGenericVocals(
     }
 
     if (lines.isEmpty()) return emptyList()
-    val cleaned = lines.stripWholeLineOnlyWordTimingOnParts()
-    return assignDuetSides(cleaned, agentInfo)
+    return assignDuetSides(lines, agentInfo)
 }
-
-private fun List<LyricLine>.stripWholeLineOnlyWordTimingOnParts(): List<LyricLine> =
-    map { line ->
-        if (line.hasExplicitWordTiming &&
-            line.parts.count { (it.sourceStartMs ?: it.startMs) != null && it.text.hasSingableContent() } == 1 &&
-            line.parts.count { it.text.hasSingableContent() } == 1 &&
-            line.text.hasMultipleSingableUnits() &&
-            !line.hasExplicitRuby
-        ) {
-            line.copy(hasExplicitWordTiming = false)
-        } else {
-            line
-        }
-    }
 
 /**
  * Selects at most one companion track (translation or transliteration) for a vocal:

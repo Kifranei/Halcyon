@@ -31,7 +31,6 @@ import com.ella.music.MainActivity
 import com.ella.music.R
 import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.toDisplayWords
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.CoverUsage
@@ -703,7 +702,7 @@ internal object PlaybackWidgetUpdater {
 
     /** Returns the word being sung at [positionMs], or -1 while between timed words. */
     internal fun activeLyricWordIndex(line: LyricLine, positionMs: Long): Int =
-        activeLyricWordIndex(line.toExternalVocalTrack()?.words ?: line.toDisplayWords(), positionMs)
+        activeLyricWordIndex(line.toExternalVocalTrack()?.words.orEmpty(), positionMs)
 
     internal fun activeLyricWordIndex(words: List<LyricWord>, positionMs: Long): Int {
         val index = words.indexOfLast { positionMs >= it.startMs }

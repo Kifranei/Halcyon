@@ -3,9 +3,8 @@ package com.ella.music.data.lyrics.display
 import com.ella.music.data.model.GroupBackgroundMode
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.primaryEndMs
-import com.ella.music.data.model.toDisplayWords
-import com.ella.music.data.model.toPronunciationWords
 import com.ella.music.viewmodel.CompactVocalRole
 
 internal data class ExternalVocalTrack(
@@ -42,15 +41,55 @@ internal fun LyricLine.toExternalVocalTrack(
     } else {
         primaryEndMs(nextLine = nextLine, fallbackDurationMs = fallbackDurationMs)
     }
+    val words = if (hasAuthoredBodyTiming || hasTimedBodyParts || isOpeningMetadata) {
+        extractExternalWords(parts, end)
+    } else {
+        emptyList()
+    }
     return ExternalVocalTrack(
         text = text,
-        words = toDisplayWords(),
+        words = words,
         startMs = timeMs,
         endMs = end,
         translation = translation?.takeIf { it.isNotBlank() },
         pronunciation = pronunciation?.takeIf { it.isNotBlank() },
-        pronunciationWords = toPronunciationWords()
+        pronunciationWords = extractExternalWords(pronunciationTrack?.parts.orEmpty(), end)
     )
+}
+
+private fun extractExternalWords(
+    parts: List<TimedTextPart>,
+    fallbackEndMs: Long
+): List<LyricWord> {
+    val timed = parts.filter { it.startMs != null && it.text.isNotEmpty() }
+    if (timed.isEmpty()) return emptyList()
+    val words = ArrayList<LyricWord>(timed.size)
+    var pendingSpace = ""
+    timed.forEachIndexed { index, part ->
+        if (part.text.isBlank()) {
+            pendingSpace += part.text
+            return@forEachIndexed
+        }
+        val start = part.startMs!!
+        val nextStart = timed.drop(index + 1).firstOrNull { it.text.isNotBlank() }?.startMs
+        val end = part.endMs
+            ?: nextStart?.takeIf { it > start }
+            ?: fallbackEndMs.takeIf { it > start }
+            ?: start
+        val text = pendingSpace + part.text
+        pendingSpace = ""
+        words += LyricWord(
+            text = text,
+            startMs = start,
+            endMs = end.coerceAtLeast(start),
+            ruby = part.ruby
+        )
+    }
+    if (pendingSpace.isNotEmpty() && words.isNotEmpty()) {
+        val last = words.removeAt(words.lastIndex)
+        words += last.copy(text = last.text + pendingSpace)
+    }
+    return words
 }
 
 internal fun LyricLine.toExternalLyricLine(

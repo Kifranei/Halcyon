@@ -83,13 +83,16 @@ internal fun List<LyricLine>.mergeSameTimestampDisplayCompanions(): List<LyricLi
         .values
         .flatMap { group ->
             if (group.size == 1) return@flatMap group
-            val primary = group.firstOrNull { !it.isBackground && it.hasExplicitWordTiming && it.text.isUsefulLyricText() }
+            val primary = group.firstOrNull {
+                !it.isBackground && (it.hasAuthoredBodyTiming || it.hasTimedBodyParts) && it.text.isUsefulLyricText()
+            }
                 ?: group.firstOrNull { !it.isBackground && it.text.isUsefulLyricText() }
                 ?: group.first()
             val mergeableCompanions = group.filter { line ->
                 line !== primary &&
                     !line.isBackground &&
-                    !line.hasExplicitWordTiming &&
+                    !line.hasAuthoredBodyTiming &&
+                    !line.hasTimedBodyParts &&
                     line.text.isUsefulLyricText() &&
                     (line.agent == null || line.agent == primary.agent)
             }

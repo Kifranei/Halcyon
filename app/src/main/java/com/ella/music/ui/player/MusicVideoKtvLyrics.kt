@@ -24,7 +24,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.toDisplayWords
 import kotlin.math.PI
 import kotlin.math.sin
 import top.yukonga.miuix.kmp.basic.Text
@@ -129,15 +128,15 @@ private fun KtvLyricLine(
 ) {
     val text = line.text
     if (text.isBlank()) return
-    val displayWords = line.toDisplayWords()
-    val completedWordCount = displayWords.count { it.endMs <= position }
-    val hasWordTiming = displayWords.isNotEmpty() && displayWords.joinToString(separator = "") { it.text }
-        .replace(" ", "") == text.replace(" ", "")
+    val hasWordTiming = line.hasTimedBodyParts &&
+        line.parts.isNotEmpty() &&
+        line.parts.joinToString(separator = "") { it.text }.replace(" ", "") == text.replace(" ", "")
     val annotated = buildAnnotatedString {
         if (hasWordTiming) {
-            displayWords.forEachIndexed { index, word ->
-                withStyle(SpanStyle(color = if (index < completedWordCount) KtvSungYellow else KtvBlue)) {
-                    append(word.text)
+            line.parts.forEach { part ->
+                val isSung = part.startMs != null && part.endMs != null && part.endMs <= position
+                withStyle(SpanStyle(color = if (isSung) KtvSungYellow else KtvBlue)) {
+                    append(part.text)
                 }
             }
         } else {
@@ -184,7 +183,7 @@ internal fun visibleKtvLyricsTimeline(lyrics: List<LyricLine>): List<LyricLine> 
     lyrics.filter { it.text.isNotBlank() }.sortedBy { it.timeMs }
 
 internal fun LyricLine.ktvEndMs(): Long =
-    (listOfNotNull(endMs, toDisplayWords().maxOfOrNull { it.endMs }).maxOrNull() ?: (timeMs + 4_000L))
+    (listOfNotNull(endMs, parts.mapNotNull { it.endMs }.maxOrNull()).maxOrNull() ?: (timeMs + 4_000L))
         .coerceAtLeast(timeMs + 1L)
 
 private val KtvBlue = Color(0xFF2F6BFF)

@@ -32,7 +32,13 @@ data class SelectedCompanionTrack(
     val text: String,
     val language: String? = null,
     val parts: List<TimedTextPart> = emptyList()
-)
+) {
+    val hasAuthoredTiming: Boolean
+        get() = parts.any { it.sourceStartMs != null || it.sourceEndMs != null }
+
+    val hasTimedParts: Boolean
+        get() = parts.any { it.startMs != null && it.endMs != null }
+}
 
 enum class GroupBackgroundMode {
     NONE,
@@ -73,13 +79,19 @@ data class LyricLine(
     val inferredEnd: Boolean = false,
     val isTtml: Boolean = false,
     val parts: List<TimedTextPart> = emptyList(),
-    val hasExplicitWordTiming: Boolean = parts.any { it.startMs != null && it.text.isNotBlank() },
+    val hasExplicitWordTiming: Boolean = parts.any {
+        (it.sourceStartMs ?: it.sourceEndMs ?: it.startMs ?: it.endMs) != null && it.text.isNotBlank()
+    },
     val hasExplicitRuby: Boolean = parts.any { it.ruby.isNotEmpty() },
     val pronunciationTrack: SelectedCompanionTrack? = null,
     val translationTrack: SelectedCompanionTrack? = null
 ) {
     val isBackground: Boolean get() = role == VocalRole.BACKGROUND
     val isOpeningMetadata: Boolean get() = role == VocalRole.OPENING_METADATA
+    val hasAuthoredBodyTiming: Boolean
+        get() = parts.any { it.sourceStartMs != null || it.sourceEndMs != null }
+    val hasTimedBodyParts: Boolean
+        get() = parts.any { it.startMs != null && it.endMs != null }
     val pronunciation: String? get() = pronunciationTrack?.text
     val translation: String? get() = translationTrack?.text
     val words: List<LyricWord> get() = toDisplayWords()

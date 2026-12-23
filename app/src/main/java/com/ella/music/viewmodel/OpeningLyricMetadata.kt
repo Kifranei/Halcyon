@@ -1,10 +1,9 @@
 package com.ella.music.viewmodel
 
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.data.model.toTimedTextParts
 import com.ella.music.data.parser.hasCjk
 import java.io.File
 
@@ -51,7 +50,8 @@ internal fun renderOpeningLyricTemplate(template: String, song: Song): String {
 
 private val openingChunkRegex = Regex("""\S+\s*""")
 
-private fun openingLyricWords(text: String, endMs: Long): List<LyricWord> {
+private fun openingLyricParts(text: String, endMs: Long): List<TimedTextPart> {
+    if (text.isEmpty()) return emptyList()
     val chunks = mutableListOf<String>()
     openingChunkRegex.findAll(text).forEach { match ->
         val token = match.value
@@ -65,13 +65,36 @@ private fun openingLyricWords(text: String, endMs: Long): List<LyricWord> {
             chunks.add(token)
         }
     }
-    if (chunks.size <= 1) return listOf(LyricWord(text = text, startMs = 0L, endMs = endMs))
+    if (chunks.size <= 1) {
+        return listOf(
+            TimedTextPart(
+                from = 0,
+                until = text.length,
+                text = text,
+                sourceStartMs = null,
+                sourceEndMs = null,
+                startMs = 0L,
+                endMs = endMs
+            )
+        )
+    }
     val totalWeight = chunks.sumOf { it.length }.coerceAtLeast(1)
+    var charOffset = 0
     var cursor = 0L
     return chunks.map { chunk ->
+        val from = charOffset
+        charOffset += chunk.length
         val start = cursor
         cursor = start + endMs * chunk.length / totalWeight
-        LyricWord(text = chunk, startMs = start, endMs = cursor.coerceAtMost(endMs))
+        TimedTextPart(
+            from = from,
+            until = charOffset,
+            text = chunk,
+            sourceStartMs = null,
+            sourceEndMs = null,
+            startMs = start,
+            endMs = cursor.coerceAtMost(endMs)
+        )
     }
 }
 
@@ -86,7 +109,7 @@ internal fun List<LyricLine>.withOpeningMetadataLine(
     if (isEmpty()) {
         if (!fallbackWhenEmpty) return this
         val endMs = song.duration.coerceAtLeast(1L)
-        val parts = openingLyricWords(text, endMs).toTimedTextParts(preserveSourceTiming = false)
+        val parts = openingLyricParts(text, endMs)
         return listOf(
             LyricLine(
                 timeMs = 0L,
@@ -104,7 +127,7 @@ internal fun List<LyricLine>.withOpeningMetadataLine(
     val firstTimed = firstOrNull { it.hasTiming } ?: return this
     val firstStartMs = firstTimed.timeMs
     if (firstStartMs <= 0L) return this
-    val parts = openingLyricWords(text, firstStartMs).toTimedTextParts(preserveSourceTiming = false)
+    val parts = openingLyricParts(text, firstStartMs)
     val opening = LyricLine(
         timeMs = 0L,
         text = text,

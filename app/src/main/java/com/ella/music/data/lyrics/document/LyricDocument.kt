@@ -47,7 +47,7 @@ internal data class TextUnit(
     val startMs: Long? = null,
     val endMs: Long? = null,
     val rubies: List<RubyPart> = emptyList(),
-    val hasExplicitTiming: Boolean = startMs != null,
+    val hasExplicitTiming: Boolean = startMs != null || endMs != null,
     val isLineBreak: Boolean = false
 )
 
@@ -82,7 +82,7 @@ internal data class CompanionTrack(
         rawText ?: parts.joinToString("") { it.text }
 
     fun hasTimedParts(): Boolean =
-        parts.any { it.startMs != null }
+        parts.any { it.startMs != null || it.endMs != null }
 }
 
 internal data class Vocal(
@@ -103,7 +103,7 @@ internal data class Vocal(
     }
 
     fun hasExplicitWordTiming(): Boolean =
-        units.any { it.hasExplicitTiming && it.text.isNotBlank() }
+        units.any { (it.hasExplicitTiming || it.startMs != null || it.endMs != null) && it.text.isNotBlank() }
 
     fun hasRuby(): Boolean =
         units.any { it.rubies.isNotEmpty() }

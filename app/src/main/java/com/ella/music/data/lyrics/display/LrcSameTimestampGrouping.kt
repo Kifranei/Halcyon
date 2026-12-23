@@ -88,7 +88,7 @@ internal fun groupSameTimestampLrcEntries(entries: List<ProjectedLrcEntry>): Lis
 
             val mergedPronunciation = primary.pronunciationTrack ?: pronunciationEntry?.let { entry ->
                 val pronText = entry.line.text.cleanLyricText()
-                val pronParts = if (entry.line.hasExplicitWordTiming && entry.line.parts.isNotEmpty()) {
+                val pronParts = if (entry.line.hasAuthoredBodyTiming && entry.line.parts.isNotEmpty()) {
                     entry.line.parts
                 } else {
                     emptyList()
@@ -106,7 +106,7 @@ internal fun groupSameTimestampLrcEntries(entries: List<ProjectedLrcEntry>): Lis
                     SelectedCompanionTrack(
                         text = cleaned,
                         language = null,
-                        parts = if (entry.line.hasExplicitWordTiming && entry.line.parts.isNotEmpty()) {
+                        parts = if (entry.line.hasAuthoredBodyTiming && entry.line.parts.isNotEmpty()) {
                             entry.line.parts
                         } else {
                             emptyList()
