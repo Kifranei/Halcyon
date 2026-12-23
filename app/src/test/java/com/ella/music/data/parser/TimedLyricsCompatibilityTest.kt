@@ -58,8 +58,10 @@ class TimedLyricsCompatibilityTest {
     @Test fun qrcPreservesLiteralParenthesesAndUntimedClosingPunctuation() {
         val line = loadAndProjectLyrics("[0,600]版(0,100) ((100,100)试(200,100))").lyrics.single()
         assertEquals("版 (试)", line.text)
-        assertEquals("试)", line.words.last().text)
-        assertEquals(200L, line.words.last().startMs)
+        assertEquals(")", line.words.last().text)
+        assertNull(line.parts.last().sourceStartMs)
+        assertEquals(300L, line.words.last().startMs)
+        assertEquals(200L, line.words.first { it.text == "试" }.startMs)
         assertEquals(600L, line.endMs)
         assertWordRendererAccepts(line)
     }

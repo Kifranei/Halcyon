@@ -364,6 +364,7 @@ private fun buildAlignedSourceParts(
         var emittedVisible = false
         var lastWasSpace = false
         var lastVisibleText = ""
+        var pendingSyntheticSpace = false
 
         normalized.forEachIndexed { i, rawText ->
             val piece = rawPieces[i]
@@ -379,7 +380,7 @@ private fun buildAlignedSourceParts(
                 pieceText = pieceText.trimStart(' ')
             }
 
-            // Synthetic inter-word space for adjacent untrimmed Latin TTML spans without whitespace.
+            // Synthetic inter-word space for adjacent untrimmed Latin spans without whitespace.
             if (insertLatinSpaces &&
                 emittedVisible &&
                 !lastWasSpace &&
@@ -389,13 +390,12 @@ private fun buildAlignedSourceParts(
                 !pieceText.startsWith('-') &&
                 unit != null
             ) {
-                if (parts.isNotEmpty()) {
-                    val prev = parts.removeAt(parts.lastIndex)
-                    val newPrevText = prev.text + " "
-                    parts += prev.copy(until = prev.until + 1, text = newPrevText)
-                    textBuilder.append(' ')
-                    lastWasSpace = true
-                }
+                pendingSyntheticSpace = true
+            }
+
+            if (pendingSyntheticSpace && pieceText.isNotEmpty() && !pieceText.startsWith(' ')) {
+                pieceText = " $pieceText"
+                pendingSyntheticSpace = false
             }
 
             val hasRuby = unit != null && unit.rubies.isNotEmpty()
@@ -670,12 +670,20 @@ private fun projectLrcVocals(
             if (!document.isPlainTextFallback && !includeUntimed && rawStart == null) return null
             val rawEnd = vocal.endMs ?: if (!isBackground) rawLineEnd else null
             val hasExplicitWords = vocal.hasExplicitWordTiming()
+            val lrcTimedUnitCount = vocal.units.count { !it.isLineBreak && it.startMs != null && it.text.isNotEmpty() }
+            val lrcInsertLatinSpaces = hasExplicitWords &&
+                !document.isPlainTextFallback &&
+                cleanedText.isNotBlank() &&
+                !cleanedText.contains(' ') &&
+                !cleanedText.hasCjk() &&
+                lrcTimedUnitCount > 1
             val (alignedText, rawParts) = if (hasExplicitWords && !document.isPlainTextFallback) {
                 buildAlignedSourceParts(
                     vocal = vocal,
                     stripBackgroundParens = false,
                     fileOffsetMs = fileOffsetMs,
                     isPlainTextFallback = false,
+                    insertLatinSpaces = lrcInsertLatinSpaces,
                     collapseWhitespace = true
                 )
             } else {

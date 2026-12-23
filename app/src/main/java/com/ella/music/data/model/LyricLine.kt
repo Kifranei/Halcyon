@@ -118,20 +118,33 @@ fun LyricLine.toDisplayWords(): List<LyricWord> {
     if (!hasExplicitWordTiming && !isOpeningMetadata) return emptyList()
     val timed = parts.filter { it.startMs != null && it.text.isNotEmpty() }
     if (timed.isEmpty()) return emptyList()
-    return timed.mapIndexed { index, part ->
+    val words = ArrayList<LyricWord>(timed.size)
+    var pendingSpace = ""
+    timed.forEachIndexed { index, part ->
+        if (part.text.isBlank()) {
+            pendingSpace += part.text
+            return@forEachIndexed
+        }
         val start = part.startMs!!
-        val nextStart = timed.getOrNull(index + 1)?.startMs
+        val nextStart = timed.drop(index + 1).firstOrNull { it.text.isNotBlank() }?.startMs
         val end = part.endMs
             ?: nextStart?.takeIf { it > start }
             ?: endMs.takeIf { it > start }
             ?: start
-        LyricWord(
-            text = part.text,
+        val text = pendingSpace + part.text
+        pendingSpace = ""
+        words += LyricWord(
+            text = text,
             startMs = start,
             endMs = end.coerceAtLeast(start),
             ruby = part.ruby
         )
     }
+    if (pendingSpace.isNotEmpty() && words.isNotEmpty()) {
+        val last = words.removeAt(words.lastIndex)
+        words += last.copy(text = last.text + pendingSpace)
+    }
+    return words
 }
 
 fun SelectedCompanionTrack.toDisplayWords(fallbackEndMs: Long? = null): List<LyricWord> {

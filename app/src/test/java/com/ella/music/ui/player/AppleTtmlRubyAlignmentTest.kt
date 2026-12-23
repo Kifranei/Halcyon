@@ -113,18 +113,18 @@ class AppleTtmlRubyAlignmentTest {
                 assertTrue(rubySpansAlignWithWords(words, line.pronunciationWords))
             }
             assertEquals(
-                listOf(16291L, 16340L, 16340L, 16730L, 16861L, 16861L, 17389L, 17450L, 17450L, 17790L, 17866L),
+                listOf(16291L, 16340L, 16730L, 16861L, 17389L, 17450L, 17790L, 17866L),
                 lines[0].words.map { it.endMs }
             )
             assertEquals(
-                listOf("ライ", "", "", "ライ", "", "", "ライ", "", "", "ライ", ""),
+                listOf("ライ", "", "ライ", "", "ライ", "", "ライ", ""),
                 rubiesForTimedWords(lines[0].words, lines[0].pronunciationWords, lines[0].pronunciation.orEmpty())
             )
             assertEquals(
-                listOf("ワイ", "", "", "ワイ", "", "", "ワイ", "", "", "ワイ", ""),
+                listOf("ワイ", "", "ワイ", "", "ワイ", "", "ワイ", ""),
                 rubiesForTimedWords(lines[1].words, lines[1].pronunciationWords, lines[1].pronunciation.orEmpty())
             )
-            assertEquals(listOf("あい", "まい", "", "", "マイ", "", "", "マイン"),
+            assertEquals(listOf("あい", "まい", "", "マイ", "", "マイン"),
                 rubiesForTimedWords(lines[2].words, lines[2].pronunciationWords, ""))
         }
     }
