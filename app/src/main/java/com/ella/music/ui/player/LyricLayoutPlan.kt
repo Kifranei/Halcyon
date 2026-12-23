@@ -166,6 +166,12 @@ internal class ComposeLyricTextMeasurer(
     }
 }
 
+private data class PlacedPronSource(
+    val text: String,
+    val startMs: Long?,
+    val endMs: Long?
+)
+
 internal object LyricLayoutEngine {
     /**
      * Computes balanced visual row strings for static multi-line lyrics so each row is rendered
@@ -294,17 +300,19 @@ internal object LyricLayoutEngine {
             val matched = alignedInlinePron?.getOrNull(index).orEmpty()
             if (matched.isNotEmpty()) {
                 matched.map { word ->
-                    word to measurer.measureRun(word.text, rubyMeasuredStyle)
+                    PlacedPronSource(word.text, word.startMs, word.endMs) to measurer.measureRun(word.text, rubyMeasuredStyle)
                 }
             } else {
                 val fallbackText = fallbackInlineRubies?.getOrNull(index).orEmpty()
                 if (fallbackText.isNotBlank()) {
-                    val synth = com.ella.music.data.model.LyricWord(
-                        text = fallbackText,
-                        startMs = part.startMs ?: line.timeMs,
-                        endMs = part.endMs ?: line.endMs
+                    // Keep fallback inline pronunciation untimed so faux-word-timing controls it.
+                    listOf(
+                        PlacedPronSource(
+                            text = fallbackText,
+                            startMs = null,
+                            endMs = null
+                        ) to measurer.measureRun(fallbackText, rubyMeasuredStyle)
                     )
-                    listOf(synth to measurer.measureRun(fallbackText, rubyMeasuredStyle))
                 } else {
                     emptyList()
                 }
@@ -522,14 +530,22 @@ internal object LyricLayoutEngine {
         val pronStatic = mutableListOf<Rect>()
 
         layout.blocks.forEachIndexed { blockIndex, block ->
-            val startMs = block.startMs ?: fauxParts.getOrNull(block.partIndex)?.startMs
-            val endMs = block.endMs ?: fauxParts.getOrNull(block.partIndex)?.endMs
-            if (startMs != null && endMs != null && endMs > startMs) {
+            val bodyStart = when {
+                line.hasExplicitWordTiming -> block.startMs
+                fauxWordTimingEnabled && line.hasTiming -> block.startMs ?: fauxParts.getOrNull(block.partIndex)?.startMs ?: line.timeMs
+                else -> null
+            }
+            val bodyEnd = when {
+                line.hasExplicitWordTiming -> block.endMs
+                fauxWordTimingEnabled && line.hasTiming -> block.endMs ?: fauxParts.getOrNull(block.partIndex)?.endMs ?: line.endMs
+                else -> null
+            }
+            if (bodyStart != null && bodyEnd != null && bodyEnd >= bodyStart) {
                 bodySegments += SweepSegment(
                     bounds = block.bounds,
                     rtl = block.isRtl,
-                    fromMs = startMs.toDouble(),
-                    untilMs = endMs.toDouble(),
+                    fromMs = bodyStart.toDouble(),
+                    untilMs = bodyEnd.toDouble(),
                     blockIndex = blockIndex,
                     rowIndex = block.rowIndex
                 )
@@ -537,37 +553,89 @@ internal object LyricLayoutEngine {
                 bodyStatic += block.bounds
             }
 
-            block.rubyRuns.forEach { ruby ->
-                val rStart = ruby.startMs ?: startMs
-                val rEnd = ruby.endMs ?: endMs
-                if (rStart != null && rEnd != null && rEnd > rStart) {
-                    rubySegments += SweepSegment(
-                        bounds = ruby.bounds,
-                        rtl = ruby.isRtl,
-                        fromMs = rStart.toDouble(),
-                        untilMs = rEnd.toDouble(),
-                        blockIndex = blockIndex,
-                        rowIndex = block.rowIndex
-                    )
+            // Ruby group is checked independently from the body:
+            // - Any authored timing in this word's Ruby group -> keep real times regardless of faux toggle.
+            // - Completely untimed Ruby group -> static when faux is OFF, evenly split over owning word when ON.
+            val rubyHasAnyTiming = block.rubyRuns.any { it.startMs != null || it.endMs != null }
+            if (block.rubyRuns.isNotEmpty()) {
+                if (rubyHasAnyTiming) {
+                    block.rubyRuns.forEachIndexed { runIdx, ruby ->
+                        val rStart = ruby.startMs
+                        val rEnd = ruby.endMs
+                        if (rStart != null && rEnd != null && rEnd >= rStart) {
+                            rubySegments += SweepSegment(
+                                bounds = ruby.bounds,
+                                rtl = ruby.isRtl,
+                                fromMs = rStart.toDouble(),
+                                untilMs = rEnd.toDouble(),
+                                blockIndex = blockIndex,
+                                rowIndex = block.rowIndex,
+                                runIndex = runIdx
+                            )
+                        } else {
+                            rubyStatic += ruby.bounds
+                        }
+                    }
+                } else if (fauxWordTimingEnabled && bodyStart != null && bodyEnd != null && bodyEnd >= bodyStart) {
+                    val count = block.rubyRuns.size
+                    val span = (bodyEnd - bodyStart).coerceAtLeast(0L)
+                    block.rubyRuns.forEachIndexed { runIdx, ruby ->
+                        val rStart = bodyStart + (span * runIdx) / count
+                        val rEnd = if (runIdx == count - 1) bodyEnd else bodyStart + (span * (runIdx + 1)) / count
+                        rubySegments += SweepSegment(
+                            bounds = ruby.bounds,
+                            rtl = ruby.isRtl,
+                            fromMs = rStart.toDouble(),
+                            untilMs = rEnd.coerceAtLeast(rStart).toDouble(),
+                            blockIndex = blockIndex,
+                            rowIndex = block.rowIndex,
+                            runIndex = runIdx
+                        )
+                    }
                 } else {
-                    rubyStatic += ruby.bounds
+                    block.rubyRuns.forEach { rubyStatic += it.bounds }
                 }
             }
 
-            block.inlinePronunciationRuns.forEach { pron ->
-                val pStart = pron.startMs ?: startMs
-                val pEnd = pron.endMs ?: endMs
-                if (pStart != null && pEnd != null && pEnd > pStart) {
-                    pronSegments += SweepSegment(
-                        bounds = pron.bounds,
-                        rtl = pron.isRtl,
-                        fromMs = pStart.toDouble(),
-                        untilMs = pEnd.toDouble(),
-                        blockIndex = blockIndex,
-                        rowIndex = block.rowIndex
-                    )
+            // Inline pronunciation group is checked independently from the body as well.
+            val pronHasAnyTiming = block.inlinePronunciationRuns.any { it.startMs != null || it.endMs != null }
+            if (block.inlinePronunciationRuns.isNotEmpty()) {
+                if (pronHasAnyTiming) {
+                    block.inlinePronunciationRuns.forEachIndexed { runIdx, pron ->
+                        val pStart = pron.startMs
+                        val pEnd = pron.endMs
+                        if (pStart != null && pEnd != null && pEnd >= pStart) {
+                            pronSegments += SweepSegment(
+                                bounds = pron.bounds,
+                                rtl = pron.isRtl,
+                                fromMs = pStart.toDouble(),
+                                untilMs = pEnd.toDouble(),
+                                blockIndex = blockIndex,
+                                rowIndex = block.rowIndex,
+                                runIndex = runIdx
+                            )
+                        } else {
+                            pronStatic += pron.bounds
+                        }
+                    }
+                } else if (fauxWordTimingEnabled && bodyStart != null && bodyEnd != null && bodyEnd >= bodyStart) {
+                    val count = block.inlinePronunciationRuns.size
+                    val span = (bodyEnd - bodyStart).coerceAtLeast(0L)
+                    block.inlinePronunciationRuns.forEachIndexed { runIdx, pron ->
+                        val pStart = bodyStart + (span * runIdx) / count
+                        val pEnd = if (runIdx == count - 1) bodyEnd else bodyStart + (span * (runIdx + 1)) / count
+                        pronSegments += SweepSegment(
+                            bounds = pron.bounds,
+                            rtl = pron.isRtl,
+                            fromMs = pStart.toDouble(),
+                            untilMs = pEnd.coerceAtLeast(pStart).toDouble(),
+                            blockIndex = blockIndex,
+                            rowIndex = block.rowIndex,
+                            runIndex = runIdx
+                        )
+                    }
                 } else {
-                    pronStatic += pron.bounds
+                    block.inlinePronunciationRuns.forEach { pronStatic += it.bounds }
                 }
             }
         }

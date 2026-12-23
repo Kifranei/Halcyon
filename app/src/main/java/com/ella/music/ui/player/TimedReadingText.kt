@@ -77,6 +77,35 @@ internal fun readingSpans(text: String, words: List<LyricWord>): List<ReadingSpa
     return result
 }
 
+internal fun readingSpansFromParts(
+    text: String,
+    parts: List<com.ella.music.data.model.TimedTextPart>
+): List<ReadingSpan> {
+    var cursor = 0
+    var previousStart = Long.MIN_VALUE
+    val result = mutableListOf<ReadingSpan>()
+    for (part in parts) {
+        val token = part.text.trim()
+        while (cursor < text.length && text[cursor].isWhitespace()) cursor++
+        if (token.isEmpty()) continue
+        val pStart = part.startMs
+        val pEnd = part.endMs
+        val validTimed = pStart != null && pEnd != null && pEnd >= pStart
+        if (!text.regionMatches(cursor, token, 0, token.length) ||
+            (validTimed && pStart < previousStart)
+        ) {
+            return emptyList()
+        }
+        val start = cursor
+        cursor += token.length
+        if (validTimed) {
+            previousStart = pStart
+            result += ReadingSpan(start, cursor, pStart, pEnd)
+        }
+    }
+    return result
+}
+
 /** Preserve the original shaping and wrapping; only the draw mask follows the clock. */
 @Composable
 internal fun TimedReadingText(
@@ -87,26 +116,35 @@ internal fun TimedReadingText(
     style: TextStyle,
     unsungAlpha: Float,
     modifier: Modifier = Modifier,
-    singleLine: Boolean = true
+    singleLine: Boolean = true,
+    progressProvider: ((Long) -> Float)? = null,
+    timedParts: List<com.ella.music.data.model.TimedTextPart> = emptyList()
 ) {
-    val spans = remember(text, words) { readingSpans(text, words) }
+    val spans = remember(text, words, timedParts) {
+        if (timedParts.any { it.startMs != null && it.endMs != null }) {
+            readingSpansFromParts(text, timedParts)
+        } else {
+            readingSpans(text, words)
+        }
+    }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     var track by remember(text, spans) { mutableStateOf<SweepTrack?>(null) }
     val clampedUnsung = unsungAlpha.coerceIn(0f, 1f)
+    val hasDynamicProgress = spans.isNotEmpty() || progressProvider != null
     // When timed reading spans exist and the row is inactive, keep the dimmed color instead of
     // dropping the sweep mask and flashing full-bright style.color during exit transitions.
-    val effectiveStyle = if (!active && spans.isNotEmpty()) {
+    val effectiveStyle = if (!active && hasDynamicProgress) {
         style.copy(color = style.color.copy(alpha = style.color.alpha * clampedUnsung))
     } else {
         style
     }
-    val sweep = if (!active || spans.isEmpty()) Modifier else Modifier.drawWithCache {
+    val sweep = if (!active || !hasDynamicProgress) Modifier else Modifier.drawWithCache {
         val path = Path()
         onDrawWithContent {
             val result = layout
             val trajectory = track
             val now = position.value
-            if (result == null || trajectory == null) {
+            if (result == null) {
                 drawContent()
                 return@onDrawWithContent
             }
@@ -115,15 +153,49 @@ internal fun TimedReadingText(
                 return@onDrawWithContent
             }
             path.reset()
-            trajectory.staticBounds.forEach { path.addRect(it) }
-            trajectory.segments.forEach { segment ->
-                val fraction = segment.fraction(now)
-                if (fraction > 0f) {
-                    val rect = segment.bounds
-                    val x = if (segment.rtl) rect.right - rect.width * fraction else rect.left + rect.width * fraction
-                    path.addRect(Rect(if (segment.rtl) x else rect.left, rect.top,
-                        if (segment.rtl) rect.right else x, rect.bottom))
+            if (spans.isNotEmpty() && trajectory != null) {
+                trajectory.staticBounds.forEach { path.addRect(it) }
+                trajectory.segments.forEach { segment ->
+                    val fraction = segment.fraction(now)
+                    if (fraction > 0f) {
+                        val rect = segment.bounds
+                        val x = if (segment.rtl) rect.right - rect.width * fraction else rect.left + rect.width * fraction
+                        path.addRect(Rect(if (segment.rtl) x else rect.left, rect.top,
+                            if (segment.rtl) rect.right else x, rect.bottom))
+                    }
                 }
+            } else if (progressProvider != null) {
+                val frac = progressProvider(now).coerceIn(0f, 1f)
+                if (frac >= 1f) {
+                    drawContent()
+                    return@onDrawWithContent
+                }
+                if (frac > 0f) {
+                    var totalWidth = 0f
+                    for (lineIdx in 0 until result.lineCount) {
+                        totalWidth += (result.getLineRight(lineIdx) - result.getLineLeft(lineIdx)).coerceAtLeast(0f)
+                    }
+                    var remaining = totalWidth * frac
+                    for (lineIdx in 0 until result.lineCount) {
+                        if (remaining <= 0f) break
+                        val left = result.getLineLeft(lineIdx)
+                        val right = result.getLineRight(lineIdx)
+                        val top = result.getLineTop(lineIdx)
+                        val bottom = result.getLineBottom(lineIdx)
+                        val lineW = (right - left).coerceAtLeast(0f)
+                        val fillW = remaining.coerceAtMost(lineW)
+                        val isLineRtl = result.getParagraphDirection(result.getLineStart(lineIdx)) == ResolvedTextDirection.Rtl
+                        if (isLineRtl) {
+                            path.addRect(Rect(right - fillW, top, right, bottom))
+                        } else {
+                            path.addRect(Rect(left, top, left + fillW, bottom))
+                        }
+                        remaining -= fillW
+                    }
+                }
+            } else {
+                drawContent()
+                return@onDrawWithContent
             }
             clipPath(path) { this@onDrawWithContent.drawContent() }
             clipPath(path, ClipOp.Difference) { drawText(result, alpha = clampedUnsung) }

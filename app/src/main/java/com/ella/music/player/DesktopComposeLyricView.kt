@@ -488,6 +488,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                     mergeInlineSecondary = statusBarMode && statusBarMergeSecondary,
                     statusBarMarquee = statusBarMode,
                     secondaryAlpha = if (statusBarMode) statusBarSecondaryOpacity / 100f else 0.74f,
+                    fauxWordTimingOverride = fauxWordTimingEnabled,
                     modifier = (if (compactLayout && !statusBarMode) {
                         Modifier.wrapContentWidth()
                     } else {

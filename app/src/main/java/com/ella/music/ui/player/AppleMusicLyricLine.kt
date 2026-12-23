@@ -128,6 +128,7 @@ internal fun AppleMusicSingleLyricLine(
     primaryGlowRadius: Float = 0f,
     currentPositionState: State<Long>? = null,
     companionBackground: LyricLine? = null,
+    fauxWordTimingOverride: Boolean? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -140,8 +141,9 @@ internal fun AppleMusicSingleLyricLine(
         .collectAsState(initial = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS)
     val pronunciationAligned by remember(settings) { settings.lyricPronunciationWordAligned }
         .collectAsState(initial = resident?.pronunciationWordAligned ?: false)
-    val fauxWordTimingEnabled by remember(settings) { settings.playerLyricFauxWordTiming }
+    val storedFauxWordTimingEnabled by remember(settings) { settings.playerLyricFauxWordTiming }
         .collectAsState(initial = resident?.fauxWordTiming ?: false)
+    val fauxWordTimingEnabled = fauxWordTimingOverride ?: storedFauxWordTimingEnabled
     val backgroundTextSizeSp = rememberResolvedBackgroundTextSizeSp(
         fontScale = fontScale,
         fallbackSecondarySp = secondaryTextSizeSp * secondaryFontScale
@@ -618,6 +620,7 @@ internal fun AppleMusicLyricLine(
                     .padding(top = if (abovePrimary) 0.dp else 4.dp, bottom = if (abovePrimary) 4.dp else 0.dp)
             ) {
                 if (bgShowPronAbove) {
+                    val bgPronFollowBody = bgPronWords.isEmpty() && simulateReading && bgPronunciation.isNotBlank()
                     TimedReadingText(
                         text = bgPronunciation,
                         words = bgPronWords,
@@ -626,6 +629,8 @@ internal fun AppleMusicLyricLine(
                         unsungAlpha = readingAlpha,
                         style = bgAuxTextStyle,
                         singleLine = singleLine,
+                        progressProvider = if (bgPronFollowBody) { clock -> vocalBodySungCharFraction(bgLine, clock) } else null,
+                        timedParts = bgLine.pronunciationTrack?.parts.orEmpty(),
                         modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
                     )
                 }
@@ -656,9 +661,12 @@ internal fun AppleMusicLyricLine(
                     onCanvasPositioned = { coords -> bgHitState.canvasCoords = coords },
                     renderStyle = resolvedRenderStyle,
                     isOpeningMetadata = bgLine.isOpeningMetadata,
+                    sourceParts = if (bgLine.hasExplicitWordTiming || bgLine.hasExplicitRuby || bgLine.isOpeningMetadata) bgLine.parts else emptyList(),
+                    sourceHasExplicitWordTiming = bgLine.hasExplicitWordTiming || bgLine.isOpeningMetadata,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (bgShowPronBelow) {
+                    val bgPronFollowBody = bgPronWords.isEmpty() && simulateReading && bgPronunciation.isNotBlank()
                     TimedReadingText(
                         text = bgPronunciation,
                         words = bgPronWords,
@@ -667,6 +675,8 @@ internal fun AppleMusicLyricLine(
                         unsungAlpha = readingAlpha,
                         style = bgAuxTextStyle,
                         singleLine = singleLine,
+                        progressProvider = if (bgPronFollowBody) { clock -> vocalBodySungCharFraction(bgLine, clock) } else null,
+                        timedParts = bgLine.pronunciationTrack?.parts.orEmpty(),
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                     )
                 }
@@ -725,10 +735,12 @@ internal fun AppleMusicLyricLine(
         }
         val effectivePrimaryActive = if (isBackgroundOnlyLine) backgroundActive else primaryActive
         val pronunciation = line.pronunciation.orEmpty()
-        val drawPronunciationWords = remember(line, linePronWords, simulateReading) {
-            linePronWords.ifEmpty {
-                if (simulateReading && pronunciation.isNotBlank() && line.endMs > line.timeMs)
-                    listOf(LyricWord(pronunciation, line.timeMs, line.endMs)) else emptyList()
+        val drawPronunciationWords = linePronWords
+        val pronProgressProvider: ((Long) -> Float)? = remember(line, linePronWords, simulateReading, pronunciation) {
+            if (linePronWords.isEmpty() && simulateReading && pronunciation.isNotBlank()) {
+                { clock -> vocalBodySungCharFraction(line, clock) }
+            } else {
+                null
             }
         }
         val pronPlacement = resolvePronunciationPlacement(
@@ -748,6 +760,8 @@ internal fun AppleMusicLyricLine(
                 unsungAlpha = readingAlpha,
                 style = effectiveSecondaryStyle,
                 singleLine = singleLine,
+                progressProvider = pronProgressProvider,
+                timedParts = line.pronunciationTrack?.parts.orEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = true))
@@ -855,6 +869,12 @@ internal fun AppleMusicLyricLine(
                 },
                 renderStyle = resolvedRenderStyle,
                 isOpeningMetadata = line.isOpeningMetadata,
+                sourceParts = if (
+                    primaryWords === lineDisplayWords &&
+                    !(inlineRuby && !line.hasExplicitRuby && (lineDisplayWords.isNotEmpty() || linePronWords.isNotEmpty())) &&
+                    (line.hasExplicitWordTiming || line.hasExplicitRuby || line.isOpeningMetadata)
+                ) line.parts else emptyList(),
+                sourceHasExplicitWordTiming = if (primaryWords === lineDisplayWords) (line.hasExplicitWordTiming || line.isOpeningMetadata) else primaryWords.isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onGloballyPositioned { coords ->
@@ -871,6 +891,8 @@ internal fun AppleMusicLyricLine(
                 unsungAlpha = readingAlpha,
                 style = effectiveSecondaryStyle,
                 singleLine = singleLine,
+                progressProvider = pronProgressProvider,
+                timedParts = line.pronunciationTrack?.parts.orEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = false))

@@ -156,6 +156,8 @@ internal fun TimedLyricText(
     onCanvasPositioned: ((androidx.compose.ui.layout.LayoutCoordinates) -> Unit)? = null,
     renderStyle: LyricRenderStyle? = null,
     isOpeningMetadata: Boolean = false,
+    sourceParts: List<TimedTextPart> = emptyList(),
+    sourceHasExplicitWordTiming: Boolean? = null,
     modifier: Modifier = Modifier
 ) {
     val sourceWords = remember(text, words, splitRubyByCharacter, pronunciationWords) {
@@ -187,16 +189,19 @@ internal fun TimedLyricText(
         ComposeLyricTextMeasurer(textMeasurer, measureStyle, rubyStyle)
     }
 
-    val hasExplicitRuby = remember(sourceWords, explicitRubySegments) {
-        sourceWords.any { it.ruby.isNotEmpty() } || explicitRubySegments.any { it.ruby.isNotEmpty() }
+    val hasExplicitRuby = remember(sourceWords, sourceParts, explicitRubySegments) {
+        sourceWords.any { it.ruby.isNotEmpty() } ||
+            sourceParts.any { it.ruby.isNotEmpty() } ||
+            explicitRubySegments.any { it.ruby.isNotEmpty() }
     }
     val hasStaticExplicitRuby = sourceWords.isEmpty() && showRuby && rubyStyle != null &&
-        explicitRubySegments.any { it.ruby.isNotEmpty() } &&
+        (sourceParts.any { it.ruby.isNotEmpty() } || explicitRubySegments.any { it.ruby.isNotEmpty() }) &&
         !(singleLine && (wordFocusScroll || lineProgressScroll))
+    val useUnifiedPlan = sourceParts.isNotEmpty() || sourceWords.isNotEmpty() || hasStaticExplicitRuby
     val positionState = positionClock ?: rememberUpdatedState(positionMs)
 
     // Pure untimed text with no explicit Ruby: render shaped whole-row static text via LyricLayoutEngine.layoutStaticRows.
-    if (sourceWords.isEmpty() && !hasStaticExplicitRuby) {
+    if (!useUnifiedPlan) {
         if (singleLine && wordFocusScroll) {
             WordFocusScrollViewport(
                 positionMs = positionState,
@@ -361,10 +366,12 @@ internal fun TimedLyricText(
     val unsungDimAlpha = unsungAlpha?.coerceIn(0f, 1f) ?: (sharedUnsungOpacity / 100f)
 
     val planLine = remember(
-        text, sourceWords, explicitRubySegments, lineStartMs, lineEndMs,
+        text, sourceWords, sourceParts, sourceHasExplicitWordTiming, explicitRubySegments, lineStartMs, lineEndMs,
         pronunciation, pronunciationWords, hasExplicitRuby, isOpeningMetadata
     ) {
-        val parts = if (sourceWords.isNotEmpty()) {
+        val parts = if (sourceParts.isNotEmpty()) {
+            sourceParts
+        } else if (sourceWords.isNotEmpty()) {
             var cursor = 0
             sourceWords.map { w ->
                 val start = cursor
@@ -410,7 +417,7 @@ internal fun TimedLyricText(
             endMs = lineEndMs,
             text = text,
             parts = parts,
-            hasExplicitWordTiming = sourceWords.isNotEmpty(),
+            hasExplicitWordTiming = sourceHasExplicitWordTiming ?: sourceWords.isNotEmpty(),
             pronunciationTrack = pronTrack,
             role = if (isOpeningMetadata) VocalRole.OPENING_METADATA else VocalRole.PRIMARY
         )
@@ -634,16 +641,22 @@ private fun VocalPlanCanvas(
         }
     }
     val rubySegsByBlock = remember(sweepPlan, blockCount) {
-        Array<MutableList<SweepSegment>>(blockCount) { mutableListOf() }.also { arr ->
-            sweepPlan.ruby?.segments?.forEach { seg ->
-                if (seg.blockIndex in 0 until blockCount) arr[seg.blockIndex].add(seg)
+        Array<HashMap<Int, SweepSegment>>(blockCount) { HashMap() }.also { arr ->
+            sweepPlan.ruby?.segments?.forEachIndexed { fallbackIdx, seg ->
+                if (seg.blockIndex in 0 until blockCount) {
+                    val key = if (seg.runIndex >= 0) seg.runIndex else fallbackIdx
+                    arr[seg.blockIndex][key] = seg
+                }
             }
         }
     }
     val pronSegsByBlock = remember(sweepPlan, blockCount) {
-        Array<MutableList<SweepSegment>>(blockCount) { mutableListOf() }.also { arr ->
-            sweepPlan.pronunciation?.segments?.forEach { seg ->
-                if (seg.blockIndex in 0 until blockCount) arr[seg.blockIndex].add(seg)
+        Array<HashMap<Int, SweepSegment>>(blockCount) { HashMap() }.also { arr ->
+            sweepPlan.pronunciation?.segments?.forEachIndexed { fallbackIdx, seg ->
+                if (seg.blockIndex in 0 until blockCount) {
+                    val key = if (seg.runIndex >= 0) seg.runIndex else fallbackIdx
+                    arr[seg.blockIndex][key] = seg
+                }
             }
         }
     }
@@ -675,13 +688,11 @@ private fun VocalPlanCanvas(
                     val bodySeg = bodySegByBlock[blockIndex]
                     val startMs = block.startMs
                     val endMs = block.endMs
-                    val isUntimedBlock = startMs == null || endMs == null
+                    val isUntimedBlock = bodySeg == null
                     val progress = when {
                         isUntimedBlock -> 1f
                         !active || clock == Long.MIN_VALUE -> 0f
-                        bodySeg != null -> bodySeg.fraction(clock)
-                        endMs == startMs -> if (clock >= startMs) 1f else 0f
-                        else -> ((clock - startMs).toFloat() / (endMs - startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                        else -> bodySeg.fraction(clock)
                     }
 
                     val sustainEndMs = block.sustainEndMs
@@ -945,19 +956,15 @@ private fun VocalPlanCanvas(
                         // Draw explicit Ruby runs & inline pronunciation runs (lifting together with owning word)
                         fun drawAnnotationRuns(
                             runs: List<PlacedAnnotationRun>,
-                            segs: List<SweepSegment>
+                            segsByRun: Map<Int, SweepSegment>
                         ) {
                             runs.forEachIndexed { runIdx, run ->
                                 val runLayout = run.layoutResult ?: return@forEachIndexed
-                                val seg = segs.getOrNull(runIdx)
-                                val runUntimed = seg == null && run.startMs == null && isUntimedBlock
+                                val seg = segsByRun[runIdx]
                                 val frac = when {
-                                    runUntimed -> 1f
+                                    seg == null -> 1f
                                     !active || clock == Long.MIN_VALUE -> 0f
-                                    seg != null -> seg.fraction(clock)
-                                    run.startMs != null && run.endMs != null && run.endMs > run.startMs ->
-                                        ((clock - run.startMs).toFloat() / (run.endMs - run.startMs)).coerceIn(0f, 1f)
-                                    else -> progress
+                                    else -> seg.fraction(clock)
                                 }
                                 withTransform({ translate(left = run.bounds.left, top = run.bounds.top) }) {
                                     val rw = runLayout.size.width.toFloat()
@@ -1943,7 +1950,7 @@ private fun Char.isAppleMusicLatinLetter(): Boolean = this in 'a'..'z' || this i
  */
 internal fun lyricUnitBreakAllowedBefore(texts: List<String>): BooleanArray =
     BooleanArray(texts.size) { index ->
-        index == 0 || ((!continuesLatinWord(texts[index - 1], texts[index])) &&
+        index == 0 || (texts[index].isNotBlank() && (!continuesLatinWord(texts[index - 1], texts[index])) &&
             (texts[index].firstOrNull() ?: ' ' ) !in "，。！？、；：,.!?;:)]}）】」』" &&
             (texts[index - 1].lastOrNull() ?: ' ' ) !in "([{（【「『")
     }

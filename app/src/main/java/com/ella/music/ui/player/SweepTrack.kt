@@ -11,7 +11,8 @@ internal data class SweepSegment(
     val fromMs: Double,
     val untilMs: Double,
     val blockIndex: Int = -1,
-    val rowIndex: Int = 0
+    val rowIndex: Int = 0,
+    val runIndex: Int = -1
 ) {
     fun fraction(nowMs: Long): Float = if (untilMs <= fromMs) {
         if (nowMs >= untilMs) 1f else 0f
