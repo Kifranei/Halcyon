@@ -76,7 +76,11 @@ export class LyricTimeline {
 }
 
 export function sweepFractions(fromMs, untilMs, nowMs, widths) {
-  if (!Number.isFinite(fromMs) || !Number.isFinite(untilMs) || untilMs <= fromMs) return widths.map(() => null);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(untilMs) || untilMs < fromMs) return widths.map(() => null);
+  if (untilMs === fromMs) {
+    const lit = nowMs >= fromMs ? 1 : 0;
+    return widths.map(() => lit);
+  }
   const distance = widths.reduce((a, b) => a + Math.max(0, b), 0) || 1;
   const traveled = Math.max(0, Math.min(1, (nowMs - fromMs) / (untilMs - fromMs))) * distance;
   let before = 0;

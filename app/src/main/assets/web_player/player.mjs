@@ -442,7 +442,7 @@ function appendTimedText(parent, text, parts, vocalIndex) {
   if (!Array.isArray(parts) || !parts.length) { parent.textContent = text || ''; return; }
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   for (const part of parts) {
-    const hasValidTiming = Number.isFinite(part.startMs) && Number.isFinite(part.endMs) && part.endMs > part.startMs;
+    const hasValidTiming = Number.isFinite(part.startMs) && Number.isFinite(part.endMs) && part.endMs >= part.startMs;
     const holder = document.createElement(part.ruby?.length ? 'ruby' : 'span');
     holder.className = 'lyric-unit';
     const base = document.createElement('span');

@@ -302,52 +302,171 @@ private fun buildSelectedCompanionTrack(
     )
 }
 
-private data class ExtractedTimedWord(
-    val text: String,
-    val sourceStartMs: Long?,
-    val sourceEndMs: Long?,
-    val displayStartMs: Long,
-    val displayEndMs: Long,
-    val ruby: List<LyricRubyPart> = emptyList()
-) {
-    fun toLyricWord(): LyricWord = LyricWord(
-        text = text,
-        startMs = displayStartMs,
-        endMs = displayEndMs.coerceAtLeast(displayStartMs),
-        ruby = ruby
-    )
-}
-
-private fun buildTimedPartsFromExtractedWords(
-    words: List<ExtractedTimedWord>,
+private fun buildAlignedSourceParts(
+    vocal: Vocal,
+    stripBackgroundParens: Boolean,
     fileOffsetMs: Long,
-    isPlainTextFallback: Boolean
-): List<TimedTextPart> {
-    var offset = 0
-    return words.map { word ->
-        val from = offset
-        offset += word.text.length
-        val rawStart = if (isPlainTextFallback) null else word.sourceStartMs
-        val rawEnd = if (isPlainTextFallback) null else word.sourceEndMs
-        val start = if (isPlainTextFallback) null else shiftFileOffset(word.sourceStartMs ?: word.displayStartMs, fileOffsetMs)
-        val end = if (isPlainTextFallback) null else shiftFileOffset(word.sourceEndMs, fileOffsetMs)
-        TimedTextPart(
-            from = from,
-            until = offset,
-            text = word.text,
-            sourceStartMs = rawStart,
-            sourceEndMs = rawEnd,
-            startMs = start,
-            endMs = end,
-            ruby = word.ruby.map {
+    isPlainTextFallback: Boolean,
+    insertLatinSpaces: Boolean = false,
+    stripBodyTiming: Boolean = false,
+    collapseWhitespace: Boolean = true
+): Pair<String, List<TimedTextPart>> {
+    data class RawPiece(
+        val text: String,
+        val unit: com.ella.music.data.lyrics.document.TextUnit?
+    )
+
+    val rawPieces = mutableListOf<RawPiece>()
+    vocal.units.forEach { unit ->
+        if (unit.isLineBreak) {
+            if (rawPieces.isNotEmpty()) {
+                rawPieces += RawPiece(" ", null)
+            }
+        } else {
+            rawPieces += RawPiece(unit.text, unit)
+        }
+    }
+    if (rawPieces.isEmpty()) return "" to emptyList()
+
+    // Strip outer background parentheses on the first/last non-empty unit texts.
+    val working = rawPieces.map { it.text }.toMutableList()
+    if (stripBackgroundParens) {
+        val firstIdx = working.indexOfFirst { it.isNotEmpty() }
+        if (firstIdx >= 0) {
+            working[firstIdx] = working[firstIdx].replace(Regex("""^[（(]+\s*"""), "")
+        }
+        val lastIdx = working.indexOfLast { it.isNotEmpty() }
+        if (lastIdx >= 0) {
+            working[lastIdx] = working[lastIdx].replace(Regex("""\s*[）)]+$"""), "")
+        }
+    }
+
+    val parts = mutableListOf<TimedTextPart>()
+    val textBuilder = StringBuilder()
+
+    if (collapseWhitespace) {
+        // Trim leading whitespace before the first visible unit and trailing whitespace after the last,
+        // collapsing internal runs of whitespace to a single space so parts concatenate identically
+        // to cleanLyricText().
+        val wsRegex = Regex("""[ \t\r\n]+""")
+        val normalized = working.map { it.replace(wsRegex, " ") }
+        val hasAnyVisible = normalized.any { it.any { ch -> ch != ' ' } }
+        if (!hasAnyVisible) return "" to emptyList()
+
+        // Track whether we still have visible characters later so we never emit trailing space.
+        val hasVisibleAfter = BooleanArray(normalized.size)
+        var seenLater = false
+        for (i in normalized.lastIndex downTo 0) {
+            hasVisibleAfter[i] = seenLater
+            if (normalized[i].any { it != ' ' }) seenLater = true
+        }
+
+        var emittedVisible = false
+        var lastWasSpace = false
+        var lastVisibleText = ""
+
+        normalized.forEachIndexed { i, rawText ->
+            val piece = rawPieces[i]
+            val unit = piece.unit
+            var pieceText = rawText
+            if (!emittedVisible) {
+                pieceText = pieceText.trimStart(' ')
+            }
+            if (!hasVisibleAfter[i]) {
+                pieceText = pieceText.trimEnd(' ')
+            }
+            if (lastWasSpace && pieceText.startsWith(' ')) {
+                pieceText = pieceText.trimStart(' ')
+            }
+
+            // Synthetic inter-word space for adjacent untrimmed Latin TTML spans without whitespace.
+            if (insertLatinSpaces &&
+                emittedVisible &&
+                !lastWasSpace &&
+                pieceText.isNotEmpty() &&
+                !pieceText.startsWith(' ') &&
+                !lastVisibleText.endsWith('-') &&
+                !pieceText.startsWith('-') &&
+                unit != null
+            ) {
+                if (parts.isNotEmpty()) {
+                    val prev = parts.removeAt(parts.lastIndex)
+                    val newPrevText = prev.text + " "
+                    parts += prev.copy(until = prev.until + 1, text = newPrevText)
+                    textBuilder.append(' ')
+                    lastWasSpace = true
+                }
+            }
+
+            val hasRuby = unit != null && unit.rubies.isNotEmpty()
+            if (pieceText.isEmpty() && !hasRuby) return@forEachIndexed
+
+            val from = textBuilder.length
+            textBuilder.append(pieceText)
+            val until = textBuilder.length
+            if (pieceText.any { it != ' ' }) {
+                emittedVisible = true
+                lastWasSpace = pieceText.endsWith(' ')
+                lastVisibleText = pieceText
+            } else if (pieceText.isNotEmpty()) {
+                lastWasSpace = true
+            }
+
+            val rawStart = if (isPlainTextFallback || stripBodyTiming) null else unit?.startMs
+            val rawEnd = if (isPlainTextFallback || stripBodyTiming) null else unit?.endMs
+            val start = if (isPlainTextFallback || stripBodyTiming) null else shiftFileOffset(unit?.startMs, fileOffsetMs)
+            val end = if (isPlainTextFallback || stripBodyTiming) null else shiftFileOffset(unit?.endMs, fileOffsetMs)
+            val rubyParts = unit?.rubies?.map {
                 LyricRubyPart(
                     text = it.text,
                     startMs = if (isPlainTextFallback) null else shiftFileOffset(it.startMs, fileOffsetMs),
                     endMs = if (isPlainTextFallback) null else shiftFileOffset(it.endMs, fileOffsetMs)
                 )
-            }
-        )
+            }.orEmpty()
+            parts += TimedTextPart(
+                from = from,
+                until = until,
+                text = pieceText,
+                sourceStartMs = rawStart,
+                sourceEndMs = rawEnd,
+                startMs = start,
+                endMs = end,
+                ruby = rubyParts
+            )
+        }
+    } else {
+        rawPieces.forEachIndexed { i, piece ->
+            val unit = piece.unit
+            val pieceText = working[i]
+            val hasRuby = unit != null && unit.rubies.isNotEmpty()
+            if (pieceText.isEmpty() && !hasRuby) return@forEachIndexed
+            val from = textBuilder.length
+            textBuilder.append(pieceText)
+            val until = textBuilder.length
+            val rawStart = if (isPlainTextFallback || stripBodyTiming) null else unit?.startMs
+            val rawEnd = if (isPlainTextFallback || stripBodyTiming) null else unit?.endMs
+            val start = if (isPlainTextFallback || stripBodyTiming) null else shiftFileOffset(unit?.startMs, fileOffsetMs)
+            val end = if (isPlainTextFallback || stripBodyTiming) null else shiftFileOffset(unit?.endMs, fileOffsetMs)
+            val rubyParts = unit?.rubies?.map {
+                LyricRubyPart(
+                    text = it.text,
+                    startMs = if (isPlainTextFallback) null else shiftFileOffset(it.startMs, fileOffsetMs),
+                    endMs = if (isPlainTextFallback) null else shiftFileOffset(it.endMs, fileOffsetMs)
+                )
+            }.orEmpty()
+            parts += TimedTextPart(
+                from = from,
+                until = until,
+                text = pieceText,
+                sourceStartMs = rawStart,
+                sourceEndMs = rawEnd,
+                startMs = start,
+                endMs = end,
+                ruby = rubyParts
+            )
+        }
     }
+    return textBuilder.toString() to parts
 }
 
 private fun buildSourceUnitParts(
@@ -355,41 +474,13 @@ private fun buildSourceUnitParts(
     stripBackgroundParens: Boolean,
     fileOffsetMs: Long,
     isPlainTextFallback: Boolean
-): List<TimedTextPart> {
-    val units = vocal.units.filterNot { it.isLineBreak }
-    if (units.isEmpty()) return emptyList()
-    var offset = 0
-    return units.mapIndexedNotNull { index, unit ->
-        var text = unit.text
-        if (stripBackgroundParens) {
-            if (index == 0) text = text.replace(Regex("""^[（(]+\s*"""), "")
-            if (index == units.lastIndex) text = text.replace(Regex("""\s*[）)]+$"""), "")
-        }
-        if (text.isEmpty() && unit.rubies.isEmpty()) return@mapIndexedNotNull null
-        val from = offset
-        offset += text.length
-        val rawStart = if (isPlainTextFallback) null else unit.startMs
-        val rawEnd = if (isPlainTextFallback) null else unit.endMs
-        val start = if (isPlainTextFallback) null else shiftFileOffset(unit.startMs, fileOffsetMs)
-        val end = if (isPlainTextFallback) null else shiftFileOffset(unit.endMs, fileOffsetMs)
-        TimedTextPart(
-            from = from,
-            until = offset,
-            text = text,
-            sourceStartMs = rawStart,
-            sourceEndMs = rawEnd,
-            startMs = start,
-            endMs = end,
-            ruby = unit.rubies.map {
-                LyricRubyPart(
-                    text = it.text,
-                    startMs = if (isPlainTextFallback) null else shiftFileOffset(it.startMs, fileOffsetMs),
-                    endMs = if (isPlainTextFallback) null else shiftFileOffset(it.endMs, fileOffsetMs)
-                )
-            }
-        )
-    }
-}
+): List<TimedTextPart> = buildAlignedSourceParts(
+    vocal = vocal,
+    stripBackgroundParens = stripBackgroundParens,
+    fileOffsetMs = fileOffsetMs,
+    isPlainTextFallback = isPlainTextFallback,
+    collapseWhitespace = false
+).second
 
 private fun projectTtmlVocals(
     document: LyricDocument,
@@ -420,9 +511,8 @@ private fun projectTtmlVocals(
                 return null
             }
 
-            val sourceWords = extractVocalTimedWords(vocal, effectiveEnd, stripBackgroundParens = isBackground)
             val childMinStart = listOfNotNull(
-                sourceWords.mapNotNull { it.sourceStartMs }.minOrNull(),
+                vocal.units.filter { !it.isLineBreak }.mapNotNull { it.startMs }.minOrNull(),
                 vocal.units.flatMap { it.rubies }.mapNotNull { it.startMs }.minOrNull(),
                 vocal.transliterations.flatMap { it.parts }.mapNotNull { it.startMs }.minOrNull(),
                 vocal.translations.flatMap { it.parts }.mapNotNull { it.startMs }.minOrNull()
@@ -437,41 +527,42 @@ private fun projectTtmlVocals(
             val playbackStartMs = rawStartMs ?: docLine.startMs
             if (!document.isPlainTextFallback && !includeUntimed && playbackStartMs == null) return null
 
-            val displayText = if (
-                !isBackground &&
+            val timedUnitCount = vocal.units.count { !it.isLineBreak && it.startMs != null && it.text.isNotEmpty() }
+            val insertLatinSpaces = !isBackground &&
                 cleanedText.isNotBlank() &&
                 !preserveSpace &&
                 !cleanedText.contains(' ') &&
                 !cleanedText.hasCjk() &&
-                sourceWords.size > 1
-            ) {
-                sourceWords.map { it.toLyricWord() }.joinLatinLyricUnits()
-            } else {
-                cleanedText
-            }
+                timedUnitCount > 1
+
+            val (alignedText, rawParts) = buildAlignedSourceParts(
+                vocal = vocal,
+                stripBackgroundParens = isBackground,
+                fileOffsetMs = fileOffsetMs,
+                isPlainTextFallback = document.isPlainTextFallback,
+                insertLatinSpaces = insertLatinSpaces,
+                stripBodyTiming = document.isPlainTextFallback,
+                collapseWhitespace = true
+            )
+            val displayText = alignedText.ifBlank { cleanedText }
 
             val hasExplicitRuby = vocal.hasRuby()
-            val displayWords = if (playbackStartMs != null && !document.isPlainTextFallback) {
-                buildTtmlDisplayWords(
-                    sourceWords = sourceWords,
-                    lineText = displayText,
-                    lineStart = playbackStartMs,
-                    lineEnd = effectiveEnd,
-                    forceLineTiming = forceLineTiming,
-                    preserveSingleRubyUnit = hasExplicitRuby
-                )
+            val timedBodyParts = rawParts.filter { it.sourceStartMs != null && it.text.hasSingableContent() }
+            val isSingleWholeLineSpan = if (!hasExplicitRuby && timedBodyParts.size == 1 && rawParts.all { it === timedBodyParts[0] || !it.text.hasSingableContent() }) {
+                val only = timedBodyParts.single()
+                val sameStart = playbackStartMs != null && abs((only.sourceStartMs ?: -1L) - playbackStartMs) <= 25L
+                val effectiveOnlyEnd = only.sourceEndMs ?: effectiveEnd
+                val sameEnd = effectiveEnd == null || (effectiveOnlyEnd != null && abs(effectiveOnlyEnd - effectiveEnd) <= 25L)
+                sameStart && sameEnd && displayText.hasMultipleSingableUnits()
             } else {
-                emptyList()
+                false
             }
+            val hasWordTiming = !forceLineTiming &&
+                !document.isPlainTextFallback &&
+                !isSingleWholeLineSpan &&
+                (timedBodyParts.isNotEmpty() || (hasExplicitRuby && rawParts.any { it.sourceStartMs != null }))
 
-            val hasWordTiming = displayWords.size > 1 ||
-                (displayWords.size == 1 && (displayWords[0].sourceEndMs ?: displayWords[0].displayEndMs) > displayWords[0].displayStartMs)
-
-            val parts = if (displayWords.isNotEmpty()) {
-                buildTimedPartsFromExtractedWords(displayWords, fileOffsetMs, document.isPlainTextFallback)
-            } else {
-                buildSourceUnitParts(vocal, isBackground, fileOffsetMs, document.isPlainTextFallback)
-            }
+            val parts = rawParts
 
             val rawSourceStart = if (document.isPlainTextFallback) null else rawStartMs
             val rawSourceEnd = if (document.isPlainTextFallback) null else (vocal.endMs ?: if (inheritsParagraphBounds) docLine.endMs else null)
@@ -578,18 +669,30 @@ private fun projectLrcVocals(
             }
             if (!document.isPlainTextFallback && !includeUntimed && rawStart == null) return null
             val rawEnd = vocal.endMs ?: if (!isBackground) rawLineEnd else null
-
-            val words = extractLrcDisplayWords(vocal, rawEnd)
-            val displayText = if (words.isNotEmpty()) words.map { it.toLyricWord() }.joinLyricText() else cleanedText
+            val hasExplicitWords = vocal.hasExplicitWordTiming()
+            val (alignedText, rawParts) = if (hasExplicitWords && !document.isPlainTextFallback) {
+                buildAlignedSourceParts(
+                    vocal = vocal,
+                    stripBackgroundParens = false,
+                    fileOffsetMs = fileOffsetMs,
+                    isPlainTextFallback = false,
+                    collapseWhitespace = true
+                )
+            } else {
+                cleanedText to buildSourceUnitParts(vocal, stripBackgroundParens = false, fileOffsetMs, document.isPlainTextFallback)
+            }
+            val displayText = alignedText.ifBlank { cleanedText }
             if (displayText.isBlank() || displayText.isIgnorableLyricText()) return null
 
-            val hasWordTiming = words.size > 1 ||
-                (words.size == 1 && vocal.hasExplicitWordTiming() && !displayText.hasMultipleSingableUnits())
-            val displayWords = if (hasWordTiming) alignExtractedWordsPreservingRuby(words, displayText) else emptyList()
-            val parts = if (displayWords.isNotEmpty()) {
-                buildTimedPartsFromExtractedWords(displayWords, fileOffsetMs, document.isPlainTextFallback)
-            } else {
-                buildSourceUnitParts(vocal, stripBackgroundParens = false, fileOffsetMs, document.isPlainTextFallback)
+            val timedContentCount = rawParts.count { it.sourceStartMs != null && it.text.hasSingableContent() }
+            val contentPartCount = rawParts.count { it.text.hasSingableContent() }
+            val hasWordTiming = hasExplicitWords && !document.isPlainTextFallback && (
+                timedContentCount > 1 ||
+                    (contentPartCount > 1 && timedContentCount >= 1) ||
+                    (timedContentCount == 1 && !displayText.hasMultipleSingableUnits())
+                )
+            val parts = if (hasWordTiming) rawParts else rawParts.map {
+                it.copy(sourceStartMs = null, sourceEndMs = null, startMs = null, endMs = null)
             }
 
             val hasExplicitRuby = vocal.hasRuby()
@@ -686,46 +789,6 @@ private fun projectGenericVocals(
     val fileOffsetMs = document.fileOffsetMs
     val lines = mutableListOf<LyricLine>()
 
-    fun extractGenericWords(vocal: Vocal, lineEnd: Long?): List<ExtractedTimedWord> {
-        if (!vocal.hasExplicitWordTiming()) return emptyList()
-        val result = mutableListOf<ExtractedTimedWord>()
-        var pendingPrefix = ""
-        vocal.units.forEach { u ->
-            if (u.isLineBreak || u.text.isEmpty()) return@forEach
-            if (u.text.isBlank()) {
-                if (pendingPrefix.isEmpty()) pendingPrefix = u.text
-                return@forEach
-            }
-            if (!u.hasExplicitTiming || u.startMs == null) {
-                if (result.isNotEmpty()) {
-                    val last = result.removeAt(result.lastIndex)
-                    result += last.copy(text = last.text + pendingPrefix + u.text)
-                    pendingPrefix = ""
-                } else {
-                    pendingPrefix += u.text
-                }
-                return@forEach
-            }
-            val uStart = u.startMs
-            val uEnd = u.endMs ?: vocal.endMs ?: lineEnd ?: uStart
-            val text = if (pendingPrefix.isNotEmpty() && u.text.firstOrNull()?.isWhitespace() != true) {
-                pendingPrefix + u.text
-            } else {
-                u.text
-            }
-            pendingPrefix = ""
-            result += ExtractedTimedWord(
-                text = text,
-                sourceStartMs = u.startMs,
-                sourceEndMs = u.endMs,
-                displayStartMs = uStart,
-                displayEndMs = uEnd.coerceAtLeast(uStart),
-                ruby = u.rubies.map { LyricRubyPart(it.text, it.startMs, it.endMs) }
-            )
-        }
-        return result
-    }
-
     document.lines.forEachIndexed { pIndex, line ->
         val groupId = "p:$pIndex"
         val rawLineStart = line.effectiveStartMs()
@@ -737,8 +800,20 @@ private fun projectGenericVocals(
             val displayText = vocal.fullText()
             if (displayText.isBlank()) return null
 
-            val words = extractGenericWords(vocal, rawLineEnd)
-            val childMinStart = words.mapNotNull { it.sourceStartMs }.minOrNull()
+            val hasExplicitWords = vocal.hasExplicitWordTiming()
+            val (alignedText, rawParts) = if (hasExplicitWords && !document.isPlainTextFallback) {
+                buildAlignedSourceParts(
+                    vocal = vocal,
+                    stripBackgroundParens = false,
+                    fileOffsetMs = fileOffsetMs,
+                    isPlainTextFallback = false,
+                    collapseWhitespace = false
+                )
+            } else {
+                displayText to buildSourceUnitParts(vocal, stripBackgroundParens = false, fileOffsetMs, document.isPlainTextFallback)
+            }
+            val finalDisplayText = alignedText.ifBlank { displayText }
+            val childMinStart = rawParts.mapNotNull { it.sourceStartMs }.minOrNull()
             val explicitStart = vocal.startMs ?: if (!isBackground) rawLineStart else null
             val rawStart = when {
                 explicitStart != null && childMinStart != null -> minOf(explicitStart, childMinStart)
@@ -747,12 +822,15 @@ private fun projectGenericVocals(
                 else -> rawLineStart
             }
             val rawEnd = vocal.endMs ?: if (!isBackground) rawLineEnd else null
-            val hasWordTiming = words.size > 1 ||
-                (words.size == 1 && (words[0].sourceEndMs ?: words[0].displayEndMs) > words[0].displayStartMs)
-            val parts = if (words.isNotEmpty() && !document.isPlainTextFallback) {
-                buildTimedPartsFromExtractedWords(words, fileOffsetMs, document.isPlainTextFallback)
-            } else {
-                buildSourceUnitParts(vocal, stripBackgroundParens = false, fileOffsetMs, document.isPlainTextFallback)
+            val timedContentParts = rawParts.filter { it.sourceStartMs != null && it.text.hasSingableContent() }
+            val contentPartCount = rawParts.count { it.text.hasSingableContent() }
+            val hasWordTiming = hasExplicitWords && !document.isPlainTextFallback && (
+                timedContentParts.size > 1 ||
+                    (contentPartCount > 1 && timedContentParts.isNotEmpty()) ||
+                    (timedContentParts.size == 1 && (timedContentParts[0].sourceEndMs ?: rawEnd ?: 0L) >= (timedContentParts[0].sourceStartMs ?: 0L))
+                )
+            val parts = if (hasWordTiming) rawParts else rawParts.map {
+                it.copy(sourceStartMs = null, sourceEndMs = null, startMs = null, endMs = null)
             }
 
             val hasExplicitRuby = vocal.hasRuby()
@@ -782,7 +860,7 @@ private fun projectGenericVocals(
             val agentIds = vocal.agentIds
             return LyricLine(
                 timeMs = timeMs,
-                text = displayText,
+                text = finalDisplayText,
                 endMs = resolvedEnd,
                 id = "$groupId:v:$vocalIndex",
                 groupId = groupId,
@@ -823,7 +901,8 @@ private fun projectGenericVocals(
 private fun List<LyricLine>.stripWholeLineOnlyWordTimingOnParts(): List<LyricLine> =
     map { line ->
         if (line.hasExplicitWordTiming &&
-            line.parts.count { it.startMs != null && it.text.isNotBlank() } == 1 &&
+            line.parts.count { (it.sourceStartMs ?: it.startMs) != null && it.text.hasSingableContent() } == 1 &&
+            line.parts.count { it.text.hasSingableContent() } == 1 &&
             line.text.hasMultipleSingableUnits() &&
             !line.hasExplicitRuby
         ) {
@@ -832,41 +911,6 @@ private fun List<LyricLine>.stripWholeLineOnlyWordTimingOnParts(): List<LyricLin
             line
         }
     }
-
-private fun extractLrcDisplayWords(vocal: Vocal, fallbackEnd: Long?): List<ExtractedTimedWord> {
-    if (!vocal.hasExplicitWordTiming()) return emptyList()
-    val result = mutableListOf<ExtractedTimedWord>()
-    var pendingLeadingSpace = false
-    vocal.units.forEachIndexed { idx, unit ->
-        if (unit.isLineBreak) return@forEachIndexed
-        if (unit.text.isBlank()) {
-            if (unit.text.any(Char::isWhitespace)) {
-                pendingLeadingSpace = true
-            }
-            return@forEachIndexed
-        }
-        val start = unit.startMs ?: return@forEachIndexed
-        var text = unit.text
-        if (pendingLeadingSpace && text.firstOrNull()?.isWhitespace() != true) {
-            text = " $text"
-        }
-        pendingLeadingSpace = false
-        val nextStart = vocal.units.drop(idx + 1).firstOrNull { !it.isLineBreak && it.startMs != null }?.startMs
-        val displayEnd = unit.endMs
-            ?: nextStart?.takeIf { it > start }
-            ?: fallbackEnd?.takeIf { it > start }
-            ?: start
-        result += ExtractedTimedWord(
-            text = text,
-            sourceStartMs = unit.startMs,
-            sourceEndMs = unit.endMs,
-            displayStartMs = start,
-            displayEndMs = displayEnd.coerceAtLeast(start),
-            ruby = unit.rubies.map { LyricRubyPart(it.text, it.startMs, it.endMs) }
-        )
-    }
-    return result
-}
 
 /**
  * Selects at most one companion track (translation or transliteration) for a vocal:
@@ -918,97 +962,6 @@ private fun String?.matchesPreferredLanguage(normalizedPref: String): Boolean {
     val basePref = normalizedPref.substringBefore('-')
     val baseLang = lang.substringBefore('-')
     return baseLang == basePref
-}
-
-private fun extractVocalTimedWords(
-    vocal: Vocal,
-    fallbackEndMs: Long?,
-    stripBackgroundParens: Boolean
-): List<ExtractedTimedWord> {
-    val timedUnits = vocal.units.filter { !it.isLineBreak && it.startMs != null }
-    if (timedUnits.isEmpty()) return emptyList()
-    return timedUnits.mapIndexedNotNull { index, unit ->
-        val start = unit.startMs ?: return@mapIndexedNotNull null
-        var text = unit.text
-        if (stripBackgroundParens) {
-            if (index == 0) text = text.replace(Regex("""^[（(]+\s*"""), "")
-            if (index == timedUnits.lastIndex) text = text.replace(Regex("""\s*[）)]+$"""), "")
-        }
-        if (text.isEmpty()) return@mapIndexedNotNull null
-        val nextStart = timedUnits.getOrNull(index + 1)?.startMs
-        val displayEnd = unit.endMs
-            ?: nextStart?.takeIf { it > start }
-            ?: fallbackEndMs?.takeIf { it > start }
-            ?: start
-        ExtractedTimedWord(
-            text = text,
-            sourceStartMs = unit.startMs,
-            sourceEndMs = unit.endMs,
-            displayStartMs = start,
-            displayEndMs = displayEnd.coerceAtLeast(start),
-            ruby = unit.rubies.map { LyricRubyPart(it.text, it.startMs, it.endMs) }
-        )
-    }
-}
-
-private fun buildTtmlDisplayWords(
-    sourceWords: List<ExtractedTimedWord>,
-    lineText: String,
-    lineStart: Long,
-    lineEnd: Long?,
-    forceLineTiming: Boolean,
-    preserveSingleRubyUnit: Boolean
-): List<ExtractedTimedWord> {
-    if (lineText.isBlank() || forceLineTiming || sourceWords.isEmpty()) return emptyList()
-    val aligned = alignExtractedWordsPreservingRuby(sourceWords, lineText)
-        .moveTrailingSpacesToFollowingExtractedWord()
-    val onlyWord = aligned.singleOrNull() ?: return aligned
-    if (preserveSingleRubyUnit && onlyWord.ruby.isNotEmpty()) return aligned
-    val sameText = onlyWord.text.cleanLyricText() == lineText.cleanLyricText()
-    val sameStart = abs(onlyWord.displayStartMs - lineStart) <= 25L
-    val sameEnd = lineEnd == null || abs(onlyWord.displayEndMs - lineEnd) <= 25L
-    return if (sameText && sameStart && sameEnd && lineText.hasMultipleSingableUnits()) emptyList() else aligned
-}
-
-private fun alignExtractedWordsPreservingRuby(
-    sourceWords: List<ExtractedTimedWord>,
-    lineText: String
-): List<ExtractedTimedWord> {
-    val normalized = sourceWords.map { it.toLyricWord() }.toDisplayWords(lineText)
-    if (normalized.size == sourceWords.size) {
-        return normalized.mapIndexed { index, word ->
-            val src = sourceWords[index]
-            src.copy(
-                text = word.text,
-                displayStartMs = word.startMs,
-                displayEndMs = word.endMs
-            )
-        }
-    }
-    if (sourceWords.any { it.ruby.isNotEmpty() }) return sourceWords
-    return normalized.map { word ->
-        val matchedEnd = sourceWords.lastOrNull { it.sourceEndMs == word.endMs }?.sourceEndMs
-        val matchedStart = sourceWords.firstOrNull { it.sourceStartMs == word.startMs }?.sourceStartMs ?: word.startMs
-        ExtractedTimedWord(
-            text = word.text,
-            sourceStartMs = matchedStart,
-            sourceEndMs = matchedEnd,
-            displayStartMs = word.startMs,
-            displayEndMs = word.endMs,
-            ruby = word.ruby
-        )
-    }
-}
-
-private fun List<ExtractedTimedWord>.moveTrailingSpacesToFollowingExtractedWord(): List<ExtractedTimedWord> {
-    var pendingSpace = ""
-    return map { word ->
-        val textWithoutTrailingSpace = word.text.trimEnd(Char::isWhitespace)
-        val trailingSpace = word.text.substring(textWithoutTrailingSpace.length)
-        val adjusted = word.copy(text = pendingSpace + textWithoutTrailingSpace)
-        pendingSpace = trailingSpace
-        adjusted
-    }
 }
 
 private val unknownTtmlAgentIdPattern = Regex("""v\d+|agent\d+""", RegexOption.IGNORE_CASE)

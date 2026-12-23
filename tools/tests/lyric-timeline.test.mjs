@@ -24,11 +24,14 @@ test('absolute random seeks match independent interval scan, including 80ms over
   }
 });
 
-test('sweep follows visual distance, preserves pauses and nullable timing', () => {
+test('sweep follows visual distance, preserves pauses, zero-duration instant reveal, and nullable timing', () => {
   assert.deepEqual(sweepFractions(100,500,300,[10,30]),[1,1/3]);
   assert.deepEqual(sweepFractions(100,500,0,[10,30]),[0,0]);
   assert.deepEqual(sweepFractions(null,500,300,[10,30]),[null,null]);
   assert.deepEqual(sweepFractions(100,500,600,[10,30]),[1,1]);
+  assert.deepEqual(sweepFractions(18000,18000,17999,[10,20]),[0,0]);
+  assert.deepEqual(sweepFractions(18000,18000,18000,[10,20]),[1,1]);
+  assert.deepEqual(sweepFractions(18000,18000,20500,[10,20]),[1,1]);
 });
 
 test('active vocal scheduler updates only illuminated plus just-exited vocals on forward frames', () => {

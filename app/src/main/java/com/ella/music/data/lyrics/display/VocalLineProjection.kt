@@ -102,7 +102,7 @@ internal fun List<LyricLine>.withVocalPlaybackIntervals(
     }
 
     fun hasRealFinalWordEnd(line: LyricLine): Boolean {
-        val lastContent = line.parts.lastOrNull { it.text.isNotBlank() } ?: return false
+        val lastContent = line.parts.lastOrNull { it.text.hasSingableContent() } ?: return false
         return lastContent.sourceEndMs != null && lastContent.endMs != null
     }
 
@@ -134,7 +134,7 @@ internal fun List<LyricLine>.withVocalPlaybackIntervals(
         result[index] = line.copy(
             endMs = resolvedEnd,
             inferredEnd = line.sourceEndMs == null
-        ).fillMissingPartPlaybackEnds()
+        ).withAllocatedInternalTimings()
     }
 
     // Map groupId -> resolved primary endMs for unended backgrounds.
@@ -170,52 +170,8 @@ internal fun List<LyricLine>.withVocalPlaybackIntervals(
         result[index] = line.copy(
             endMs = resolvedEnd,
             inferredEnd = line.sourceEndMs == null
-        ).fillMissingPartPlaybackEnds()
+        ).withAllocatedInternalTimings()
     }
 
     return result
-}
-
-private fun LyricLine.fillMissingPartPlaybackEnds(): LyricLine {
-    if (!hasTiming) return this
-    val updatedParts = parts.fillMissingPlaybackEnds(lineEndMs = endMs)
-    val updatedPron = pronunciationTrack?.let { track ->
-        if (track.parts.isEmpty()) track else track.copy(parts = track.parts.fillMissingPlaybackEnds(lineEndMs = endMs))
-    }
-    val updatedTrans = translationTrack?.let { track ->
-        if (track.parts.isEmpty()) track else track.copy(parts = track.parts.fillMissingPlaybackEnds(lineEndMs = endMs))
-    }
-    return copy(
-        parts = updatedParts,
-        pronunciationTrack = updatedPron,
-        translationTrack = updatedTrans
-    )
-}
-
-private fun List<TimedTextPart>.fillMissingPlaybackEnds(lineEndMs: Long): List<TimedTextPart> {
-    if (isEmpty()) return this
-    var changed = false
-    val filled = mapIndexed { index, part ->
-        val start = part.startMs
-        if (start != null && part.sourceEndMs == null) {
-            var nextStart: Long? = null
-            for (j in (index + 1) until size) {
-                val candidate = this[j].startMs
-                if (candidate != null && candidate > start) {
-                    nextStart = candidate
-                    break
-                }
-            }
-            val effEnd = (nextStart ?: lineEndMs).coerceAtLeast(start)
-            if (part.endMs != effEnd) {
-                changed = true
-                part.copy(endMs = effEnd)
-            } else {
-                part
-            }
-        } else {
-            part
-        }
-    }
-    return if (changed) filled else this
 }
