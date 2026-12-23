@@ -1,5 +1,8 @@
 package com.ella.music.ui.poster
 
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.display.preparePlaybackLyrics
+import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.SelectedCompanionTrack
@@ -192,5 +195,54 @@ class PosterLyricWordsTest {
         val tokens = posterLyricWords(line)
         assertEquals(listOf("星", "光"), tokens.map { it.text })
         assertEquals(listOf("xing", "guang"), tokens.map { it.pronunciation })
+    }
+
+    @Test
+    fun staticNonBlankGapFallsBackToWholeLineInPosterWordsAndGlyphs() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word" xml:lang="zh">
+            <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="zh-Latn"><text for="L1"><span begin="1s" end="7s">jia</span><span begin="5s" end="10s">yi</span></text></transliteration></transliterations></iTunesMetadata></metadata></head>
+            <body><div>
+            <p begin="1s" end="10s" itunes:key="L1"><span begin="1s" end="7s">甲</span>中<span begin="5s" end="10s">乙</span></p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded)
+        val line = prepared.lines.single()
+
+        val tokens = posterLyricWords(line)
+        assertEquals(listOf("甲", "中", "乙"), tokens.map { it.text })
+        assertEquals(1_000L, tokens.first().timeMs)
+        assertEquals(10_000L, tokens.last().endMs)
+
+        val glyphs = posterTimedGlyphs(line)
+        assertEquals(listOf("甲", "中", "乙"), glyphs.map { it.text })
+        assertEquals(1_000L, glyphs.first().startMs)
+        assertEquals(10_000L, glyphs.last().endMs)
+    }
+
+    @Test
+    fun repeatedWordsAndSpacedEnglishKeepWordTimingInPosterWordsAndGlyphs() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
+            <body><div>
+            <p begin="1s" end="4s"><span begin="1s" end="2s">la</span> <span begin="2s" end="3s">la</span> <span begin="3s" end="4s">la</span></p>
+            <p begin="5s" end="8s"><span begin="5s" end="6s">Hello</span> <span begin="6s" end="8s">world</span></p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded)
+
+        val laTokens = posterLyricWords(prepared.lines[0])
+        assertEquals(listOf("la", "la", "la"), laTokens.map { it.text })
+        assertEquals(listOf(1_000L, 2_000L, 3_000L), laTokens.map { it.timeMs })
+        val laGlyphs = posterTimedGlyphs(prepared.lines[0])
+        assertEquals("la la la", laGlyphs.joinToString("") { it.text })
+
+        val enTokens = posterLyricWords(prepared.lines[1])
+        assertEquals(listOf("Hello", "world"), enTokens.map { it.text })
+        assertEquals(listOf(5_000L, 6_000L), enTokens.map { it.timeMs })
+        val enGlyphs = posterTimedGlyphs(prepared.lines[1])
+        assertEquals("Hello world", enGlyphs.joinToString("") { it.text })
     }
 }

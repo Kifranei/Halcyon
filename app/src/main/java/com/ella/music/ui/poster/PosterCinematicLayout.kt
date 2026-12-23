@@ -1,5 +1,6 @@
 package com.ella.music.ui.poster
 
+import com.ella.music.data.lyrics.display.extractCompleteTimedPartsOrEmpty
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.primaryEndMs
@@ -33,7 +34,7 @@ internal data class PosterTimedGlyph(val text: String, val startMs: Long, val en
 internal fun posterTimedGlyphs(line: LyricLine, next: LyricLine? = null): List<PosterTimedGlyph> {
     val lineFallbackEndMs = line.primaryEndMs(next)
     val parts = if (line.hasAuthoredBodyTiming || line.hasTimedBodyParts || line.isOpeningMetadata) {
-        extractCinematicTimedParts(line.parts, lineFallbackEndMs)
+        extractCompleteTimedPartsOrEmpty(line.parts, line.text, lineFallbackEndMs)
     } else {
         emptyList()
     }.ifEmpty {
@@ -79,40 +80,6 @@ internal fun posterTimedGlyphs(line: LyricLine, next: LyricLine? = null): List<P
             add(PosterTimedGlyph(text.substring(cursor), last.endMs, last.endMs, last.word))
         }
     }
-}
-
-private fun extractCinematicTimedParts(
-    parts: List<TimedTextPart>,
-    fallbackEndMs: Long
-): List<TimedTextPart> {
-    val timed = parts.filter { it.startMs != null && it.text.isNotEmpty() }
-    if (timed.isEmpty()) return emptyList()
-    val result = ArrayList<TimedTextPart>(timed.size)
-    var pendingSpace = ""
-    var offset = 0
-    timed.forEachIndexed { index, part ->
-        if (part.text.isBlank()) {
-            pendingSpace += part.text
-            return@forEachIndexed
-        }
-        val start = part.startMs!!
-        val nextStart = timed.drop(index + 1).firstOrNull { it.text.isNotBlank() }?.startMs
-        val end = (part.endMs
-            ?: nextStart?.takeIf { it > start }
-            ?: fallbackEndMs.takeIf { it > start }
-            ?: start).coerceAtLeast(start)
-        val text = pendingSpace + part.text
-        pendingSpace = ""
-        val from = offset
-        offset += text.length
-        result += part.copy(from = from, until = offset, text = text, startMs = start, endMs = end)
-    }
-    if (pendingSpace.isNotEmpty() && result.isNotEmpty()) {
-        val last = result.removeAt(result.lastIndex)
-        val merged = last.text + pendingSpace
-        result += last.copy(until = last.from + merged.length, text = merged)
-    }
-    return result
 }
 
 internal fun posterGlyphProgress(glyph: PosterTimedGlyph, position: Long): Float = when {

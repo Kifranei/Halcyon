@@ -1,6 +1,9 @@
 package com.ella.music.player
 
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.display.preparePlaybackLyrics
+import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.Song
@@ -268,6 +271,58 @@ class OPlusLyricPayloadTest {
         assertTrue(moduleRaw.contains("[03:55.842]<03:55.842>あの日<03:58.000>見た花火<04:01.820>"))
         assertTrue(moduleTrans.contains("[02:09.880]是谁曾期盼着"))
         assertTrue(moduleTrans.contains("[03:55.842]那天见到的烟火"))
+    }
+
+    @Test
+    fun modulePayloadFallsBackToWholeLineWhenStaticGapExistsInMoreTtml() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:tts="http://www.w3.org/ns/ttml#styling" itunes:timing="Word" xml:lang="zh">
+            <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="zh-Latn"><text for="L1"><span begin="1s" end="7s">jia</span><span begin="5s" end="10s">yi</span></text>
+            <text for="L2"><span begin="11s" end="11s">chun</span><span begin="15s" end="20s">feng</span></text>
+            </transliteration></transliterations></iTunesMetadata></metadata></head>
+            <body><div>
+            <p begin="1s" end="10s" itunes:key="L1"><span begin="1s" end="7s">甲</span>中<span begin="5s" end="10s">乙</span></p>
+            <p begin="11s" end="20s" itunes:key="L2"><span begin="11s" end="11s">春</span><span begin="15s" end="20s">风</span></p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded)
+
+        val singleLineJson = OPlusLyricPayload.buildModulePayload(song(), prepared.lines.take(1))!!
+        assertEquals("[00:01.000]甲中乙", OPlusLyricPayload.stringField(singleLineJson, "lyric"))
+        assertEquals("[00:01.000]甲中乙", OPlusLyricPayload.rawLyric(singleLineJson))
+
+        val fullJson = OPlusLyricPayload.buildModulePayload(song(), prepared.lines)!!
+        val lyricLines = OPlusLyricPayload.stringField(fullJson, "lyric")!!.lines()
+        val rawLines = OPlusLyricPayload.rawLyric(fullJson)!!.lines()
+        assertEquals("[00:01.000]甲中乙", lyricLines[0])
+        assertEquals("[00:01.000]甲中乙", rawLines[0])
+        assertFalse(rawLines[0].contains("<00:01.000>甲"))
+        assertEquals("[00:11.000]<00:11.000>春<00:15.000>风<00:20.000>", rawLines[1])
+    }
+
+    @Test
+    fun modulePayloadKeepsWordTimedRawLyricForRepeatedWordsAndSpacedEnglish() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
+            <body><div>
+            <p begin="1s" end="4s"><span begin="1s" end="2s">la</span> <span begin="2s" end="3s">la</span> <span begin="3s" end="4s">la</span></p>
+            <p begin="5s" end="8s"><span begin="5s" end="6s">Hello</span> <span begin="6s" end="8s">world</span></p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded)
+        val json = OPlusLyricPayload.buildModulePayload(song(), prepared.lines)!!
+
+        assertEquals(
+            "[00:01.000]la la la\n[00:05.000]Hello world",
+            OPlusLyricPayload.stringField(json, "lyric")
+        )
+        assertEquals(
+            "[00:01.000]<00:01.000>la <00:02.000>la <00:03.000>la<00:04.000>\n" +
+                "[00:05.000]<00:05.000>Hello <00:06.000>world<00:08.000>",
+            OPlusLyricPayload.rawLyric(json)
+        )
     }
 
     private fun song(): Song = Song(

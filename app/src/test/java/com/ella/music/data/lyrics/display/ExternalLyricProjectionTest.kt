@@ -1,14 +1,21 @@
 package com.ella.music.data.lyrics.display
 
+import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
+import com.ella.music.player.LyriconBridge
+import com.ella.music.player.buildLiveLyricNotificationText
+import com.ella.music.player.buildLyriconRichLines
 import com.ella.music.viewmodel.CompactVocalRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExternalLyricProjectionTest {
@@ -137,5 +144,73 @@ class ExternalLyricProjectionTest {
 
         val spaced = line.toExternalLyricLine()!!.primary.wordsWithLineSpacing()
         assertEquals(listOf("Hello   ", "world!"), spaced.map { it.text })
+    }
+
+    @Test
+    fun staticNonBlankGapFallsBackToWholeLineAcrossExternalOutlets() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word" xml:lang="zh">
+            <body><div>
+            <p begin="1s" end="10s"><span begin="1s" end="7s">甲</span>中<span begin="5s" end="10s">乙</span></p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded)
+        val line = prepared.lines.single()
+
+        val track = line.toExternalVocalTrack()!!
+        assertEquals("甲中乙", track.text)
+        assertTrue(track.words.isEmpty())
+
+        val richLines = buildLyriconRichLines(prepared.lines, LyriconBridge.SecondaryMode.Off)
+        assertEquals(1, richLines.size)
+        assertEquals("甲中乙", richLines.single().text)
+        assertNull(richLines.single().words)
+
+        val liveText = buildLiveLyricNotificationText(
+            line = line,
+            mode = SettingsManager.LIVE_UPDATE_LYRIC_MODE_ORIGINAL,
+            positionMs = 5_500L
+        )!!
+        assertEquals("甲中乙", liveText.lyric)
+        assertEquals("甲中乙", liveText.fullLyric)
+        assertEquals("甲中乙", liveText.compactLyric)
+
+        // Even if partial words were manually supplied for a non-whitespace gap, withLineSpacing rejects them.
+        val partialWords = listOf(
+            LyricWord("甲", 1_000L, 7_000L),
+            LyricWord("乙", 5_000L, 10_000L)
+        )
+        assertTrue(partialWords.withLineSpacing("甲中乙").isEmpty())
+    }
+
+    @Test
+    fun repeatedWordsAndSpacedEnglishPreserveExactSpacingAndTiming() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
+            <body><div>
+            <p begin="1s" end="4s"><span begin="1s" end="2s">la</span> <span begin="2s" end="3s">la</span> <span begin="3s" end="4s">la</span></p>
+            <p begin="5s" end="8s"><span begin="5s" end="6s">甲</span> <span begin="6s" end="7s">甲</span> <span begin="7s" end="8s">甲</span></p>
+            <p begin="9s" end="12s"><span begin="9s" end="10s">Hello</span> <span begin="10s" end="12s">world</span></p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded)
+        assertEquals(3, prepared.lines.size)
+
+        val laWords = prepared.lines[0].toExternalVocalTrack()!!.wordsWithLineSpacing()
+        assertEquals(listOf("la ", "la ", "la"), laWords.map { it.text })
+        assertEquals(listOf(1_000L, 2_000L, 3_000L), laWords.map { it.startMs })
+        assertEquals(listOf(2_000L, 3_000L, 4_000L), laWords.map { it.endMs })
+
+        val cjkRepeated = prepared.lines[1].toExternalVocalTrack()!!.wordsWithLineSpacing()
+        assertEquals(listOf("甲 ", "甲 ", "甲"), cjkRepeated.map { it.text })
+        assertEquals(listOf(5_000L, 6_000L, 7_000L), cjkRepeated.map { it.startMs })
+        assertEquals(listOf(6_000L, 7_000L, 8_000L), cjkRepeated.map { it.endMs })
+
+        val spacedEnglish = prepared.lines[2].toExternalVocalTrack()!!.wordsWithLineSpacing()
+        assertEquals(listOf("Hello ", "world"), spacedEnglish.map { it.text })
+        assertEquals(listOf(9_000L, 10_000L), spacedEnglish.map { it.startMs })
+        assertEquals(listOf(10_000L, 12_000L), spacedEnglish.map { it.endMs })
     }
 }

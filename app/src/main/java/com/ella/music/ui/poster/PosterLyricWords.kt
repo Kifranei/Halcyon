@@ -1,5 +1,6 @@
 package com.ella.music.ui.poster
 
+import com.ella.music.data.lyrics.display.extractCompleteTimedPartsOrEmpty
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.SelectedCompanionTrack
@@ -14,49 +15,6 @@ private data class IndexedPartRange(
     val end: Int,
     val part: TimedTextPart
 )
-
-private fun extractPosterTimedParts(
-    parts: List<TimedTextPart>,
-    fallbackEndMs: Long
-): List<TimedTextPart> {
-    val timed = parts.filter { it.startMs != null && it.text.isNotEmpty() }
-    if (timed.isEmpty()) return emptyList()
-    val result = ArrayList<TimedTextPart>(timed.size)
-    var pendingSpace = ""
-    var offset = 0
-    timed.forEachIndexed { index, part ->
-        if (part.text.isBlank()) {
-            pendingSpace += part.text
-            return@forEachIndexed
-        }
-        val start = part.startMs!!
-        val nextStart = timed.drop(index + 1).firstOrNull { it.text.isNotBlank() }?.startMs
-        val end = (part.endMs
-            ?: nextStart?.takeIf { it > start }
-            ?: fallbackEndMs.takeIf { it > start }
-            ?: start).coerceAtLeast(start)
-        val text = pendingSpace + part.text
-        pendingSpace = ""
-        val from = offset
-        offset += text.length
-        result += TimedTextPart(
-            from = from,
-            until = offset,
-            text = text,
-            sourceStartMs = part.sourceStartMs,
-            sourceEndMs = part.sourceEndMs,
-            startMs = start,
-            endMs = end,
-            ruby = part.ruby
-        )
-    }
-    if (pendingSpace.isNotEmpty() && result.isNotEmpty()) {
-        val last = result.removeAt(result.lastIndex)
-        val mergedText = last.text + pendingSpace
-        result += last.copy(until = last.from + mergedText.length, text = mergedText)
-    }
-    return result
-}
 
 private fun extractPosterCompanionParts(
     track: SelectedCompanionTrack?,
@@ -92,7 +50,7 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
     val sourceText = line.text.ifBlank { "♪" }
     val lineFallbackEndMs = line.primaryEndMs(nextLine)
     val sourceParts = if (line.hasAuthoredBodyTiming || line.hasTimedBodyParts || line.isOpeningMetadata) {
-        extractPosterTimedParts(line.parts, lineFallbackEndMs)
+        extractCompleteTimedPartsOrEmpty(line.parts, sourceText, lineFallbackEndMs)
     } else {
         emptyList()
     }
