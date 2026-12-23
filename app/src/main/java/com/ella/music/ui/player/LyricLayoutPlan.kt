@@ -201,6 +201,7 @@ private fun splitOverwideLayoutUnit(
     part: TimedTextPart,
     lineStartMs: Long,
     availableWidthPx: Float,
+    trailingAttachedWidthPx: Float = 0f,
     primaryStyle: MeasuredTextStyle,
     rubyList: List<Pair<com.ella.music.data.model.LyricRubyPart, MeasuredRun>>,
     pronList: List<Pair<PlacedPronSource, MeasuredRun>>,
@@ -280,7 +281,12 @@ private fun splitOverwideLayoutUnit(
             val fitBodyW = measurer.measureRun(candidateText.trimEnd(' '), primaryStyle).widthPx
             val fitRubyW = rubyList.subList(rStart, rEnd).sumOf { it.second.widthPx.toDouble() }.toFloat()
             val fitPronW = pronList.subList(pStart, pEnd).sumOf { it.second.widthPx.toDouble() }.toFloat()
-            val fits = maxOf(fitBodyW, fitRubyW, fitPronW) <= availableWidthPx
+            val rowLimit = if (isLast && trailingAttachedWidthPx > 0f && trailingAttachedWidthPx < availableWidthPx) {
+                (availableWidthPx - trailingAttachedWidthPx).coerceAtLeast(1f)
+            } else {
+                availableWidthPx
+            }
+            val fits = maxOf(fitBodyW, fitRubyW, fitPronW) <= rowLimit
             if (fits) {
                 bestFitEnd = endSub
                 if (isLast || subBreakAllowed[endSub]) {
@@ -324,8 +330,8 @@ private fun splitOverwideLayoutUnit(
             startMs = chunkStartMs,
             endMs = chunkEndMs,
             seekStartMs = part.startMs ?: lineStartMs,
-            sustainEligible = sustainEligible,
-            sustainEndMs = if (sustainEligible) part.endMs else null,
+            sustainEligible = false,
+            sustainEndMs = null,
             primaryRun = chunkRun,
             rubyRuns = chunkRuby,
             pronRuns = chunkPron,
@@ -541,12 +547,28 @@ internal object LyricLayoutEngine {
                             )
                         )
                     } else {
+                        var trailingAttachedW = 0f
+                        for (nextIdx in (index + 1) until parts.size) {
+                            val prevT = parts[nextIdx - 1].text
+                            val nextT = parts[nextIdx].text
+                            if (nextT.isEmpty()) continue
+                            val firstCh = nextT.first()
+                            if (firstCh in "，。！？、；：,.!?;:)]}）】」』" && prevT.isNotEmpty()) {
+                                val nBodyW = primaryRuns[nextIdx].widthPx
+                                val nRubyW = rubyMeasurements[nextIdx].sumOf { it.second.widthPx.toDouble() }.toFloat()
+                                val nPronW = inlinePronMeasurements[nextIdx].sumOf { it.second.widthPx.toDouble() }.toFloat()
+                                trailingAttachedW += ceil(maxOf(nBodyW, nRubyW, nPronW)).toFloat()
+                            } else {
+                                break
+                            }
+                        }
                         addAll(
                             splitOverwideLayoutUnit(
                                 sourcePartIndex = index,
                                 part = part,
                                 lineStartMs = line.timeMs,
                                 availableWidthPx = availableWidthPx,
+                                trailingAttachedWidthPx = trailingAttachedW,
                                 primaryStyle = primaryMeasuredStyle,
                                 rubyList = rubyList,
                                 pronList = pronList,

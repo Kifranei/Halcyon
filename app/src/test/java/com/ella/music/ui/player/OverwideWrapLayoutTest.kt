@@ -78,6 +78,30 @@ class OverwideWrapLayoutTest {
     }
 
     @Test
+    fun trailingExclamationDoesNotOrphanWhenOverwidePhraseEndsNearLimit() {
+        val text = "one two three four five six seven eight nine ten eleven twelve"
+        val line = LyricLine(
+            timeMs = 26_000L,
+            endMs = 35_000L,
+            text = "$text!",
+            parts = listOf(
+                TimedTextPart(0, text.length, text, 26_000L, 34_000L, 26_000L, 34_000L),
+                TimedTextPart(text.length, text.length + 1, "!", 34_000L, 35_000L, 34_000L, 35_000L)
+            ),
+            hasExplicitWordTiming = true
+        )
+        // "nine ten eleven twelve" is 22 chars = 220px (exact limit), so reserving "!" (10px)
+        // pulls "twelve" onto the final row together with "!".
+        val plan = LyricLayoutEngine.layoutVocal(
+            line, maxWidthPx = 220f,
+            style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
+            measurer = fixedMeasurer
+        )
+        val lastRowText = plan.blocks.filter { it.rowIndex == plan.rows.lastIndex }.joinToString("") { it.text }
+        assertTrue("Expected '!' to stay attached to 'twelve', got '$lastRowText'", lastRowText.contains("twelve!"))
+    }
+
+    @Test
     fun sevenCharSevenRubySplitsProportionallyAndLateFifthSyllableWaits() {
         val text = "春风又绿江南岸"
         val rubies = listOf(
