@@ -43,7 +43,8 @@ internal data class LyricWordFocusScrollSpec(
      * How much of the sung word's own progress moves the focus point through the word's box:
      * 0 keeps the word's left edge as the focus for its whole duration, 1 tracks the reveal edge.
      */
-    val focusTravelFraction: Float = DEFAULT_FOCUS_TRAVEL_FRACTION
+    val focusTravelFraction: Float = DEFAULT_FOCUS_TRAVEL_FRACTION,
+    val isRtl: Boolean = false
 ) {
     companion object {
         /** "Not the far left, roughly a third of the width": the sung word is pinned at 32%. */
@@ -78,11 +79,17 @@ internal object LyricWordFocusScroll {
         val wordWidth = spec.wordWidthsPx[index]
         val duration = (span.endMs - span.startMs).coerceAtLeast(1L)
         val progress = ((positionMs - span.startMs).toFloat() / duration).coerceIn(0f, 1f)
-        val focusX = wordLeft + wordWidth * progress * spec.focusTravelFraction.coerceIn(0f, 1f)
-
+        val focusTravel = spec.focusTravelFraction.coerceIn(0f, 1f)
         val anchorPx = viewport * spec.anchorFraction.coerceIn(0f, 0.9f)
-        // Hold until the focus passes the anchor, then follow one-for-one.
-        val wanted = (focusX - anchorPx).coerceAtLeast(0f)
+        val wanted = if (spec.isRtl) {
+            val wordStartFromRight = (content - (wordLeft + wordWidth)).coerceAtLeast(0f)
+            val focusFromRight = wordStartFromRight + wordWidth * progress * focusTravel
+            (focusFromRight - anchorPx).coerceAtLeast(0f)
+        } else {
+            val focusX = wordLeft + wordWidth * progress * focusTravel
+            // Hold until the focus passes the anchor, then follow one-for-one.
+            (focusX - anchorPx).coerceAtLeast(0f)
+        }
         // Stop once the trailing edge is in view.
         return wanted.coerceAtMost(overflow)
     }

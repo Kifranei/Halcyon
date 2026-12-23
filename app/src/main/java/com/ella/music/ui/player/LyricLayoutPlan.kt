@@ -5,8 +5,9 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
-import com.ella.music.data.parser.isRtlText
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -24,6 +25,9 @@ internal data class MeasuredTextStyle(
 /** Platform measurement abstraction: Compose uses [ComposeLyricTextMeasurer], Canvas/Poster uses TextPaint. */
 internal interface LyricTextMeasurer {
     fun measureRun(text: String, style: MeasuredTextStyle): MeasuredRun
+
+    fun measureRun(text: String, style: MeasuredTextStyle, isRtl: Boolean): MeasuredRun =
+        measureRun(text, style).copy(isRtl = isRtl)
 }
 
 internal data class MeasuredRun(
@@ -123,10 +127,13 @@ internal class ComposeLyricTextMeasurer(
     private val baseStyle: TextStyle,
     private val rubyStyle: TextStyle? = null
 ) : LyricTextMeasurer {
-    private val cache = HashMap<Pair<String, MeasuredTextStyle>, MeasuredRun>()
+    private val cache = HashMap<Triple<String, MeasuredTextStyle, Boolean>, MeasuredRun>()
 
-    override fun measureRun(text: String, style: MeasuredTextStyle): MeasuredRun {
-        val key = text to style
+    override fun measureRun(text: String, style: MeasuredTextStyle): MeasuredRun =
+        measureRun(text, style, isRtl = resolveParagraphIsRtl(text))
+
+    override fun measureRun(text: String, style: MeasuredTextStyle, isRtl: Boolean): MeasuredRun {
+        val key = Triple(text, style, isRtl)
         cache[key]?.let { return it }
         com.ella.music.player.LyricRenderMetrics.measured()
         val targetStyle = if (rubyStyle != null && style.fontSizeSp <= rubyStyle.fontSize.value + 0.5f) {
@@ -145,7 +152,11 @@ internal class ComposeLyricTextMeasurer(
         }
         val result = textMeasurer.measure(
             text = text,
-            style = targetStyle.copy(color = androidx.compose.ui.graphics.Color.Unspecified, shadow = null),
+            style = targetStyle.copy(
+                color = androidx.compose.ui.graphics.Color.Unspecified,
+                shadow = null,
+                textDirection = if (isRtl) TextDirection.Rtl else TextDirection.Ltr
+            ),
             softWrap = false,
             maxLines = 1
         )
@@ -153,7 +164,7 @@ internal class ComposeLyricTextMeasurer(
             widthPx = result.size.width.toFloat(),
             heightPx = result.size.height.toFloat(),
             baselinePx = result.firstBaseline,
-            isRtl = text.isRtlText(),
+            isRtl = isRtl,
             visibleCenterX = result.visibleTextCenterX(),
             layoutResult = result
         )
@@ -175,10 +186,160 @@ private data class LayoutUnitEntry(
     val primaryRun: MeasuredRun,
     val rubyRuns: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
     val pronRuns: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
-    val widthPx: Int
+    val widthPx: Int,
+    val bidiLevel: Int = 0,
+    val fromOverwideSplit: Boolean = false
+)
+
+private data class DirectionalSegment(
+    val segment: PreparedBodySegment,
+    val bidiLevel: Int
 )
 
 private val layoutGraphemeRegex = Regex("\\X")
+
+private fun expandSegmentByBidiLevels(
+    segment: PreparedBodySegment,
+    preparedText: String,
+    bidiInfo: ParagraphBidiInfo
+): List<DirectionalSegment> {
+    if (!bidiInfo.requiresBidiReordering) {
+        return listOf(DirectionalSegment(segment, bidiInfo.baseLevel))
+    }
+    val segFrom = segment.from.coerceIn(0, preparedText.length)
+    val segUntil = segment.until.coerceIn(segFrom, preparedText.length)
+    var cleanEnd = segUntil
+    while (cleanEnd > segFrom && (preparedText[cleanEnd - 1] == '\r' || preparedText[cleanEnd - 1] == '\n')) {
+        cleanEnd--
+    }
+    if (cleanEnd <= segFrom) {
+        val level = bidiInfo.levels.getOrNull(segFrom) ?: bidiInfo.baseLevel
+        return listOf(DirectionalSegment(segment, level))
+    }
+    if (cleanEnd > bidiInfo.levels.size || preparedText.substring(segFrom, cleanEnd) != segment.text.trimEnd('\r', '\n')) {
+        val fallbackLevel = bidiInfo.levels.getOrNull(segFrom) ?: bidiInfo.baseLevel
+        return listOf(DirectionalSegment(segment, fallbackLevel))
+    }
+
+    val subRanges = mutableListOf<Triple<Int, Int, Int>>()
+    var runStart = segFrom
+    var runLevel = bidiInfo.levels[segFrom]
+    for (idx in (segFrom + 1) until cleanEnd) {
+        val lvl = bidiInfo.levels[idx]
+        if (lvl != runLevel) {
+            subRanges += Triple(runStart, idx, runLevel)
+            runStart = idx
+            runLevel = lvl
+        }
+    }
+    subRanges += Triple(runStart, cleanEnd, runLevel)
+
+    if (subRanges.size <= 1) {
+        return listOf(DirectionalSegment(segment, subRanges.first().third))
+    }
+
+    val subTexts = subRanges.map { (from, until, _) -> preparedText.substring(from, until) }
+    val nonBlankFlags = subTexts.map { it.isNotBlank() }
+    val nonBlankCount = nonBlankFlags.count { it }
+
+    if (nonBlankCount <= 1) {
+        return subRanges.mapIndexed { idx, (subFrom, subUntil, lvl) ->
+            val effectiveUntil = if (idx == subRanges.lastIndex) segUntil else subUntil
+            if (nonBlankFlags[idx]) {
+                DirectionalSegment(
+                    segment = segment.copy(
+                        from = subFrom,
+                        until = effectiveUntil,
+                        text = subTexts[idx]
+                    ),
+                    bidiLevel = lvl
+                )
+            } else {
+                DirectionalSegment(
+                    segment = segment.copy(
+                        from = subFrom,
+                        until = effectiveUntil,
+                        text = subTexts[idx],
+                        timing = SegmentTiming.Static,
+                        seekStartMs = null,
+                        rubyRuns = emptyList(),
+                        inlinePronRuns = emptyList()
+                    ),
+                    bidiLevel = lvl
+                )
+            }
+        }
+    }
+
+    val subCount = subRanges.size
+    val cumVisible = IntArray(subCount + 1)
+    val cumAll = IntArray(subCount + 1)
+    for (i in 0 until subCount) {
+        val clusters = layoutGraphemeRegex.findAll(subTexts[i]).map { it.value }.toList()
+        cumAll[i + 1] = cumAll[i] + clusters.size
+        cumVisible[i + 1] = cumVisible[i] + clusters.count { !it.all(Char::isWhitespace) }
+    }
+    val useVisible = cumVisible[subCount] > 0
+    val weights = if (useVisible) cumVisible else cumAll
+    val totalWeight = weights[subCount].coerceAtLeast(1)
+    val lastNonBlankIdx = nonBlankFlags.indexOfLast { it }
+    val segTimed = segment.timing as? SegmentTiming.Timed
+    val rubyCount = segment.rubyRuns.size
+    val pronCount = segment.inlinePronRuns.size
+
+    fun sliceEnd(cumWeight: Int, count: Int, isLastNonBlank: Boolean): Int =
+        if (isLastNonBlank) count
+        else kotlin.math.round(cumWeight.toDouble() * count / totalWeight).toInt().coerceIn(0, count)
+
+    var rCursor = 0
+    var pCursor = 0
+    return subRanges.mapIndexed { idx, (subFrom, subUntil, lvl) ->
+        val effectiveUntil = if (idx == subRanges.lastIndex) segUntil else subUntil
+        if (!nonBlankFlags[idx]) {
+            DirectionalSegment(
+                segment = segment.copy(
+                    from = subFrom,
+                    until = effectiveUntil,
+                    text = subTexts[idx],
+                    timing = SegmentTiming.Static,
+                    seekStartMs = null,
+                    rubyRuns = emptyList(),
+                    inlinePronRuns = emptyList()
+                ),
+                bidiLevel = lvl
+            )
+        } else {
+            val isLastNonBlank = idx == lastNonBlankIdx
+            val rEnd = sliceEnd(weights[idx + 1], rubyCount, isLastNonBlank).coerceIn(rCursor, rubyCount)
+            val pEnd = sliceEnd(weights[idx + 1], pronCount, isLastNonBlank).coerceIn(pCursor, pronCount)
+            val subRuby = segment.rubyRuns.subList(rCursor, rEnd)
+            val subPron = segment.inlinePronRuns.subList(pCursor, pEnd)
+            rCursor = rEnd
+            pCursor = pEnd
+
+            val subTiming = if (segTimed != null) {
+                val dur = (segTimed.endMs - segTimed.startMs).coerceAtLeast(0L)
+                val subStartMs = segTimed.startMs + (dur * weights[idx]) / totalWeight
+                val subEndMs = if (isLastNonBlank) segTimed.endMs else segTimed.startMs + (dur * weights[idx + 1]) / totalWeight
+                SegmentTiming.Timed(subStartMs, subEndMs.coerceAtLeast(subStartMs))
+            } else {
+                SegmentTiming.Static
+            }
+            DirectionalSegment(
+                segment = segment.copy(
+                    from = subFrom,
+                    until = effectiveUntil,
+                    text = subTexts[idx],
+                    timing = subTiming,
+                    seekStartMs = segment.seekStartMs,
+                    rubyRuns = subRuby,
+                    inlinePronRuns = subPron
+                ),
+                bidiLevel = lvl
+            )
+        }
+    }
+}
 
 /**
  * Splits a single overwide multi-line unit into row-sized chunks without breaking grapheme
@@ -188,6 +349,7 @@ private val layoutGraphemeRegex = Regex("\\X")
  */
 private fun splitOverwideLayoutUnit(
     segment: PreparedBodySegment,
+    bidiLevel: Int,
     availableWidthPx: Float,
     trailingAttachedWidthPx: Float = 0f,
     primaryStyle: MeasuredTextStyle,
@@ -198,10 +360,11 @@ private fun splitOverwideLayoutUnit(
 ): List<LayoutUnitEntry> {
     val cleanText = segment.text.trimEnd('\r', '\n')
     val segTimed = segment.timing as? SegmentTiming.Timed
+    val isRtl = (bidiLevel and 1) == 1
     val baseUnits = staticLyricLayoutUnits(cleanText)
     val subUnits = buildList {
         baseUnits.forEach { token ->
-            val tokenW = measurer.measureRun(token.trimEnd('\r', '\n', ' '), primaryStyle).widthPx
+            val tokenW = measurer.measureRun(token.trimEnd('\r', '\n', ' '), primaryStyle, isRtl).widthPx
             if (tokenW <= availableWidthPx || token.length <= 1) {
                 add(token)
             } else {
@@ -211,7 +374,7 @@ private fun splitOverwideLayoutUnit(
         }
     }
     if (subUnits.size <= 1) {
-        val run = measurer.measureRun(cleanText, primaryStyle)
+        val run = measurer.measureRun(cleanText, primaryStyle, isRtl)
         val rubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
         val pronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
         return listOf(
@@ -228,7 +391,9 @@ private fun splitOverwideLayoutUnit(
                 primaryRun = run,
                 rubyRuns = rubyList,
                 pronRuns = pronList,
-                widthPx = ceil(maxOf(run.widthPx, rubyW, pronW)).toInt().coerceAtLeast(0)
+                widthPx = ceil(maxOf(run.widthPx, rubyW, pronW)).toInt().coerceAtLeast(0),
+                bidiLevel = bidiLevel,
+                fromOverwideSplit = false
             )
         )
     }
@@ -267,7 +432,7 @@ private fun splitOverwideLayoutUnit(
             val rEnd = sliceEnd(weights[endSub], rubyCount, isLast = isLast).coerceIn(rStart, rubyCount)
             val pEnd = sliceEnd(weights[endSub], pronCount, isLast = isLast).coerceIn(pStart, pronCount)
             val candidateText = subUnits.subList(startSub, endSub).joinToString("")
-            val fitBodyW = measurer.measureRun(candidateText.trimEnd(' '), primaryStyle).widthPx
+            val fitBodyW = measurer.measureRun(candidateText.trimEnd(' '), primaryStyle, isRtl).widthPx
             val fitRubyW = rubyList.subList(rStart, rEnd).sumOf { it.second.widthPx.toDouble() }.toFloat()
             val fitPronW = pronList.subList(pStart, pEnd).sumOf { it.second.widthPx.toDouble() }.toFloat()
             val rowLimit = if (isLast && trailingAttachedWidthPx > 0f && trailingAttachedWidthPx < availableWidthPx) {
@@ -289,7 +454,7 @@ private fun splitOverwideLayoutUnit(
         val chosenEnd = if (bestLegalEnd > startSub) bestLegalEnd else bestFitEnd
         val isLastChunk = chosenEnd == subCount
         val chunkText = subUnits.subList(startSub, chosenEnd).joinToString("")
-        val chunkRun = measurer.measureRun(chunkText.trimEnd(' '), primaryStyle)
+        val chunkRun = measurer.measureRun(chunkText.trimEnd(' '), primaryStyle, isRtl)
         val rEnd = sliceEnd(weights[chosenEnd], rubyCount, isLast = isLastChunk).coerceIn(rStart, rubyCount)
         val pEnd = sliceEnd(weights[chosenEnd], pronCount, isLast = isLastChunk).coerceIn(pStart, pronCount)
         val chunkRuby = rubyList.subList(rStart, rEnd)
@@ -322,7 +487,9 @@ private fun splitOverwideLayoutUnit(
             primaryRun = chunkRun,
             rubyRuns = chunkRuby,
             pronRuns = chunkPron,
-            widthPx = chunkW
+            widthPx = chunkW,
+            bidiLevel = bidiLevel,
+            fromOverwideSplit = true
         )
         startSub = chosenEnd
     }
@@ -367,7 +534,8 @@ internal object LyricLayoutEngine {
         style: LyricRenderStyle,
         measurer: LyricTextMeasurer,
         singleLine: Boolean = false,
-        textAlign: TextAlign = TextAlign.Start
+        textAlign: TextAlign = TextAlign.Start,
+        layoutDirection: LayoutDirection? = null
     ): VocalLayoutPlan {
         val effectivePrimarySp = if (prepared.isBackground) {
             style.backgroundSizeSp
@@ -387,8 +555,8 @@ internal object LyricLayoutEngine {
             letterSpacingSp = -0.25f
         )
 
-        val segments = prepared.segments
-        if (segments.isEmpty()) {
+        val rawSegments = prepared.segments
+        if (rawSegments.isEmpty()) {
             return VocalLayoutPlan(
                 lineId = prepared.lineId,
                 totalWidthPx = 0f,
@@ -402,25 +570,44 @@ internal object LyricLayoutEngine {
             )
         }
 
-        val lineRtl = prepared.text.isRtlText()
+        val bidiInfo = analyzeParagraphBidi(
+            text = prepared.text,
+            fallbackRtl = layoutDirection == LayoutDirection.Rtl
+        )
+        val resolvedLayoutDirection = layoutDirection
+            ?: if (bidiInfo.paragraphIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
         val inlineAligned = prepared.pronunciation is PreparedPronunciation.Inline
 
-        val primaryRuns = segments.map { segment ->
-            measurer.measureRun(segment.text.trimEnd('\r', '\n'), primaryMeasuredStyle)
+        val directionalSegments = if (bidiInfo.requiresBidiReordering) {
+            rawSegments.flatMap { segment ->
+                expandSegmentByBidiLevels(segment, prepared.text, bidiInfo)
+            }
+        } else {
+            rawSegments.map { DirectionalSegment(it, bidiInfo.baseLevel) }
         }
-        val rubyMeasurements = segments.map { segment ->
+
+        val primaryRuns = directionalSegments.map { (segment, bidiLevel) ->
+            measurer.measureRun(
+                text = segment.text.trimEnd('\r', '\n'),
+                style = primaryMeasuredStyle,
+                isRtl = (bidiLevel and 1) == 1
+            )
+        }
+        val rubyMeasurements = directionalSegments.map { (segment, bidiLevel) ->
             if (style.showRuby && segment.rubyRuns.isNotEmpty()) {
+                val isRtl = (bidiLevel and 1) == 1
                 segment.rubyRuns.map { run ->
-                    run to measurer.measureRun(run.text, rubyMeasuredStyle)
+                    run to measurer.measureRun(run.text, rubyMeasuredStyle, isRtl = isRtl)
                 }
             } else {
                 emptyList()
             }
         }
-        val inlinePronMeasurements = segments.map { segment ->
+        val inlinePronMeasurements = directionalSegments.map { (segment, bidiLevel) ->
             if (style.showPronunciation && style.pronunciationAligned && segment.inlinePronRuns.isNotEmpty()) {
+                val isRtl = (bidiLevel and 1) == 1
                 segment.inlinePronRuns.map { run ->
-                    run to measurer.measureRun(run.text, rubyMeasuredStyle)
+                    run to measurer.measureRun(run.text, rubyMeasuredStyle, isRtl = isRtl)
                 }
             } else {
                 emptyList()
@@ -428,7 +615,7 @@ internal object LyricLayoutEngine {
         }
 
         val unitEntries = if (singleLine || maxWidthPx <= 0f) {
-            segments.mapIndexed { index, segment ->
+            directionalSegments.mapIndexed { index, (segment, bidiLevel) ->
                 val rubyW = rubyMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
                 val pronW = inlinePronMeasurements[index].sumOf { it.second.widthPx.toDouble() }.toFloat()
                 val cellW = ceil(maxOf(primaryRuns[index].widthPx, rubyW, pronW)).toInt().coerceAtLeast(0)
@@ -450,13 +637,14 @@ internal object LyricLayoutEngine {
                     primaryRun = primaryRuns[index],
                     rubyRuns = rubyMeasurements[index],
                     pronRuns = inlinePronMeasurements[index],
-                    widthPx = cellW
+                    widthPx = cellW,
+                    bidiLevel = bidiLevel
                 )
             }
         } else {
             val availableWidthPx = maxWidthPx.coerceAtLeast(1f)
             buildList {
-                segments.forEachIndexed { index, segment ->
+                directionalSegments.forEachIndexed { index, (segment, bidiLevel) ->
                     val rubyList = rubyMeasurements[index]
                     val pronList = inlinePronMeasurements[index]
                     val bodyW = primaryRuns[index].widthPx
@@ -483,21 +671,22 @@ internal object LyricLayoutEngine {
                                 primaryRun = primaryRuns[index],
                                 rubyRuns = rubyList,
                                 pronRuns = pronList,
-                                widthPx = cellW
+                                widthPx = cellW,
+                                bidiLevel = bidiLevel
                             )
                         )
                     } else {
                         var trailingAttachedW = 0f
-                        for (nextIdx in (index + 1) until segments.size) {
-                            val prevT = segments[nextIdx - 1].text
-                            val nextT = segments[nextIdx].text
+                        for (nextIdx in (index + 1) until directionalSegments.size) {
+                            val prevT = directionalSegments[nextIdx - 1].segment.text
+                            val nextT = directionalSegments[nextIdx].segment.text
                             if (nextT.isEmpty()) continue
                             val firstCh = nextT.first()
                             if (firstCh in "，。！？、；：,.!?;:)]}）】」』" && prevT.isNotEmpty()) {
                                 val nBodyW = primaryRuns[nextIdx].widthPx
                                 val nRubyW = rubyMeasurements[nextIdx].sumOf { it.second.widthPx.toDouble() }.toFloat()
                                 val nPronW = inlinePronMeasurements[nextIdx].sumOf { it.second.widthPx.toDouble() }.toFloat()
-                                trailingAttachedW += ceil(maxOf(nBodyW, nRubyW, nPronW)).toFloat()
+                                trailingAttachedW += ceil(maxOf(nBodyW, nRubyW, nPronW))
                             } else {
                                 break
                             }
@@ -505,6 +694,7 @@ internal object LyricLayoutEngine {
                         addAll(
                             splitOverwideLayoutUnit(
                                 segment = segment,
+                                bidiLevel = bidiLevel,
                                 availableWidthPx = availableWidthPx,
                                 trailingAttachedWidthPx = trailingAttachedW,
                                 primaryStyle = primaryMeasuredStyle,
@@ -523,9 +713,20 @@ internal object LyricLayoutEngine {
         val texts = unitEntries.map { it.text }
         val breakBefore = lyricUnitBreakAllowedBefore(texts).also { arr ->
             for (i in 1 until unitEntries.size) {
-                // Always allow wrapping between internal chunks produced from the same overwide unit.
-                if (unitEntries[i].sourcePartIndex == unitEntries[i - 1].sourcePartIndex) {
+                // Allow wrapping between internal chunks produced from splitting the same overwide unit.
+                if (unitEntries[i].fromOverwideSplit &&
+                    unitEntries[i - 1].fromOverwideSplit &&
+                    unitEntries[i].sourcePartIndex == unitEntries[i - 1].sourcePartIndex &&
+                    unitEntries[i].text.isNotBlank()
+                ) {
                     arr[i] = true
+                }
+                // Keep trailing blank separators attached to the preceding unit for line breaking.
+                if (unitEntries[i].text.isBlank() &&
+                    (unitEntries[i].sourcePartIndex == unitEntries[i - 1].sourcePartIndex ||
+                        unitEntries[i - 1].text.isNotBlank())
+                ) {
+                    arr[i] = false
                 }
             }
         }
@@ -545,10 +746,46 @@ internal object LyricLayoutEngine {
         val hitTargets = mutableListOf<WordHitTarget>()
         var yCursor = 0f
         var maxRowWidth = 0f
+        val isLayoutRtl = resolvedLayoutDirection == LayoutDirection.Rtl
 
         rowRanges.forEachIndexed { rowIndex, range ->
             val rowUnits = range.toList()
-            val rowWidth = rowUnits.sumOf { unitWidths[it] }.toFloat()
+            val isNonFinalWrappedRow = rowIndex < rowRanges.lastIndex
+            val effectiveTexts = Array(rowUnits.size) { i -> unitEntries[rowUnits[i]].text }
+            val effectiveRuns = Array(rowUnits.size) { i -> unitEntries[rowUnits[i]].primaryRun }
+            val effectiveWidths = IntArray(rowUnits.size) { i -> unitEntries[rowUnits[i]].widthPx }
+            val effectiveLevels = IntArray(rowUnits.size) { i -> unitEntries[rowUnits[i]].bidiLevel }
+
+            if (bidiInfo.requiresBidiReordering && rowUnits.isNotEmpty()) {
+                // UAX #9 L1: reset trailing whitespace at the end of the row to baseLevel.
+                var trail = rowUnits.lastIndex
+                while (trail >= 0 && effectiveTexts[trail].isBlank()) {
+                    effectiveLevels[trail] = bidiInfo.baseLevel
+                    if (isNonFinalWrappedRow) {
+                        val blankRtl = (effectiveLevels[trail] and 1) == 1
+                        effectiveTexts[trail] = ""
+                        effectiveRuns[trail] = measurer.measureRun("", primaryMeasuredStyle, blankRtl)
+                        effectiveWidths[trail] = 0
+                    }
+                    trail--
+                }
+                if (isNonFinalWrappedRow && trail >= 0) {
+                    val lastText = effectiveTexts[trail]
+                    if (lastText.isNotBlank() && lastText.endsWith(' ')) {
+                        val trimmed = lastText.trimEnd(' ')
+                        val entry = unitEntries[rowUnits[trail]]
+                        val isUnitRtl = (effectiveLevels[trail] and 1) == 1
+                        val trimmedRun = measurer.measureRun(trimmed, primaryMeasuredStyle, isUnitRtl)
+                        val rubyW = entry.rubyRuns.sumOf { it.second.widthPx.toDouble() }.toFloat()
+                        val pronW = entry.pronRuns.sumOf { it.second.widthPx.toDouble() }.toFloat()
+                        effectiveTexts[trail] = trimmed
+                        effectiveRuns[trail] = trimmedRun
+                        effectiveWidths[trail] = ceil(maxOf(trimmedRun.widthPx, rubyW, pronW)).toInt().coerceAtLeast(0)
+                    }
+                }
+            }
+
+            val rowWidth = effectiveWidths.sum().toFloat()
             maxRowWidth = max(maxRowWidth, rowWidth)
 
             val maxRubyHeight = rowUnits.maxOfOrNull { idx ->
@@ -557,8 +794,8 @@ internal object LyricLayoutEngine {
             val maxInlinePronHeight = rowUnits.maxOfOrNull { idx ->
                 unitEntries[idx].pronRuns.maxOfOrNull { it.second.heightPx } ?: 0f
             } ?: 0f
-            val maxBodyHeight = rowUnits.maxOfOrNull { idx -> unitEntries[idx].primaryRun.heightPx } ?: 0f
-            val maxBodyBaseline = rowUnits.maxOfOrNull { idx -> unitEntries[idx].primaryRun.baselinePx } ?: maxBodyHeight
+            val maxBodyHeight = effectiveRuns.maxOfOrNull { it.heightPx } ?: 0f
+            val maxBodyBaseline = effectiveRuns.maxOfOrNull { it.baselinePx } ?: maxBodyHeight
 
             val aboveHeight = maxRubyHeight + if (!style.pronunciationBelow) maxInlinePronHeight else 0f
             val belowHeight = if (style.pronunciationBelow) maxInlinePronHeight else 0f
@@ -567,20 +804,28 @@ internal object LyricLayoutEngine {
             val effectiveRowContainerWidth = if (singleLine || maxWidthPx <= 0f) rowWidth else maxWidthPx
             val rowStartX = when (textAlign) {
                 TextAlign.Center -> ((effectiveRowContainerWidth - rowWidth) / 2f).coerceAtLeast(0f)
-                TextAlign.End -> (effectiveRowContainerWidth - rowWidth).coerceAtLeast(0f)
-                else -> 0f
+                TextAlign.Left -> 0f
+                TextAlign.Right -> (effectiveRowContainerWidth - rowWidth).coerceAtLeast(0f)
+                TextAlign.End -> if (isLayoutRtl) 0f else (effectiveRowContainerWidth - rowWidth).coerceAtLeast(0f)
+                else -> if (isLayoutRtl) (effectiveRowContainerWidth - rowWidth).coerceAtLeast(0f) else 0f
             }
 
-            // Place blocks in visual order: RTL rows lay units from right to left.
-            val orderedUnits = if (lineRtl) rowUnits.asReversed() else rowUnits
+            // Place blocks in visual left-to-right order per UAX #9 L2.
+            val visualOrder = if (bidiInfo.requiresBidiReordering && rowUnits.size > 1) {
+                reorderVisualIndicesL2(effectiveLevels)
+            } else {
+                IntArray(rowUnits.size) { it }
+            }
             var xCursor = rowStartX
             val firstBlockIndex = blocks.size
             val bodyTop = yCursor + aboveHeight
 
-            orderedUnits.forEach { entryIndex ->
-                val entry = unitEntries[entryIndex]
-                val run = entry.primaryRun
-                val cellWidth = entry.widthPx.toFloat()
+            visualOrder.forEach { localIdx ->
+                val entry = unitEntries[rowUnits[localIdx]]
+                val unitText = effectiveTexts[localIdx]
+                val run = effectiveRuns[localIdx]
+                val cellWidth = effectiveWidths[localIdx].toFloat()
+                val unitIsRtl = (effectiveLevels[localIdx] and 1) == 1
                 val bodyLeft = xCursor + (cellWidth - run.widthPx) / 2f
                 val bodyBounds = Rect(
                     left = bodyLeft,
@@ -649,10 +894,10 @@ internal object LyricLayoutEngine {
                 blocks += PlacedWordBlock(
                     partIndex = entry.sourcePartIndex,
                     rowIndex = rowIndex,
-                    text = entry.text,
+                    text = unitText,
                     bounds = bodyBounds,
                     baselinePx = bodyTop + run.baselinePx,
-                    isRtl = run.isRtl,
+                    isRtl = unitIsRtl,
                     startMs = entry.startMs,
                     endMs = entry.endMs,
                     sustainEligible = entry.sustainEligible,
@@ -681,8 +926,8 @@ internal object LyricLayoutEngine {
             }
 
             val lastBlockIndex = (blocks.size - 1).coerceAtLeast(firstBlockIndex)
-            val charStart = unitEntries[range.first].from
-            val charEnd = (unitEntries[range.last].until - 1).coerceAtLeast(charStart)
+            val charStart = rowUnits.minOf { unitEntries[it].from }
+            val charEnd = (rowUnits.maxOf { unitEntries[it].until } - 1).coerceAtLeast(charStart)
             rows += VisualRow(
                 rowIndex = rowIndex,
                 topPx = yCursor,

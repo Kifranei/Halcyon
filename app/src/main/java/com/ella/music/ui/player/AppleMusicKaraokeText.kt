@@ -60,6 +60,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntSize
@@ -69,7 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.parser.isKanjiOrHangul
-import com.ella.music.data.parser.isRtlText
 import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.sin
@@ -232,6 +232,9 @@ internal fun TimedLyricText(
                     lineHeightSp = style.lineHeight.value
                 )
             }
+            val staticTextDirection = remember(text) {
+                if (resolveParagraphIsRtl(text)) TextDirection.Rtl else TextDirection.Ltr
+            }
             BoxWithConstraints(modifier = modifier) {
                 val maxWidthPx = with(density) { maxWidth.toPx() }
                 val staticRows = remember(text, maxWidthPx, measuredStyle, lyricMeasurer) {
@@ -255,7 +258,8 @@ internal fun TimedLyricText(
                                     style = style.copy(
                                         color = outlineColor,
                                         drawStyle = Stroke(width = outlineWidth),
-                                        shadow = null
+                                        shadow = null,
+                                        textDirection = staticTextDirection
                                     ),
                                     maxLines = 1,
                                     softWrap = false,
@@ -264,7 +268,10 @@ internal fun TimedLyricText(
                                 )
                                 BasicText(
                                     text = rowText,
-                                    style = style.copy(shadow = textGlow),
+                                    style = style.copy(
+                                        shadow = textGlow,
+                                        textDirection = staticTextDirection
+                                    ),
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Clip,
@@ -274,7 +281,10 @@ internal fun TimedLyricText(
                         } else {
                             BasicText(
                                 text = rowText,
-                                style = style.copy(shadow = textGlow),
+                                style = style.copy(
+                                    shadow = textGlow,
+                                    textDirection = staticTextDirection
+                                ),
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,
@@ -380,16 +390,18 @@ internal fun TimedLyricText(
     } else null
     val latestOnLayoutPlan = rememberUpdatedState(onLayoutPlan)
     val hdrTypeface = resolvedTypeface as? android.graphics.Typeface
+    val layoutDirection = LocalLayoutDirection.current
 
     if (singleLine) {
-        val singlePlan = remember(prepared, effectiveRenderStyle, lyricMeasurer, style.textAlign) {
+        val singlePlan = remember(prepared, effectiveRenderStyle, lyricMeasurer, style.textAlign, layoutDirection) {
             LyricLayoutEngine.layoutVocal(
                 prepared = prepared,
                 maxWidthPx = 0f,
                 style = effectiveRenderStyle,
                 measurer = lyricMeasurer,
                 singleLine = true,
-                textAlign = style.textAlign
+                textAlign = style.textAlign,
+                layoutDirection = layoutDirection
             )
         }
         val singleSweep = remember(prepared, singlePlan) {
@@ -397,12 +409,23 @@ internal fun TimedLyricText(
         }
         SideEffect {
             focusGeometry?.let { geo ->
+                val slotCount = geo.lefts.size
+                val minLeft = FloatArray(slotCount) { Float.POSITIVE_INFINITY }
+                val maxRight = FloatArray(slotCount) { Float.NEGATIVE_INFINITY }
                 singlePlan.blocks.forEach { block ->
                     val slot = if (block.partIndex in focusSegmentToSlot.indices) {
                         focusSegmentToSlot[block.partIndex]
                     } else -1
-                    if (slot >= 0) {
-                        geo.set(slot, block.bounds.left, block.bounds.width)
+                    if (slot in 0 until slotCount) {
+                        minLeft[slot] = minOf(minLeft[slot], block.bounds.left)
+                        maxRight[slot] = maxOf(maxRight[slot], block.bounds.right)
+                    }
+                }
+                for (slot in 0 until slotCount) {
+                    if (minLeft[slot].isFinite() && maxRight[slot].isFinite()) {
+                        geo.set(slot, minLeft[slot], (maxRight[slot] - minLeft[slot]).coerceAtLeast(0f))
+                    } else {
+                        geo.set(slot, 0f, 0f)
                     }
                 }
             }
@@ -474,14 +497,15 @@ internal fun TimedLyricText(
     } else {
         BoxWithConstraints(modifier = modifier) {
             val maxWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val multiPlan = remember(prepared, maxWidthPx, effectiveRenderStyle, lyricMeasurer, style.textAlign) {
+            val multiPlan = remember(prepared, maxWidthPx, effectiveRenderStyle, lyricMeasurer, style.textAlign, layoutDirection) {
                 LyricLayoutEngine.layoutVocal(
                     prepared = prepared,
                     maxWidthPx = maxWidthPx,
                     style = effectiveRenderStyle,
                     measurer = lyricMeasurer,
                     singleLine = false,
-                    textAlign = style.textAlign
+                    textAlign = style.textAlign,
+                    layoutDirection = layoutDirection
                 )
             }
             val multiSweep = remember(prepared, multiPlan) {
@@ -1026,7 +1050,7 @@ private fun WordFocusScrollViewport(
         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         // The geometry arrays are live references mutated by the units' layout pass, so this
         // spec only needs rebuilding when the spans, line or viewport change.
-        val spec = remember(spans, lineStartMs, lineEndMs, viewportWidthPx, contentWidthPx) {
+        val spec = remember(spans, lineStartMs, lineEndMs, viewportWidthPx, contentWidthPx, isRtl) {
             LyricWordFocusScrollSpec(
                 viewportWidthPx = viewportWidthPx,
                 contentWidthPx = contentWidthPx.toFloat(),
@@ -1034,7 +1058,8 @@ private fun WordFocusScrollViewport(
                 wordWidthsPx = geometry?.widths ?: FloatArray(0),
                 spans = spans,
                 lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs
+                lineEndMs = lineEndMs,
+                isRtl = isRtl
             )
         }
         // Smooth follower: tracks the per-frame target with a short critically-damped lag so

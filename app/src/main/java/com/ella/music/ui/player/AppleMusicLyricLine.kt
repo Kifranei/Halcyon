@@ -56,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.parser.isRtlText
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.delay
@@ -469,7 +468,7 @@ internal fun AppleMusicLyricLine(
     )
 
     val isRtl = remember(line.text) {
-        line.text.isRtlText()
+        resolveParagraphIsRtl(line.text)
     }
     val primaryHitState = remember(line) { VocalHitTestState() }
     val bgHitState = remember(companionBackground) { VocalHitTestState() }
