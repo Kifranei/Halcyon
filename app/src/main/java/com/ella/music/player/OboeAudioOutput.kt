@@ -2,6 +2,17 @@
 
 import java.nio.ByteBuffer
 
+internal interface OboeStreamHandle {
+    val isExclusive: Boolean
+    fun write(buffer: ByteBuffer, offset: Int, length: Int, timeoutNanos: Long): Int
+    fun framesRead(): Long
+    fun outputSampleRate(): Int
+    fun start()
+    fun pause()
+    fun flush()
+    fun close()
+}
+
 /**
  * Thin JNI wrapper over the native Oboe output stream (see cpp/oboe_sink.cpp). One instance owns one
  * open Oboe stream. Used by [OboeAudioSink] to push decoded PCM to AAudio / OpenSL ES.
@@ -12,7 +23,7 @@ import java.nio.ByteBuffer
  * When [exclusive] is true, native open **fails** unless the HAL actually grants
  * [oboe::SharingMode::Exclusive] (no silent Shared fallback).
  */
-class OboeAudioOutput {
+class OboeAudioOutput : OboeStreamHandle {
 
     private var handle: Long = 0L
 
@@ -32,22 +43,22 @@ class OboeAudioOutput {
     val isOpen: Boolean get() = handle != 0L
 
     /** True only when the live stream is actually Exclusive (not Shared). */
-    val isExclusive: Boolean
+    override val isExclusive: Boolean
         get() = handle != 0L && nativeIsExclusive(handle)
 
     /** Blocking write of a direct [buffer] region; returns bytes consumed, -1 on error, -2 on disconnect. */
-    fun write(buffer: ByteBuffer, offset: Int, length: Int, timeoutNanos: Long): Int =
+    override fun write(buffer: ByteBuffer, offset: Int, length: Int, timeoutNanos: Long): Int =
         if (handle == 0L) -1 else nativeWrite(handle, buffer, offset, length, timeoutNanos)
 
-    fun framesRead(): Long = if (handle == 0L) 0L else nativeGetFramesRead(handle)
+    override fun framesRead(): Long = if (handle == 0L) 0L else nativeGetFramesRead(handle)
 
-    fun outputSampleRate(): Int = if (handle == 0L) 0 else nativeGetSampleRate(handle)
+    override fun outputSampleRate(): Int = if (handle == 0L) 0 else nativeGetSampleRate(handle)
 
-    fun start() { if (handle != 0L) nativeStart(handle) }
-    fun pause() { if (handle != 0L) nativePause(handle) }
-    fun flush() { if (handle != 0L) nativeFlush(handle) }
+    override fun start() { if (handle != 0L) nativeStart(handle) }
+    override fun pause() { if (handle != 0L) nativePause(handle) }
+    override fun flush() { if (handle != 0L) nativeFlush(handle) }
 
-    fun close() {
+    override fun close() {
         if (handle != 0L) {
             nativeClose(handle)
             handle = 0L
