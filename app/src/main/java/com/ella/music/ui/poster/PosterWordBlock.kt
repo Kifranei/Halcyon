@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
+import android.text.TextPaint
+import android.text.TextUtils
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.ella.music.data.lyrics.display.visibleSingableGraphemeCount
@@ -921,6 +923,85 @@ internal fun drawPosterSeparatePronunciation(
 
     canvas.restore()
     paint.textSize = savedSize
+}
+
+internal inline fun drawHorizontalViewportWithEdgeFade(
+    canvas: Canvas,
+    paint: Paint,
+    viewportLeft: Float,
+    viewportRight: Float,
+    viewportTop: Float,
+    viewportBottom: Float,
+    fadeLeftPx: Float,
+    fadeRightPx: Float,
+    block: () -> Unit
+) {
+    val leftFade = fadeLeftPx.coerceAtLeast(0f)
+    val rightFade = fadeRightPx.coerceAtLeast(0f)
+    val span = (viewportRight - viewportLeft).coerceAtLeast(1f)
+    if (leftFade <= 0.5f && rightFade <= 0.5f) {
+        block()
+        return
+    }
+    canvas.saveLayer(viewportLeft, viewportTop, viewportRight, viewportBottom, null)
+    block()
+    val positions = floatArrayOf(
+        0f,
+        (leftFade / span).coerceIn(0f, 0.48f),
+        (1f - rightFade / span).coerceIn(0.52f, 1f),
+        1f
+    )
+    val colors = intArrayOf(
+        if (leftFade > 0.5f) AndroidColor.TRANSPARENT else AndroidColor.WHITE,
+        AndroidColor.WHITE,
+        AndroidColor.WHITE,
+        if (rightFade > 0.5f) AndroidColor.TRANSPARENT else AndroidColor.WHITE
+    )
+    val savedShader = paint.shader
+    val savedXfermode = paint.xfermode
+    val savedStyle = paint.style
+    val savedColor = paint.color
+    paint.clearShadowLayer()
+    paint.style = Paint.Style.FILL
+    paint.color = AndroidColor.WHITE
+    paint.shader = LinearGradient(
+        viewportLeft,
+        0f,
+        viewportRight,
+        0f,
+        colors,
+        positions,
+        Shader.TileMode.CLAMP
+    )
+    paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    canvas.drawRect(viewportLeft, viewportTop, viewportRight, viewportBottom, paint)
+    paint.xfermode = savedXfermode
+    paint.shader = savedShader
+    paint.style = savedStyle
+    paint.color = savedColor
+    canvas.restore()
+}
+
+internal fun fitPosterText(
+    text: String,
+    paint: Paint,
+    maxWidthPx: Float,
+    minFitScale: Float = 0.78f
+): Pair<String, Float> {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty() || !(maxWidthPx > 0f)) return trimmed to 1f
+    val measured = paint.measureText(trimmed)
+    if (measured <= maxWidthPx) return trimmed to 1f
+    val fitScale = (maxWidthPx / measured.coerceAtLeast(1f)).coerceIn(minFitScale.coerceIn(0.1f, 1f), 1f)
+    val availableAtScale = maxWidthPx / fitScale
+    if (measured <= availableAtScale + 0.5f) return trimmed to fitScale
+    val ellipsized = TextUtils.ellipsize(
+        trimmed,
+        TextPaint(paint),
+        availableAtScale,
+        TextUtils.TruncateAt.END
+    ).toString()
+    return ellipsized to fitScale
 }
 
 /**

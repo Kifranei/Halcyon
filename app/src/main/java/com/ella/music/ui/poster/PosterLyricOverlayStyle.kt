@@ -34,10 +34,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.model.LyricLine
+import com.ella.music.ui.player.VocalRenderConfig
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Which poster-wall full-screen lyric scene the desktop overlay reproduces (#815 ⑥-③). */
+/** Which poster-wall full-screen lyric scene the desktop overlay reproduces. */
 internal enum class PosterOverlayStyle {
     /** 凝彩: PV-style shot cuts, two-tone/grayscale/accent backdrops, inverted ink pass. */
     ColorField,
@@ -58,18 +59,11 @@ internal enum class PosterOverlayStyle {
 
 /**
  * Renders one lyric line with a poster-wall full-screen lyric effect on the floating desktop
- * overlay (#815 ⑥-③).
+ * overlay.
  *
- * The glyph timing, type collage and lit-glyph passes come from exactly the functions the
- * poster wall uses ([posterCinematicLine], [posterTypeLayout], [drawColorFieldShots],
- * [drawCinematicGlow], [drawSonnetComposition]), so the text effect is the same code. Only
- * the stage differs: the poster wall repaints the whole display per shot and sits on a blurred
- * album backdrop, which an overlay window cannot do. Here the stage is confined to the
- * window's bounds, drawn translucent (the app underneath stays visible) and scaled from the
- * full-screen geometry by the same fractions.
- *
- * Layout facts (glyph grid, collage boxes) are cached in `remember`; the per-frame work reads
- * only [position] and allocates nothing beyond what the shared poster passes already do.
+ * Reuses the shared [PosterWordLine] / [PosterWordBlock] measurement and the same drawing
+ * passes ([posterCollagePages], [drawColorFieldShots], [drawCinematicGlow],
+ * [drawSonnetComposition], [drawPosterSeparatePronunciation]) as the full-screen poster wall.
  */
 @Composable
 internal fun PosterLyricOverlayLine(
@@ -88,6 +82,10 @@ internal fun PosterLyricOverlayLine(
     showBackdrop: Boolean,
     showPronunciation: Boolean,
     horizontalPadding: Dp,
+    showRuby: Boolean = true,
+    pronunciationAligned: Boolean = false,
+    fauxWordTimingEnabled: Boolean = false,
+    pronunciationBelow: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val resolvedTypeface by LocalFontFamilyResolver.current.resolve(fontFamily, fontWeight)
@@ -101,19 +99,48 @@ internal fun PosterLyricOverlayLine(
         }
     }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-    // Re-measure the glyph grid only when the line, font or size changes — never per frame.
-    val active = remember(line, nextLine, paint, style) { posterCinematicLine(line, nextLine, paint) }
+    val active = remember(
+        line,
+        nextLine,
+        paint,
+        showRuby,
+        showPronunciation,
+        pronunciationAligned,
+        fauxWordTimingEnabled,
+        pronunciationBelow
+    ) {
+        buildPosterWordLine(
+            line = line,
+            nextLine = nextLine,
+            paint = paint,
+            config = VocalRenderConfig(
+                fauxWordTimingEnabled = fauxWordTimingEnabled,
+                showRuby = showRuby,
+                showPronunciation = showPronunciation,
+                alignPronunciation = pronunciationAligned
+            ),
+            grouping = PosterWordGrouping.COLLAGE,
+            pronunciationBelow = pronunciationBelow
+        )
+    }
     val seed = line.text.hashCode()
     val paddingPx = with(density) { (horizontalPadding * 2).toPx() }
-    // The poster wall lays its collage out over a full-screen width and 65% of its height; use
-    // the padded window so the same word scales and rotations come out of [posterTypeLayout].
-    val collage = remember(active, viewport, fontPx, style, paddingPx) {
-        posterTypeLayout(
-            active.words.map { it.width }, fontPx * 1.12f,
-            (viewport.width - paddingPx).coerceAtLeast(1f),
-            (viewport.height * 0.65f).coerceAtLeast(1f), seed,
-            sonnet = style == PosterOverlayStyle.Sonnet
-        )
+    val collagePages = remember(active, viewport, fontPx, style, paddingPx) {
+        if (style == PosterOverlayStyle.ColorField) {
+            emptyList()
+        } else {
+            val isSonnet = style == PosterOverlayStyle.Sonnet
+            val availableW = (viewport.width - paddingPx).coerceAtLeast(1f)
+            val layoutW = if (isSonnet) availableW * 0.92f else availableW
+            val layoutH = if (isSonnet) (viewport.height * 0.56f).coerceAtLeast(1f) else (viewport.height * 0.65f).coerceAtLeast(1f)
+            posterCollagePages(
+                blocks = active.blocks,
+                width = layoutW,
+                height = layoutH,
+                seed = seed,
+                sonnet = isSonnet
+            )
+        }
     }
     val particles = remember {
         Random(615).let { r -> List(100) { Triple(r.nextFloat(), r.nextFloat(), r.nextFloat()) } }
@@ -128,33 +155,64 @@ internal fun PosterLyricOverlayLine(
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val seconds = position.value / 1000f
+            val availableWidth = (viewport.width - paddingPx).coerceAtLeast(1f)
             when (style) {
                 PosterOverlayStyle.ColorField -> {
-                    // The poster wall repaints the whole stage per shot with opaque paper; the
-                    // overlay paints the same per-seed composition translucently instead, then
-                    // the shared shot pass draws the glyphs (including the inverted ink pass).
                     overlayColorFieldBackdrop(seed, accent, seconds, showBackdrop)
                     drawColorFieldShots(
-                        active, position.value, seconds, seed, paint, showPronunciation, accent,
+                        active = active,
+                        position = position.value,
+                        seconds = seconds,
+                        seed = seed,
+                        paint = paint,
+                        accent = accent,
                         drawBackdrop = false,
-                        collageWidth = (viewport.width - paddingPx).coerceAtLeast(1f)
+                        collageWidth = availableWidth
                     )
                 }
                 PosterOverlayStyle.Glow -> {
                     if (showBackdrop) overlayGlowBackdrop(seconds, particles)
-                    // Only the current line is on the overlay, so the echo pass is fed just it.
-                    drawCinematicGlow(listOf(active), active, collage, position.value, seconds, paint, showPronunciation)
+                    drawCinematicGlow(
+                        window = listOf(active),
+                        active = active,
+                        pages = collagePages,
+                        position = position.value,
+                        seconds = seconds,
+                        paint = paint
+                    )
                 }
                 PosterOverlayStyle.Sonnet -> {
-                    // The full-screen page frame, registration marks and vignette belong to the
-                    // poster wall's stage; on a narrow overlay the frame would collide with the
-                    // text, so a slim frame, the oversized initial and grain are kept instead.
                     if (showBackdrop) overlaySonnetBackdrop(seed, seconds, particles, paint, text)
                     drawSonnetComposition(
-                        active, collage, position.value, seconds, seed, particles, paint, showPronunciation,
+                        active = active,
+                        pages = collagePages,
+                        position = position.value,
+                        seconds = seconds,
+                        seed = seed,
+                        particles = particles,
+                        paint = paint,
                         drawBackdrop = false
                     )
                 }
+            }
+
+            active.separatePronunciation?.let { sepPron ->
+                val baselineY = size.height - sepPron.descentPx - fontPx * 0.12f
+                drawPosterSeparatePronunciation(
+                    canvas = drawContext.canvas.nativeCanvas,
+                    paint = paint,
+                    pronunciation = sepPron,
+                    prepared = active.prepared,
+                    centerX = size.width / 2f,
+                    baselineY = baselineY,
+                    maxWidthPx = availableWidth,
+                    positionMs = position.value,
+                    color = Color.White,
+                    unlit = 0.42f,
+                    opacity = 1f,
+                    litAlpha = 0.85f,
+                    staticAlpha = 0.56f
+                )
             }
         }
     }
@@ -171,7 +229,6 @@ private fun DrawScope.overlayColorFieldBackdrop(seed: Int, accent: Color, second
     val center = Offset(w * 0.5f, h * 0.48f)
     val travel = sin(seconds * 0.17f) * h * 0.035f
     val paper = Color(0xFFB5B5B5)
-    // Same variants as colorFieldBackdrop (seed % 6), with alphas scaled down for an overlay.
     when (Math.floorMod(seed, 6)) {
         0 -> {
             rotate(23f, center) { drawRect(paper.copy(alpha = 0.16f), Offset(-w * 0.4f, h * 0.35f + travel), Size(w * 1.8f, h * 0.24f)) }
@@ -182,8 +239,13 @@ private fun DrawScope.overlayColorFieldBackdrop(seed: Int, accent: Color, second
             drawRect(accent.copy(alpha = 0.22f), Offset(w * 0.72f, 0f), Size(w * 0.28f, h * 0.47f))
         }
         2 -> rotate(-17f, center) {
-            repeat(3) { i -> drawRect(if (i == 1) accent.copy(alpha = 0.12f) else paper.copy(alpha = 0.07f + i * 0.05f),
-                Offset(-w * 0.2f, h * (0.12f + i * 0.28f) + travel), Size(w * 1.4f, h * 0.18f)) }
+            repeat(3) { i ->
+                drawRect(
+                    if (i == 1) accent.copy(alpha = 0.12f) else paper.copy(alpha = 0.07f + i * 0.05f),
+                    Offset(-w * 0.2f, h * (0.12f + i * 0.28f) + travel),
+                    Size(w * 1.4f, h * 0.18f)
+                )
+            }
         }
         3 -> {
             drawRect(paper.copy(alpha = 0.12f), Offset(w * 0.58f, 0f), Size(w * 0.42f, h))
@@ -200,11 +262,13 @@ private fun DrawScope.overlayColorFieldBackdrop(seed: Int, accent: Color, second
             drawRect(paper.copy(alpha = 0.06f), Offset(0f, h * 0.59f), Size(w, h * 0.015f))
         }
     }
-    // Screen-print halftone and the frame guides, at overlay alpha.
     for (row in 0 until 12) for (column in 0 until 24) {
         val p = posterHalftonePoint(row, column)
-        drawCircle(Color.White.copy(alpha = 0.05f + p * 0.03f), 0.7f,
-            Offset((column + p) * w / 24, (row + p) * h / 12))
+        drawCircle(
+            Color.White.copy(alpha = 0.05f + p * 0.03f),
+            0.7f,
+            Offset((column + p) * w / 24, (row + p) * h / 12)
+        )
     }
     rotate(7f, center) {
         drawLine(Color.White.copy(alpha = 0.10f), Offset(w * 0.81f, -h), Offset(w * 0.81f, h * 2), 0.8f)
@@ -219,7 +283,8 @@ private fun DrawScope.overlayGlowBackdrop(seconds: Float, particles: List<Triple
     val light = Offset(w * (0.51f + sin(seconds * 0.13f) * 0.045f), h * 0.39f)
     drawCircle(
         Brush.radialGradient(listOf(warm.copy(alpha = 0.22f), warm.copy(alpha = 0.04f), Color.Transparent), light, h * 0.6f),
-        h * 0.6f, light
+        h * 0.6f,
+        light
     )
     rotate(-17f + sin(seconds * 0.15f) * 5f, light) {
         repeat(7) { i ->
@@ -238,7 +303,11 @@ private fun DrawScope.overlayGlowBackdrop(seconds: Float, particles: List<Triple
 
 /** Translucent version of the 商籁 stage: slim page frame, drifting outlined initial, film grain. */
 private fun DrawScope.overlaySonnetBackdrop(
-    seed: Int, seconds: Float, particles: List<Triple<Float, Float, Float>>, paint: Paint, text: String
+    seed: Int,
+    seconds: Float,
+    particles: List<Triple<Float, Float, Float>>,
+    paint: Paint,
+    text: String
 ) {
     val w = size.width; val h = size.height
     val canvas = drawContext.canvas.nativeCanvas
@@ -258,7 +327,6 @@ private fun DrawScope.overlaySonnetBackdrop(
         canvas.restore()
         paint.textSize = original; paint.style = Paint.Style.FILL
     }
-    // Film grain, reseeded per frame slice like the poster wall.
     particles.take(80).forEachIndexed { i, p ->
         var mixed = (i * 31 + (seconds * 24).toInt()) * -0x61c88647
         mixed = (mixed xor (mixed ushr 16)) * 0x45d9f3b
@@ -267,11 +335,13 @@ private fun DrawScope.overlaySonnetBackdrop(
         val gy = ((mixed ushr 16) and 0xffff).toFloat() / 65535f * h
         drawCircle(Color.White.copy(alpha = 0.05f * p.third), 0.6f, Offset(gx, gy))
     }
-    // Halftone patch in the lower-left quadrant.
     val dotScale = minOf(w, h) * 0.014f
     for (row in 0 until 6) for (column in 0 until 10) {
         val dot = posterHalftonePoint(row + seed, column)
-        drawCircle(Color.White.copy(alpha = 0.06f + dot * 0.06f), 0.5f + dot * 0.9f,
-            Offset(fx + w * 0.02f + column * dotScale, fy + fh * 0.74f + row * dotScale))
+        drawCircle(
+            Color.White.copy(alpha = 0.06f + dot * 0.06f),
+            0.5f + dot * 0.9f,
+            Offset(fx + w * 0.02f + column * dotScale, fy + fh * 0.74f + row * dotScale)
+        )
     }
 }

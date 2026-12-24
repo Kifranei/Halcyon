@@ -59,6 +59,31 @@ import top.yukonga.miuix.kmp.material.isRenderEffectSupported
  * playback position. Layout, falloff curves and motion are all native; only the
  * shared karaoke renderer is reused.
  */
+internal data class PosterFlowTextSizes(
+    val basePrimarySp: Float,
+    val baseNeighbourSp: Float,
+    val baseSecondarySp: Float,
+    val secondaryFontScale: Float,
+    val backgroundTextSizeSp: Float
+)
+
+internal fun resolvePosterFlowTextSizes(
+    viewportHeightDp: Float,
+    fontScale: Float
+): PosterFlowTextSizes {
+    val basePrimarySp = viewportHeightDp * 0.096f
+    val baseNeighbourSp = viewportHeightDp * 0.045f
+    val baseSecondarySp = baseNeighbourSp * 0.72f
+    val secondaryFontScale = 0.62f
+    return PosterFlowTextSizes(
+        basePrimarySp = basePrimarySp,
+        baseNeighbourSp = baseNeighbourSp,
+        baseSecondarySp = baseSecondarySp,
+        secondaryFontScale = secondaryFontScale,
+        backgroundTextSizeSp = baseSecondarySp * fontScale * secondaryFontScale
+    )
+}
+
 @Composable
 internal fun PosterFlowLyrics(
     lyrics: List<LyricLine>, currentIndex: Int, position: State<Long>, time: State<Float>,
@@ -66,6 +91,9 @@ internal fun PosterFlowLyrics(
     fontFamily: FontFamily?, translationFontFamily: FontFamily?, fontWeight: FontWeight,
     fontScale: Float, wordLiftEnabled: Boolean,
     showRuby: Boolean = true,
+    pronunciationAligned: Boolean = false,
+    pronunciationBelow: Boolean = false,
+    fauxWordTimingEnabled: Boolean = false,
     lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS,
     modifier: Modifier = Modifier
 ) {
@@ -118,8 +146,9 @@ internal fun PosterFlowLyrics(
             val gapPx = with(density) { 30.dp.toPx() }
             val estimatedPx = with(density) { 58.dp.toPx() }
             val blurAvailable = remember { isRenderEffectSupported() }
-            val primarySp = (maxHeight.value * 0.096f) * fontScale
-            val neighbourSp = (maxHeight.value * 0.045f) * fontScale
+            val textSizes = remember(maxHeight.value, fontScale) {
+                resolvePosterFlowTextSizes(maxHeight.value, fontScale)
+            }
 
             // Heights feed both focus targeting and per-line offsets; unmeasured lines
             // fall back to the estimate so the stack stays stable while new rows mount.
@@ -181,17 +210,20 @@ internal fun PosterFlowLyrics(
                             paused = false, distance = 0, userScrolling = true,
                             nonCurrentLineBlurEnabled = false, inactiveOpacityBase = 1f,
                             currentPositionMs = Long.MIN_VALUE, currentPositionState = position.takeIf { active },
-                            showTranslation = showTranslation, showPronunciation = showPronunciation, showRuby = showRuby, pronunciationBelow = false,
+                            showTranslation = showTranslation, showPronunciation = showPronunciation, showRuby = showRuby,
+                            pronunciationBelow = pronunciationBelow,
+                            pronunciationAligned = pronunciationAligned,
+                            fauxWordTimingEnabled = fauxWordTimingEnabled,
                             fontFamily = fontFamily, translationFontFamily = translationFontFamily, fontWeight = fontWeight,
-                            fontScale = fontScale, secondaryFontScale = 0.62f,
-                            primaryTextSizeSp = if (active) primarySp else neighbourSp,
-                            secondaryTextSizeSp = neighbourSp * 0.72f, defaultTextAlign = TextAlign.Start,
+                            fontScale = fontScale, secondaryFontScale = textSizes.secondaryFontScale,
+                            primaryTextSizeSp = if (active) textSizes.basePrimarySp else textSizes.baseNeighbourSp,
+                            secondaryTextSizeSp = textSizes.baseSecondarySp, defaultTextAlign = TextAlign.Start,
                             contentColor = Color.White, wordLiftEnabled = wordLiftEnabled,
                             sustainThresholdMs = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS,
                             reserveExtraLyricSpace = false, singleLine = false,
                             onClick = {}, onLongClick = {}, onDoubleClick = null, interactive = false,
                             primaryGlowColor = Color.White.copy(alpha = 0.22f), primaryGlowRadius = 10f,
-                            backgroundTextSizeSp = neighbourSp * 0.72f * fontScale * 0.62f,
+                            backgroundTextSizeSp = textSizes.backgroundTextSizeSp,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

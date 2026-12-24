@@ -3,9 +3,15 @@ package com.ella.music.ui.poster
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -23,28 +29,52 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
+import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.timeline.LyricTimelines
+import com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy
 import com.ella.music.data.model.LyricLine
-import top.yukonga.miuix.kmp.basic.Text
-import kotlin.math.*
+import com.ella.music.ui.player.LyricDisplayIndex
+import com.ella.music.ui.player.VocalRenderConfig
+import com.ella.music.ui.player.hasMiniLyric
+import com.ella.music.ui.player.interludes
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 
 /**
  * Original clockwork scene following the pendolo layout: a gear train hugs the left edge,
  * lyric lines ride the wheel's right rim, and a needle points at the line in focus.
- * Glyphs keep the shared sung-progress renderer; gears use a stepped escapement tick.
+ * Glyphs use the shared [PosterWordBlock] sung-progress renderer; gears use a stepped escapement tick.
  */
 @Composable
 internal fun PosterPendoloScene(
-    lyrics: List<LyricLine>, currentIndex: Int, position: State<Long>, seconds: State<Float>,
-    fallbackTitle: String, showTranslation: Boolean,
-    fontFamily: FontFamily?, translationFontFamily: FontFamily?,
-    fontWeight: FontWeight, fontScale: Float, showRuby: Boolean, showPronunciation: Boolean,
+    lyrics: List<LyricLine>,
+    currentIndex: Int,
+    position: State<Long>,
+    seconds: State<Float>,
+    fallbackTitle: String,
+    showTranslation: Boolean,
+    fontFamily: FontFamily?,
+    translationFontFamily: FontFamily?,
+    fontWeight: FontWeight,
+    fontScale: Float,
+    showRuby: Boolean,
+    showPronunciation: Boolean,
+    pronunciationAligned: Boolean = false,
+    pronunciationBelow: Boolean = false,
+    fauxWordTimingEnabled: Boolean = false,
+    lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS,
     modifier: Modifier = Modifier
 ) {
     val resolvedTypeface by LocalFontFamilyResolver.current.resolve(fontFamily, fontWeight)
+    val resolvedTranslationTypeface by LocalFontFamilyResolver.current.resolve(
+        translationFontFamily ?: fontFamily,
+        FontWeight.SemiBold
+    )
     val density = LocalDensity.current
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-    // The focus line is far larger than rim text; rim lines reuse the same paint at a fraction.
     val fontPx = with(density) {
         (minOf(viewport.width * 0.052f, viewport.height * 0.115f).coerceAtLeast(1f) / density.density).sp.toPx()
     } * fontScale
@@ -55,31 +85,111 @@ internal fun PosterPendoloScene(
             textAlign = Paint.Align.LEFT
         }
     }
-    val stars = remember { Random(88).let { r -> List(80) { Triple(r.nextFloat(), r.nextFloat(), r.nextFloat()) } } }
-    val start = currentIndex - 5
-    val window = remember(lyrics, currentIndex, paint, showRuby) {
-        (start..currentIndex + 2).mapNotNull { i ->
-            lyrics.getOrNull(i)?.let { i to posterCinematicLine(it, lyrics.getOrNull(i + 1), paint, showRuby) }
+    val auxPaint = remember(resolvedTranslationTypeface, fontPx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = resolvedTranslationTypeface as? Typeface ?: Typeface.DEFAULT
+            textSize = (fontPx * 0.42f).coerceAtLeast(1f)
+            textAlign = Paint.Align.LEFT
         }
     }
+    val stars = remember { Random(88).let { r -> List(80) { Triple(r.nextFloat(), r.nextFloat(), r.nextFloat()) } } }
+
+    val interludes = remember(lyrics) { lyrics.interludes() }
+    val holdPolicy = remember(interludes, lineEndHoldMs) {
+        resolveLineHoldPolicy(holdMs = lineEndHoldMs, interludes = interludes)
+    }
+    val timeline = remember(lyrics, holdPolicy) {
+        LyricTimelines.get(lyrics, holdPolicy = holdPolicy)
+    }
+    val displayIndex = remember(lyrics, interludes) {
+        LyricDisplayIndex.from(lyrics, interludes = interludes)
+    }
+    val queueState by remember(lyrics, displayIndex, timeline, position) {
+        derivedStateOf {
+            resolvePosterQueueAndOverlap(
+                lines = lyrics,
+                displayIndex = displayIndex,
+                timeline = timeline,
+                positionMs = position.value
+            )
+        }
+    }
+
+    val safeFocusIndex = queueState.focusIndex.takeIf { it in lyrics.indices }
+        ?: currentIndex.takeIf { it in lyrics.indices }
+        ?: lyrics.indexOfFirst { it.hasMiniLyric() }
+    val queueIndices = queueState.queueIndices
+    val focusQueuePos = if (safeFocusIndex == queueState.focusIndex) {
+        queueState.focusQueuePosition
+    } else {
+        queueIndices.indexOf(safeFocusIndex).takeIf { it >= 0 }
+            ?: queueState.focusQueuePosition
+    }
+
+    val window = remember(
+        lyrics,
+        queueIndices,
+        focusQueuePos,
+        paint,
+        showRuby,
+        showPronunciation,
+        pronunciationAligned,
+        pronunciationBelow,
+        fauxWordTimingEnabled
+    ) {
+        if (focusQueuePos !in queueIndices.indices) {
+            emptyList()
+        } else {
+            val start = (focusQueuePos - 5).coerceAtLeast(0)
+            val end = (focusQueuePos + 2).coerceAtMost(queueIndices.lastIndex)
+            (start..end).mapNotNull { qPos ->
+                val lineIndex = queueIndices[qPos]
+                val line = lyrics.getOrNull(lineIndex) ?: return@mapNotNull null
+                val nextLine = lyrics.getOrNull(lineIndex + 1)
+                val isFocus = qPos == focusQueuePos
+                val wordLine = buildPosterWordLine(
+                    line = line,
+                    nextLine = nextLine,
+                    paint = paint,
+                    config = VocalRenderConfig(
+                        fauxWordTimingEnabled = fauxWordTimingEnabled,
+                        showRuby = isFocus && showRuby,
+                        showPronunciation = isFocus && showPronunciation,
+                        alignPronunciation = isFocus && pronunciationAligned
+                    ),
+                    grouping = PosterWordGrouping.FLOW,
+                    pronunciationBelow = pronunciationBelow
+                )
+                Triple(qPos, lineIndex, wordLine)
+            }
+        }
+    }
+
     Box(modifier.fillMaxSize().onSizeChanged { viewport = it }) {
         Canvas(Modifier.fillMaxSize().testTag("theater-current-lyric")) {
             val t = seconds.value
-            val w = size.width; val h = size.height
+            val w = size.width
+            val h = size.height
             val tint = Color(0xFFB9CDEB)
             drawRect(Color(0xFF0A0E1A))
             stars.forEachIndexed { i, s ->
                 val twinkle = (sin(t * (0.35f + s.third * 0.7f) + i * 1.3f) + 1f) / 2f
-                drawCircle(tint.copy(alpha = 0.05f + 0.14f * twinkle),
-                    0.8f + s.third * 1.6f, Offset(s.first * w, s.second * h))
+                drawCircle(
+                    tint.copy(alpha = 0.05f + 0.14f * twinkle),
+                    0.8f + s.third * 1.6f,
+                    Offset(s.first * w, s.second * h)
+                )
             }
             val wheel = Offset(w * 0.30f, h * 0.50f)
-            val radius = h * 0.62f
+            val radius = minOf(h * 0.62f, w * 0.42f)
             drawCircle(
                 Brush.radialGradient(
                     listOf(Color(0xFFA9C4E8).copy(alpha = 0.15f), Color(0xFF152238).copy(alpha = 0.10f), Color.Transparent),
-                    wheel, radius * 0.88f
-                ), radius * 0.88f, wheel
+                    wheel,
+                    radius * 0.88f
+                ),
+                radius * 0.88f,
+                wheel
             )
             // Escapement: the train creeps, then lands a short visible tick each beat.
             val beat = (t % 1.7f) / 1.7f
@@ -93,13 +203,18 @@ internal fun PosterPendoloScene(
                     drawLine(
                         tint.copy(alpha = 0.13f),
                         wheel + Offset(cos(a) * radius * 0.16f, sin(a) * radius * 0.16f),
-                        wheel + Offset(cos(a) * radius * 0.80f, sin(a) * radius * 0.80f), 1.4f
+                        wheel + Offset(cos(a) * radius * 0.80f, sin(a) * radius * 0.80f),
+                        1.4f
                     )
                 }
                 repeat(6) { i ->
                     val a = i * PI.toFloat() / 3f + PI.toFloat() / 6f
-                    drawCircle(tint.copy(alpha = 0.20f), radius * 0.15f,
-                        wheel + Offset(cos(a) * radius * 0.55f, sin(a) * radius * 0.55f), style = Stroke(1f))
+                    drawCircle(
+                        tint.copy(alpha = 0.20f),
+                        radius * 0.15f,
+                        wheel + Offset(cos(a) * radius * 0.55f, sin(a) * radius * 0.55f),
+                        style = Stroke(1f)
+                    )
                 }
                 drawPath(posterGearPath(wheel, radius * 0.34f, 22), tint.copy(alpha = 0.26f), style = Stroke(1.2f))
                 drawCircle(tint.copy(alpha = 0.20f), radius * 0.10f, wheel, style = Stroke(1f))
@@ -114,87 +229,222 @@ internal fun PosterPendoloScene(
                     drawCircle(tint.copy(alpha = 0.16f), r * 0.16f, gear, style = Stroke(0.8f))
                 }
             }
-            // The needle always holds at three o'clock toward the focused line.
-            val focusX = wheel.x + radius * 1.04f
-            drawLine(tint.copy(alpha = 0.5f), wheel + Offset(radius * 0.28f, 0f),
-                Offset(focusX - radius * 0.18f, wheel.y), 1.1f)
-            drawCircle(tint.copy(alpha = 0.75f), 3.2f, Offset(focusX - radius * 0.16f, wheel.y))
+            // The needle always holds at three o'clock pointing toward the focused line's left edge.
+            val needleTipX = wheel.x + radius * 0.88f
+            drawLine(
+                tint.copy(alpha = 0.5f),
+                wheel + Offset(radius * 0.28f, 0f),
+                Offset(needleTipX - radius * 0.02f, wheel.y),
+                1.1f
+            )
+            drawCircle(tint.copy(alpha = 0.75f), 3.2f, Offset(needleTipX, wheel.y))
+
+            val focusZoneLeft = needleTipX + maxOf(radius * 0.04f, w * 0.015f)
+            val focusZoneRight = w - maxOf(w * 0.03f, 24f)
+            val availableFocusWidth = (focusZoneRight - focusZoneLeft).coerceAtLeast(fontPx * 3f)
+
             val native = drawContext.canvas.nativeCanvas
-            val baseline = -(paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2f
-            val active = window.firstOrNull { it.first == currentIndex }
+            val active = window.firstOrNull { it.first == focusQueuePos }
             if (active == null) {
-                paint.clearShadowLayer(); paint.style = Paint.Style.FILL
+                paint.clearShadowLayer()
+                paint.style = Paint.Style.FILL
                 paint.color = Color.White.copy(alpha = 0.8f).toArgb()
                 val fit = minOf(1f, w * 0.7f / paint.measureText(fallbackTitle).coerceAtLeast(1f))
-                native.save(); native.translate(w / 2f, h / 2f); native.scale(fit, fit)
+                native.save()
+                native.translate(w / 2f, h / 2f)
+                native.scale(fit, fit)
                 native.drawText(fallbackTitle, -paint.measureText(fallbackTitle) / 2f, 0f, paint)
                 native.restore()
             } else {
-                // The needle focus is continuous: while a fresh line settles (~0.65s,
-                // the same entrance window the other scenes use) it rides in from its
-                // rim slot and the previous one swings back out instead of flash-swapping.
-                val settle = smooth(((position.value - active.second.source.timeMs) / 650f)
-                    .coerceIn(0f, 1f))
-                val focusIndex = currentIndex - (1f - settle)
-                window.forEach { (lineIndex, line) ->
-                    val offset = lineIndex - focusIndex
+                val activeWordLine = active.third
+                val baseline = -(activeWordLine.bodyAscentPx + activeWordLine.bodyDescentPx) / 2f
+                val settle = smooth(((position.value - activeWordLine.prepared.timeMs) / 650f).coerceIn(0f, 1f))
+                val animatedFocusPos = focusQueuePos - (1f - settle)
+
+                val focusTranslation = activeWordLine.source.translation?.trim()
+                    ?.takeIf { showTranslation && it.isNotBlank() }
+                val hasSecondaryBelow = activeWordLine.separatePronunciation != null || focusTranslation != null
+
+                window.forEach { (qPos, lineIndex, wordLine) ->
+                    val offset = qPos - animatedFocusPos
                     val arc = radius * 0.96f
-                    val angleDeg = (offset * 24f).coerceIn(-120f, 120f)
+                    val belowPushDeg = if (offset > 0f && hasSecondaryBelow) 9f * minOf(offset, 1f) else 0f
+                    val angleDeg = (offset * 24f + belowPushDeg).coerceIn(-120f, 120f)
                     val angle = angleDeg * PI.toFloat() / 180f
                     val at = wheel + Offset(cos(angle) * arc, sin(angle) * arc)
                     val depth = (1f - abs(offset) / 6.5f).coerceIn(0.08f, 1f)
                     val rimScale = 0.30f + depth * 0.30f
-                    if (lineIndex == currentIndex) {
-                        // Focus: glides from the rim slot to the needle, growing upright and
-                        // full size, sung fill sweeping per glyph.
+
+                    if (qPos == focusQueuePos) {
                         val k = (1f - offset).coerceIn(0f, 1f)
+                        val fitScale = (availableFocusWidth / wordLine.totalWidthPx.coerceAtLeast(1f))
+                            .coerceIn(0.82f, 1f)
+                        val scale = rimScale + (fitScale - rimScale) * k
+                        val localViewportWidth = (availableFocusWidth / scale.coerceAtLeast(0.1f)).coerceAtLeast(1f)
+                        val cameraX = posterHorizontalCameraOffset(
+                            line = wordLine,
+                            positionMs = position.value,
+                            viewportWidth = localViewportWidth,
+                            anchorAlignment = 0f
+                        )
+                        val overflow = (wordLine.totalWidthPx - localViewportWidth).coerceAtLeast(0f)
+
                         native.save()
-                        native.translate(at.x + (focusX - at.x) * k, at.y + (wheel.y - at.y) * k)
+                        native.translate(
+                            at.x + (focusZoneLeft - at.x) * k,
+                            at.y + (wheel.y - at.y) * k
+                        )
                         native.rotate(angleDeg * 0.85f * offset)
-                        native.scale(rimScale + (1f - rimScale) * k, rimScale + (1f - rimScale) * k)
-                        val total = line.words.sumOf { it.width.toDouble() }.toFloat() +
-                            paint.textSize * 0.12f * (line.words.size - 1).coerceAtLeast(0)
-                        var x = -total / 2f
-                        line.words.forEach { word ->
-                            word.glyphs.forEachIndexed { g, glyph ->
-                                val advance = word.offsets[g + 1] - word.offsets[g]
-                                drawLitGlyph(native, paint, glyph, x + word.offsets[g], baseline,
-                                    advance, position.value, Color.White, unlit = 0.38f,
-                                    opacity = 1f, glow = fontPx * 0.06f)
+                        native.scale(scale, scale)
+
+                        val maxFade = minOf(localViewportWidth * 0.10f, fontPx * 1.1f)
+                        val fadeLeft = if (overflow > 0f && cameraX < -1f) minOf(maxFade, -cameraX) else 0f
+                        val fadeRight = if (overflow > 0f && overflow + cameraX > 1f) {
+                            minOf(maxFade, overflow + cameraX)
+                        } else {
+                            0f
+                        }
+                        val clipTop = baseline + wordLine.bodyAscentPx - wordLine.maxTopAnnotationHeightPx - fontPx * 0.25f
+                        val clipBottom = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx + fontPx * 0.25f
+
+                        drawHorizontalViewportWithEdgeFade(
+                            canvas = native,
+                            paint = paint,
+                            viewportLeft = 0f,
+                            viewportRight = localViewportWidth,
+                            viewportTop = clipTop,
+                            viewportBottom = clipBottom,
+                            fadeLeftPx = fadeLeft,
+                            fadeRightPx = fadeRight
+                        ) {
+                            wordLine.blocks.forEachIndexed { idx, block ->
+                                drawPosterWordBlock(
+                                    canvas = native,
+                                    paint = paint,
+                                    block = block,
+                                    x = cameraX + wordLine.blockOffsetsX[idx],
+                                    baselineY = baseline,
+                                    positionMs = position.value,
+                                    color = Color.White,
+                                    unlit = 0.38f,
+                                    opacity = 1f,
+                                    glow = fontPx * 0.06f,
+                                    drawAnnotations = true
+                                )
                             }
-                            drawPosterReading(native, paint, word, x, baseline, showPronunciation)
-                            x += word.width + paint.textSize * 0.12f
                         }
-                        val sourceTranslation = line.source.translation
-                        if (showTranslation && !sourceTranslation.isNullOrBlank()) {
-                            paint.clearShadowLayer(); paint.style = Paint.Style.FILL
-                            val original = paint.textSize
-                            paint.textSize = original * 0.42f
-                            paint.color = tint.copy(alpha = 0.62f * k).toArgb()
-                            native.drawText(sourceTranslation.trim(),
-                                -paint.measureText(sourceTranslation.trim()) / 2f,
-                                fontPx * 0.98f, paint)
-                            paint.textSize = original
+
+                        val bodyBottom = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx
+                        val sepPron = wordLine.separatePronunciation
+                        val sepBaselineY = if (sepPron != null) {
+                            val sepCenterX = minOf(
+                                maxOf(minOf(wordLine.totalWidthPx, localViewportWidth) / 2f, minOf(sepPron.totalWidthPx, localViewportWidth) / 2f),
+                                localViewportWidth / 2f
+                            )
+                            val sepY = bodyBottom + fontPx * 0.36f - sepPron.ascentPx
+                            drawPosterSeparatePronunciation(
+                                canvas = native,
+                                paint = paint,
+                                pronunciation = sepPron,
+                                prepared = wordLine.prepared,
+                                centerX = sepCenterX,
+                                baselineY = sepY,
+                                maxWidthPx = localViewportWidth,
+                                positionMs = position.value,
+                                color = tint,
+                                unlit = 0.42f,
+                                opacity = k,
+                                litAlpha = 0.88f,
+                                staticAlpha = 0.62f
+                            )
+                            sepY + sepPron.descentPx
+                        } else {
+                            bodyBottom
                         }
+
+                        if (focusTranslation != null) {
+                            auxPaint.clearShadowLayer()
+                            auxPaint.style = Paint.Style.FILL
+                            auxPaint.textSize = (fontPx * 0.42f).coerceAtLeast(1f)
+                            val transY = if (sepPron != null) {
+                                sepBaselineY + fontPx * 0.44f
+                            } else {
+                                bodyBottom + fontPx * 0.62f
+                            }
+                            val (fittedTrans, transFit) = fitPosterText(
+                                text = focusTranslation,
+                                paint = auxPaint,
+                                maxWidthPx = localViewportWidth,
+                                minFitScale = 0.82f
+                            )
+                            auxPaint.color = tint.copy(alpha = 0.66f * k).toArgb()
+                            native.save()
+                            native.translate(0f, transY)
+                            if (transFit < 1f) native.scale(transFit, transFit)
+                            native.drawText(fittedTrans, 0f, 0f, auxPaint)
+                            native.restore()
+                        }
+
                         native.restore()
                     } else {
-                        // Rim lines hug the wheel: angle grows with distance from focus and the
-                        // baseline tips along the rim so the queue reads as a turning wheel.
-                        // A line that just left the needle still blends part of the focus pose
-                        // so the handoff is continuous rather than a jump-cut; upcoming rim
-                        // slots (offset > 0) keep the plain rim presentation.
                         val kOut = if (offset < 0f) (offset + 1f).coerceIn(0f, 1f) else 0f
-                        val alpha = (0.16f + depth * 0.44f) * if (offset < 0) 1f else 0.8f
-                        native.save()
-                        native.translate(at.x + (focusX - at.x) * kOut, at.y + (wheel.y - at.y) * kOut)
-                        native.rotate(angleDeg * 0.85f * (1f - kOut))
+                        val baseAlpha = (0.16f + depth * 0.44f) * if (offset < 0) 1f else 0.8f
+                        val isOverlappingPrimary = lineIndex in queueState.overlappingPrimaryIndices
+                        val alpha = if (isOverlappingPrimary) {
+                            maxOf(baseAlpha, 0.86f)
+                        } else {
+                            (baseAlpha + (0.9f - baseAlpha) * kOut).coerceIn(0f, 1f)
+                        }
                         val scale = rimScale + (1f - rimScale) * kOut
+                        val maxRimVisualWidth = (w - at.x - maxOf(w * 0.03f, 24f))
+                            .coerceAtLeast(fontPx * 2.5f)
+                            .coerceAtMost(w * 0.44f)
+                        val maxLocalRimWidth = maxRimVisualWidth / scale.coerceAtLeast(0.1f)
+
+                        native.save()
+                        native.translate(
+                            at.x + (focusZoneLeft - at.x) * kOut,
+                            at.y + (wheel.y - at.y) * kOut
+                        )
+                        native.rotate(angleDeg * 0.85f * (1f - kOut))
                         native.scale(scale, scale)
-                        paint.clearShadowLayer(); paint.style = Paint.Style.FILL
-                        paint.color = lerp(tint, Color.White, kOut)
-                            .copy(alpha = (alpha + (0.9f - alpha) * kOut).coerceIn(0f, 1f)).toArgb()
-                        val text = line.source.text.trim()
-                        native.drawText(text, -paint.measureText(text) / 2f, baseline, paint)
+
+                        if (isOverlappingPrimary && wordLine.totalWidthPx > 0f) {
+                            val rimFit = (maxLocalRimWidth / wordLine.totalWidthPx).coerceIn(0.65f, 1f)
+                            native.save()
+                            if (rimFit < 1f) native.scale(rimFit, rimFit)
+                            val startX = -wordLine.totalWidthPx / 2f
+                            wordLine.blocks.forEachIndexed { idx, block ->
+                                drawPosterWordBlock(
+                                    canvas = native,
+                                    paint = paint,
+                                    block = block,
+                                    x = startX + wordLine.blockOffsetsX[idx],
+                                    baselineY = baseline,
+                                    positionMs = position.value,
+                                    color = Color.White,
+                                    unlit = 0.42f,
+                                    opacity = alpha,
+                                    glow = fontPx * 0.05f,
+                                    drawAnnotations = false
+                                )
+                            }
+                            native.restore()
+                        } else {
+                            val (fittedRimText, rimFit) = fitPosterText(
+                                text = wordLine.source.text,
+                                paint = paint,
+                                maxWidthPx = maxLocalRimWidth,
+                                minFitScale = 0.78f
+                            )
+                            paint.clearShadowLayer()
+                            paint.style = Paint.Style.FILL
+                            paint.color = lerp(tint, Color.White, kOut).copy(alpha = alpha).toArgb()
+                            native.save()
+                            if (rimFit < 1f) native.scale(rimFit, rimFit)
+                            native.drawText(fittedRimText, -paint.measureText(fittedRimText) / 2f, baseline, paint)
+                            native.restore()
+                        }
                         native.restore()
                     }
                 }

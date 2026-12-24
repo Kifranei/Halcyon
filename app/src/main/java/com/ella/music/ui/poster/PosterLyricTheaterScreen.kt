@@ -51,6 +51,9 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
     val fonts = rememberPlayerLyricFontState(context, settings)
     val selectedStyle by settings.posterWallLyricStyle.collectAsState(initial = 0)
     val wordLift by settings.appleMusicLyricsWordLift.collectAsState(initial = true)
+    val pronunciationWordAligned by settings.lyricPronunciationWordAligned.collectAsState(initial = false)
+    val pronunciationBelow by settings.lyricPronunciationBelow.collectAsState(initial = false)
+    val fauxWordTiming by settings.playerLyricFauxWordTiming.collectAsState(initial = false)
     val lineEndHoldMs by settings.lyricLineEndHoldMs.collectAsState(
         initial = com.ella.music.data.SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
     )
@@ -99,6 +102,9 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
             fontFamily = fonts.originalFontFamily, translationFontFamily = fonts.translationFontFamily,
             fontWeight = fonts.fontWeight, fontScale = fonts.fontScale, wordLiftEnabled = wordLift,
             showRuby = ruby,
+            pronunciationAligned = pronunciationWordAligned,
+            pronunciationBelow = pronunciationBelow,
+            fauxWordTimingEnabled = fauxWordTiming,
             lineEndHoldMs = lineEndHoldMs,
             modifier = Modifier.fillMaxSize())
         if (controlsVisible) {

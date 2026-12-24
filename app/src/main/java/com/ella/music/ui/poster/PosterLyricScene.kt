@@ -56,6 +56,9 @@ internal fun PosterLyricScene(
     fontWeight: FontWeight = FontWeight.ExtraBold,
     fontScale: Float = 1f, wordLiftEnabled: Boolean = true,
     showRuby: Boolean = true,
+    pronunciationAligned: Boolean = false,
+    pronunciationBelow: Boolean = false,
+    fauxWordTimingEnabled: Boolean = false,
     lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS,
     modifier: Modifier = Modifier
 ) {
@@ -64,15 +67,64 @@ internal fun PosterLyricScene(
     CompositionLocalProvider(LocalKaraokeRainbowOverride provides false) {
         Box(modifier.fillMaxSize().clipToBounds().background(Color(0xFF07080C)).testTag("lyric-scene-${style.name}")) {
             when (style) {
-                PosterLyricStyle.Clock -> PosterPendoloScene(lyrics, safeIndex, position, time,
-                    fallbackTitle, showTranslation, fontFamily, translationFontFamily,
-                    fontWeight, fontScale, showRuby, showPronunciation, Modifier.fillMaxSize())
-                PosterLyricStyle.Flow -> PosterFlowLyrics(lyrics, safeIndex, position, time, fallbackTitle,
-                    showTranslation, showPronunciation, fontFamily, translationFontFamily,
-                    fontWeight, fontScale, wordLiftEnabled, showRuby = showRuby,
-                    lineEndHoldMs = lineEndHoldMs, modifier = Modifier.fillMaxSize())
-                else -> PosterCinematicScene(style, lyrics, safeIndex, position, time, fallbackTitle,
-                    showTranslation, showPronunciation, fontFamily, translationFontFamily, fontWeight, fontScale, showRuby)
+                PosterLyricStyle.Clock -> PosterPendoloScene(
+                    lyrics = lyrics,
+                    currentIndex = safeIndex,
+                    position = position,
+                    seconds = time,
+                    fallbackTitle = fallbackTitle,
+                    showTranslation = showTranslation,
+                    fontFamily = fontFamily,
+                    translationFontFamily = translationFontFamily,
+                    fontWeight = fontWeight,
+                    fontScale = fontScale,
+                    showRuby = showRuby,
+                    showPronunciation = showPronunciation,
+                    pronunciationAligned = pronunciationAligned,
+                    pronunciationBelow = pronunciationBelow,
+                    fauxWordTimingEnabled = fauxWordTimingEnabled,
+                    lineEndHoldMs = lineEndHoldMs,
+                    modifier = Modifier.fillMaxSize()
+                )
+                PosterLyricStyle.Flow -> PosterFlowLyrics(
+                    lyrics = lyrics,
+                    currentIndex = safeIndex,
+                    position = position,
+                    time = time,
+                    fallbackTitle = fallbackTitle,
+                    showTranslation = showTranslation,
+                    showPronunciation = showPronunciation,
+                    fontFamily = fontFamily,
+                    translationFontFamily = translationFontFamily,
+                    fontWeight = fontWeight,
+                    fontScale = fontScale,
+                    wordLiftEnabled = wordLiftEnabled,
+                    showRuby = showRuby,
+                    pronunciationAligned = pronunciationAligned,
+                    pronunciationBelow = pronunciationBelow,
+                    fauxWordTimingEnabled = fauxWordTimingEnabled,
+                    lineEndHoldMs = lineEndHoldMs,
+                    modifier = Modifier.fillMaxSize()
+                )
+                else -> PosterCinematicScene(
+                    style = style,
+                    lyrics = lyrics,
+                    currentIndex = safeIndex,
+                    position = position,
+                    time = time,
+                    fallbackTitle = fallbackTitle,
+                    showTranslation = showTranslation,
+                    showPronunciation = showPronunciation,
+                    fontFamily = fontFamily,
+                    translationFontFamily = translationFontFamily,
+                    fontWeight = fontWeight,
+                    fontScale = fontScale,
+                    showRuby = showRuby,
+                    pronunciationAligned = pronunciationAligned,
+                    pronunciationBelow = pronunciationBelow,
+                    fauxWordTimingEnabled = fauxWordTimingEnabled,
+                    lineEndHoldMs = lineEndHoldMs
+                )
             }
         }
     }

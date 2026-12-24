@@ -410,10 +410,15 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                 }
                 if (overlayStyle != null) {
                     val accentColor = androidx.compose.ui.graphics.Color(textColor)
+                    val overlayNextLine = if (shared.instance != 0L) {
+                        shared.prepared.lines.getOrNull(displayState.desktopPrimaryIndex + 1)
+                    } else {
+                        null
+                    }
                     com.ella.music.ui.poster.PosterLyricOverlayLine(
                         style = overlayStyle,
                         line = line,
-                        nextLine = null,
+                        nextLine = overlayNextLine,
                         position = position,
                         fontFamily = fontFamily,
                         fontWeight = FontWeight(lyricFontWeight),
@@ -425,7 +430,10 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                         contentAlpha = opacityPercent / 100f,
                         accent = accentColor,
                         showBackdrop = true,
-                        showPronunciation = true,
+                        showPronunciation = presentation.second,
+                        showRuby = presentation.third,
+                        pronunciationAligned = pronunciationAligned,
+                        fauxWordTimingEnabled = fauxWordTimingEnabled,
                         horizontalPadding = 6.dp,
                         modifier = Modifier.fillMaxWidth()
                     )

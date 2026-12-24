@@ -238,6 +238,95 @@ internal fun posterTypeLayout(
     return place(0.15f)
 }
 
+internal data class PosterCollagePage(
+    val blocks: List<PosterWordBlock>,
+    val boxes: List<PosterTypeBox>,
+    val seed: Int
+)
+
+private fun impliedPosterLayoutFit(
+    blocks: List<PosterWordBlock>,
+    boxes: List<PosterTypeBox>,
+    sonnet: Boolean
+): Float {
+    if (blocks.isEmpty() || boxes.isEmpty()) return 1f
+    if (blocks.size == 1) {
+        return boxes[0].scale / (if (sonnet) 1.75f else 1.55f)
+    }
+    val hero = blocks.indices.maxBy { blocks[it].widthPx }
+    val nonHero = boxes.indices.firstOrNull { it != hero } ?: 0
+    return boxes[nonHero].scale / 0.80f
+}
+
+/**
+ * Splits overly long collage lines into balanced phrase pages before [posterTypeLayout] shrinks
+ * text below [minFit]. Preserves exact block order and keeps every [PosterWordBlock] intact.
+ */
+internal fun posterCollagePages(
+    blocks: List<PosterWordBlock>,
+    width: Float,
+    height: Float,
+    seed: Int,
+    sonnet: Boolean,
+    minFit: Float = 0.58f
+): List<PosterCollagePage> {
+    if (blocks.isEmpty() || width <= 0f || height <= 0f) return emptyList()
+    val singleBoxes = posterTypeLayout(blocks, width, height, seed, sonnet)
+    if (blocks.size <= 3 || impliedPosterLayoutFit(blocks, singleBoxes, sonnet) >= minFit) {
+        return listOf(PosterCollagePage(blocks, singleBoxes, seed))
+    }
+
+    val totalWeight = blocks.sumOf { it.text.trim().length.coerceAtLeast(1) }
+    val maxPages = minOf(4, (blocks.size / 2).coerceAtLeast(2))
+    var bestPages: List<PosterCollagePage>? = null
+
+    for (pageCount in 2..maxPages) {
+        val groups = ArrayList<MutableList<PosterWordBlock>>(pageCount)
+        var cursor = 0
+        var consumedWeight = 0
+        for (p in 0 until pageCount) {
+            val remainingPages = pageCount - p
+            val remainingBlocks = blocks.size - cursor
+            if (remainingBlocks <= 0) break
+            if (remainingPages == 1) {
+                groups += blocks.subList(cursor, blocks.size).toMutableList()
+                cursor = blocks.size
+                break
+            }
+            val targetWeight = ((totalWeight - consumedWeight).toFloat() / remainingPages).coerceAtLeast(2f)
+            val chunk = mutableListOf<PosterWordBlock>()
+            var chunkWeight = 0
+            while (cursor < blocks.size - (remainingPages - 1)) {
+                val block = blocks[cursor]
+                val w = block.text.trim().length.coerceAtLeast(1)
+                if (chunk.isNotEmpty() && chunkWeight >= targetWeight) break
+                chunk += block
+                chunkWeight += w
+                consumedWeight += w
+                cursor++
+            }
+            if (chunk.isNotEmpty()) groups += chunk
+        }
+        if (groups.size > 1 && groups.last().sumOf { it.text.trim().length } < 3) {
+            groups[groups.lastIndex - 1].addAll(groups.removeAt(groups.lastIndex))
+        }
+        val built = groups.mapIndexed { idx, chunk ->
+            val chunkSeed = seed + idx * 31
+            PosterCollagePage(
+                blocks = chunk,
+                boxes = posterTypeLayout(chunk, width, height, chunkSeed, sonnet),
+                seed = chunkSeed
+            )
+        }
+        bestPages = built
+        if (built.all { it.blocks.size <= 3 || impliedPosterLayoutFit(it.blocks, it.boxes, sonnet) >= minFit }) {
+            return built
+        }
+    }
+
+    return bestPages ?: listOf(PosterCollagePage(blocks, singleBoxes, seed))
+}
+
 internal data class PosterGlowEchoPose(val x: Float, val y: Float, val rotation: Float,
     val scale: Float, val alpha: Float, val spread: Float)
 
