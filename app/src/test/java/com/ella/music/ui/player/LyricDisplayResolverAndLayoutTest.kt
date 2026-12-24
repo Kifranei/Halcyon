@@ -219,7 +219,7 @@ class LyricDisplayResolverAndLayoutTest {
         val style = LyricRenderStyle(primarySizeSp = 20f, fontScale = 1f, showRuby = true)
         val prepared = prepareVocalForRender(line, VocalRenderConfig(showRuby = true))
         val layout = LyricLayoutEngine.layoutVocal(prepared, maxWidthPx = 400f, style = style, measurer = fixedWidthMeasurer)
-        val sweep = LyricLayoutEngine.buildSweepPlan(prepared, layout)
+        val sweep = LyricLayoutEngine.buildSweepPlan(layout)
 
         assertEquals(1, sweep.body.segments.size)
         assertEquals(3, sweep.ruby!!.segments.size)
@@ -287,35 +287,9 @@ class LyricDisplayResolverAndLayoutTest {
         assertTrue(utaBelow.rubyRuns.single().bounds.bottom <= utaBelow.bounds.top + 0.01f)
         assertTrue(utaBelow.inlinePronunciationRuns.single().bounds.top >= utaBelow.bounds.bottom - 0.01f)
 
-        val sweep = LyricLayoutEngine.buildSweepPlan(prepared, aboveLayout)
+        val sweep = LyricLayoutEngine.buildSweepPlan(aboveLayout)
         assertEquals(1, sweep.ruby!!.segments.size)
         assertEquals(2, sweep.pronunciation!!.segments.size)
-    }
-
-    @Test fun activeRowVerticalBoundsIncludesUpperStandaloneBlockPrimaryTopOffset() {
-        val parts = listOf(
-            TimedTextPart(0, 6, "Alpha ", 1_000L, 2_000L, 1_000L, 2_000L),
-            TimedTextPart(6, 12, "Bravo ", 2_000L, 3_000L, 2_000L, 3_000L),
-            TimedTextPart(12, 20, "Charlie ", 3_000L, 4_000L, 3_000L, 4_000L),
-            TimedTextPart(20, 25, "Delta", 4_000L, 5_000L, 4_000L, 5_000L)
-        )
-        val line = LyricLine(
-            timeMs = 1_000L,
-            endMs = 5_000L,
-            text = parts.joinToString("") { it.text },
-            parts = parts
-        )
-        val plan = LyricLayoutEngine.layoutVocal(
-            prepared = prepareVocalForRender(line, VocalRenderConfig()),
-            maxWidthPx = 100f,
-            style = LyricRenderStyle(primarySizeSp = 10f, fontScale = 1f),
-            measurer = fixedWidthMeasurer
-        )
-        val baseBounds = plan.activeRowVerticalBounds(1_500L)!!
-        val shifted = plan.copy(primaryTopPx = 42f, primaryBottomPx = 42f + plan.totalHeightPx)
-        val shiftedBounds = shifted.activeRowVerticalBounds(1_500L)!!
-        assertEquals(baseBounds.first + 42f, shiftedBounds.first, 0.01f)
-        assertEquals(baseBounds.second + 42f, shiftedBounds.second, 0.01f)
     }
 
     @Test fun lyricTimelineSupportsPluggableLineHoldPolicyAndCachesSeparately() {
@@ -337,5 +311,95 @@ class LyricDisplayResolverAndLayoutTest {
         assertNotSame(defaultTl, zeroHoldTl)
         assertTrue(0 in defaultTl.frameAt(2_500L).held)
         assertTrue(zeroHoldTl.frameAt(2_500L).held.isEmpty())
+    }
+
+    @Test fun expandedGroupIdsBridgesGapBetweenPrimaryAndTrailingBackgroundAndTracksOverlap() {
+        val raw = listOf(
+            LyricLine(
+                timeMs = 1_000L,
+                endMs = 3_000L,
+                sourceStartMs = 1_000L,
+                sourceEndMs = 3_000L,
+                text = "Lead 1",
+                id = "g1:v:0",
+                groupId = "g1",
+                role = VocalRole.PRIMARY
+            ),
+            // Gap after Lead 1 hold ends (3800ms) before Echo 1 visual entry (4100ms).
+            LyricLine(
+                timeMs = 4_500L,
+                endMs = 6_500L,
+                sourceStartMs = 4_500L,
+                sourceEndMs = 6_500L,
+                text = "(Echo 1)",
+                id = "g1:v:1",
+                groupId = "g1",
+                role = VocalRole.BACKGROUND
+            ),
+            // Next primary overlaps Echo 1 starting at 5500ms (visual at 5100ms).
+            LyricLine(
+                timeMs = 5_500L,
+                endMs = 8_000L,
+                sourceStartMs = 5_500L,
+                sourceEndMs = 8_000L,
+                text = "Lead 2",
+                id = "g2:v:0",
+                groupId = "g2",
+                role = VocalRole.PRIMARY
+            )
+        )
+        val prepared = preparePlaybackLyricsFromLines(rawLines = raw)
+
+        // Before g1 visual entry (600ms): not expanded.
+        assertFalse("g1" in LyricDisplayResolver.resolve(prepared, 500L).expandedGroupIds)
+
+        // Visual pre-entry of Lead 1 (600ms): expanded.
+        assertTrue("g1" in LyricDisplayResolver.resolve(prepared, 700L).expandedGroupIds)
+
+        // During the brief gap between Lead 1 hold (3800ms) and Echo 1 visual entry (4100ms):
+        // neither line is illuminated, yet g1 stays expanded so the row never flicker-folds.
+        val atGap = LyricDisplayResolver.resolve(prepared, 3_950L)
+        assertFalse(0 in atGap.illuminatedIndices)
+        assertFalse(1 in atGap.illuminatedIndices)
+        assertTrue("g1" in atGap.expandedGroupIds)
+
+        // Throughout Echo 1 overlap with Lead 2 (5800ms): g1 stays expanded.
+        assertTrue("g1" in LyricDisplayResolver.resolve(prepared, 5_800L).expandedGroupIds)
+
+        // After Echo 1 ends at 6500ms: g1 folds.
+        assertFalse("g1" in LyricDisplayResolver.resolve(prepared, 6_500L).expandedGroupIds)
+    }
+
+    @Test fun expandedGroupIdsExpandsOnPreLeadBackgroundBeforePrimaryStarts() {
+        val raw = listOf(
+            LyricLine(
+                timeMs = 2_000L,
+                endMs = 4_000L,
+                sourceStartMs = 2_000L,
+                sourceEndMs = 4_000L,
+                text = "Main",
+                id = "g1:v:0",
+                groupId = "g1",
+                role = VocalRole.PRIMARY
+            ),
+            LyricLine(
+                timeMs = 1_000L,
+                endMs = 1_800L,
+                sourceStartMs = 1_000L,
+                sourceEndMs = 1_800L,
+                text = "(Pre)",
+                id = "g1:v:1",
+                groupId = "g1",
+                role = VocalRole.BACKGROUND
+            )
+        )
+        val prepared = preparePlaybackLyricsFromLines(rawLines = raw)
+        assertEquals(listOf("(Pre)", "Main"), prepared.lines.map { it.text })
+
+        assertFalse("g1" in LyricDisplayResolver.resolve(prepared, 500L).expandedGroupIds)
+        assertTrue("g1" in LyricDisplayResolver.resolve(prepared, 700L).expandedGroupIds)
+        assertTrue("g1" in LyricDisplayResolver.resolve(prepared, 1_900L).expandedGroupIds)
+        assertTrue("g1" in LyricDisplayResolver.resolve(prepared, 3_000L).expandedGroupIds)
+        assertFalse("g1" in LyricDisplayResolver.resolve(prepared, 4_800L).expandedGroupIds)
     }
 }

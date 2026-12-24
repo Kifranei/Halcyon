@@ -171,8 +171,8 @@ internal fun splitFauxWordRanges(text: String): List<IntRange> {
 }
 
 /**
- * Aligns timed [pronParts] onto timed [segments] using Scheme A only (strict timestamp
- * alignment within [toleranceMs], never guessing or splitting body segments).
+ * Aligns timed [pronParts] onto timed [segments] using strict timestamp
+ * alignment within [toleranceMs], never guessing or splitting body segments.
  *
  * Static body segments are never candidates and remain untouched.
  */

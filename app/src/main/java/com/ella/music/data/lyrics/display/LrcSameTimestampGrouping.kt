@@ -2,7 +2,6 @@ package com.ella.music.data.lyrics.display
 
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.SelectedCompanionTrack
-import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.parser.cleanLyricText
 import com.ella.music.data.parser.excludesPronunciationInference

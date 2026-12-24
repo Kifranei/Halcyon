@@ -72,46 +72,16 @@ internal fun readingSpans(
         while (cursor < text.length && text[cursor].isWhitespace()) cursor++
         if (token.isEmpty()) continue
         val timed = segment.timing as? SegmentTiming.Timed
-        val validTimed = timed != null && timed.endMs >= timed.startMs
         if (!text.regionMatches(cursor, token, 0, token.length) ||
-            (validTimed && timed.startMs < previousStart)
+            (timed != null && timed.startMs < previousStart)
         ) {
             return emptyList()
         }
         val start = cursor
         cursor += token.length
-        if (validTimed) {
+        if (timed != null) {
             previousStart = timed.startMs
             result += ReadingSpan(start, cursor, timed.startMs, timed.endMs)
-        }
-    }
-    return result
-}
-
-internal fun readingSpansFromParts(
-    text: String,
-    parts: List<com.ella.music.data.model.TimedTextPart>
-): List<ReadingSpan> {
-    var cursor = 0
-    var previousStart = Long.MIN_VALUE
-    val result = mutableListOf<ReadingSpan>()
-    for (part in parts) {
-        val token = part.text.trim()
-        while (cursor < text.length && text[cursor].isWhitespace()) cursor++
-        if (token.isEmpty()) continue
-        val pStart = part.startMs
-        val pEnd = part.endMs
-        val validTimed = pStart != null && pEnd != null && pEnd >= pStart
-        if (!text.regionMatches(cursor, token, 0, token.length) ||
-            (validTimed && pStart < previousStart)
-        ) {
-            return emptyList()
-        }
-        val start = cursor
-        cursor += token.length
-        if (validTimed) {
-            previousStart = pStart
-            result += ReadingSpan(start, cursor, pStart, pEnd)
         }
     }
     return result

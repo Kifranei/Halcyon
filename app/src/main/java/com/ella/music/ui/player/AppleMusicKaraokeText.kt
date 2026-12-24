@@ -404,8 +404,8 @@ internal fun TimedLyricText(
                 layoutDirection = layoutDirection
             )
         }
-        val singleSweep = remember(prepared, singlePlan) {
-            LyricLayoutEngine.buildSweepPlan(prepared, singlePlan)
+        val singleSweep = remember(singlePlan) {
+            LyricLayoutEngine.buildSweepPlan(singlePlan)
         }
         SideEffect {
             focusGeometry?.let { geo ->
@@ -508,8 +508,8 @@ internal fun TimedLyricText(
                     layoutDirection = layoutDirection
                 )
             }
-            val multiSweep = remember(prepared, multiPlan) {
-                LyricLayoutEngine.buildSweepPlan(prepared, multiPlan)
+            val multiSweep = remember(multiPlan) {
+                LyricLayoutEngine.buildSweepPlan(multiPlan)
             }
             SideEffect {
                 latestOnLayoutPlan.value?.invoke(multiPlan)
@@ -1540,8 +1540,8 @@ internal fun karaokeFillStops(
 internal fun lyricUnitBreakAllowedBefore(texts: List<String>): BooleanArray =
     BooleanArray(texts.size) { index ->
         index == 0 || (texts[index].isNotBlank() && (!continuesLatinWord(texts[index - 1], texts[index])) &&
-            (texts[index].firstOrNull() ?: ' ' ) !in "，。！？、；：,.!?;:)]}）】」』" &&
-            (texts[index - 1].lastOrNull() ?: ' ' ) !in "([{（【「『")
+            (texts[index].firstOrNull() ?: ' ' ) !in "，。！？、；：,.!?;:)]}）】」』》〉…—”" &&
+            (texts[index - 1].lastOrNull() ?: ' ' ) !in "([{（【「『《〈“")
     }
 
 private fun continuesLatinWord(previous: String, current: String): Boolean {

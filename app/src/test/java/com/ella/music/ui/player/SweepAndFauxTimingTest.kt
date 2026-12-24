@@ -46,7 +46,7 @@ class SweepAndFauxTimingTest {
                 VocalRenderConfig(fauxWordTimingEnabled = faux, showRuby = true)
             )
             val layout = LyricLayoutEngine.layoutVocal(prepared, maxWidthPx = 400f, style = style, measurer = fixedMeasurer)
-            val sweep = LyricLayoutEngine.buildSweepPlan(prepared, layout)
+            val sweep = LyricLayoutEngine.buildSweepPlan(layout)
             val rubySegs = sweep.ruby!!.segments.associateBy { it.runIndex }
 
             val kyo = rubySegs[0]
@@ -57,11 +57,11 @@ class SweepAndFauxTimingTest {
             // きょ is zero-duration at 18000ms: dark before, instantly full at/after 18000ms.
             assertEquals(0f, kyo!!.fraction(17_999L), 0.001f)
             assertEquals(1f, kyo.fraction(18_000L), 0.001f)
-            assertEquals(1f, kyo.fraction(20_567L), 0.001f)
+            assertEquals(1f, kyo.fraction(20_000L), 0.001f)
 
             // う stays on its real 22000..23000 interval.
-            assertEquals(0f, u!!.fraction(20_567L), 0.001f)
-            assertEquals(0.805f, u.fraction(22_805L), 0.01f)
+            assertEquals(0f, u!!.fraction(20_000L), 0.001f)
+            assertEquals(0.5f, u.fraction(22_500L), 0.01f)
             assertEquals(1f, u.fraction(23_000L), 0.001f)
         }
     }
@@ -78,14 +78,14 @@ class SweepAndFauxTimingTest {
 
         val preparedOff = prepareVocalForRender(line, VocalRenderConfig(fauxWordTimingEnabled = false, showRuby = true))
         val layoutOff = LyricLayoutEngine.layoutVocal(preparedOff, maxWidthPx = 400f, style = style, measurer = fixedMeasurer)
-        val sweepOff = LyricLayoutEngine.buildSweepPlan(preparedOff, layoutOff)
+        val sweepOff = LyricLayoutEngine.buildSweepPlan(layoutOff)
         assertTrue("Body still sweeps with faux OFF", sweepOff.body.segments.isNotEmpty())
         assertTrue("Untimed Ruby must stay static with faux OFF", sweepOff.ruby!!.segments.isEmpty())
         assertEquals(1, sweepOff.ruby.staticBounds.size)
 
         val preparedOn = prepareVocalForRender(line, VocalRenderConfig(fauxWordTimingEnabled = true, showRuby = true))
         val layoutOn = LyricLayoutEngine.layoutVocal(preparedOn, maxWidthPx = 400f, style = style, measurer = fixedMeasurer)
-        val sweepOn = LyricLayoutEngine.buildSweepPlan(preparedOn, layoutOn)
+        val sweepOn = LyricLayoutEngine.buildSweepPlan(layoutOn)
         val rubySeg = sweepOn.ruby!!.segments.single()
         assertEquals(0, rubySeg.runIndex)
         assertEquals(19_000.0, rubySeg.fromMs, 0.1)
@@ -120,7 +120,7 @@ class SweepAndFauxTimingTest {
         // Faux OFF: body is static, Ruby still sweeps at its authored syllable times.
         val preparedOff = prepareVocalForRender(line, VocalRenderConfig(fauxWordTimingEnabled = false, showRuby = true))
         val layoutOff = LyricLayoutEngine.layoutVocal(preparedOff, maxWidthPx = 400f, style = style, measurer = fixedMeasurer)
-        val sweepOff = LyricLayoutEngine.buildSweepPlan(preparedOff, layoutOff)
+        val sweepOff = LyricLayoutEngine.buildSweepPlan(layoutOff)
         assertTrue("Line-timed body must stay static with faux OFF", sweepOff.body.segments.isEmpty())
         val rubyOff = sweepOff.ruby!!.segments.associateBy { it.runIndex }
         assertEquals(1_500.0, rubyOff[0]!!.fromMs, 0.1)
@@ -134,7 +134,7 @@ class SweepAndFauxTimingTest {
         assertEquals(3, preparedOn.segments[0].rubyRuns.size)
         assertEquals(SegmentTiming.Timed(1_500L, 2_000L), preparedOn.segments[0].rubyRuns[0].timing)
         val layoutOn = LyricLayoutEngine.layoutVocal(preparedOn, maxWidthPx = 400f, style = style, measurer = fixedMeasurer)
-        val sweepOn = LyricLayoutEngine.buildSweepPlan(preparedOn, layoutOn)
+        val sweepOn = LyricLayoutEngine.buildSweepPlan(layoutOn)
         assertEquals(2, sweepOn.body.segments.size)
         val rubyOn = sweepOn.ruby!!.segments.associateBy { it.runIndex }
         assertEquals(1_500.0, rubyOn[0]!!.fromMs, 0.1)
@@ -187,7 +187,7 @@ class SweepAndFauxTimingTest {
             VocalRenderConfig(fauxWordTimingEnabled = false, showPronunciation = true, alignPronunciation = true)
         )
         val sepOff = preparedOff.pronunciation as? PreparedPronunciation.SeparateRow
-        assertNotNull("Untimed pronunciation must fall back to SeparateRow under Scheme A", sepOff)
+        assertNotNull("Untimed pronunciation must fall back to SeparateRow", sepOff)
         assertFalse(sepOff!!.followBodyProgress)
 
         val preparedOn = prepareVocalForRender(
@@ -201,11 +201,11 @@ class SweepAndFauxTimingTest {
 
     @Test
     fun readingSpansIncludesZeroDurationTimedSyllables() {
-        val spans = readingSpansFromParts(
+        val spans = readingSpans(
             "きょう",
             listOf(
-                TimedTextPart(0, 2, "きょ", sourceStartMs = 18_000L, sourceEndMs = 18_000L, startMs = 18_000L, endMs = 18_000L),
-                TimedTextPart(2, 3, "う", sourceStartMs = 22_000L, sourceEndMs = 23_000L, startMs = 22_000L, endMs = 23_000L)
+                PreparedPronSegment(0, 2, "きょ", SegmentTiming.Timed(18_000L, 18_000L)),
+                PreparedPronSegment(2, 3, "う", SegmentTiming.Timed(22_000L, 23_000L))
             )
         )
         assertEquals(

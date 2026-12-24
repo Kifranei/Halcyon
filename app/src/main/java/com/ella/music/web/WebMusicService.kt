@@ -224,17 +224,15 @@ class WebMusicService : Service() {
                             ?: return@get call.respondText("Not found", status = HttpStatusCode.NotFound)
                         val loaded = repository.getLoadedLyrics(song)
                         val durationMs = song.duration.takeIf { it > 0L }
-                        val lyrics = loaded?.let {
-                            projectDocumentToLines(it.document, songDurationMs = durationMs)
-                        }.orEmpty()
-                        call.respondText(
-                            if (call.request.queryParameters["v"] == "2") {
-                                buildWebLyricsV2Json(loaded?.document, songDurationMs = durationMs)
-                            } else {
-                                buildWebLyricsJson(lyrics)
-                            },
-                            ContentType.Application.Json
-                        )
+                        val payload = if (call.request.queryParameters["v"] == "2") {
+                            buildWebLyricsV2Json(loaded?.document, songDurationMs = durationMs)
+                        } else {
+                            val lyrics = loaded?.let {
+                                projectDocumentToLines(it.document, songDurationMs = durationMs)
+                            }.orEmpty()
+                            buildWebLyricsJson(lyrics)
+                        }
+                        call.respondText(payload, ContentType.Application.Json)
                     }
                     get("/api/stream/{id}") {
                         val song = repository.findSong(call.parameters["id"])
@@ -473,12 +471,8 @@ internal fun buildWebLyricsJson(lines: List<com.ella.music.data.model.LyricLine>
                     put("backgroundText", external.primary.text)
                 } else {
                     put("text", external.primary.text)
-                    val bgText = foldedBg?.text?.takeIf { it.isNotBlank() }
-                        ?: external.secondary?.text?.takeIf { it.isNotBlank() }
-                    bgText?.let { put("backgroundText", it) }
-                    val bgTrans = foldedBg?.translation?.takeIf { it.isNotBlank() }
-                        ?: external.secondary?.translation?.takeIf { it.isNotBlank() }
-                    bgTrans?.let { put("backgroundTranslation", it) }
+                    foldedBg?.text?.takeIf { it.isNotBlank() }?.let { put("backgroundText", it) }
+                    foldedBg?.translation?.takeIf { it.isNotBlank() }?.let { put("backgroundTranslation", it) }
                 }
                 external.primary.translation?.takeIf { it.isNotBlank() }?.let { put("translation", it) }
                 external.primary.pronunciation?.takeIf { it.isNotBlank() }?.let { put("pronunciation", it) }

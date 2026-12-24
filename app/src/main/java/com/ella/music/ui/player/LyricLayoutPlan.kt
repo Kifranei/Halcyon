@@ -11,10 +11,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
 import kotlin.math.max
 
-/** Shared row breaks for measured words, readings, static text and hit targets. */
-internal data class LayoutPlan(val rows: List<IntRange>, val widths: List<Int>, val baselines: List<Int> = emptyList())
-
-/** Platform-neutral text measurement descriptor shared by Compose (PR2) and Canvas/Poster (PR3). */
+/** Platform-neutral text measurement descriptor shared by Compose and Canvas/Poster renderers. */
 internal data class MeasuredTextStyle(
     val fontSizeSp: Float,
     val lineHeightSp: Float = fontSizeSp * 1.18f,
@@ -973,9 +970,7 @@ internal object LyricLayoutEngine {
         )
     }
 
-    @Suppress("UNUSED_PARAMETER")
     fun buildSweepPlan(
-        prepared: PreparedVocalRenderModel,
         layout: VocalLayoutPlan
     ): VocalSweepPlan {
         com.ella.music.player.LyricRenderMetrics.trajectoryBuilt()
@@ -1055,6 +1050,40 @@ internal object LyricLayoutEngine {
     }
 }
 
+private const val BREAK_AFTER_PUNCTUATION = "，。！？；：、,.!?;:…—～~」』）】》〉)]}"
+private const val BREAK_BEFORE_OPEN_PUNCTUATION = "「『（【《〈([{“"
+private const val CJK_BREAK_AFTER_PUNCTUATION = "，。！？；：、…—～）」』】》〉"
+private const val CJK_OPEN_PUNCTUATION = "「『（【《〈"
+private const val BREAK_BONUS_PUNCTUATION = 0.30
+private const val BREAK_BONUS_WHITESPACE = 0.22
+private const val LAST_ROW_SLACK_WEIGHT = 0.55
+
+/**
+ * Scores natural phrase boundaries between adjacent layout units so line breaking strongly
+ * prefers punctuation and whitespace pauses over arbitrary mid-phrase cuts.
+ */
+private fun lyricBreakBonus(texts: List<String>, breakIndex: Int): Double {
+    if (breakIndex <= 0 || breakIndex >= texts.size) return 0.0
+    val prev = texts[breakIndex - 1]
+    val curr = texts[breakIndex]
+    val hasWhitespace = prev.lastOrNull()?.isWhitespace() == true || curr.firstOrNull()?.isWhitespace() == true
+
+    var nonBlankPrevIdx = breakIndex - 1
+    while (nonBlankPrevIdx >= 0 && texts[nonBlankPrevIdx].isBlank()) {
+        nonBlankPrevIdx--
+    }
+    val prevTailChar = if (nonBlankPrevIdx >= 0) texts[nonBlankPrevIdx].trimEnd().lastOrNull() else null
+    val currHeadChar = curr.trimStart().firstOrNull()
+    val isPunctuationBoundary = (prevTailChar != null && prevTailChar in BREAK_AFTER_PUNCTUATION) ||
+        (currHeadChar != null && currHeadChar in BREAK_BEFORE_OPEN_PUNCTUATION)
+
+    return when {
+        isPunctuationBoundary -> BREAK_BONUS_PUNCTUATION
+        hasWhitespace -> BREAK_BONUS_WHITESPACE
+        else -> 0.0
+    }
+}
+
 /** Keep shaped words together, expose CJK breaks, and never split a grapheme cluster. */
 internal fun staticLyricLayoutUnits(text: String): List<String> {
     val units = mutableListOf<String>()
@@ -1067,6 +1096,7 @@ internal fun staticLyricLayoutUnits(text: String): List<String> {
     }
     Regex("\\X").findAll(text).forEach { match ->
         val cluster = match.value
+        val firstChar = cluster[0]
         val script = Character.UnicodeScript.of(cluster.codePointAt(0))
         val cjk = script in setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
             Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL)
@@ -1078,6 +1108,14 @@ internal fun staticLyricLayoutUnits(text: String): List<String> {
                 if ('\n' in cluster) flush()
             }
             cjk -> { flush(); units += cluster }
+            cluster.length == 1 && firstChar in CJK_BREAK_AFTER_PUNCTUATION -> {
+                pending.append(cluster)
+                flush()
+            }
+            cluster.length == 1 && firstChar in CJK_OPEN_PUNCTUATION -> {
+                flush()
+                pending.append(cluster)
+            }
             else -> {
                 if (pending.lastOrNull()?.isWhitespace() == true) flush()
                 pending.append(cluster)
@@ -1108,38 +1146,54 @@ internal fun balancedLyricRows(
         if (prefix[i] - prefix[run] > limit) for (j in run + 1 until i) allowed[j] = true
         run = i
     }
-    if (allowed.count { it } > 122) return greedyBalancedTail(widths, allowed, forced, limit)
+    if (allowed.count { it } > 122) return greedyBalancedTail(widths, allowed, forced, limit, texts)
     val counts = IntArray(n + 1) { Int.MAX_VALUE / 2 }
     val lonely = IntArray(n + 1) { Int.MAX_VALUE / 2 }
     val costs = DoubleArray(n + 1) { Double.POSITIVE_INFINITY }
     val previous = IntArray(n + 1) { -1 }
+    val limitDouble = limit.toDouble()
     counts[0] = 0; lonely[0] = 0; costs[0] = 0.0
     for (end in 1..n) {
         if (!allowed[end]) continue
+        val isLastRow = end == n
         for (start in end - 1 downTo 0) {
             val width = prefix[end] - prefix[start]
             if (width > limit && start < end - 1) break
             if (start < end - 1 && forced[start + 1]) break
             if (!allowed[start] || previous[start] < 0 && start != 0) continue
-            val singleCharacter = if (texts.size == n) texts.subList(start,end).joinToString("").trim().codePointCount(0,
-                texts.subList(start,end).joinToString("").trim().length) == 1 else false
-            val orphan = if (end == n && start > 0 && (singleCharacter || width * 4 < limit)) 1 else 0
+            val breakBonus = lyricBreakBonus(texts, start)
+            val singleCharacter = if (isLastRow && start > 0 && texts.size == n) {
+                val trimmed = texts.subList(start, end).joinToString("").trim()
+                trimmed.codePointCount(0, trimmed.length) == 1
+            } else false
+            val singleShortUnit = isLastRow && start == n - 1 && width * 4 < limit && breakBonus == 0.0
+            val orphan = if (isLastRow && start > 0 && (singleCharacter || singleShortUnit)) 1 else 0
             val c = counts[start] + 1
             val l = lonely[start] + orphan
-            val score = costs[start] + (limit - width).toDouble().let { it * it }
-            if (c < counts[end] || c == counts[end] && (l < lonely[end] || l == lonely[end] && score < costs[end])) {
+            val slack = ((limit - width).coerceAtLeast(0L)).toDouble() / limitDouble
+            // Weight earlier rows slightly higher than the final row so non-punctuation wraps stay
+            // gently top-heavy rather than splitting into strictly equal or bottom-heavy halves.
+            val rowWeight = if (isLastRow) LAST_ROW_SLACK_WEIGHT else 1.0 + 0.08 / (counts[start] + 1)
+            val score = costs[start] + rowWeight * slack * slack - breakBonus
+            if (c < counts[end] || c == counts[end] && (l < lonely[end] || l == lonely[end] && score < costs[end] - 1e-12)) {
                 counts[end] = c; lonely[end] = l; costs[end] = score; previous[end] = start
             }
         }
     }
-    if (previous[n] < 0) return greedyBalancedTail(widths, allowed, forced, limit)
+    if (previous[n] < 0) return greedyBalancedTail(widths, allowed, forced, limit, texts)
     val rows = mutableListOf<IntRange>()
     var end = n
     while (end > 0) { val start = previous[end]; rows += start until end; end = start }
     return rows.asReversed()
 }
 
-private fun greedyBalancedTail(widths: IntArray, allowed: BooleanArray, forced: BooleanArray, limit: Int): List<IntRange> {
+private fun greedyBalancedTail(
+    widths: IntArray,
+    allowed: BooleanArray,
+    forced: BooleanArray,
+    limit: Int,
+    texts: List<String> = emptyList()
+): List<IntRange> {
     val rows = mutableListOf<IntRange>()
     var start = 0
     while (start < widths.size) {
@@ -1158,14 +1212,22 @@ private fun greedyBalancedTail(widths: IntArray, allowed: BooleanArray, forced: 
         val b = rows.last().last + 1
         if ((a + 1 until b).none { forced[it] }) {
             val total = (a until b).sumOf { widths[it].toLong() }
+            val limitDouble = limit.toDouble()
             var left = 0L
-            var best = Long.MAX_VALUE
+            var best = Double.POSITIVE_INFINITY
             var cut = rows.last().first
             for (i in a + 1 until b) {
                 left += widths[i - 1]
                 val right = total - left
-                if (allowed[i] && left <= limit && right <= limit && kotlin.math.abs(left - right) < best) {
-                    best = kotlin.math.abs(left - right); cut = i
+                if (allowed[i] && left <= limit && right <= limit) {
+                    val leftSlack = ((limit - left).coerceAtLeast(0L)).toDouble() / limitDouble
+                    val rightSlack = ((limit - right).coerceAtLeast(0L)).toDouble() / limitDouble
+                    val score = 1.08 * leftSlack * leftSlack + LAST_ROW_SLACK_WEIGHT * rightSlack * rightSlack -
+                        lyricBreakBonus(texts, i)
+                    if (score < best - 1e-12) {
+                        best = score
+                        cut = i
+                    }
                 }
             }
             rows[rows.lastIndex - 1] = a until cut

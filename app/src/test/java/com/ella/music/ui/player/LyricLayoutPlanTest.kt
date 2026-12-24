@@ -19,6 +19,107 @@ class LyricLayoutPlanTest {
         assertFalse(lyricUnitBreakAllowedBefore(listOf("风","，"))[1])
         assertEquals(listOf(0..0,1..2), balancedLyricRows(intArrayOf(1,1,1),booleanArrayOf(true,true,true),10,listOf("a\n","b","c")))
     }
+
+    @Test fun prefersPunctuationAndWhitespaceBoundariesOverEqualSplit() {
+        // CJK punctuation: break after '，' instead of cutting mid-clause for equal char counts.
+        val commaUnits = staticLyricLayoutUnits("春风吹过山谷，月光洒满")
+        val commaRows = balancedLyricRows(
+            widths = IntArray(commaUnits.size) { 10 },
+            breakBefore = lyricUnitBreakAllowedBefore(commaUnits),
+            availableWidth = 80,
+            texts = commaUnits
+        ).map { r -> commaUnits.subList(r.first, r.last + 1).joinToString("") }
+        assertEquals(listOf("春风吹过山谷，", "月光洒满"), commaRows)
+
+        // Short phrase after punctuation (2+ chars) still prefers breaking after '，'.
+        val shortTailUnits = staticLyricLayoutUnits("哪怕前方的路再漫长，别怕")
+        val shortTailRows = balancedLyricRows(
+            widths = IntArray(shortTailUnits.size) { 10 },
+            breakBefore = lyricUnitBreakAllowedBefore(shortTailUnits),
+            availableWidth = 110,
+            texts = shortTailUnits
+        ).map { r -> shortTailUnits.subList(r.first, r.last + 1).joinToString("") }
+        assertEquals(listOf("哪怕前方的路再漫长，", "别怕"), shortTailRows)
+
+        // CJK phrase space (trailing whitespace on preceding unit): break at space rather than mid-word.
+        val spaceUnits = staticLyricLayoutUnits("如果云知道 想你的夜慢慢熬")
+        val spaceWidths = IntArray(spaceUnits.size) { i -> if (spaceUnits[i].endsWith(' ')) 13 else 10 }
+        val spaceRows = balancedLyricRows(
+            widths = spaceWidths,
+            breakBefore = lyricUnitBreakAllowedBefore(spaceUnits),
+            availableWidth = 100,
+            texts = spaceUnits
+        ).map { r -> spaceUnits.subList(r.first, r.last + 1).joinToString("").trim() }
+        assertEquals(listOf("如果云知道", "想你的夜慢慢熬"), spaceRows)
+
+        // Standalone blank unit after punctuation (timed lyrics): break after the blank separator.
+        val timedCommaUnits = listOf("春", "风", "吹", "来", "，", " ", "月", "光", "洒", "满", "山", "谷")
+        val timedCommaBreak = lyricUnitBreakAllowedBefore(timedCommaUnits).also { it[5] = false }
+        val timedCommaRows = balancedLyricRows(
+            widths = intArrayOf(10, 10, 10, 10, 10, 4, 10, 10, 10, 10, 10, 10),
+            breakBefore = timedCommaBreak,
+            availableWidth = 80,
+            texts = timedCommaUnits
+        ).map { r -> timedCommaUnits.subList(r.first, r.last + 1).joinToString("").trim() }
+        assertEquals(listOf("春风吹来，", "月光洒满山谷"), timedCommaRows)
+
+        // Opening CJK bracket prefers staying with its enclosed phrase on the next row.
+        val openParenUnits = staticLyricLayoutUnits("春风吹过（轻轻地）")
+        val openParenRows = balancedLyricRows(
+            widths = IntArray(openParenUnits.size) { 10 },
+            breakBefore = lyricUnitBreakAllowedBefore(openParenUnits),
+            availableWidth = 80,
+            texts = openParenUnits
+        ).map { r -> openParenUnits.subList(r.first, r.last + 1).joinToString("") }
+        assertEquals(listOf("春风吹过", "（轻轻地）"), openParenRows)
+
+        // CJK punctuation does not glue onto a following Latin word in staticLyricLayoutUnits.
+        val mixedUnits = staticLyricLayoutUnits("春风，stay with me")
+        assertEquals(listOf("春", "风", "，", "stay ", "with ", "me"), mixedUnits)
+
+        // English comma beats a plain word space, while a tiny leading stub ('Hey,') is not stranded.
+        val enCommaUnits = listOf("When ", "you ", "feel ", "tired, ", "I ", "will ", "always ", "stay ", "here")
+        val enCommaRows = balancedLyricRows(
+            widths = intArrayOf(50, 40, 50, 70, 20, 50, 70, 50, 40),
+            breakBefore = lyricUnitBreakAllowedBefore(enCommaUnits),
+            availableWidth = 300,
+            texts = enCommaUnits
+        ).map { r -> enCommaUnits.subList(r.first, r.last + 1).joinToString("").trim() }
+        assertEquals(listOf("When you feel tired,", "I will always stay here"), enCommaRows)
+
+        val enStubUnits = listOf("Hey, ", "I ", "know ", "you're ", "tired ", "right ", "now")
+        val enStubRows = balancedLyricRows(
+            widths = intArrayOf(50, 20, 50, 70, 60, 60, 30),
+            breakBefore = lyricUnitBreakAllowedBefore(enStubUnits),
+            availableWidth = 300,
+            texts = enStubUnits
+        ).map { r -> enStubUnits.subList(r.first, r.last + 1).joinToString("").trim() }
+        assertNotEquals("Hey,", enStubRows.first())
+    }
+
+    @Test fun nonPunctuationWrapPrefersSlightlyLongerEarlierRows() {
+        val tenChars = "我喜欢你在阳光下微笑".map { it.toString() }
+        val twoRows = balancedLyricRows(IntArray(tenChars.size) { 10 }, BooleanArray(tenChars.size) { true }, 80, tenChars)
+        assertEquals(2, twoRows.size)
+        assertTrue(
+            "Expected earlier row to be longer than later row, got ${twoRows.map { it.count() }}",
+            twoRows[0].count() > twoRows[1].count()
+        )
+        assertTrue("Expected balanced non-orphan tail, got ${twoRows.map { it.count() }}", twoRows[1].count() >= 3)
+
+        val twentyOneChars = "我喜欢你在阳光下微笑着看着你慢慢走过山谷里".map { it.toString() }
+        val threeRows = balancedLyricRows(
+            IntArray(twentyOneChars.size) { 10 },
+            BooleanArray(twentyOneChars.size) { true },
+            100,
+            twentyOneChars
+        )
+        assertEquals(3, threeRows.size)
+        assertTrue(
+            "Expected top-heavy multi-row wrap, got ${threeRows.map { it.count() }}",
+            threeRows[0].count() >= threeRows[1].count() && threeRows[1].count() > threeRows[2].count()
+        )
+    }
     @Test fun phraseFragmentsUseMeasuredDistanceAndKeepSourceSeekTimeAndGraphemes() {
         val customMeasurer = object : LyricTextMeasurer {
             override fun measureRun(text: String, style: MeasuredTextStyle): MeasuredRun {
@@ -66,11 +167,9 @@ class LyricLayoutPlanTest {
         assertEquals(3, familyPlan.blocks.size)
         assertEquals(family, familyPlan.blocks.joinToString("") { it.text })
     }
-    @Test fun candidateBudgetHandlesLongLinesAndReportsCost() {
-        val began = System.nanoTime()
-        repeat(100) { assertTrue(balancedLyricRows(IntArray(120){10},BooleanArray(120){true},320).isNotEmpty()) }
-        println("120 candidates, 100 layouts: ${(System.nanoTime()-began)/1_000_000.0} ms")
-        val rows = balancedLyricRows(IntArray(1000){10},BooleanArray(1000){true},320)
+    @Test fun candidateBudgetHandlesLongLines() {
+        assertTrue(balancedLyricRows(IntArray(120) { 10 }, BooleanArray(120) { true }, 320).isNotEmpty())
+        val rows = balancedLyricRows(IntArray(1000) { 10 }, BooleanArray(1000) { true }, 320)
         assertEquals(1000, rows.sumOf { it.count() })
         assertTrue(rows.all { it.count() <= 32 })
     }

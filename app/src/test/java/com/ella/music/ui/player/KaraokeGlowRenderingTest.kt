@@ -634,13 +634,11 @@ class KaraokeGlowRenderingTest {
             endMs = 3500
         )
         fun rainbow(enabled: Boolean) {
-            println("theater palette scene=${style.value} rainbow=$enabled: begin")
             boundedSettings {
                 settings.setLyricRainbowEnabled(enabled)
                 settings.lyricRainbowEnabled.first { it == enabled }
             }
             compose.waitForIdle()
-            println("theater palette scene=${style.value} rainbow=$enabled: done")
         }
         compose.setContent {
             Box(Modifier.size(640.dp, 360.dp).testTag("theater-palette")) {
@@ -738,19 +736,19 @@ class KaraokeGlowRenderingTest {
     }
 
     private fun renderRainbowWord(sustainGlow: Float): (Long) -> Bitmap {
-        val clock = mutableLongStateOf(603L)
+        val clock = mutableLongStateOf(1_000L)
         val rainbowLine = LyricLine(
-            timeMs = 603L,
-            endMs = 1827L,
+            timeMs = 1_000L,
+            endMs = 2_400L,
             text = "生命",
-            parts = listOf(TimedTextPart(0, 2, "生命", 603, 1827, 603, 1827))
+            parts = listOf(TimedTextPart(0, 2, "生命", 1_000L, 2_400L, 1_000L, 2_400L))
         )
         val rainbowPrepared = prepareVocalForRender(rainbowLine, VocalRenderConfig())
         compose.setContent {
             CompositionLocalProvider(LocalReferenceLyricMotion provides true) {
                 Box(Modifier.size(150.dp, 80.dp).background(Color.Black).testTag("rainbow")) {
                     TimedLyricText(
-                        rainbowPrepared, 603, true,
+                        rainbowPrepared, 1_000L, true,
                         TextStyle(color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold),
                         Color.White, false, sustainThresholdMs = 1200, sustainGlowScale = sustainGlow,
                         unsungAlpha = 0.36f, positionClock = clock,
@@ -780,7 +778,7 @@ class KaraokeGlowRenderingTest {
     @Test fun rainbowLongNoteStaysOpaqueThroughItsGlowAndAfterItEnds() {
         val frame = renderRainbowWord(1f)
         // Keep the same layout through the halo release. A fresh layout hides paint leakage.
-        for (ms in listOf(1923L, 2240L, 2260L, 3151L)) {
+        for (ms in listOf(2_500L, 2_800L, 3_000L, 3_600L)) {
             val colored = frame(ms).rainbowPixels()
             assertTrue("Expected visible rainbow text at $ms ms, got $colored colored pixels", colored > 100)
         }
@@ -788,8 +786,8 @@ class KaraokeGlowRenderingTest {
 
     @Test fun rainbowPartialSweepPaintsItsRevealedHalfAtFullOpacity() {
         val frame = renderRainbowWord(0f)
-        val partial = frame(1215L).rainbowPixels()
-        val completed = frame(3151L).rainbowPixels()
+        val partial = frame(1_700L).rainbowPixels()
+        val completed = frame(3_600L).rainbowPixels()
         assertTrue("Expected some but not all glyphs to be bright: $partial of $completed", partial in 100 until completed)
     }
 }

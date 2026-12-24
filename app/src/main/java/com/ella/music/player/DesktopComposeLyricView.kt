@@ -1,12 +1,6 @@
 package com.ella.music.player
 
-import com.ella.music.ui.player.interludes
-
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-
 import com.ella.music.data.parser.excludesPronunciationInference
-import com.ella.music.data.parser.needsPhoneticAnnotation
 
 import android.content.Context
 import android.graphics.Color as AndroidColor
@@ -59,8 +53,6 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.TimedTextPart
 import com.ella.music.ui.components.loadAndroidTypeface
 import com.ella.music.ui.player.AppleMusicLyricSecondaryRowSpacing
 import com.ella.music.ui.player.AppleMusicSingleLyricLine
@@ -81,7 +73,6 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
     private var currentLine by mutableStateOf(
         LyricLine(timeMs = 0L, text = "Halcyon", endMs = 4_000L)
     )
-    private var currentInterlude by mutableStateOf<com.ella.music.ui.player.AppleMusicInterlude?>(null)
     private var currentPositionMs by mutableLongStateOf(0L)
     private var playbackRunning by mutableStateOf(true)
     private var fontScale by mutableFloatStateOf(1f)
@@ -100,8 +91,6 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
     private var currentLinePosition by mutableIntStateOf(SettingsManager.DESKTOP_LYRIC_LINE_POSITION_CENTER)
     /** Tenths of a percent, or -1 to follow the shared lyric unsung opacity (#727). */
     private var unsungOpacityTenths by mutableIntStateOf(-1)
-    /** Whether any line of the current lyric set carries pronunciation/translation (#727). */
-    private var showRuby by mutableStateOf(true)
     private var lyricFontPath by mutableStateOf("")
     private var lyricFontWeight by mutableIntStateOf(800)
     private var lyricFontItalic by mutableStateOf(false)
@@ -115,7 +104,6 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
     private var fauxWordTimingEnabled by mutableStateOf(false)
     /** #815 ⑥-③: selected visual style, [DesktopLyricSettings.STYLE_CLASSIC] or a poster-wall scene. */
     private var styleMode by mutableIntStateOf(DesktopLyricSettings.STYLE_CLASSIC)
-    /** The line exactly as the bridge delivered it, kept so toggling [fauxWordTimingEnabled] can re-derive it. */
 
     init {
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -274,7 +262,6 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         }.collectAsState(initial = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_TAIL_MODE)
         val shared by PlaybackLyricStore.state.collectAsState()
         val presentation by DesktopLyricPresentation.value.collectAsState()
-        val running by remember { PlaybackClockSource.snapshots.map { it?.playing }.distinctUntilChanged() }.collectAsState(initial = playbackRunning)
         val position = com.ella.music.ui.player.rememberLyricClockPosition(
             clockBus = PlaybackClockSource,
             active = true,
@@ -307,7 +294,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         val statusBarSecondaryIsPronunciation =
             statusBarSecondaryMode == SettingsManager.DESKTOP_LYRIC_STATUS_SECONDARY_PRONUNCIATION
 
-        val waiting = if (shared.instance != 0L) displayState.activeInterlude else currentInterlude
+        val waiting = if (shared.instance != 0L) displayState.activeInterlude else null
         val waitingActive by remember(waiting, position) {
             androidx.compose.runtime.derivedStateOf { waiting?.isActiveAt(position.value) == true }
         }
@@ -593,23 +580,4 @@ internal fun desktopLyricOutlineColor(textColor: Int, customColor: Int): Color {
     if (customColor != DesktopLyricSettings.AUTO_OUTLINE) return Color(customColor).copy(alpha = 1f)
     val contrast = if (Color(textColor).luminance() > 0.18f) Color.Black else Color.White
     return contrast.copy(alpha = 0.9f)
-}
-
-internal fun buildDesktopLyricRubySegments(
-    bases: List<String>,
-    rubies: List<String>
-): List<TimedTextPart> {
-    if (bases.isEmpty()) return emptyList()
-    var offset = 0
-    return bases.mapIndexed { index, base ->
-        val from = offset
-        offset += base.length
-        val rubyText = rubies.getOrNull(index).orEmpty()
-        TimedTextPart(
-            from = from,
-            until = offset,
-            text = base,
-            ruby = if (rubyText.isNotBlank()) listOf(LyricRubyPart(rubyText)) else emptyList()
-        )
-    }
 }

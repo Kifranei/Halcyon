@@ -79,15 +79,15 @@ internal fun allocateInternalTimings(
             else -> parentEndMs
         }
 
-        val resolvedLeft: Long?
-        val resolvedRight: Long?
+        val resolvedLeft: Long
+        val resolvedRight: Long
         when {
             effectiveLeft == null && effectiveRight == null -> {
                 openEntries.clear()
                 return
             }
             effectiveLeft == null -> {
-                resolvedLeft = effectiveRight
+                resolvedLeft = effectiveRight!!
                 resolvedRight = effectiveRight
             }
             effectiveRight == null -> {
@@ -100,7 +100,7 @@ internal fun allocateInternalTimings(
             }
         }
 
-        if (resolvedLeft == null || resolvedRight == null || resolvedLeft > resolvedRight) {
+        if (resolvedLeft > resolvedRight) {
             openEntries.clear()
             return
         }
@@ -331,12 +331,7 @@ private fun SelectedCompanionTrack.withAllocatedTimings(
 ): SelectedCompanionTrack {
     if (parts.isEmpty()) return this
     val preferSource = parts.any { it.sourceStartMs != null || it.sourceEndMs != null }
-    val hasAnyAuthored = if (preferSource) {
-        parts.any { it.sourceStartMs != null || it.sourceEndMs != null }
-    } else {
-        parts.any { it.startMs != null || it.endMs != null }
-    }
-    if (!hasAnyAuthored) return this
+    if (!preferSource && parts.none { it.startMs != null || it.endMs != null }) return this
     val slots = parts.map { part ->
         TimingSlot(
             startMs = if (preferSource) (if (part.sourceStartMs != null) part.startMs else null) else part.startMs,

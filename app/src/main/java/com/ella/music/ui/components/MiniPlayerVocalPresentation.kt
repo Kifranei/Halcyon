@@ -5,7 +5,6 @@ import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.primaryEndMs
 import com.ella.music.isMusicSymbolOnly
-import com.ella.music.viewmodel.CompactVocalRole
 import com.ella.music.viewmodel.compactLyricIndexAt
 
 internal data class MiniPlayerLyricPresentation(

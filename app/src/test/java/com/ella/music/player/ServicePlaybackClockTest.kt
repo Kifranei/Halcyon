@@ -6,7 +6,9 @@ import androidx.media3.common.*
 import androidx.media3.exoplayer.audio.AudioSink
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -16,6 +18,15 @@ import java.lang.reflect.Proxy
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class ServicePlaybackClockTest {
+    @Before
+    fun resetClockBusBefore() {
+        PlaybackClockSource.cancelRequest()
+    }
+
+    @After
+    fun resetClockBusAfter() {
+        PlaybackClockSource.cancelRequest()
+    }
     @Test fun sinkProbeRejectsInvalidSamplesAndPrebufferPlayerCannotReplaceActiveSample() {
         var position = 42_000L
         val sink = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, _ ->

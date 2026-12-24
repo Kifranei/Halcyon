@@ -107,9 +107,6 @@ internal object PlaybackClockSource : LyricClockBus {
         }
     }
 
-    fun request(targetMs: Long): Pair<Long, Long>? =
-        beginSeekPreview(targetMs)?.let { it.instance to it.requestId }
-
     fun cancelRequest() {
         if (clock.cancelRequest()) {
             mutablePreview.value = null

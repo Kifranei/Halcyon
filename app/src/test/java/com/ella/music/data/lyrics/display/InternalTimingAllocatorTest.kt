@@ -23,7 +23,7 @@ class InternalTimingAllocatorTest {
         }
 
     @Test
-    fun mixedTtmlLine1PreservesUntimedPrefixAndExactRangesInNativeAndWebV2() {
+    fun mixedTimedAndUntimedTtmlPreservesUntimedPrefixAndRangesInNativeAndWebV2() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling" xml:lang="zh"><body><div>
             <p begin="1s" end="8s">前<span begin="2s" end="4s">甲</span>中<span begin="5s" end="7s">乙</span>后</p>

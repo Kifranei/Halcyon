@@ -86,19 +86,36 @@ internal data class PreparedPlaybackLyrics(
  *
  * Does NOT apply playback blacklist, phone user offset, or opening metadata.
  */
-internal fun projectDocumentToVocals(
+private fun projectDocumentSortedRawLines(
     document: LyricDocument,
-    preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences(),
-    includeUntimed: Boolean = false,
-    songDurationMs: Long? = null
-): BaseVocalProjection {
+    preferences: PlaybackDisplayPreferences,
+    includeUntimed: Boolean
+): Pair<LyricDocument, List<LyricLine>> {
     val bounded = document.expandedTimingBounds()
     val rawLines = when (bounded.sourceFormat) {
         LyricFormat.TTML -> projectTtmlVocals(bounded, preferences, includeUntimed)
         LyricFormat.LRC, LyricFormat.ELRC -> projectLrcVocals(bounded, preferences, includeUntimed)
         else -> projectGenericVocals(bounded, preferences, includeUntimed)
     }
-    if (rawLines.isEmpty()) {
+    if (rawLines.isEmpty()) return bounded to emptyList()
+    val sorted = rawLines.sortedWith(
+        compareBy<LyricLine> { if (it.hasTiming) 0 else 1 }
+            .thenBy { it.earliestStartMs() }
+            .thenBy { if (it.isBackground) 1 else 0 }
+            .thenBy { it.paragraphIndex }
+            .thenBy { it.vocalIndex }
+    )
+    return bounded to sorted
+}
+
+internal fun projectDocumentToVocals(
+    document: LyricDocument,
+    preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences(),
+    includeUntimed: Boolean = false,
+    songDurationMs: Long? = null
+): BaseVocalProjection {
+    val (bounded, sorted) = projectDocumentSortedRawLines(document, preferences, includeUntimed)
+    if (sorted.isEmpty()) {
         return BaseVocalProjection(
             sourceFormat = bounded.sourceFormat,
             fileOffsetMs = bounded.fileOffsetMs,
@@ -108,13 +125,6 @@ internal fun projectDocumentToVocals(
             groups = emptyList()
         )
     }
-    val sorted = rawLines.sortedWith(
-        compareBy<LyricLine> { if (it.hasTiming) 0 else 1 }
-            .thenBy { it.earliestStartMs() }
-            .thenBy { if (it.isBackground) 1 else 0 }
-            .thenBy { it.paragraphIndex }
-            .thenBy { it.vocalIndex }
-    )
     val withIntervals = sorted.withVocalPlaybackIntervals(songDurationMs = songDurationMs)
     val groups = buildLyricGroups(withIntervals)
     return BaseVocalProjection(
@@ -154,17 +164,21 @@ internal fun preparePlaybackLyrics(
 ): PreparedPlaybackLyrics {
     val document = loaded?.document ?: return PreparedPlaybackLyrics.EMPTY
     val effectiveDurationMs = songDurationMs?.takeIf { it > 0L } ?: song?.duration?.takeIf { it > 0L }
-    val base = projectDocumentToVocals(document, preferences, songDurationMs = effectiveDurationMs)
+    val (bounded, rawLines) = projectDocumentSortedRawLines(
+        document = document,
+        preferences = preferences,
+        includeUntimed = false
+    )
     return finalizePlaybackLyrics(
-        rawLines = base.lines,
+        rawLines = rawLines,
         song = song,
         userOffsetMs = userOffsetMs,
         blacklistRules = blacklistRules,
         hideExtraInfo = hideExtraInfo,
         openingTemplate = openingTemplate,
         openingAsFallback = openingAsFallback,
-        sourceFormat = base.sourceFormat,
-        isPlainTextFallback = base.isPlainTextFallback,
+        sourceFormat = bounded.sourceFormat,
+        isPlainTextFallback = bounded.isPlainTextFallback,
         songDurationMs = effectiveDurationMs
     )
 }
@@ -257,8 +271,7 @@ private fun shiftFileOffset(timeMs: Long?, fileOffsetMs: Long): Long? =
 private fun buildSelectedCompanionTrack(
     track: CompanionTrack?,
     stripBackgroundParens: Boolean,
-    fileOffsetMs: Long,
-    fallbackEndMs: Long?
+    fileOffsetMs: Long
 ): SelectedCompanionTrack? {
     if (track == null) return null
     val rawFull = track.fullText()
@@ -497,7 +510,6 @@ private fun projectTtmlVocals(
 
         fun projectOne(vocal: Vocal, vocalIndex: Int, isBackground: Boolean): LyricLine? {
             val inheritsParagraphBounds = !isBackground || docLine.primary == null
-            val effectiveEnd = vocal.endMs ?: if (inheritsParagraphBounds) lineEnd else null
             val rawText = vocal.fullText()
             val cleanedText = if (isBackground) {
                 rawText.removeOuterParentheses().cleanLyricText()
@@ -568,14 +580,12 @@ private fun projectTtmlVocals(
             val translationTrack = buildSelectedCompanionTrack(
                 track = selectedTrans,
                 stripBackgroundParens = false,
-                fileOffsetMs = fileOffsetMs,
-                fallbackEndMs = effectiveEnd
+                fileOffsetMs = fileOffsetMs
             )
             val pronunciationTrack = buildSelectedCompanionTrack(
                 track = selectedPron,
                 stripBackgroundParens = isBackground,
-                fileOffsetMs = fileOffsetMs,
-                fallbackEndMs = effectiveEnd
+                fileOffsetMs = fileOffsetMs
             )
 
             return LyricLine(
@@ -692,8 +702,7 @@ private fun projectLrcVocals(
             val translationTrack = buildSelectedCompanionTrack(
                 track = selectedTransTrack,
                 stripBackgroundParens = false,
-                fileOffsetMs = fileOffsetMs,
-                fallbackEndMs = rawEnd
+                fileOffsetMs = fileOffsetMs
             ) ?: vocal.translations
                 .mapNotNull { it.fullText().cleanLyricSecondaryText().takeUsefulSecondaryText() }
                 .distinct()
@@ -708,8 +717,7 @@ private fun projectLrcVocals(
             val pronunciationTrack = buildSelectedCompanionTrack(
                 track = selectedPronTrack,
                 stripBackgroundParens = false,
-                fileOffsetMs = fileOffsetMs,
-                fallbackEndMs = rawEnd
+                fileOffsetMs = fileOffsetMs
             )
 
             val agentIds = vocal.agentIds
@@ -816,14 +824,12 @@ private fun projectGenericVocals(
             val translationTrack = buildSelectedCompanionTrack(
                 track = selectedTrans,
                 stripBackgroundParens = false,
-                fileOffsetMs = fileOffsetMs,
-                fallbackEndMs = rawEnd
+                fileOffsetMs = fileOffsetMs
             )
             val pronunciationTrack = buildSelectedCompanionTrack(
                 track = selectedPron,
                 stripBackgroundParens = false,
-                fileOffsetMs = fileOffsetMs,
-                fallbackEndMs = rawEnd
+                fileOffsetMs = fileOffsetMs
             )
 
             val agentIds = vocal.agentIds

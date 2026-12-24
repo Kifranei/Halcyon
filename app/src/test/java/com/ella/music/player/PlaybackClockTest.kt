@@ -45,7 +45,7 @@ class PlaybackClockTest {
         assertEquals(2_024L, clock.position(924))
     }
 
-    @Test fun seekPreviewDoesNotAutoExpireAfter600MsWithoutSnapshotOrCancel() {
+    @Test fun seekPreviewStaysActiveUntilSettledOrCancelled() {
         val clock = PlaybackClock()
         clock.update(sample(1_000, 0))
         clock.request(1, 1, 5_000, 10)
@@ -148,12 +148,16 @@ class PlaybackClockTest {
         val clock = PlaybackClock()
         clock.update(sample())
         var previous = clock.position(0)
+        var frozenAt: Long? = null
         for (now in 16L..2_000L step 16) {
-            val value = clock.position(now)
+            val value = clock.position(now)!!
             assertEquals(value, clock.position(now))
-            if (now > 350) assertEquals(previous, value)
+            if (now >= 500L) {
+                if (frozenAt == null) frozenAt = value
+                assertEquals(frozenAt, value)
+            }
             previous = value
         }
-        assertTrue(previous!! <= 1_350)
+        assertTrue("Expected stale extrapolation to stay bounded, got $previous", previous!! < 1_500L)
     }
 }

@@ -5,7 +5,6 @@ import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.primaryEndMs
-import com.ella.music.viewmodel.CompactVocalRole
 
 internal data class ExternalVocalTrack(
     val text: String,
@@ -31,16 +30,11 @@ internal data class ExternalLyricLine(
 )
 
 internal fun LyricLine.toExternalVocalTrack(
-    vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY,
     nextLine: LyricLine? = null,
     fallbackDurationMs: Long = 3_000L
 ): ExternalVocalTrack? {
     if (text.isBlank()) return null
-    val end = if (id.isNotBlank() || sourceEndMs != null || inferredEnd) {
-        endMs.coerceAtLeast(timeMs + 1L)
-    } else {
-        primaryEndMs(nextLine = nextLine, fallbackDurationMs = fallbackDurationMs)
-    }
+    val end = primaryEndMs(nextLine = nextLine, fallbackDurationMs = fallbackDurationMs)
     val words = if (hasAuthoredBodyTiming || hasTimedBodyParts || isOpeningMetadata) {
         extractExternalWords(parts, text, end)
     } else {
@@ -154,9 +148,9 @@ private fun extractExternalWords(
     expectedText: String,
     fallbackEndMs: Long
 ): List<LyricWord> {
-    return extractCompleteTimedPartsOrEmpty(parts, expectedText, fallbackEndMs).mapNotNull { part ->
-        val start = part.startMs ?: return@mapNotNull null
-        val end = (part.endMs ?: start).coerceAtLeast(start)
+    return extractCompleteTimedPartsOrEmpty(parts, expectedText, fallbackEndMs).map { part ->
+        val start = part.startMs!!
+        val end = part.endMs!!
         LyricWord(
             text = part.text,
             startMs = start,

@@ -27,8 +27,8 @@ internal data class SweepTrack(
 )
 
 /**
- * Three-track sweep plan derived purely from [VocalLayoutPlan] geometry and part/annotation timings
- * (plus the faux-word-timing flag). Never depends on [com.ella.music.data.lyrics.timeline.LyricTimeline].
+ * Three-track sweep plan derived purely from [VocalLayoutPlan] geometry and part/annotation timings.
+ * Never depends on [com.ella.music.data.lyrics.timeline.LyricTimeline].
  */
 internal data class VocalSweepPlan(
     val body: SweepTrack,

@@ -4,7 +4,6 @@ import com.ella.music.data.lyrics.timeline.LyricTimelines
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.model.primaryEndMs
-import com.ella.music.data.model.primaryVocalEndMs
 
 internal const val LEADING_ZERO_LYRIC_SUPPRESSION_MS = 750L
 
@@ -14,7 +13,6 @@ internal fun lyricFocusBoundaries(lyrics: List<LyricLine>): LongArray = buildSet
         if (!line.hasTiming) return@forEachIndexed
         val next = lyrics.getOrNull(index + 1)
         add(line.timeMs)
-        add(line.primaryVocalEndMs(nextLine = next))
         add(line.primaryEndMs(nextLine = next))
     }
 }.toLongArray().apply { sort() }

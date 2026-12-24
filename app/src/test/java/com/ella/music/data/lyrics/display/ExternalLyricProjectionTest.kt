@@ -115,14 +115,14 @@ class ExternalLyricProjectionTest {
         assertEquals("((对你))", secondary.translation)
         assertEquals("kimi wo", secondary.pronunciation)
 
-        val primaryTrack = primary.toExternalVocalTrack(CompactVocalRole.PRIMARY)!!
+        val primaryTrack = primary.toExternalVocalTrack()!!
         assertEquals("誰が望んでた", primaryTrack.text)
         assertEquals(129_880L, primaryTrack.startMs)
         assertEquals(132_646L, primaryTrack.endMs)
         assertNull(primaryTrack.translation)
         assertEquals("dare ga nozondeta", primaryTrack.pronunciation)
 
-        val bgTrack = background.toExternalVocalTrack(CompactVocalRole.BACKGROUND)!!
+        val bgTrack = background.toExternalVocalTrack()!!
         assertEquals("君を", bgTrack.text)
         assertEquals(128_603L, bgTrack.startMs)
         assertEquals(129_400L, bgTrack.endMs)

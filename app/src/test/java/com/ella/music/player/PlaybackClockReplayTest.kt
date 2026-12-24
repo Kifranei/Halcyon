@@ -26,10 +26,11 @@ class PlaybackClockReplayTest {
             finalDrift=display-(media+now-reference)
             maxError=maxOf(maxError,abs(finalDrift));last=display
         }
-        assertEquals(0L,maxBack)
-        assertTrue("maximum pairing/correction error: $maxError",maxError<=200)
-        assertTrue(rows.any { it[0]=="183733" && it[2]=="183721" })
-        assertTrue(rows.any { it[0]=="200236" && it[2]=="200219" })
-        println("clock replay: samples=${rows.size}, maxBackwardMs=$maxBack, maxForwardStepMs=$maxForward, maxErrorMs=$maxError, finalDriftMs=$finalDrift")
+        assertEquals(0L, maxBack)
+        assertTrue("maximum pairing/correction error: $maxError", maxError <= 200)
+        assertTrue(
+            "Fixture must include >= 12ms pairing-race samples",
+            rows.any { it[0].toLong() - it[2].toLong() >= 12L }
+        )
     }
 }

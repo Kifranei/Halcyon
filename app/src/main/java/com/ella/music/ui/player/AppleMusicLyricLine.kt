@@ -324,7 +324,9 @@ internal fun AppleMusicLyricLine(
     companionBackground: LyricLine? = null,
     modifier: Modifier = Modifier
 ) {
-    androidx.compose.runtime.SideEffect { com.ella.music.player.LyricRenderMetrics.composed() }
+    if (com.ella.music.BuildConfig.DEBUG) {
+        androidx.compose.runtime.SideEffect { com.ella.music.player.LyricRenderMetrics.composed() }
+    }
     val resolvedRenderStyle = if (renderStyle != null) {
         renderStyle
     } else {
@@ -942,11 +944,6 @@ internal fun AppleMusicLyricLine(
     }
 }
 
-/**
- * An invisible row with the exact metrics of a stacked secondary line. The floating desktop
- * lyric renders it on lines that lack pronunciation/translation while other lines in the same
- * song have them, so the original text keeps a fixed vertical position across lines (#727).
- */
 internal fun combinedVocalAuxiliaryAlphaFactor(
     isCombinedRow: Boolean,
     lineActive: Boolean,
@@ -975,6 +972,11 @@ private class VocalHitTestState {
     }
 }
 
+/**
+ * An invisible row with the exact metrics of a stacked secondary line. The floating desktop
+ * lyric renders it on lines that lack pronunciation/translation while other lines in the same
+ * song have them, so the original text keeps a fixed vertical position across lines (#727).
+ */
 @Composable
 private fun ReservedSecondaryRow(secondaryStyle: TextStyle, aboveOriginal: Boolean) {
     BasicText(

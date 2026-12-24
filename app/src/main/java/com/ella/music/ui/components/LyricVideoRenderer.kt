@@ -293,7 +293,7 @@ internal class LyricVideoRenderer(
         if (words.isNotEmpty()) {
             drawKaraokeText(
                 canvas = canvas,
-                line = line,
+                words = words,
                 timeline = timeline,
                 timeMs = timeMs,
                 startX = startX,
@@ -316,7 +316,7 @@ internal class LyricVideoRenderer(
 
     private fun drawKaraokeText(
         canvas: Canvas,
-        line: LyricLine,
+        words: List<LyricWord>,
         timeline: LineTimeline,
         timeMs: Long,
         startX: Float,
@@ -326,7 +326,6 @@ internal class LyricVideoRenderer(
     ) {
         val globalStartMs = lines.first().timeMs
         val absoluteTimeMs = timeMs + globalStartMs
-        val words = line.toExternalVocalTrack()?.words.orEmpty()
         val wordInfos = layoutWords(words, mainPaint, startX, startY + (-mainPaint.fontMetrics.ascent), availableWidth)
         if (wordInfos.isEmpty()) return
 

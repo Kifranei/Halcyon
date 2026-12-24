@@ -55,26 +55,23 @@ class AppLocaleTest {
     @Test
     fun withHalcyonLocaleUpdatesLocaleWithoutPinningWindowMetrics() {
         val base = org.robolectric.RuntimeEnvironment.getApplication()
-        val localized = base.withHalcyonLocale(SettingsManager.APP_LANGUAGE_EN)
-        val locale = localized.resources.configuration.locales[0]
-        assertEquals("en", locale.language)
+        var capturedOverride: android.content.res.Configuration? = null
+        val spyContext = object : android.content.ContextWrapper(base) {
+            override fun createConfigurationContext(overrideConfiguration: android.content.res.Configuration): android.content.Context {
+                capturedOverride = android.content.res.Configuration(overrideConfiguration)
+                return super.createConfigurationContext(overrideConfiguration)
+            }
+        }
 
-        // Updating the base configuration at runtime (e.g. landscape resize 800x400 -> 880x400)
-        // must remain visible through the localized configuration wrapper.
-        val resized = android.content.res.Configuration(base.resources.configuration).apply {
-            screenWidthDp = 880
-            screenHeightDp = 400
-            smallestScreenWidthDp = 400
-        }
-        assertEquals(880, resized.screenWidthDp)
-        val delta = android.content.res.Configuration().apply {
-            fontScale = 0f
-            setLocales(android.os.LocaleList(Locale.ENGLISH))
-        }
-        assertEquals(0, delta.screenWidthDp)
-        assertEquals(0, delta.screenHeightDp)
-        assertEquals(0, delta.smallestScreenWidthDp)
-        assertEquals(0, delta.densityDpi)
-        assertEquals(0f, delta.fontScale, 0f)
+        val localized = spyContext.withHalcyonLocale(SettingsManager.APP_LANGUAGE_EN)
+        assertEquals("en", localized.resources.configuration.locales[0].language)
+
+        val override = requireNotNull(capturedOverride)
+        assertEquals("en", override.locales[0].language)
+        assertEquals(android.content.res.Configuration.SCREEN_WIDTH_DP_UNDEFINED, override.screenWidthDp)
+        assertEquals(android.content.res.Configuration.SCREEN_HEIGHT_DP_UNDEFINED, override.screenHeightDp)
+        assertEquals(android.content.res.Configuration.SMALLEST_SCREEN_WIDTH_DP_UNDEFINED, override.smallestScreenWidthDp)
+        assertEquals(android.content.res.Configuration.DENSITY_DPI_UNDEFINED, override.densityDpi)
+        assertEquals(0f, override.fontScale, 0f)
     }
 }

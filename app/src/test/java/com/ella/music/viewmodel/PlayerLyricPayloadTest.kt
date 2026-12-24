@@ -148,9 +148,14 @@ class PlayerLyricPayloadTest {
             role = VocalRole.BACKGROUND,
             isTtml = true
         )
-        val resolved = noExplicitEnd.resolveForCompactVocalRole(CompactVocalRole.BACKGROUND)
-        assertEquals("Solo bg", resolved.text)
-        assertEquals("独立伴唱译文", resolved.translation)
-        assertNull(resolved.sourceEndMs)
+        assertEquals(
+            "Solo bg" to "独立伴唱译文",
+            listOf(noExplicitEnd).lyricPayloadAt(
+                index = 0,
+                includeTranslation = true,
+                includePronunciation = false
+            )
+        )
+        assertNull(noExplicitEnd.sourceEndMs)
     }
 }

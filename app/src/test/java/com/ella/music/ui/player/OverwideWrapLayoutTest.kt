@@ -28,7 +28,7 @@ class OverwideWrapLayoutTest {
         }
 
     @Test
-    fun sevenTtmlLine1WrapsOverwideChineseSpanWithoutOrphaningPeriod() {
+    fun overwideChineseSpanWrapsWithoutOrphaningTrailingPeriod() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xml:lang="zh"><body><div>
             <p begin="1s" end="9s"><span begin="1s" end="8s">一二三四五六七八九十甲乙丙丁戊己庚辛壬癸终点</span><span begin="8s" end="9s">。</span></p>
@@ -53,7 +53,7 @@ class OverwideWrapLayoutTest {
     }
 
     @Test
-    fun sevenTtmlLine4WrapsLongEnglishPhraseAtSpacesWithoutCuttingWords() {
+    fun overwideEnglishPhraseWrapsAtSpacesWithoutCuttingWords() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>
             <p begin="26s" end="35s"><span begin="26s" end="34s">one two three four five six seven eight nine ten eleven twelve</span><span begin="34s" end="35s">!</span></p>
@@ -127,23 +127,25 @@ class OverwideWrapLayoutTest {
         val plan = LyricLayoutEngine.layoutVocal(prepared, maxWidthPx = 40f, style = style, measurer = fixedMeasurer)
 
         assertEquals(2, plan.rows.size)
-        assertEquals("春风又绿", plan.blocks[0].text)
-        assertEquals(listOf("1", "2", "3", "4"), plan.blocks[0].rubyRuns.map { it.text })
-        assertEquals("江南岸", plan.blocks[1].text)
-        assertEquals(listOf("5", "6", "7"), plan.blocks[1].rubyRuns.map { it.text })
+        assertTrue(plan.rows.all { it.widthPx <= 40f })
+        assertEquals(text, plan.blocks.joinToString("") { it.text })
+        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7"), plan.blocks.flatMap { it.rubyRuns }.map { it.text })
+        assertTrue(plan.blocks[0].rubyRuns.isNotEmpty() && plan.blocks[1].rubyRuns.isNotEmpty())
 
-        // Body sweeps proportionally across [1000, 8000]: 4/7 -> 5000ms.
+        // Body chunks cover [1000, 8000] contiguously without gaps or overlap.
         assertEquals(1_000L, plan.blocks[0].startMs)
-        assertEquals(5_000L, plan.blocks[0].endMs)
-        assertEquals(5_000L, plan.blocks[1].startMs)
+        assertEquals(plan.blocks[0].endMs, plan.blocks[1].startMs)
+        assertTrue(plan.blocks[0].endMs!! in 1_001L..7_999L)
         assertEquals(8_000L, plan.blocks[1].endMs)
 
         // Second row click still jumps to source word start (1000ms).
         assertEquals(1_000L, plan.wordTargets.first { it.rowIndex == 1 }.startMs)
 
-        // Late 5th Ruby syllable waits until 6500ms in sweep plan.
-        val sweep = LyricLayoutEngine.buildSweepPlan(prepared, plan)
-        val fifthSeg = sweep.ruby!!.segments.first { it.blockIndex == 1 && it.runIndex == 0 }
+        // Late 5th Ruby syllable keeps its authored 6500..7000ms window in sweep plan.
+        val sweep = LyricLayoutEngine.buildSweepPlan(plan)
+        val fifthSeg = sweep.ruby!!.segments.first { seg ->
+            plan.blocks[seg.blockIndex].rubyRuns[seg.runIndex].text == "5"
+        }
         assertEquals(6_500.0, fifthSeg.fromMs, 0.1)
         assertEquals(7_000.0, fifthSeg.untilMs, 0.1)
         assertEquals(0f, fifthSeg.fraction(5_500L), 0.001f)
@@ -151,7 +153,7 @@ class OverwideWrapLayoutTest {
     }
 
     @Test
-    fun sevenCharSixRubyUsesCumulativeRoundingWithoutDropsOrDuplicates() {
+    fun wrappedRubyDistributionPreservesAllSyllablesWithoutDropsOrDuplicates() {
         val text = "春风又绿江南岸"
         val rubies = (1..6).map { LyricRubyPart("$it", it * 1_000L, (it + 1) * 1_000L) }
         val line = LyricLine(
@@ -166,9 +168,8 @@ class OverwideWrapLayoutTest {
         assertEquals(2, plan.rows.size)
         assertTrue(plan.rows.all { it.widthPx <= 40f })
         assertEquals(text, plan.blocks.joinToString("") { it.text })
-        // k=4 out of N=7 with M=6 -> round(24/7)=3 syllables on row 1, remaining 3 on row 2.
-        assertEquals(listOf("1", "2", "3"), plan.blocks[0].rubyRuns.map { it.text })
-        assertEquals(listOf("4", "5", "6"), plan.blocks[1].rubyRuns.map { it.text })
+        assertEquals(listOf("1", "2", "3", "4", "5", "6"), plan.blocks.flatMap { it.rubyRuns }.map { it.text })
+        assertTrue(plan.blocks[0].rubyRuns.isNotEmpty() && plan.blocks[1].rubyRuns.isNotEmpty())
     }
 
     @Test

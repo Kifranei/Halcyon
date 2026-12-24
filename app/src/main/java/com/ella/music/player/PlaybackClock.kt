@@ -22,10 +22,7 @@ internal data class PlaybackClockSnapshot(
     val sinkAgeMs: Long? = null,
     val pairingRetries: Int = 0,
     val readDurationMs: Long = 0L
-) {
-    /** Compatibility alias for diagnostic readers. */
-    val requestId: Long get() = seekRequestId
-}
+)
 
 /** Local preview broadcast immediately when a client issues a seek; cleared on settle/reject/disconnect. */
 internal data class SeekPreview(

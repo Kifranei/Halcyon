@@ -274,7 +274,7 @@ class OPlusLyricPayloadTest {
     }
 
     @Test
-    fun modulePayloadFallsBackToWholeLineWhenStaticGapExistsInMoreTtml() {
+    fun modulePayloadFallsBackToWholeLineWhenStaticGapExists() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:tts="http://www.w3.org/ns/ttml#styling" itunes:timing="Word" xml:lang="zh">
             <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="zh-Latn"><text for="L1"><span begin="1s" end="7s">jia</span><span begin="5s" end="10s">yi</span></text>

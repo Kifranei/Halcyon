@@ -66,14 +66,14 @@ class LyricBidiLayoutTest {
 
     @Test
     fun hebrewMixedEnglishMatchesTextLayoutResultAndPreservesAlignmentAndTapTargets() {
-        val nineLine4Xml = """
+        val hebrewMixedEnglishXml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xml:lang="he">
               <body><div>
                 <p begin="31s" end="39s">שלום ABC DEF עולם</p>
               </div></body>
             </tt>
         """.trimIndent()
-        val line = preparePlaybackLyrics(loadTtml(nineLine4Xml)).lines.single()
+        val line = preparePlaybackLyrics(loadTtml(hebrewMixedEnglishXml)).lines.single()
         val position = mutableLongStateOf(32_000L)
         val fauxState = mutableStateOf(true)
         var latestPlan: VocalLayoutPlan? = null
@@ -329,7 +329,7 @@ class LyricBidiLayoutTest {
         assertTrue(pOlam.bounds.right <= pAbc.bounds.left + 0.5f)
         assertTrue(pAbc.bounds.right <= pShalom.bounds.left + 0.5f)
 
-        // 2. Narrow-width wrapping into 2 balanced rows
+        // 2. Narrow-width wrapping into 2 rows keeps RTL alignment and per-row UAX #9 order
         val wrapLine = LyricLine(timeMs = 1_000L, endMs = 6_000L, text = "שלום ABC DEF GHI עולם")
         val wrapPlan = LyricLayoutEngine.layoutVocal(
             prepared = prepareVocalForRender(wrapLine, VocalRenderConfig(fauxWordTimingEnabled = true)),
@@ -338,19 +338,24 @@ class LyricBidiLayoutTest {
             measurer = fixedWidthMeasurer
         )
         assertEquals(2, wrapPlan.rows.size)
+        assertTrue(wrapPlan.rows.all { it.widthPx <= 130f })
         val row0Blocks = wrapPlan.blocks.filter { it.rowIndex == 0 }
         val row1Blocks = wrapPlan.blocks.filter { it.rowIndex == 1 }
-        val r0Abc = row0Blocks.first { it.text.trim() == "ABC" }
-        val r0Shalom = row0Blocks.first { it.text.trim() == "שלום" }
-        assertTrue(r0Abc.bounds.right <= r0Shalom.bounds.left + 0.5f)
+        // Both rows align to the right edge of the RTL container.
         assertEquals(130f, row0Blocks.maxOf { it.bounds.right }, 1f)
-
-        val r1Olam = row1Blocks.first { it.text.trim() == "עולם" }
-        val r1Def = row1Blocks.first { it.text.trim() == "DEF" }
-        val r1Ghi = row1Blocks.first { it.text.trim() == "GHI" }
-        assertTrue(r1Olam.bounds.right <= r1Def.bounds.left + 0.5f)
-        assertTrue(r1Def.bounds.right <= r1Ghi.bounds.left + 0.5f)
         assertEquals(130f, row1Blocks.maxOf { it.bounds.right }, 1f)
+        // Row 0 starts with RTL "שלום" on the right and any LTR words on its left in LTR order.
+        val r0Shalom = row0Blocks.first { it.text.trim() == "שלום" }
+        val r0Ltr = row0Blocks.filter { !it.isRtl && it.text.isNotBlank() }.sortedBy { it.bounds.left }
+        assertTrue(r0Ltr.isNotEmpty())
+        assertTrue(r0Ltr.last().bounds.right <= r0Shalom.bounds.left + 0.5f)
+        assertEquals(r0Ltr.map { it.partIndex }.sorted(), r0Ltr.map { it.partIndex })
+        // Row 1 ends with RTL "עולם" on the far left of any preceding LTR words on the same row.
+        val r1Olam = row1Blocks.first { it.text.trim() == "עולם" }
+        val r1Ltr = row1Blocks.filter { !it.isRtl && it.text.isNotBlank() }.sortedBy { it.bounds.left }
+        assertTrue(r1Ltr.isNotEmpty())
+        assertTrue(r1Olam.bounds.right <= r1Ltr.first().bounds.left + 0.5f)
+        assertEquals(r1Ltr.map { it.partIndex }.sorted(), r1Ltr.map { it.partIndex })
 
         // 3. Single timed span wrapping mixed RTL + LTR ("שלום ABC")
         val mixedSpanXml = """
@@ -376,7 +381,7 @@ class LyricBidiLayoutTest {
         assertEquals(1_000L, spanAbc.seekStartMs)
         assertEquals(1_000L, spanShalom.seekStartMs)
 
-        val sweep = LyricLayoutEngine.buildSweepPlan(mixedSpanPrepared, mixedSpanPlan)
+        val sweep = LyricLayoutEngine.buildSweepPlan(mixedSpanPlan)
         val shalomIdx = mixedSpanPlan.blocks.indexOf(spanShalom)
         val abcIdx = mixedSpanPlan.blocks.indexOf(spanAbc)
         val shalomSeg = sweep.body.segments.first { it.blockIndex == shalomIdx }

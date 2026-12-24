@@ -330,7 +330,7 @@ class EllaLyricsParserTest {
         )
 
         val line = result.lyrics.single()
-        // Decision #2: A single timed span covering a line is treated as a 1-word timed lyric,
+        // A single timed span covering a line is treated as a 1-word timed lyric,
         // while the transliteration track still provides five timed syllables.
         assertTrue(line.hasAuthoredBodyTiming)
         assertEquals(1, line.parts.size)
@@ -897,7 +897,7 @@ class EllaLyricsParserTest {
         assertEquals(listOf(12_340L, 16_000L), lrcWithTrailingEnd.map { it.timeMs })
         assertEquals(listOf(15_670L, 19_500L), lrcWithTrailingEnd.map { it.endMs })
 
-        // Decision #2: a single timed span covering a line is treated as a 1-word timed lyric,
+        // A single timed span covering a line is treated as a 1-word timed lyric,
         // whereas plain line-timed LRC without inline word tags stays line-timed.
         val elrcSingleSpanLines = loadAndProjectLyrics(
             """

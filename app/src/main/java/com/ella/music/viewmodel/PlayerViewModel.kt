@@ -1315,7 +1315,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (!superLyricBridge.isEnabled() || !isPlaying.value) return
 
-        val line = lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole) ?: return
+        val line = lyrics.getOrNull(index) ?: return
         superLyricBridge.sendLyric(
             line = line,
             positionMs = currentPosition.value,
@@ -1411,7 +1411,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             sendLiveUpdateLyric(compactIndex, currentLyrics, effectivePosition, compactVocalRole)
             sendXiaomiSuperIslandLyric(compactIndex, currentLyrics, effectivePosition, compactVocalRole)
         }
-        val compactLine = currentLyrics.getOrNull(compactIndex)?.resolveForCompactVocalRole(compactVocalRole)
+        val compactLine = currentLyrics.getOrNull(compactIndex)
         PlaybackWidgetUpdater.updateLyrics(
             context = getApplication<Application>(),
             song = currentSong.value,
@@ -1517,7 +1517,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (!xiaomiSuperIslandLyricEnabled || !isPlaying.value) return
         val song = currentSong.value ?: return
-        val line = lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole) ?: return
+        val line = lyrics.getOrNull(index) ?: return
         xiaomiSuperIslandLyricBridge.sendLyric(
             song = song,
             line = line,
@@ -1535,7 +1535,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (!liveUpdateLyricEnabled || !playerManager.isPlaying.value) return
         val song = currentSong.value ?: return
-        val line = lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole) ?: return
+        val line = lyrics.getOrNull(index) ?: return
         val display = buildLiveLyricNotificationText(
             line = line,
             mode = liveUpdateLyricMode,
@@ -1603,7 +1603,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!superLyricBridge.isEnabled() || !isPlaying.value) return
         val currentLyrics = loadedLyricsForCurrentSong()
         val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric)
-        val line = currentLyrics.getOrNull(target.index)?.resolveForCompactVocalRole(target.vocalRole) ?: return
+        val line = currentLyrics.getOrNull(target.index) ?: return
         superLyricBridge.sendLyric(line, currentPosition.value, _showLyricTranslation.value && superLyricTranslationEnabled, force)
     }
 
@@ -1613,14 +1613,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
     ) {
         if (!lyricGetterBridge.isEnabled() || !isPlaying.value) return
-        lyricGetterBridge.sendLyric(lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole))
+        lyricGetterBridge.sendLyric(lyrics.getOrNull(index))
     }
 
     private fun resendLyricGetter(force: Boolean = false) {
         if (!lyricGetterBridge.isEnabled() || !isPlaying.value) return
         val currentLyrics = loadedLyricsForCurrentSong()
         val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric)
-        lyricGetterBridge.sendLyric(currentLyrics.getOrNull(target.index)?.resolveForCompactVocalRole(target.vocalRole), force)
+        lyricGetterBridge.sendLyric(currentLyrics.getOrNull(target.index), force)
     }
 
     private fun setLoadedLyrics(
@@ -2771,7 +2771,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         lastTickerPayload = payload
         val pronunciation = if (statusBarAllowPhoneticEnabled) {
-            lyrics.getOrNull(index)?.resolveForCompactVocalRole(vocalRole)?.pronunciation?.takeIf { it.isNotBlank() }
+            lyrics.getOrNull(index)?.pronunciation?.takeIf { it.isNotBlank() }
         } else {
             null
         }

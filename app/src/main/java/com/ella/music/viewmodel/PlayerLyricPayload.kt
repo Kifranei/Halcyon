@@ -24,7 +24,7 @@ internal fun List<LyricLine>.lyricPayloadAt(
     vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY
 ): Pair<String, String?>? {
     val line = getOrNull(index) ?: return null
-    val track = line.toExternalVocalTrack(vocalRole) ?: return null
+    val track = line.toExternalVocalTrack() ?: return null
     val text = track.text.cleanBluetoothLyricText() ?: return null
     val directTranslation = when {
         includePronunciation -> track.pronunciation?.cleanBluetoothLyricText()
@@ -62,11 +62,6 @@ internal fun compactLyricLineAt(
     )
     return lyrics.getOrNull(target.index)
 }
-
-/** Single-vocal [LyricLine] already carries one vocal; retained for call-site compatibility. */
-internal fun LyricLine.resolveForCompactVocalRole(
-    @Suppress("UNUSED_PARAMETER") vocalRole: CompactVocalRole
-): LyricLine = this
 
 private fun orderBluetoothLyricPair(
     first: String,

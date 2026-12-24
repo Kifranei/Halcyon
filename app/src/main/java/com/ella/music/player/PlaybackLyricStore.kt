@@ -9,7 +9,6 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
 internal data class LyricSelectionState(
     val formatOverrides: Map<String, Boolean?> = emptyMap(),
@@ -62,9 +61,6 @@ internal data class PublishedPlaybackLyrics(
         return filteredLine to companion
     }
 }
-
-/** Compatibility alias for tests or callers referencing the earlier store snapshot name. */
-internal typealias VersionedPlaybackLyrics = PublishedPlaybackLyrics
 
 /** Owned by [PlaybackService]: sole loader and publisher of active-song playback lyrics. */
 internal interface PlaybackLyricCoordinator {

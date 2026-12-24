@@ -119,7 +119,7 @@ class PlaybackLyricStoreTest {
         assertEquals("song-B", matched!!.songKey)
         assertEquals(true, matched.preferTtml)
 
-        // Stage-2 reprojection (e.g. offset or duration update) bumps version without setting loading=true.
+        // Display-only reprojection (e.g. offset or duration update) bumps version without setting loading=true.
         val reprojVersion = PlaybackLyricStore.begin(10L, "song-B", loading = false)
         assertFalse(PlaybackLyricStore.state.value.loading)
         assertTrue(

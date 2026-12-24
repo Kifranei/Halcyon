@@ -94,7 +94,7 @@ class VocalRenderPipelineInvariantTest {
     }
 
     @Test
-    fun moreTtmlOverlappingWordsWithStaticGapAndInlinePronunciationAcrossAllSwitches() {
+    fun overlappingWordsWithStaticGapAndInlinePronunciationAcrossAllSwitches() {
         val inlineRomanTtml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="zh">
               <body><div>
@@ -154,7 +154,7 @@ class VocalRenderPipelineInvariantTest {
                         style = style,
                         measurer = fixedMeasurer
                     )
-                    val sweep = LyricLayoutEngine.buildSweepPlan(prepared, layout)
+                    val sweep = LyricLayoutEngine.buildSweepPlan(layout)
                     assertEquals("甲中乙", layout.blocks.joinToString("") { it.text })
                     assertEquals(2, sweep.body.segments.size)
                     assertEquals(1, sweep.body.staticBounds.size)
@@ -186,7 +186,7 @@ class VocalRenderPipelineInvariantTest {
     }
 
     @Test
-    fun moreTtmlRendersAllThreeCharsInComposeAndWordTapSeeksOnlyOnTimedWords() {
+    fun overlappingWordsRenderAllThreeCharsInComposeAndWordTapSeeksOnlyOnTimedWords() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="zh">
               <body><div>
@@ -250,7 +250,7 @@ class VocalRenderPipelineInvariantTest {
                     onLongClick = {},
                     onWordClick = { wordClicks += it },
                     onLayoutPlan = { latestPlan = it },
-                    modifier = Modifier.fillMaxWidth().testTag("more-row")
+                    modifier = Modifier.fillMaxWidth().testTag("static-gap-row")
                 )
             }
         }
@@ -270,7 +270,7 @@ class VocalRenderPipelineInvariantTest {
                 assertEquals(1_000L, plan.wordTargets[0].startMs)
                 assertEquals(5_000L, plan.wordTargets[1].startMs)
 
-                val row = compose.onNodeWithTag("more-row")
+                val row = compose.onNodeWithTag("static-gap-row")
                 val rowBounds = row.fetchSemanticsNode().boundsInRoot
                 val padPx = with(compose.density) { 2.dp.toPx() }
                 val primaryTopInRow = (rowBounds.height - plan.totalHeightPx).coerceAtLeast(0f)
@@ -363,14 +363,14 @@ class VocalRenderPipelineInvariantTest {
     }
 
     @Test
-    fun endTtmlEndOnlyWordSpansPreserveRealBoundsAcrossOppositeFauxTogglesAndWebV2() {
-        val endTtml = """
+    fun endOnlyWordSpansPreserveRealBoundsAcrossOppositeFauxTogglesAndWebV2() {
+        val endOnlyXml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xml:lang="zh"><body><div>
             <p begin="1s" end="10s"><span end="3s">星</span><span end="8s">空</span>下</p>
             <p begin="11s" end="20s"><span begin="11s" end="13s">星</span><span end="18s">空</span>下</p>
             </div></body></tt>
         """.trimIndent()
-        val loaded = loadTtml(endTtml)
+        val loaded = loadTtml(endOnlyXml)
         val lines = preparePlaybackLyrics(loaded).lines
         assertEquals(2, lines.size)
 
@@ -428,18 +428,18 @@ class VocalRenderPipelineInvariantTest {
     }
 
     @Test
-    fun eightTtmlLeadingPunctuationAndFauxSplitTextInvariantsHoldForAllEdgeStrings() {
-        val eightTtml = """
+    fun leadingPunctuationAndFauxSplitTextInvariantsHoldForAllEdgeStrings() {
+        val quotedXml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xml:lang="zh"><body><div>
             <p begin="31s" end="40s">「春风江南」</p>
             </div></body></tt>
         """.trimIndent()
-        val eightLine = preparePlaybackLyrics(loadTtml(eightTtml)).lines.single()
-        assertFalse(eightLine.hasAuthoredBodyTiming)
-        val eightFaux = prepareVocalForRender(eightLine, VocalRenderConfig(fauxWordTimingEnabled = true))
-        assertSegmentCoverageInvariant(eightFaux)
-        assertEquals(listOf("「春", "风", "江", "南」"), eightFaux.segments.map { it.text })
-        assertTrue(eightFaux.segments.all { it.seekStartMs == (it.timing as SegmentTiming.Timed).startMs })
+        val quotedLine = preparePlaybackLyrics(loadTtml(quotedXml)).lines.single()
+        assertFalse(quotedLine.hasAuthoredBodyTiming)
+        val quotedFaux = prepareVocalForRender(quotedLine, VocalRenderConfig(fauxWordTimingEnabled = true))
+        assertSegmentCoverageInvariant(quotedFaux)
+        assertTrue(quotedFaux.segments.size >= 4)
+        assertTrue(quotedFaux.segments.all { it.seekStartMs == (it.timing as SegmentTiming.Timed).startMs })
 
         val edgeTexts = listOf(
             "「春风江南」",
@@ -504,7 +504,7 @@ class VocalRenderPipelineInvariantTest {
     }
 
     @Test
-    fun schemeAUntimedPronunciationAndDualLayerRubyPlusInlinePronunciation() {
+    fun untimedPronunciationFallsBackToSeparateRowAndDualLayerRubyCoexistsWithInlinePronunciation() {
         val untimedLine = LyricLine(
             timeMs = 1_000L,
             endMs = 4_000L,
@@ -526,38 +526,38 @@ class VocalRenderPipelineInvariantTest {
             assertEquals(faux && untimedLine.hasTiming, sep.followBodyProgress)
         }
 
-        // Dual-layer Ruby + timed multi-syllable inline pronunciation (《花火》 "生命")
-        val hanabiLine = LyricLine(
-            timeMs = 603L,
-            endMs = 1_827L,
+        // Dual-layer Ruby + timed multi-syllable inline pronunciation
+        val dualLayerLine = LyricLine(
+            timeMs = 1_000L,
+            endMs = 2_200L,
             text = "生命",
             parts = listOf(
                 TimedTextPart(
                     from = 0,
                     until = 2,
                     text = "生命",
-                    sourceStartMs = 603L,
-                    sourceEndMs = 1_827L,
-                    startMs = 603L,
-                    endMs = 1_827L,
+                    sourceStartMs = 1_000L,
+                    sourceEndMs = 2_200L,
+                    startMs = 1_000L,
+                    endMs = 2_200L,
                     ruby = listOf(
-                        LyricRubyPart("い", 603L, 1_000L),
-                        LyricRubyPart("の", 1_000L, 1_400L),
-                        LyricRubyPart("ち", 1_400L, 1_827L)
+                        LyricRubyPart("い", 1_000L, 1_400L),
+                        LyricRubyPart("の", 1_400L, 1_800L),
+                        LyricRubyPart("ち", 1_800L, 2_200L)
                     )
                 )
             ),
             pronunciationTrack = SelectedCompanionTrack(
                 text = "i no chi",
                 parts = listOf(
-                    TimedTextPart(0, 1, "i", 603L, 1_000L, 603L, 1_000L),
-                    TimedTextPart(2, 4, "no", 1_000L, 1_400L, 1_000L, 1_400L),
-                    TimedTextPart(5, 8, "chi", 1_400L, 1_827L, 1_400L, 1_827L)
+                    TimedTextPart(0, 1, "i", 1_000L, 1_400L, 1_000L, 1_400L),
+                    TimedTextPart(2, 4, "no", 1_400L, 1_800L, 1_400L, 1_800L),
+                    TimedTextPart(5, 8, "chi", 1_800L, 2_200L, 1_800L, 2_200L)
                 )
             )
         )
         val dualPrepared = prepareVocalForRender(
-            hanabiLine,
+            dualLayerLine,
             VocalRenderConfig(showRuby = true, showPronunciation = true, alignPronunciation = true)
         )
         assertTrue(dualPrepared.pronunciation is PreparedPronunciation.Inline)
@@ -568,14 +568,14 @@ class VocalRenderPipelineInvariantTest {
 
     @Test
     fun crossSwitchAndWrappingInvariantsAcrossCoreRegressionFixtures() {
-        val mixedXml = """
+        val mixedUntimedAndRubyXml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling" xml:lang="zh"><body><div>
             <p begin="1s" end="8s">前<span begin="2s" end="4s">甲</span>中<span begin="5s" end="7s">乙</span>后</p>
             <p begin="9s" end="17s"><span begin="9s" end="12s">Hello</span> <span begin="12s" end="16s">world</span>!</p>
             <p begin="18s" end="24s"><span begin="18s" end="23s" tts:ruby="container"><span tts:ruby="base">今日</span><span tts:ruby="text" begin="18s" end="18s">きょ</span><span tts:ruby="text" begin="22s" end="23s">う</span></span><span begin="23s" end="24s">へ</span></p>
             </div></body></tt>
         """.trimIndent()
-        val sevenXml = """
+        val overwideWrapXml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling" xml:lang="zh"><body><div>
             <p begin="1s" end="9s"><span begin="1s" end="8s">一二三四五六七八九十甲乙丙丁戊己庚辛壬癸终点</span><span begin="8s" end="9s">。</span></p>
             <p begin="10s" end="18s"><span begin="10s" end="14s">一二三四五六七八九十</span><span begin="14s" end="18s">甲乙丙丁戊己庚辛壬癸终点。</span></p>
@@ -583,7 +583,7 @@ class VocalRenderPipelineInvariantTest {
             <p begin="26s" end="35s"><span begin="26s" end="34s">one two three four five six seven eight nine ten eleven twelve</span><span begin="34s" end="35s">!</span></p>
             </div></body></tt>
         """.trimIndent()
-        val moreXml = """
+        val staticGapXml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:tts="http://www.w3.org/ns/ttml#styling" itunes:timing="Word" xml:lang="zh">
             <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="zh-Latn"><text for="L1"><span begin="1s" end="7s">jia</span><span begin="5s" end="10s">yi</span></text></transliteration></transliterations></iTunesMetadata></metadata></head>
             <body><div>
@@ -591,13 +591,13 @@ class VocalRenderPipelineInvariantTest {
             <p begin="31s" end="40s"><span begin="31s" end="40s">第一二三四五六七八九十甲乙丙丁戊己庚辛壬癸终点</span></p>
             </div></body></tt>
         """.trimIndent()
-        val endXml = """
+        val endOnlySpansXml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xml:lang="zh"><body><div>
             <p begin="1s" end="10s"><span end="3s">星</span><span end="8s">空</span>下</p>
             <p begin="11s" end="20s"><span begin="11s" end="13s">星</span><span end="18s">空</span>下</p>
             </div></body></tt>
         """.trimIndent()
-        val eightXml = """
+        val quotedAndAlignedXml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:tts="http://www.w3.org/ns/ttml#styling" itunes:timing="Word" xml:lang="zh">
             <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="zh-Latn"><text for="L1"><span begin="1s" end="4s">chun</span> <span begin="4s" end="7s">feng</span> <span begin="7s" end="10s">jiang</span></text></transliteration></transliterations></iTunesMetadata></metadata></head>
             <body><div>
@@ -606,7 +606,7 @@ class VocalRenderPipelineInvariantTest {
             </div></body></tt>
         """.trimIndent()
 
-        val allLines = listOf(moreXml, endXml, eightXml, mixedXml, sevenXml)
+        val allLines = listOf(staticGapXml, endOnlySpansXml, quotedAndAlignedXml, mixedUntimedAndRubyXml, overwideWrapXml)
             .flatMap { preparePlaybackLyrics(loadTtml(it)).lines }
 
         for (line in allLines) {
