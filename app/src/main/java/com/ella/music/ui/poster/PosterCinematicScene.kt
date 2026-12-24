@@ -224,36 +224,20 @@ internal fun drawLitGlyph(canvas: android.graphics.Canvas, paint: Paint, glyph: 
     x: Float, baseline: Float, advance: Float, position: Long, color: Color, unlit: Float,
     opacity: Float = 1f, glow: Float = 0f, outline: Boolean = false
 ) {
-    val progress = posterGlyphProgress(glyph, position)
-    paint.clearShadowLayer()
-    paint.style = if (outline) Paint.Style.STROKE else Paint.Style.FILL
-    paint.strokeWidth = paint.textSize * 0.009f
-    paint.color = color.copy(alpha = (unlit * opacity).coerceIn(0f, 1f)).toArgb()
-    canvas.drawText(glyph.text, x, baseline, paint)
-    if (progress <= 0f || glyph.text.isBlank()) return
-    val padding = paint.textSize * 0.15f + glow
-    val left = x - padding; val right = x + advance + padding
-    val top = baseline + paint.fontMetrics.top - padding
-    val bottom = baseline + paint.fontMetrics.bottom + padding
-    // A bounded glyph layer keeps the sweep soft without allocating a full-stage bitmap.
-    if (progress < 1f) canvas.saveLayer(left, top, right, bottom, null) else canvas.save()
-    paint.style = Paint.Style.FILL
-    paint.color = color.copy(alpha = opacity.coerceIn(0f, 1f)).toArgb()
-    if (glow > 0f) paint.setShadowLayer(glow, 0f, 0f, color.copy(alpha = opacity * 0.7f).toArgb())
-    canvas.drawText(glyph.text, x, baseline, paint)
-    paint.clearShadowLayer()
-    if (progress < 1f) {
-        val feather = minOf(advance * 0.32f, paint.textSize * 0.14f).coerceAtLeast(1f)
-        val edge = x - feather + (advance + feather * 2f) * progress
-        paint.shader = android.graphics.LinearGradient(edge - feather, 0f, edge + feather, 0f,
-            intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.TRANSPARENT), null, android.graphics.Shader.TileMode.CLAMP)
-        paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
-        paint.color = android.graphics.Color.WHITE
-        canvas.drawRect(left, top, right, bottom, paint)
-        paint.xfermode = null; paint.shader = null
-    }
-    canvas.restore()
-
+    drawLitTextRun(
+        canvas = canvas,
+        paint = paint,
+        text = glyph.text,
+        x = x,
+        baselineY = baseline,
+        widthPx = advance,
+        progress = posterGlyphProgress(glyph, position),
+        color = color,
+        unlit = unlit,
+        opacity = opacity,
+        glow = glow,
+        outline = outline
+    )
 }
 
 /** Whole lines ride a tilted elliptical track; the sung line holds the front focus while

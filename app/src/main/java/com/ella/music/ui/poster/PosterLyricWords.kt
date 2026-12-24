@@ -199,7 +199,7 @@ internal fun posterLyricWords(line: LyricLine, nextLine: LyricLine? = null): Lis
     }
 }
 
-private fun posterWordRanges(text: String, atomicIntervals: List<IntRange> = emptyList()): List<IntRange> {
+internal fun posterWordRanges(text: String, atomicIntervals: List<IntRange> = emptyList()): List<IntRange> {
     val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
     val ranges = mutableListOf<IntRange>()
     var start = characters.first()
@@ -229,7 +229,9 @@ private fun posterWordRanges(text: String, atomicIntervals: List<IntRange> = emp
         val codePoint = text.codePointAt(start)
         val script = Character.UnicodeScript.of(codePoint)
         val separateCharacter = script == Character.UnicodeScript.HAN ||
-            script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA ||
+            script == Character.UnicodeScript.HIRAGANA ||
+            script == Character.UnicodeScript.KATAKANA ||
+            script == Character.UnicodeScript.HANGUL ||
             codePoint >= 0x1F000
         when {
             part.isBlank() -> flush()

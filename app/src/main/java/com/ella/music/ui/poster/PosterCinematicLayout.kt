@@ -88,36 +88,110 @@ internal fun posterGlyphProgress(glyph: PosterTimedGlyph, position: Long): Float
     else -> ((position - glyph.startMs).toFloat() / (glyph.endMs - glyph.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
 }
 
-internal data class PosterTypeBox(val x: Float, val y: Float, val width: Float, val height: Float,
-    val scale: Float = 1f, val rotation: Float = 0f, val vertical: Boolean = false)
+internal data class PosterTypeLayoutItem(
+    val width: Float,
+    val bodyHeight: Float,
+    val topAnnotationHeight: Float = 0f,
+    val bottomAnnotationHeight: Float = 0f
+) {
+    val totalHeight: Float
+        get() = topAnnotationHeight + bodyHeight + bottomAnnotationHeight
+}
 
-/** Sized by visual words, rather than distributing individual letters over a uniform grid.
- * All words shrink together when a long line needs more room; ordering is never changed. */
-internal fun posterTypeLayout(widths: List<Float>, fontHeight: Float, width: Float, height: Float,
-    seed: Int, sonnet: Boolean): List<PosterTypeBox> {
-    if (widths.isEmpty() || width <= 0 || height <= 0) return emptyList()
+internal data class PosterTypeBox(
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val scale: Float = 1f,
+    val rotation: Float = 0f,
+    val vertical: Boolean = false,
+    val bodyHeight: Float = height,
+    val topAnnotationHeight: Float = 0f,
+    val bottomAnnotationHeight: Float = 0f
+)
+
+/**
+ * Sized by visual words (including any top/bottom Ruby/pronunciation annotations), rather than
+ * distributing individual letters over a uniform grid. All words shrink together when a long
+ * line needs more room; ordering is never changed.
+ */
+@JvmName("posterTypeLayoutForBlocks")
+internal fun posterTypeLayout(
+    blocks: List<PosterWordBlock>,
+    width: Float,
+    height: Float,
+    seed: Int,
+    sonnet: Boolean
+): List<PosterTypeBox> = posterTypeLayout(
+    items = blocks.map {
+        PosterTypeLayoutItem(
+            width = it.widthPx,
+            bodyHeight = it.bodyHeightPx,
+            topAnnotationHeight = it.topAnnotationHeightPx,
+            bottomAnnotationHeight = it.bottomAnnotationHeightPx
+        )
+    },
+    width = width,
+    height = height,
+    seed = seed,
+    sonnet = sonnet
+)
+
+internal fun posterTypeLayout(
+    widths: List<Float>,
+    fontHeight: Float,
+    width: Float,
+    height: Float,
+    seed: Int,
+    sonnet: Boolean
+): List<PosterTypeBox> = posterTypeLayout(
+    items = widths.map { PosterTypeLayoutItem(width = it, bodyHeight = fontHeight) },
+    width = width,
+    height = height,
+    seed = seed,
+    sonnet = sonnet
+)
+
+internal fun posterTypeLayout(
+    items: List<PosterTypeLayoutItem>,
+    width: Float,
+    height: Float,
+    seed: Int,
+    sonnet: Boolean
+): List<PosterTypeBox> {
+    if (items.isEmpty() || width <= 0f || height <= 0f) return emptyList()
     val variant = Math.floorMod(seed, if (sonnet) 5 else 4)
-    val hero = widths.indices.maxBy { widths[it] }
+    val hero = items.indices.maxBy { items[it].width }
+    val fontHeight = items.maxOfOrNull { it.bodyHeight }?.coerceAtLeast(1f) ?: 1f
     val vertical = false // Keep sung lines readable; ornamentation can carry vertical motion.
     fun place(fit: Float): List<PosterTypeBox> {
-        val scales = widths.indices.map { (if (it == hero) if (sonnet) 1.75f else 1.55f else 0.80f) * fit }
+        val scales = items.indices.map { (if (it == hero) if (sonnet) 1.75f else 1.55f else 0.80f) * fit }
         val limit = width * 0.84f
         val gap = fontHeight * 0.14f * fit
         val rows = mutableListOf<MutableList<Int>>()
         var used = 0f
-        widths.indices.forEach { i ->
-            val advance = if (vertical) fontHeight * scales[i] else widths[i] * scales[i]
+        items.indices.forEach { i ->
+            val advance = if (vertical) items[i].totalHeight * scales[i] else items[i].width * scales[i]
             if (rows.isEmpty() || (used + advance + gap > limit && rows.last().isNotEmpty())) {
-                rows += mutableListOf<Int>(); used = 0f
+                rows += mutableListOf<Int>()
+                used = 0f
             }
-            rows.last() += i; used += advance + gap
+            rows.last() += i
+            used += advance + gap
         }
-        val rowHeights = rows.map { row -> row.maxOf { i -> if (vertical) widths[i] * scales[i] else fontHeight * scales[i] } }
+        val rowHeights = rows.map { row ->
+            row.maxOf { i ->
+                if (vertical) items[i].width * scales[i] else items[i].totalHeight * scales[i]
+            }
+        }
         val totalHeight = rowHeights.sum() + gap * (rows.size - 1)
         var top = -totalHeight / 2f
-        val placed = arrayOfNulls<PosterTypeBox>(widths.size)
+        val placed = arrayOfNulls<PosterTypeBox>(items.size)
         rows.forEachIndexed { r, row ->
-            val advances = row.map { i -> if (vertical) fontHeight * scales[i] else widths[i] * scales[i] }
+            val advances = row.map { i ->
+                if (vertical) items[i].totalHeight * scales[i] else items[i].width * scales[i]
+            }
             val rowWidth = advances.sum() + gap * (row.size - 1)
             var left = -rowWidth / 2f
             row.forEachIndexed { c, i ->
@@ -129,8 +203,21 @@ internal fun posterTypeLayout(widths: List<Float>, fontHeight: Float, width: Flo
                     !sonnet && variant == 2 -> -8f
                     else -> 0f
                 }
-                placed[i] = PosterTypeBox(left + advance / 2f, top + rowHeights[r] / 2f,
-                    advance, if (vertical) widths[i] * scales[i] else fontHeight * scales[i], scales[i], rotation, vertical)
+                val item = items[i]
+                val scale = scales[i]
+                val boxHeight = if (vertical) item.width * scale else item.totalHeight * scale
+                placed[i] = PosterTypeBox(
+                    x = left + advance / 2f,
+                    y = top + rowHeights[r] / 2f,
+                    width = advance,
+                    height = boxHeight,
+                    scale = scale,
+                    rotation = rotation,
+                    vertical = vertical,
+                    bodyHeight = item.bodyHeight * scale,
+                    topAnnotationHeight = item.topAnnotationHeight * scale,
+                    bottomAnnotationHeight = item.bottomAnnotationHeight * scale
+                )
                 left += advance + gap
             }
             top += rowHeights[r] + gap
