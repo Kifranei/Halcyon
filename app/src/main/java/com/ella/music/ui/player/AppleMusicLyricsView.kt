@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -172,8 +173,6 @@ internal fun AppleMusicLyricsView(
         screenHeightDp = viewConfiguration.screenHeightDp,
         smallestScreenWidthDp = viewConfiguration.smallestScreenWidthDp
     )
-    // #781 「逐行歌词逐字化」: line-timed rows can be swept like real karaoke once each line
-    // carries synthesized per-word timings.
     val renderedLyrics = remember(lyrics, linePresentation) {
         if (linePresentation == null) lyrics.withAssociatedBackgroundOrder() else lyrics
     }
@@ -289,7 +288,7 @@ internal fun AppleMusicLyricsView(
                         showBackgroundText = presentation?.showBackgroundText ?: showBackgroundText,
                         showPrimaryText = presentation?.showPrimaryText ?: true,
                         onClick = { if (!sourceUntimed) onLineClick(line) },
-                        onBackgroundClick = { if (!sourceUntimed) onLineClick(backgroundClickTarget(line)) },
+                        onBackgroundClick = { if (!sourceUntimed) onLineClick(line) },
                         onDoubleClick = effectiveLineDoubleClick,
                         onLongClick = { onLineLongClick(line) },
                         onWordClick = if (!sourceUntimed && wordSeekEnabled && !line.isOpeningMetadata) {
@@ -327,7 +326,7 @@ internal fun AppleMusicLyricsView(
     }
     val expandableBackgrounds = displayIndex.expandableBackgroundIndices
     val initialActiveIndex = timeline.frameAt(currentPositionMs).contentFocus.coerceIn(0, renderedLyrics.lastIndex)
-    val initialActiveInterlude = interludes.firstOrNull { it.isActiveAt(currentPositionMs) }
+    val initialActiveInterlude = displayIndex.activeInterludeAt(currentPositionMs)
     fun hasVisibleBackground(index: Int): Boolean {
         val line = renderedLyrics.getOrNull(index) ?: return false
         val presentation = linePresentation?.invoke(index, line)
@@ -370,7 +369,6 @@ internal fun AppleMusicLyricsView(
             manualBrowsing = false
         }
     }
-    val renderIsPlaying = isPlaying && pageVisible
     var keepLinesSharp by remember { mutableStateOf(!isPlaying) }
     LaunchedEffect(manualMotion, isPlaying) {
         when {
@@ -398,7 +396,7 @@ internal fun AppleMusicLyricsView(
     val timelineFrame = displayState.timelineFrame
     val activeInterlude = displayState.activeInterlude
     val activeIndex = displayState.displayFocusIndex.coerceAtLeast(0)
-    val scrollFocusLine = timeline.selectFocus(timelineFrame.visual).takeIf { it >= 0 } ?: activeIndex
+    val scrollFocusLine = resolveAppleMusicScrollFocusLine(timeline, timelineFrame, activeIndex)
     val scrollTarget = lyricScrollTarget(scrollFocusLine,
         activeInterlude.takeIf { timelineFrame.instrumental && displayState.illuminatedIndices.none { renderedLyrics.getOrNull(it)?.isOpeningMetadata == true } },
         interludes, renderedLyrics.size)
@@ -609,9 +607,7 @@ internal fun AppleMusicLyricsView(
                     val backgroundOnly = timeline.isBackground(index)
                     val isExpandableBackground = index in expandableBackgrounds
                     val expansion = if (isExpandableBackground) {
-                        val groupActive = displayState.illuminatedIndices.any {
-                            line.groupId.isNotBlank() && renderedLyrics[it].groupId == line.groupId
-                        }
+                        val groupActive = line.groupId.isNotBlank() && line.groupId in displayState.expandedGroupIds
                         androidx.compose.animation.core.animateFloatAsState(
                             if (groupActive) 1f else 0f,
                             animationSpec = androidx.compose.animation.core.tween(250),
@@ -668,7 +664,7 @@ internal fun AppleMusicLyricsView(
                         showBackgroundText = presentation?.showBackgroundText ?: showBackgroundText,
                         showPrimaryText = presentation?.showPrimaryText ?: true,
                         onClick = { seekAndFollow(line) },
-                        onBackgroundClick = { seekAndFollow(backgroundClickTarget(line)) },
+                        onBackgroundClick = { seekAndFollow(line) },
                         onDoubleClick = effectiveLineDoubleClick,
                         onLongClick = { onLineLongClick(line) },
                         onWordClick = if (wordSeekEnabled && !line.isOpeningMetadata) {
@@ -684,29 +680,42 @@ internal fun AppleMusicLyricsView(
                         pronunciationAligned = pronunciationAligned,
                         fauxWordTimingEnabled = fauxWordTimingEnabled,
                         onLayoutPlan = { plan -> lyricLayoutPlans[index] = plan },
-                        modifier = (
-                            if (expansion != null) {
-                                Modifier.clipToBounds().layout { measurable, constraints ->
-                                    val measured = measurable.measure(constraints)
-                                    layout(measured.width, (measured.height * expansion.value).toInt()) { measured.place(0, 0) }
+                        modifier = Modifier
+                            .referenceLyricRowMotion(
+                                targetY = {
+                                    listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                                        it.key == rowKey(index)
+                                    }?.offset?.toFloat()
+                                },
+                                enabled = pageVisible && !userDragging && !listState.isScrollInProgress,
+                                distance = index - activeIndex,
+                                maxTravelPx = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset).toFloat(),
+                                enterShift = autoScrollShift
+                            )
+                            .then(
+                                if (expansion != null) {
+                                    Modifier
+                                        .graphicsLayer {
+                                            val v = expansion.value
+                                            clip = v < 0.999f
+                                            alpha = v
+                                        }
+                                        .layout { measurable, constraints ->
+                                            val measured = measurable.measure(constraints)
+                                            layout(measured.width, (measured.height * expansion.value).toInt()) {
+                                                measured.place(0, 0)
+                                            }
+                                        }
+                                } else {
+                                    Modifier
                                 }
-                            } else Modifier
-                        ).onSizeChanged { size ->
-                            if (index == renderedLyrics.lastIndex) trailingLineHeightPx = size.height
-                            if (lyricBlockHeightsPx[index] != size.height) {
-                                lyricBlockHeightsPx[index] = size.height
+                            )
+                            .onSizeChanged { size ->
+                                if (index == renderedLyrics.lastIndex) trailingLineHeightPx = size.height
+                                if (lyricBlockHeightsPx[index] != size.height) {
+                                    lyricBlockHeightsPx[index] = size.height
+                                }
                             }
-                        }.referenceLyricRowMotion(
-                            targetY = {
-                                listState.layoutInfo.visibleItemsInfo.firstOrNull {
-                                    it.key == rowKey(index)
-                                }?.offset?.toFloat()
-                            },
-                            enabled = pageVisible && !userDragging && !listState.isScrollInProgress,
-                            distance = index - activeIndex,
-                            maxTravelPx = (listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset).toFloat(),
-                            enterShift = autoScrollShift
-                        )
                     )
                 }
             }
@@ -804,8 +813,6 @@ internal fun lyricLineDoubleTapEnabled(wordSeekEnabled: Boolean): Boolean = !wor
  * drag branch of the touch ripple, so dragging across the row does not change playback.
  * Returns null for every other row (and for an opening row without a timed end).
  */
-internal fun backgroundClickTarget(line: LyricLine): LyricLine = line
-
 private fun LyricLine.openingTapHandler(
     onLineClick: (LyricLine) -> Unit
 ): ((Float) -> Unit)? {
@@ -954,35 +961,6 @@ internal fun resolveAppleMusicLyricsScrollTargetIndex(
     }
     val sourceIndex = backgroundFocusLineIndex ?: activeLyricIndex
     return sourceIndex + interludes.count { it.nextLineIndex <= sourceIndex }
-}
-
-/**
- * Computes the render clock position when [currentIndex] transitions to [line].
- * While paused (or invisible), always trust the exact sampled position so seeking into a
- * pre-lead background vocal or the gap before the lead vocal does not snap forward to [line.timeMs].
- * While playing, allow the full [earliestStartMs, primaryEndMs) window including pre-lead backgrounds.
- */
-internal fun resolveLyricIndexChangePositionMs(
-    line: LyricLine,
-    nextLine: LyricLine?,
-    sampledMs: Long,
-    currentSmoothMs: Long,
-    playing: Boolean
-): Long {
-    if (!playing) return sampledMs
-    val startMs = line.earliestStartMs()
-    val endMs = line.primaryEndMs(nextLine = nextLine, fallbackDurationMs = 4_000L)
-    return when {
-        sampledMs in startMs until endMs.coerceAtLeast(startMs + 1L) -> sampledMs
-        currentSmoothMs < startMs -> startMs
-        else -> currentSmoothMs
-    }
-}
-
-private fun LyricLine.isDuetLine(): Boolean = agent.equals("v1", true) || agent.equals("v2", true)
-
-private fun LyricLine.isActiveAt(positionMs: Long): Boolean {
-    return hasTiming && positionMs in timeMs until endMs.coerceAtLeast(timeMs + 1L)
 }
 
 private const val MANUAL_SCROLL_BLUR_RESUME_DELAY_MS = 3_000L

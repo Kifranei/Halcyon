@@ -1,14 +1,8 @@
 package com.ella.music.ui.player
 
-internal data class LyricVisibleBounds(val top: Float, val bottom: Float)
-
-/** All active lines fit iff their permitted scroll-delta ranges intersect. Zero preserves position. */
-internal fun lyricViewportDelta(bounds: List<LyricVisibleBounds>, viewportStart: Float, viewportEnd: Float): Float? {
-    if (bounds.isEmpty() || viewportEnd <= viewportStart) return null
-    val low = bounds.maxOf { it.bottom - viewportEnd }
-    val high = bounds.minOf { it.top - viewportStart }
-    return if (low <= high) 0f.coerceIn(low, high) else null
-}
+import com.ella.music.data.lyrics.timeline.LyricTimeline
+import com.ella.music.data.lyrics.timeline.TimelineFrame
+import com.ella.music.data.model.earliestStartMs
 
 /**
  * Scroll delta to keep a tall active lyric's currently-sung visual row inside the viewport.
@@ -84,4 +78,33 @@ internal fun lyricScrollTarget(focusLine: Int, interlude: AppleMusicInterlude?, 
     val line = (interlude?.nextLineIndex ?: focusLine).coerceIn(0, lineCount - 1)
     val item = line + interludes.count { if (interlude == null) it.nextLineIndex <= line else it.nextLineIndex < line }
     return LyricScrollTarget(line, item, interlude)
+}
+
+/**
+ * Resolves the scroll target line for [AppleMusicLyricsView]: prefers the visual focus line, but
+ * holds scroll focus on any earlier group's still-singing trailing background until it finishes,
+ * while keeping same-group simultaneous primary + background focused on the primary.
+ */
+internal fun resolveAppleMusicScrollFocusLine(
+    timeline: LyricTimeline,
+    frame: TimelineFrame,
+    activeIndex: Int
+): Int {
+    val candidate = timeline.selectFocus(frame.visual).takeIf { it >= 0 } ?: activeIndex
+    val lines = timeline.lines
+    if (candidate !in lines.indices) return candidate
+    val candidateLine = lines[candidate]
+    val candidateStartMs = candidateLine.earliestStartMs()
+    val earlierSingingBgs = frame.singing.filter { bg ->
+        bg in lines.indices &&
+            timeline.isBackground(bg) &&
+            bg != candidate &&
+            (lines[bg].groupId.isBlank() || candidateLine.groupId != lines[bg].groupId) &&
+            lines[bg].earliestStartMs() < candidateStartMs
+    }
+    return if (earlierSingingBgs.isNotEmpty()) {
+        timeline.selectFocus(earlierSingingBgs)
+    } else {
+        candidate
+    }
 }

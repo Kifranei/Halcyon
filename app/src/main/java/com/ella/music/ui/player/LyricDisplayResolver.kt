@@ -8,7 +8,17 @@ import com.ella.music.data.lyrics.timeline.TimelineFrame
 import com.ella.music.data.model.GroupBackgroundMode
 import com.ella.music.data.model.LyricGroup
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.earliestStartMs
+import com.ella.music.data.model.primaryEndMs
 import com.ella.music.viewmodel.hasVisibleLyricText
+
+internal data class ExpandableGroupInterval(
+    val groupId: String,
+    val primaryIndex: Int,
+    val backgroundIndex: Int,
+    val minStartMs: Long,
+    val maxEndMs: Long
+)
 
 /**
  * Per-lyric-version precomputed display index so steady playback frames resolve window state
@@ -26,6 +36,7 @@ internal class LyricDisplayIndex(
     val plainFallbackFocusIndex: Int
     val expandableCompanionByPrimary: Map<Int, Int>
     val expandableBackgroundIndices: Set<Int>
+    val expandableGroupIntervals: List<ExpandableGroupInterval>
     val interludeByNextLine: Map<Int, AppleMusicInterlude>
     private val sortedInterludes: List<AppleMusicInterlude>
     private val interludeStarts: LongArray
@@ -66,6 +77,7 @@ internal class LyricDisplayIndex(
 
         val companionMap = HashMap<Int, Int>()
         val expandableBgSet = HashSet<Int>()
+        val expandableIntervals = ArrayList<ExpandableGroupInterval>()
         groups.forEach { group ->
             if (group.backgroundMode == GroupBackgroundMode.EXPANDABLE_SINGLE) {
                 val singleBg = group.backgroundIndices.singleOrNull()
@@ -74,12 +86,31 @@ internal class LyricDisplayIndex(
                     val primaryIndex = group.primaryIndex
                     if (primaryIndex != null && primaryIndex in lines.indices) {
                         companionMap[primaryIndex] = singleBg
+                        val primaryLine = lines[primaryIndex]
+                        val resolvedGroupId = primaryLine.groupId.ifBlank { group.groupId }
+                        if (resolvedGroupId.isNotBlank()) {
+                            val timedIndices = listOf(primaryIndex, singleBg).filter {
+                                lines[it].hasTiming && lines[it].text.isNotBlank()
+                            }
+                            val minStartMs = timedIndices.minOfOrNull { lines[it].earliestStartMs() } ?: Long.MAX_VALUE
+                            val maxEndMs = timedIndices.maxOfOrNull {
+                                lines[it].primaryEndMs(nextLine = lines.getOrNull(it + 1))
+                            } ?: Long.MIN_VALUE
+                            expandableIntervals += ExpandableGroupInterval(
+                                groupId = resolvedGroupId,
+                                primaryIndex = primaryIndex,
+                                backgroundIndex = singleBg,
+                                minStartMs = minStartMs,
+                                maxEndMs = maxEndMs
+                            )
+                        }
                     }
                 }
             }
         }
         expandableCompanionByPrimary = companionMap
         expandableBackgroundIndices = expandableBgSet
+        expandableGroupIntervals = expandableIntervals
 
         sortedInterludes = interludes.sortedBy { it.startMs }
         interludeStarts = LongArray(sortedInterludes.size) { sortedInterludes[it].startMs }
@@ -130,7 +161,8 @@ internal data class WindowDisplayState(
     val illuminatedIndices: Set<Int>,
     val activeInterlude: AppleMusicInterlude?,
     val desktopPrimaryIndex: Int,
-    val desktopCompanionIndex: Int?
+    val desktopCompanionIndex: Int?,
+    val expandedGroupIds: Set<String> = emptySet()
 )
 
 internal object LyricDisplayResolver {
@@ -205,31 +237,76 @@ internal object LyricDisplayResolver {
             null
         }
 
+        val expandedGroupIds = if (index.expandableGroupIntervals.isEmpty()) {
+            emptySet()
+        } else {
+            var matched: MutableSet<String>? = null
+            val advanceMs = timeline.advanceMs
+            for (interval in index.expandableGroupIntervals) {
+                val anyIlluminated = interval.primaryIndex in illuminated ||
+                    interval.backgroundIndex in illuminated
+                val inGroupInterval = interval.minStartMs != Long.MAX_VALUE &&
+                    positionMs in (interval.minStartMs - advanceMs).coerceAtLeast(0L) until interval.maxEndMs
+                if (anyIlluminated || inGroupInterval) {
+                    if (matched == null) matched = HashSet()
+                    matched += interval.groupId
+                }
+            }
+            matched ?: emptySet()
+        }
+
         return WindowDisplayState(
             timelineFrame = frame,
             displayFocusIndex = displayFocus,
             illuminatedIndices = illuminated,
             activeInterlude = activeInterlude,
             desktopPrimaryIndex = desktopPrimary,
-            desktopCompanionIndex = desktopCompanion
+            desktopCompanionIndex = desktopCompanion,
+            expandedGroupIds = expandedGroupIds
         )
     }
 
     fun resolve(
         lines: List<LyricLine>,
         positionMs: Long,
-        groups: List<LyricGroup> = buildLyricGroups(lines),
+        groups: List<LyricGroup>? = null,
         timeline: LyricTimeline = LyricTimelines.get(lines),
-        interludes: List<AppleMusicInterlude> = lines.interludes(),
-        isPlainTextFallback: Boolean = lines.isNotEmpty() && lines.all { !it.hasTiming }
-    ): WindowDisplayState = resolve(
-        index = LyricDisplayIndex.from(
-            lines = lines,
-            groups = groups,
-            interludes = interludes,
-            isPlainTextFallback = isPlainTextFallback
-        ),
-        timeline = timeline,
-        positionMs = positionMs
+        interludes: List<AppleMusicInterlude>? = null,
+        isPlainTextFallback: Boolean? = null
+    ): WindowDisplayState {
+        val index = if (groups == null && interludes == null && isPlainTextFallback == null) {
+            LyricDisplayIndices.get(lines)
+        } else {
+            LyricDisplayIndex.from(
+                lines = lines,
+                groups = groups ?: buildLyricGroups(lines),
+                interludes = interludes ?: lines.interludes(),
+                isPlainTextFallback = isPlainTextFallback ?: (lines.isNotEmpty() && lines.all { !it.hasTiming })
+            )
+        }
+        return resolve(index = index, timeline = timeline, positionMs = positionMs)
+    }
+}
+
+private object LyricDisplayIndices {
+    private class CacheEntry(
+        val lines: List<LyricLine>,
+        val index: LyricDisplayIndex
     )
+
+    private val cache = ArrayDeque<CacheEntry>()
+
+    @Synchronized
+    fun get(lines: List<LyricLine>): LyricDisplayIndex {
+        cache.firstOrNull { it.lines === lines }?.let { return it.index }
+        val built = LyricDisplayIndex.from(
+            lines = lines,
+            groups = buildLyricGroups(lines),
+            interludes = lines.interludes(),
+            isPlainTextFallback = lines.isNotEmpty() && lines.all { !it.hasTiming }
+        )
+        cache.addFirst(CacheEntry(lines, built))
+        if (cache.size > 8) cache.removeLast()
+        return built
+    }
 }

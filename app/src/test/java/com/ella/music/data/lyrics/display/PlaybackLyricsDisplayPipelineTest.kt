@@ -139,14 +139,14 @@ class PlaybackLyricsDisplayPipelineTest {
 
         val prepared = preparePlaybackLyrics(loadTtml(ttml))
         assertEquals(2, prepared.lines.size)
-        val primary = prepared.lines[0]
-        val bg = prepared.lines[1]
-        assertEquals(VocalRole.PRIMARY, primary.role)
-        assertEquals("Main line", primary.text)
-        assertEquals(2_000L, primary.timeMs)
+        val bg = prepared.lines[0]
+        val primary = prepared.lines[1]
         assertEquals(VocalRole.BACKGROUND, bg.role)
         assertEquals("Ooh", bg.text)
         assertEquals(1_000L, bg.timeMs)
+        assertEquals(VocalRole.PRIMARY, primary.role)
+        assertEquals("Main line", primary.text)
+        assertEquals(2_000L, primary.timeMs)
         assertEquals(bg.groupId, primary.groupId)
         assertEquals(GroupBackgroundMode.EXPANDABLE_SINGLE, prepared.groups.single().backgroundMode)
     }

@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -95,6 +97,7 @@ internal fun MiniPlayerAnimatedText(
         AnimatedContent(
             targetState = textState,
             transitionSpec = { miniPlayerTextTransition(transitionDirection) },
+            contentKey = { it.primaryTransitionKey() },
             label = "MiniPlayerPrimaryText",
             modifier = Modifier.fillMaxWidth()
         ) { state ->
@@ -113,45 +116,36 @@ internal fun MiniPlayerAnimatedText(
                 alignEnd = state.showingLyric && miniPlayerAlignEnd(lyricTiming?.agent)
             )
         }
-        if (textState.scrollSecondary) {
-            AnimatedContent(
-                targetState = textState,
-                transitionSpec = { miniPlayerTextTransition(transitionDirection) },
-                label = "MiniPlayerSecondaryLyric",
-                modifier = Modifier.fillMaxWidth()
-            ) { state ->
-                MiniPlayerTextRow(
-                    text = state.secondary,
-                    explicit = state.secondaryIsExplicit,
-                    fontSize = secondaryFontSize,
-                    fontWeight = FontWeight.Normal,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    enabled = true,
-                    highlightWithProgress = state.highlightSecondaryWithProgress ||
-                        (state.showingLyric && !lyricTiming?.backgroundText.isNullOrBlank()),
-                    fallbackProgress = lyricProgress,
-                    smoothedPositionMs = smoothedPositionMs,
-                    lyricTiming = lyricTiming,
-                    wordTiming = if (state.showingLyric && !lyricTiming?.backgroundText.isNullOrBlank())
-                        lyricTiming.backgroundWords else emptyList(),
-                    alignEnd = state.showingLyric && miniPlayerAlignEnd(lyricTiming?.agent)
-                )
-            }
-        } else {
-            // With original-only lyrics this row is stable song metadata. Keep it anchored while
-            // the primary lyric line transitions instead of sliding the whole two-line column.
+        AnimatedContent(
+            targetState = textState,
+            transitionSpec = {
+                when (resolveMiniPlayerSecondaryTransitionStyle(initialState, targetState)) {
+                    MiniPlayerSecondaryTransitionStyle.NONE ->
+                        EnterTransition.None togetherWith ExitTransition.None using SizeTransform(clip = false)
+                    MiniPlayerSecondaryTransitionStyle.CROSSFADE ->
+                        fadeIn(tween(200)) togetherWith fadeOut(tween(150)) using SizeTransform(clip = false)
+                    MiniPlayerSecondaryTransitionStyle.SLIDE ->
+                        miniPlayerTextTransition(transitionDirection)
+                }
+            },
+            contentKey = { it.secondaryTransitionKey() },
+            label = "MiniPlayerSecondaryLyric",
+            modifier = Modifier.fillMaxWidth()
+        ) { state ->
+            val hasBackgroundText = state.showingLyric && !lyricTiming?.backgroundText.isNullOrBlank()
             MiniPlayerTextRow(
-                text = textState.secondary,
-                explicit = textState.secondaryIsExplicit,
+                text = state.secondary,
+                explicit = state.secondaryIsExplicit,
                 fontSize = secondaryFontSize,
                 fontWeight = FontWeight.Normal,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                enabled = false,
-                highlightWithProgress = false,
+                enabled = state.scrollSecondary,
+                highlightWithProgress = state.scrollSecondary && (state.highlightSecondaryWithProgress || hasBackgroundText),
                 fallbackProgress = lyricProgress,
                 smoothedPositionMs = smoothedPositionMs,
                 lyricTiming = lyricTiming,
-                wordTiming = emptyList<LyricWord>()
+                wordTiming = if (state.scrollSecondary && hasBackgroundText) lyricTiming.backgroundWords else emptyList(),
+                alignEnd = state.scrollSecondary && state.showingLyric && miniPlayerAlignEnd(lyricTiming?.agent)
             )
         }
     }
@@ -950,6 +944,56 @@ private fun miniPingPongMarqueeProgress(
         t < holdMs * 2f + travelMs -> 1f
         else -> 1f - (t - holdMs * 2f - travelMs) / travelMs
     }.coerceIn(0f, 1f)
+}
+
+internal data class MiniPlayerPrimaryTransitionKey(
+    val songId: Long,
+    val primary: String,
+    val showingLyric: Boolean,
+    val primaryIsExplicit: Boolean
+)
+
+internal fun MiniPlayerTextState.primaryTransitionKey(): MiniPlayerPrimaryTransitionKey =
+    MiniPlayerPrimaryTransitionKey(
+        songId = songId,
+        primary = primary,
+        showingLyric = showingLyric,
+        primaryIsExplicit = primaryIsExplicit
+    )
+
+internal data class MiniPlayerSecondaryTransitionKey(
+    val songId: Long,
+    val secondary: String,
+    val scrollSecondary: Boolean,
+    val secondaryIsExplicit: Boolean
+)
+
+internal fun MiniPlayerTextState.secondaryTransitionKey(): MiniPlayerSecondaryTransitionKey =
+    MiniPlayerSecondaryTransitionKey(
+        songId = songId,
+        secondary = secondary,
+        scrollSecondary = scrollSecondary,
+        secondaryIsExplicit = secondaryIsExplicit
+    )
+
+internal enum class MiniPlayerSecondaryTransitionStyle {
+    NONE,
+    CROSSFADE,
+    SLIDE
+}
+
+internal fun resolveMiniPlayerSecondaryTransitionStyle(
+    previous: MiniPlayerTextState,
+    target: MiniPlayerTextState
+): MiniPlayerSecondaryTransitionStyle = when {
+    !previous.scrollSecondary &&
+        !target.scrollSecondary &&
+        previous.songId == target.songId &&
+        previous.secondary == target.secondary -> MiniPlayerSecondaryTransitionStyle.NONE
+    previous.songId == target.songId &&
+        previous.primary == target.primary &&
+        previous.showingLyric == target.showingLyric -> MiniPlayerSecondaryTransitionStyle.CROSSFADE
+    else -> MiniPlayerSecondaryTransitionStyle.SLIDE
 }
 
 internal data class MiniPlayerTextState(

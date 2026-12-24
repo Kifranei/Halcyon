@@ -5,6 +5,8 @@ import com.ella.music.data.lyrics.document.*
 import com.ella.music.data.lyrics.ttml.TtmlReader
 import com.ella.music.data.lyrics.ttml.TtmlWriter
 import com.ella.music.data.model.GroupBackgroundMode
+import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.VocalRole
 import com.ella.music.data.model.primaryVocalEndMs
 import org.junit.Assert.*
 import org.junit.Test
@@ -219,31 +221,31 @@ class VocalLineProjectionTest {
         assertEquals(187_000L, explicitLastPrepared.lines.single().endMs)
         assertFalse(explicitLastPrepared.lines.single().inferredEnd)
 
-        // 5. Explicit vocal start 224615..232300 with first word at 224655..228130 and transliteration to 232300.
-        val hikaruVocal = Vocal(
-            id = "h51",
-            startMs = 224_615,
-            endMs = 228_130,
-            units = listOf(TextUnit("光るなら", 224_655, 228_130)),
+        // 5. Explicit vocal with timed transliteration extending beyond the last body word expands vocal end.
+        val extendedTranslitVocal = Vocal(
+            id = "v51",
+            startMs = 10_000,
+            endMs = 13_500,
+            units = listOf(TextUnit("星明かり", 10_040, 13_500)),
             transliterations = listOf(
                 CompanionTrack(
                     kind = CompanionKind.TRANSLITERATION,
                     origin = CompanionOrigin.HEADER,
-                    parts = listOf(TrackPart("hikaru nara", 224_655, 232_300))
+                    parts = listOf(TrackPart("hoshi akari", 10_040, 17_600))
                 )
             )
         )
-        val hikaruDoc = LyricDocument(
+        val extendedTranslitDoc = LyricDocument(
             LyricFormat.TTML,
             timingKind = LyricTimingKind.WORD,
-            lines = listOf(DocumentLine("l51", startMs = 224_615, endMs = 228_130, primary = hikaruVocal))
+            lines = listOf(DocumentLine("l51", startMs = 10_000, endMs = 13_500, primary = extendedTranslitVocal))
         )
-        val hikaruPrepared = preparePlaybackLyrics(LoadedLyrics(hikaruDoc, LyricSource.InMemory))
-        val hLine = hikaruPrepared.lines.single()
-        assertEquals(224_615L, hLine.timeMs)
-        assertEquals(232_300L, hLine.endMs)
-        assertEquals(228_130L, hLine.parts.mapNotNull { it.endMs }.maxOrNull())
-        assertEquals(setOf(0), hikaruPrepared.timeline.frameAt(230_000L).singing)
+        val extendedPrepared = preparePlaybackLyrics(LoadedLyrics(extendedTranslitDoc, LyricSource.InMemory))
+        val extendedLine = extendedPrepared.lines.single()
+        assertEquals(10_000L, extendedLine.timeMs)
+        assertEquals(17_600L, extendedLine.endMs)
+        assertEquals(13_500L, extendedLine.parts.mapNotNull { it.endMs }.maxOrNull())
+        assertEquals(setOf(0), extendedPrepared.timeline.frameAt(15_000L).singing)
     }
 
     @Test fun standaloneBackgroundMissingEndAndFileOffsetSourceConsistency() {
@@ -286,5 +288,117 @@ class VocalLineProjectionTest {
         assertEquals(9_800L, tailBg.timeMs)
         assertEquals(20_000L, tailBg.endMs)
         assertNull(tailBg.sourceEndMs)
+    }
+
+    @Test fun withAssociatedBackgroundOrderPlacesPreLeadBeforePrimaryAndTrailingAfterPrimary() {
+        val preLeadBg = LyricLine(
+            timeMs = 1_000L,
+            endMs = 2_000L,
+            text = "pre",
+            id = "g1:v:1",
+            groupId = "g1",
+            role = VocalRole.BACKGROUND
+        )
+        val intervening = LyricLine(
+            timeMs = 1_500L,
+            endMs = 2_100L,
+            text = "between",
+            id = "g0:v:0",
+            groupId = "g0",
+            role = VocalRole.PRIMARY
+        )
+        val preLeadPrimary = LyricLine(
+            timeMs = 2_200L,
+            endMs = 4_000L,
+            text = "main1",
+            id = "g1:v:0",
+            groupId = "g1",
+            role = VocalRole.PRIMARY
+        )
+        val trailingPrimary = LyricLine(
+            timeMs = 5_000L,
+            endMs = 7_000L,
+            text = "main2",
+            id = "g2:v:0",
+            groupId = "g2",
+            role = VocalRole.PRIMARY
+        )
+        val simultaneousPrimary = LyricLine(
+            timeMs = 8_000L,
+            endMs = 10_000L,
+            text = "main3",
+            id = "g3:v:0",
+            groupId = "g3",
+            role = VocalRole.PRIMARY
+        )
+        val simultaneousBg = LyricLine(
+            timeMs = 8_000L,
+            endMs = 9_500L,
+            text = "sim",
+            id = "g3:v:1",
+            groupId = "g3",
+            role = VocalRole.BACKGROUND
+        )
+        val trailingBg = LyricLine(
+            timeMs = 6_000L,
+            endMs = 7_500L,
+            text = "trail",
+            id = "g2:v:1",
+            groupId = "g2",
+            role = VocalRole.BACKGROUND
+        )
+
+        val ordered = listOf(
+            preLeadBg,
+            intervening,
+            preLeadPrimary,
+            trailingPrimary,
+            trailingBg,
+            simultaneousPrimary,
+            simultaneousBg
+        ).withAssociatedBackgroundOrder()
+
+        assertEquals(
+            listOf("between", "pre", "main1", "main2", "trail", "main3", "sim"),
+            ordered.map { it.text }
+        )
+    }
+
+    @Test fun withAssociatedBackgroundOrderKeepsMultiAndStandaloneBackgroundsChronological() {
+        val standalone = LyricLine(
+            timeMs = 500L,
+            endMs = 1_500L,
+            text = "solo",
+            id = "g0:v:1",
+            groupId = "g0",
+            role = VocalRole.BACKGROUND
+        )
+        val multiBg1 = LyricLine(
+            timeMs = 2_000L,
+            endMs = 2_800L,
+            text = "bg1",
+            id = "g1:v:1",
+            groupId = "g1",
+            role = VocalRole.BACKGROUND
+        )
+        val multiPrimary = LyricLine(
+            timeMs = 3_000L,
+            endMs = 5_000L,
+            text = "lead",
+            id = "g1:v:0",
+            groupId = "g1",
+            role = VocalRole.PRIMARY
+        )
+        val multiBg2 = LyricLine(
+            timeMs = 4_000L,
+            endMs = 5_500L,
+            text = "bg2",
+            id = "g1:v:2",
+            groupId = "g1",
+            role = VocalRole.BACKGROUND
+        )
+
+        val ordered = listOf(standalone, multiBg1, multiPrimary, multiBg2).withAssociatedBackgroundOrder()
+        assertEquals(listOf("solo", "bg1", "lead", "bg2"), ordered.map { it.text })
     }
 }

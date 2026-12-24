@@ -4,6 +4,7 @@ import com.ella.music.data.model.GroupBackgroundMode
 import com.ella.music.data.model.LyricGroup
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.VocalRole
+import com.ella.music.data.model.earliestStartMs
 
 /**
  * Builds [LyricGroup] descriptors referencing indices in [lines] without duplicating lyric text.
@@ -36,9 +37,10 @@ internal fun buildLyricGroups(lines: List<LyricLine>): List<LyricGroup> {
 }
 
 /**
- * Places a lone associated background immediately after its primary vocal so expandable single
- * background groups stay adjacent. Multiple backgrounds and standalone backgrounds keep
- * chronological order.
+ * Places a lone associated background immediately adjacent to its primary vocal (before the primary
+ * when the background starts earlier, after it otherwise) so expandable single-background groups
+ * stay adjacent while preserving chronological line-to-line order. Multiple backgrounds and
+ * standalone backgrounds keep chronological order.
  */
 internal fun List<LyricLine>.withAssociatedBackgroundOrder(): List<LyricLine> {
     if (size < 2) return this
@@ -57,8 +59,14 @@ internal fun List<LyricLine>.withAssociatedBackgroundOrder(): List<LyricLine> {
     return buildList(size) {
         for (line in this@withAssociatedBackgroundOrder) {
             if (line.id in attachedBgIds) continue
-            add(line)
-            attachedByPrimaryId[line.id]?.let { add(it) }
+            val attachedBg = attachedByPrimaryId[line.id]
+            if (attachedBg != null && attachedBg.earliestStartMs() < line.earliestStartMs()) {
+                add(attachedBg)
+                add(line)
+            } else {
+                add(line)
+                attachedBg?.let { add(it) }
+            }
         }
     }
 }
