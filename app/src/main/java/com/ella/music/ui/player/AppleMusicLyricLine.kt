@@ -653,6 +653,7 @@ internal fun AppleMusicLyricLine(
                         style = bgAuxTextStyle,
                         singleLine = singleLine,
                         progressProvider = if (bgPron.followBodyProgress) { clock -> preparedBg.bodySungFractionAt(clock) } else null,
+                        rainbowEnabled = resolvedRenderStyle.rainbowEnabled,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
                     )
                 }
@@ -690,6 +691,7 @@ internal fun AppleMusicLyricLine(
                         style = bgAuxTextStyle,
                         singleLine = singleLine,
                         progressProvider = if (bgPron.followBodyProgress) { clock -> preparedBg.bodySungFractionAt(clock) } else null,
+                        rainbowEnabled = resolvedRenderStyle.rainbowEnabled,
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                     )
                 }
@@ -768,6 +770,7 @@ internal fun AppleMusicLyricLine(
                 style = effectiveSecondaryStyle,
                 singleLine = singleLine,
                 progressProvider = pronProgressProvider,
+                rainbowEnabled = resolvedRenderStyle.rainbowEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = true))
@@ -901,6 +904,7 @@ internal fun AppleMusicLyricLine(
                 style = effectiveSecondaryStyle,
                 singleLine = singleLine,
                 progressProvider = pronProgressProvider,
+                rainbowEnabled = resolvedRenderStyle.rainbowEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(appleMusicLyricStackedSecondaryPadding(aboveOriginal = false))
@@ -1157,6 +1161,7 @@ private fun StatusBarSeparatedTimedLyricLines(
                 unsungAlpha = unsungAlpha,
                 singleLine = true,
                 progressProvider = secondaryProgressProvider,
+                rainbowEnabled = renderStyle?.rainbowEnabled ?: false,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 2.dp)

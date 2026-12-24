@@ -35,6 +35,47 @@ internal fun lyricActiveRowViewportDelta(
     }
 }
 
+/**
+ * Whether a single active lyric item is taller than the viewport and must use per-row tracking
+ * instead of snapping the whole item to the user's focus anchor.
+ */
+internal fun shouldUseTallLineRowTracking(
+    itemHeightPx: Int,
+    viewportHeightPx: Int
+): Boolean = viewportHeightPx > 0 && itemHeightPx > viewportHeightPx
+
+/**
+ * Computes the minimal scroll delta to keep the active visual row of a tall focus item inside the
+ * viewport, or returns `null` when normal focus-anchor scrolling should run instead.
+ */
+internal fun resolveTallLineRowScrollDelta(
+    hasPositionedScroll: Boolean,
+    isInterlude: Boolean,
+    focusItemOffsetPx: Int?,
+    focusItemHeightPx: Int?,
+    activeRowBounds: Pair<Float, Float>?,
+    viewportStartPx: Int,
+    viewportEndPx: Int
+): Float? {
+    val viewportHeightPx = viewportEndPx - viewportStartPx
+    if (
+        !hasPositionedScroll ||
+        isInterlude ||
+        focusItemOffsetPx == null ||
+        focusItemHeightPx == null ||
+        activeRowBounds == null ||
+        !shouldUseTallLineRowTracking(focusItemHeightPx, viewportHeightPx)
+    ) {
+        return null
+    }
+    return lyricActiveRowViewportDelta(
+        itemOffsetPx = focusItemOffsetPx.toFloat(),
+        activeRowBounds = activeRowBounds,
+        viewportStart = viewportStartPx.toFloat(),
+        viewportEnd = viewportEndPx.toFloat()
+    )
+}
+
 internal data class LyricScrollTarget(val lineIndex: Int, val itemIndex: Int, val interlude: AppleMusicInterlude?)
 
 /** A lyric index and a LazyColumn item index differ whenever an interlude occupies a slot. */

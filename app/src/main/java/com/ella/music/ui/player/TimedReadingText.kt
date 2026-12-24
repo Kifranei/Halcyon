@@ -15,8 +15,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -114,6 +117,52 @@ internal fun readingSpansFromParts(
     return result
 }
 
+private fun ContentDrawScope.drawHighlightedReadingContent(
+    result: TextLayoutResult,
+    useRainbow: Boolean,
+    rainbowAlpha: Float
+) {
+    if (useRainbow) {
+        drawRainbowTextLayout(result, rainbowAlpha)
+    } else {
+        drawContent()
+    }
+}
+
+private fun DrawScope.drawRainbowTextLayout(
+    result: TextLayoutResult,
+    alpha: Float
+) {
+    if (result.lineCount <= 0) return
+    val resolvedAlpha = alpha.coerceIn(0f, 1f)
+    for (lineIdx in 0 until result.lineCount) {
+        val lineLeft = result.getLineLeft(lineIdx)
+        val lineRight = result.getLineRight(lineIdx)
+        val lineTop = result.getLineTop(lineIdx)
+        val lineBottom = result.getLineBottom(lineIdx)
+        val lineWidth = (lineRight - lineLeft).coerceAtLeast(1f)
+        val isLineRtl = result.getParagraphDirection(result.getLineStart(lineIdx)) == ResolvedTextDirection.Rtl
+        val brush = karaokeRainbowLineBrush(
+            alpha = resolvedAlpha,
+            lineWidth = lineWidth,
+            lineOffsetX = -lineLeft,
+            isRtl = isLineRtl
+        )
+        if (result.lineCount == 1) {
+            drawText(textLayoutResult = result, brush = brush, alpha = 1f)
+        } else {
+            clipRect(
+                left = 0f,
+                top = lineTop,
+                right = size.width,
+                bottom = lineBottom
+            ) {
+                drawText(textLayoutResult = result, brush = brush, alpha = 1f)
+            }
+        }
+    }
+}
+
 /** Preserve the original shaping and wrapping; only the draw mask follows the clock. */
 @Composable
 internal fun TimedReadingText(
@@ -125,7 +174,8 @@ internal fun TimedReadingText(
     unsungAlpha: Float,
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
-    progressProvider: ((Long) -> Float)? = null
+    progressProvider: ((Long) -> Float)? = null,
+    rainbowEnabled: Boolean = false
 ) {
     val spans = remember(text, segments) {
         readingSpans(text, segments)
@@ -134,6 +184,7 @@ internal fun TimedReadingText(
     var track by remember(text, spans) { mutableStateOf<SweepTrack?>(null) }
     val clampedUnsung = unsungAlpha.coerceIn(0f, 1f)
     val hasDynamicProgress = spans.isNotEmpty() || progressProvider != null
+    val useRainbow = (LocalKaraokeRainbowOverride.current ?: rainbowEnabled) && active
     // When timed reading spans exist and the row is inactive, keep the dimmed color instead of
     // dropping the sweep mask and flashing full-bright style.color during exit transitions.
     val effectiveStyle = if (!active && hasDynamicProgress) {
@@ -141,7 +192,8 @@ internal fun TimedReadingText(
     } else {
         style
     }
-    val sweep = if (!active || !hasDynamicProgress) Modifier else Modifier.drawWithCache {
+    val rainbowAlpha = if (effectiveStyle.color != Color.Unspecified) effectiveStyle.color.alpha else 1f
+    val sweep = if (!active || (!hasDynamicProgress && !useRainbow)) Modifier else Modifier.drawWithCache {
         val path = Path()
         onDrawWithContent {
             val result = layout
@@ -149,6 +201,10 @@ internal fun TimedReadingText(
             val now = position.value
             if (result == null) {
                 drawContent()
+                return@onDrawWithContent
+            }
+            if (!hasDynamicProgress) {
+                drawRainbowTextLayout(result, rainbowAlpha)
                 return@onDrawWithContent
             }
             if (now == Long.MIN_VALUE) {
@@ -170,7 +226,7 @@ internal fun TimedReadingText(
             } else if (progressProvider != null) {
                 val frac = progressProvider(now).coerceIn(0f, 1f)
                 if (frac >= 1f) {
-                    drawContent()
+                    drawHighlightedReadingContent(result, useRainbow, rainbowAlpha)
                     return@onDrawWithContent
                 }
                 if (frac > 0f) {
@@ -197,10 +253,12 @@ internal fun TimedReadingText(
                     }
                 }
             } else {
-                drawContent()
+                drawHighlightedReadingContent(result, useRainbow, rainbowAlpha)
                 return@onDrawWithContent
             }
-            clipPath(path) { this@onDrawWithContent.drawContent() }
+            clipPath(path) {
+                this@onDrawWithContent.drawHighlightedReadingContent(result, useRainbow, rainbowAlpha)
+            }
             clipPath(path, ClipOp.Difference) { drawText(result, alpha = clampedUnsung) }
         }
     }

@@ -398,11 +398,6 @@ internal fun AppleMusicLyricsView(
     val timelineFrame = displayState.timelineFrame
     val activeInterlude = displayState.activeInterlude
     val activeIndex = displayState.displayFocusIndex.coerceAtLeast(0)
-    val activeRowBounds by remember(displayState.displayFocusIndex, lyricLayoutPlans) {
-        derivedStateOf {
-            lyricLayoutPlans[displayState.displayFocusIndex]?.activeRowVerticalBounds(smoothPositionState.value)
-        }
-    }
     val scrollFocusLine = timeline.selectFocus(timelineFrame.visual).takeIf { it >= 0 } ?: activeIndex
     val scrollTarget = lyricScrollTarget(scrollFocusLine,
         activeInterlude.takeIf { timelineFrame.instrumental && displayState.illuminatedIndices.none { renderedLyrics.getOrNull(it)?.isOpeningMetadata == true } },
@@ -418,12 +413,26 @@ internal fun AppleMusicLyricsView(
     }
     fun rowKey(index: Int) = renderedLyrics[index].id.ifBlank { "${renderedLyrics[index].timeMs}-$index" }
     var viewportSize by remember { mutableIntStateOf(0) }
+    val isTallFocusLine = scrollTarget.interlude == null &&
+        shouldUseTallLineRowTracking(
+            itemHeightPx = lyricBlockHeightsPx[scrollTargetIndex] ?: 0,
+            viewportHeightPx = viewportSize
+        )
+    val activeRowBounds by remember(scrollTargetIndex, lyricLayoutPlans, isTallFocusLine) {
+        derivedStateOf {
+            if (isTallFocusLine) {
+                lyricLayoutPlans[scrollTargetIndex]?.activeRowVerticalBounds(smoothPositionState.value)
+            } else {
+                null
+            }
+        }
+    }
     val density = LocalDensity.current
     val focusOffsetNudgePx = with(density) { focusOffsetNudgeDp.toPx() }
     val focusOffsetPx = focusOffsetDp?.let { with(density) { it.toPx() } }
     val autoScrollShift = remember(listState) { LyricAutoScrollShift() }
     LaunchedEffect(
-        pageVisible, scrollTarget, timelineFrame, activeRowBounds, viewportSize, userDragging, deferAutoScroll, focusOffsetNudgePx,
+        pageVisible, renderedLyrics, scrollTarget, activeRowBounds, viewportSize, userDragging, deferAutoScroll, focusOffsetNudgePx,
         focusOffsetPx, focusOffsetRatio, blockAlign, lyricBlockHeightsPx[scrollTargetIndex]
     ) {
         if (!pageVisible || userDragging || deferAutoScroll) return@LaunchedEffect
@@ -432,32 +441,24 @@ internal fun AppleMusicLyricsView(
         val viewportHeight = snapshotFlow {
             listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset
         }.filter { it > 0 }.first()
-        val required = (timelineFrame.singing + timelineFrame.visual).filter { renderedLyrics.getOrNull(it) != null }
-        if (hasPositionedScroll && required.isNotEmpty()) {
+        if (hasPositionedScroll) {
             val info = listState.layoutInfo
-            val visible = required.mapNotNull { i -> info.visibleItemsInfo.firstOrNull { it.key == rowKey(i) } }
-            if (visible.size == required.size) {
-                val delta = lyricViewportDelta(visible.map { LyricVisibleBounds(it.offset.toFloat(), (it.offset + it.size).toFloat()) },
-                    info.viewportStartOffset.toFloat(), info.viewportEndOffset.toFloat())
-                if (delta != null) {
-                    if (abs(delta) > LYRIC_SCROLL_VISIBILITY_THRESHOLD_PX) listState.dispatchRawDelta(delta)
-                    return@LaunchedEffect
+            val focusItem = info.visibleItemsInfo.firstOrNull { it.index == scrollTarget.itemIndex }
+            val rowDelta = resolveTallLineRowScrollDelta(
+                hasPositionedScroll = true,
+                isInterlude = scrollTarget.interlude != null,
+                focusItemOffsetPx = focusItem?.offset,
+                focusItemHeightPx = focusItem?.size,
+                activeRowBounds = activeRowBounds,
+                viewportStartPx = info.viewportStartOffset,
+                viewportEndPx = info.viewportEndOffset
+            )
+            if (rowDelta != null) {
+                if (abs(rowDelta) > LYRIC_SCROLL_VISIBILITY_THRESHOLD_PX && !listState.isScrollInProgress) {
+                    autoScrollShift.record(rowDelta)
+                    listState.dispatchRawDelta(rowDelta)
                 }
-                // Tall single line exceeds viewport height: track its active visual row instead.
-                val focusItem = info.visibleItemsInfo.firstOrNull { it.key == rowKey(displayState.displayFocusIndex) }
-                val rowBounds = activeRowBounds
-                if (focusItem != null && rowBounds != null) {
-                    val rowDelta = lyricActiveRowViewportDelta(
-                        itemOffsetPx = focusItem.offset.toFloat(),
-                        activeRowBounds = rowBounds,
-                        viewportStart = info.viewportStartOffset.toFloat(),
-                        viewportEnd = info.viewportEndOffset.toFloat()
-                    )
-                    if (abs(rowDelta) > LYRIC_SCROLL_VISIBILITY_THRESHOLD_PX) {
-                        listState.dispatchRawDelta(rowDelta)
-                    }
-                    return@LaunchedEffect
-                }
+                return@LaunchedEffect
             }
         }
         val focusAnchorPx = if (focusOffsetPx != null) {

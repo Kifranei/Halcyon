@@ -652,15 +652,37 @@ private fun VocalPlanCanvas(
                         else -> bodySeg.fraction(clock)
                     }
 
-                    val sustainEndMs = block.sustainEndMs
-                    val sustainDurationMs = if (startMs != null && sustainEndMs != null) {
-                        (sustainEndMs - startMs).coerceAtLeast(0L)
+                    val (sustainStartMs, sustainEndMs) = if (
+                        block.rubyRuns.count { it.sustainEligible } > 1 &&
+                        clock != Long.MIN_VALUE
+                    ) {
+                        val activeRuby = block.rubyRuns.firstOrNull { run ->
+                            run.sustainEligible &&
+                                run.startMs != null &&
+                                run.endMs != null &&
+                                clock in run.startMs until run.endMs
+                        } ?: block.rubyRuns.lastOrNull { run ->
+                            run.sustainEligible &&
+                                run.startMs != null &&
+                                run.endMs != null &&
+                                run.startMs <= clock
+                        }
+                        if (activeRuby != null) {
+                            activeRuby.startMs to activeRuby.endMs
+                        } else {
+                            block.sustainStartMs to block.sustainEndMs
+                        }
+                    } else {
+                        block.sustainStartMs to block.sustainEndMs
+                    }
+                    val sustainDurationMs = if (sustainStartMs != null && sustainEndMs != null) {
+                        (sustainEndMs - sustainStartMs).coerceAtLeast(0L)
                     } else 0L
                     val letterCount = bodyLayout.layoutInput.text.length
-                    val waveEligible = referenceMotion && sustainEndMs != null &&
+                    val waveEligible = referenceMotion && sustainStartMs != null && sustainEndMs != null &&
                         sustainDurationMs >= 1000L && letterCount in 2..10
                     val waveActive = active && clock != Long.MIN_VALUE && waveEligible &&
-                        startMs != null && clock > startMs && clock < sustainEndMs
+                        clock > sustainStartMs && clock < sustainEndMs
 
                     val liftY = if (isUntimedBlock) {
                         0f
@@ -676,9 +698,9 @@ private fun VocalPlanCanvas(
                     }
 
                     var blockScale = 1f
-                    if (referenceMotion && sustainEndMs != null && active && clock != Long.MIN_VALUE && startMs != null && !waveEligible) {
+                    if (referenceMotion && sustainStartMs != null && sustainEndMs != null && active && clock != Long.MIN_VALUE && !waveEligible) {
                         val amount = ((sustainDurationMs / 1000f).coerceIn(1f, 2f) - 1f) * 0.03f
-                        val emphasis = appleReferenceEmphasis(clock - startMs, sustainDurationMs, sustainTailExtended)
+                        val emphasis = appleReferenceEmphasis(clock - sustainStartMs, sustainDurationMs, sustainTailExtended)
                         blockScale = 1f + amount * emphasis * sustainGlowScale.coerceIn(0f, 1f)
                     }
                     val blockWidth = block.bounds.width.coerceAtLeast(1f)
@@ -691,6 +713,7 @@ private fun VocalPlanCanvas(
                     val nudgeX = (overflow - leftRoom).coerceAtLeast(0f) - (overflow - rightRoom).coerceAtLeast(0f)
                     val pivotX = (block.bounds.left + block.bounds.right) / 2f
                     val pivotY = if (rubyBelow) block.bounds.top else block.bounds.bottom
+                    val rowWidth = layoutPlan.rows.getOrNull(block.rowIndex)?.widthPx ?: layoutPlan.totalWidthPx
 
                     val drawSingleBlockBody: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
                         val wordWidth = bodyLayout.size.width.toFloat().coerceAtLeast(1f)
@@ -705,14 +728,15 @@ private fun VocalPlanCanvas(
                             )
                         }
 
-                        val envelope = if (sustainEndMs != null && active && clock != Long.MIN_VALUE && startMs != null) {
-                            if (referenceMotion) {
-                                appleReferenceEmphasis(clock - startMs, sustainDurationMs, sustainTailExtended)
-                            } else if (clock in startMs until sustainEndMs) {
-                                val p = ((clock - startMs).toFloat() / sustainDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
-                                if (p < 0.7f) sin((p / 0.7f) * (PI.toFloat() / 2f))
-                                else cos(((p - 0.7f) / 0.3f) * (PI.toFloat() / 2f))
-                            } else 0f
+                        val envelope = if (sustainStartMs != null && sustainEndMs != null && active && clock != Long.MIN_VALUE) {
+                            computeSustainEnvelope(
+                                clock = clock,
+                                sustainStartMs = sustainStartMs,
+                                sustainEndMs = sustainEndMs,
+                                sustainDurationMs = sustainDurationMs,
+                                referenceMotion = referenceMotion,
+                                sustainTailExtended = sustainTailExtended
+                            )
                         } else 0f
                         val glow = envelope.coerceIn(0f, 1f) * effectiveSustainGlowScale.coerceIn(0f, glowCap)
                         val feather = if (referenceMotion) {
@@ -811,7 +835,6 @@ private fun VocalPlanCanvas(
                             )
                         }
 
-                        val rowWidth = layoutPlan.rows.getOrNull(block.rowIndex)?.widthPx ?: layoutPlan.totalWidthPx
                         // The gradient stops already carry opacity. Both brush draws must reset
                         // the cached TextPaint alpha left by the halo or the dim base.
                         val lineRainbow = useRainbow && rowWidth > wordWidth + 0.5f
@@ -880,8 +903,8 @@ private fun VocalPlanCanvas(
                         withTransform({ translate(left = block.bounds.left, top = block.bounds.top) }) {
                             val wordHeight = bodyLayout.size.height.toFloat().coerceAtLeast(1f)
                             val wordWidth = bodyLayout.size.width.toFloat().coerceAtLeast(1f)
-                            if (waveActive && startMs != null) {
-                                val elapsed = clock - startMs
+                            if (waveActive) {
+                                val elapsed = clock - sustainStartMs
                                 val strength = flamingoWaveStrength(sustainDurationMs) * sustainGlowScale.coerceIn(0f, 1f)
                                 val waveLiftPx = 1.dp.toPx()
                                 for (idx in 0 until letterCount) {
@@ -911,9 +934,15 @@ private fun VocalPlanCanvas(
                         }
 
                         // Draw explicit Ruby runs & inline pronunciation runs (lifting together with owning word)
+                        val rubyRainbowAlpha = if (hdrHighlightEnabled) {
+                            (rubyBaseColor.alpha * LyricHdrBrightnessRatio).coerceAtMost(1f)
+                        } else {
+                            rubyBaseColor.alpha
+                        }
                         fun drawAnnotationRuns(
                             runs: List<PlacedAnnotationRun>,
-                            segsByRun: Map<Int, SweepSegment>
+                            segsByRun: Map<Int, SweepSegment>,
+                            rowWidth: Float
                         ) {
                             runs.forEachIndexed { runIdx, run ->
                                 val runLayout = run.layoutResult ?: return@forEachIndexed
@@ -923,22 +952,66 @@ private fun VocalPlanCanvas(
                                     !active || clock == Long.MIN_VALUE -> 0f
                                     else -> seg.fraction(clock)
                                 }
+                                val runStartMs = run.startMs
+                                val runEndMs = run.endMs
+                                val runEnvelope = if (
+                                    run.sustainEligible &&
+                                    active &&
+                                    clock != Long.MIN_VALUE &&
+                                    runStartMs != null &&
+                                    runEndMs != null
+                                ) {
+                                    computeSustainEnvelope(
+                                        clock = clock,
+                                        sustainStartMs = runStartMs,
+                                        sustainEndMs = runEndMs,
+                                        sustainDurationMs = (runEndMs - runStartMs).coerceAtLeast(0L),
+                                        referenceMotion = referenceMotion,
+                                        sustainTailExtended = sustainTailExtended
+                                    )
+                                } else 0f
+                                val runGlow = runEnvelope.coerceIn(0f, 1f) * effectiveSustainGlowScale.coerceIn(0f, glowCap)
+                                val rubyGlowShadow = if (runGlow > 0.05f && frac > 0f) {
+                                    val shadowBase = contentColor.withHdrHighlightBoost(hdrHighlightEnabled && active)
+                                    Shadow(
+                                        color = shadowBase.copy(alpha = (0.24f * rubyBaseColor.alpha * runGlow).coerceIn(0f, 1f)),
+                                        offset = Offset.Zero,
+                                        blurRadius = 6f * runGlow
+                                    )
+                                } else null
+
                                 withTransform({ translate(left = run.bounds.left, top = run.bounds.top) }) {
                                     val rw = runLayout.size.width.toFloat()
                                     val rh = runLayout.size.height.toFloat()
                                     when {
                                         frac <= 0f -> drawText(textLayoutResult = runLayout, color = rubyDimColor)
-                                        frac >= 1f -> drawText(textLayoutResult = runLayout, color = rubyBaseColor)
+                                        frac >= 1f -> drawAnnotationRunSung(
+                                            runLayout = runLayout,
+                                            run = run,
+                                            useRainbow = useRainbow,
+                                            rubyBaseColor = rubyBaseColor,
+                                            rubyRainbowAlpha = rubyRainbowAlpha,
+                                            rowWidth = rowWidth,
+                                            rubyGlowShadow = rubyGlowShadow
+                                        )
                                         else -> {
                                             drawText(textLayoutResult = runLayout, color = rubyDimColor)
                                             val edge = if (run.isRtl) rw * (1f - frac) else rw * frac
                                             clipRect(
                                                 left = if (run.isRtl) edge else 0f,
-                                                top = 0f,
+                                                top = if (rubyGlowShadow != null) -rh else 0f,
                                                 right = if (run.isRtl) rw else edge,
-                                                bottom = rh
+                                                bottom = if (rubyGlowShadow != null) rh * 2f else rh
                                             ) {
-                                                drawText(textLayoutResult = runLayout, color = rubyBaseColor)
+                                                drawAnnotationRunSung(
+                                                    runLayout = runLayout,
+                                                    run = run,
+                                                    useRainbow = useRainbow,
+                                                    rubyBaseColor = rubyBaseColor,
+                                                    rubyRainbowAlpha = rubyRainbowAlpha,
+                                                    rowWidth = rowWidth,
+                                                    rubyGlowShadow = rubyGlowShadow
+                                                )
                                             }
                                         }
                                     }
@@ -947,10 +1020,10 @@ private fun VocalPlanCanvas(
                         }
 
                         if (block.rubyRuns.isNotEmpty()) {
-                            drawAnnotationRuns(block.rubyRuns, rubySegsByBlock[blockIndex])
+                            drawAnnotationRuns(block.rubyRuns, rubySegsByBlock[blockIndex], rowWidth)
                         }
                         if (block.inlinePronunciationRuns.isNotEmpty()) {
-                            drawAnnotationRuns(block.inlinePronunciationRuns, pronSegsByBlock[blockIndex])
+                            drawAnnotationRuns(block.inlinePronunciationRuns, pronSegsByBlock[blockIndex], rowWidth)
                         }
                     }
                 }
@@ -960,6 +1033,53 @@ private fun VocalPlanCanvas(
         val w = layoutPlan.totalWidthPx.roundToInt().coerceIn(constraints.minWidth, constraints.maxWidth)
         val h = layoutPlan.totalHeightPx.roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
         layout(w, h) {}
+    }
+}
+
+private fun computeSustainEnvelope(
+    clock: Long,
+    sustainStartMs: Long,
+    sustainEndMs: Long,
+    sustainDurationMs: Long,
+    referenceMotion: Boolean,
+    sustainTailExtended: Boolean
+): Float = when {
+    referenceMotion -> appleReferenceEmphasis(clock - sustainStartMs, sustainDurationMs, sustainTailExtended)
+    clock in sustainStartMs until sustainEndMs -> {
+        val p = ((clock - sustainStartMs).toFloat() / sustainDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        if (p < 0.7f) sin((p / 0.7f) * (PI.toFloat() / 2f))
+        else cos(((p - 0.7f) / 0.3f) * (PI.toFloat() / 2f))
+    }
+    else -> 0f
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAnnotationRunSung(
+    runLayout: TextLayoutResult,
+    run: PlacedAnnotationRun,
+    useRainbow: Boolean,
+    rubyBaseColor: Color,
+    rubyRainbowAlpha: Float,
+    rowWidth: Float,
+    rubyGlowShadow: Shadow?
+) {
+    if (useRainbow) {
+        val rw = runLayout.size.width.toFloat()
+        drawText(
+            textLayoutResult = runLayout,
+            brush = if (rowWidth > rw + 0.5f) {
+                karaokeRainbowLineBrush(rubyRainbowAlpha, rowWidth, run.bounds.left, run.isRtl)
+            } else {
+                karaokeRainbowBrush(rubyRainbowAlpha, rw, run.isRtl)
+            },
+            alpha = 1f,
+            shadow = rubyGlowShadow
+        )
+    } else {
+        drawText(
+            textLayoutResult = runLayout,
+            color = rubyBaseColor,
+            shadow = rubyGlowShadow
+        )
     }
 }
 

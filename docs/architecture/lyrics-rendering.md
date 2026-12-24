@@ -24,7 +24,7 @@
 
 `LyricTimeline` 把演唱、提前入场和保亮的起止编成事件表，并通过可插拔的 `LineHoldPolicy`（默认 `DefaultCrossGroupHoldPolicy(800ms)`）控制唱完后的保亮时长，`LyricTimelines` 缓存键包含策略与提前量。区间左闭右开，同刻先结束再开始。绝对位置查询只做二分，返回演唱集合、视觉集合、保亮集合、内容焦点和间奏状态。主唱优先，同角色取最近起唱者，同刻取稳定顺序靠后的行。空档保持最后的实际焦点。
 
-`LyricDisplayResolver` 基于按歌词版本预计算的 `LyricDisplayIndex`（片头索引、纯文本回退焦点、单伴唱配对表、间奏二分表）以常数时间查表与二分解析每帧窗口显示状态，稳态播放不做全曲扫描；`AppleMusicLyricsView` 仅对 `EXPANDABLE_SINGLE` 伴唱行挂载展开动画。窗口单独选择滚动目标：各活动行已经同屏时保留位置，否则求可见滚动范围的交集；单行超高时按包含上置独立音译高度的实际行偏移跟踪当前视觉行。间奏按实际时间区间的并集计算，与显示顺序分开。
+`LyricDisplayResolver` 基于按歌词版本预计算的 `LyricDisplayIndex`（片头索引、纯文本回退焦点、单伴唱配对表、间奏二分表）以常数时间查表与二分解析每帧窗口显示状态，稳态播放不做全曲扫描；`AppleMusicLyricsView` 仅对 `EXPANDABLE_SINGLE` 伴唱行挂载展开动画。窗口单独选择滚动目标：普通高度行始终按用户设定的焦点位置（`focusOffsetRatio`）和行内锚点（`blockAlign`）滚动对齐；仅单条焦点行高度超过视口时，按包含上置独立音译高度的实际行偏移跟踪当前视觉行。间奏按实际时间区间的并集计算，与显示顺序分开。
 
 ## 排版与扫光
 
@@ -34,7 +34,7 @@
 - **正文切片与模拟分词**：正文有任意来源端点或已有播放切片时直接保留各片 `Timed`（含零时长）与 `Static`（如重叠词夹缝中的未定时文字），不受逐字化开关覆盖；整组无词时间且开启“逐行歌词逐字化”时，含显式 Ruby 的行保留原切片结构分配模拟时间，纯行时间歌词由 `splitFauxWordRanges` 产出严格覆盖 `[0, text.length)` 的连续索引区间（前导标点并入首个可唱单元，中间/末尾标点与空白并入前一单元），模拟正文词保留点词跳转目标，静态夹缝词与片头卡片点击回退整行。
 - **Ruby 与贴字音译独立决策**：每词的 Ruby 组有任意端点时保留真实/已分配时间，整组无时间时由窗口逐字化开关决定静态或均分；开启贴字音译时，仅在脚本需要注音（或音译为假名）且所有非空定时音译切片能按 25 ms 容差唯一落到定时正文切片（支持一词多音、词后留白及与显式 Ruby 双层共显）时挂入对应正文切片，静态夹缝正文原样保留且不参与认领，无法可靠绑定或无逐词时间时退回 `SeparateRow`（无逐词时间且开启逐字化时通过 `bodySungFractionAt` 实时跟随正文进度与停顿）。
 
-`LyricLayoutEngine.layoutVocal` 与 `buildSweepPlan` 直接消费 `PreparedVocalRenderModel`，`TimedLyricText` / `VocalPlanCanvas`、`TimedReadingText`、`LyricWordFocusScroll` 及状态栏合并单行/分离双行均不再经过 `LyricWord` 往返转换。双向混排（如希伯来文/阿拉伯文夹英文或数字）统一由 `LyricBidi` 按 Unicode UAX #9（`java.text.Bidi` P2/P3）确定段落基础方向与字符级方向层级：逻辑切片跨层级时拆分为单向子片并锁定单向 `TextDirection` 测量（按词切片的阿拉伯文保持完整连写），逻辑断行后按排执行 UAX #9 L1/L2 视觉重排，同时按 `LayoutDirection` 统一静态多行与逐字排版的物理对齐及单行 `LyricWordFocusScroll` 的 RTL 镜像滚动。`VocalPlanCanvas` 在零子节点单次绘制中完成正文、显式 Ruby、行内对齐音译、逐字抬升、长音发光/波浪、羽化、描边与彩虹/HDR 高亮（彩虹完成态与部分扫光均显式传 `alpha = 1f`）。整行点击、双击、长按和波纹统一由 `AppleMusicLyricLine` 处理，开启逐词跳转时将行内坐标换算至画布局部坐标系查询整格 `wordTargets`，未命中或未开启时回退原有点行回调。独立伴唱行与其上下独立音译、Ruby 共享伴唱激活态与伴唱透明度比例，退场或无时钟时保持暗态不闪亮。多行窗口（`singleLine == false`）中，单个超宽单元按字素簇拆分（英文短语优先空格，并为紧邻末尾标点预留宽度），整体注音按累计比例 `round(k * M / N)` 分配并保留各音节真实时间，各子排点击仍返回来源词起点；分片长音不施加横向缩放以免遮挡紧邻标点。
+`LyricLayoutEngine.layoutVocal` 与 `buildSweepPlan` 直接消费 `PreparedVocalRenderModel`，`TimedLyricText` / `VocalPlanCanvas`、`TimedReadingText`、`LyricWordFocusScroll` 及状态栏合并单行/分离双行均不再经过 `LyricWord` 往返转换。双向混排（如希伯来文/阿拉伯文夹英文或数字）统一由 `LyricBidi` 按 Unicode UAX #9（`java.text.Bidi` P2/P3）确定段落基础方向与字符级方向层级：逻辑切片跨层级时拆分为单向子片并锁定单向 `TextDirection` 测量（按词切片的阿拉伯文保持完整连写），逻辑断行后按排执行 UAX #9 L1/L2 视觉重排，同时按 `LayoutDirection` 统一静态多行与逐字排版的物理对齐及单行 `LyricWordFocusScroll` 的 RTL 镜像滚动。`VocalPlanCanvas` 在零子节点单次绘制中完成正文、显式 Ruby、行内对齐音译、逐字抬升、长音发光/波浪、羽化、描边与彩虹/HDR 高亮（彩虹高亮同步作用于正文、显式 Ruby、贴字音译及独立成行的 `TimedReadingText`，完成态与部分扫光均显式传 `alpha = 1f`；含定时 Ruby 的多音节词按单个音节时长判定长音，仅在唱到达标音节区间时同时点亮对应 Ruby 音节与所属正文词）。整行点击、双击、长按和波纹统一由 `AppleMusicLyricLine` 处理，开启逐词跳转时将行内坐标换算至画布局部坐标系查询整格 `wordTargets`，未命中或未开启时回退原有点行回调。独立伴唱行与其上下独立音译、Ruby 共享伴唱激活态与伴唱透明度比例，退场或无时钟时保持暗态不闪亮。多行窗口（`singleLine == false`）中，单个超宽单元按字素簇拆分（英文短语优先空格，并为紧邻末尾标点预留宽度），整体注音按累计比例 `round(k * M / N)` 分配并保留各音节真实时间，各子排点击仍返回来源词起点；分片长音不施加横向缩放以免遮挡紧邻标点。
 
 播放进度在绘制阶段读取，字号和宽度变化才重新测量。Debug 构建的 `LyricClock` 日志对照服务与控制器时间；`LyricRenderMetrics` 记录测量、轨迹、重组、帧间隔和快照发布次数。
 

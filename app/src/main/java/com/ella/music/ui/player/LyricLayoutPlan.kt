@@ -47,7 +47,8 @@ internal data class PlacedAnnotationRun(
     val isRtl: Boolean,
     val startMs: Long?,
     val endMs: Long?,
-    val layoutResult: TextLayoutResult? = null
+    val layoutResult: TextLayoutResult? = null,
+    val sustainEligible: Boolean = false
 )
 
 /**
@@ -69,7 +70,8 @@ internal data class PlacedWordBlock(
     val inlinePronunciationRuns: List<PlacedAnnotationRun> = emptyList(),
     val layoutResult: TextLayoutResult? = null,
     val seekStartMs: Long? = startMs,
-    val sustainEndMs: Long? = if (sustainEligible) endMs else null
+    val sustainEndMs: Long? = if (sustainEligible) endMs else null,
+    val sustainStartMs: Long? = if (sustainEligible) startMs else null
 )
 
 /** Single visual row geometry for scroll anchoring, tall-line tracking, static multi-line, and single-line scroll. */
@@ -182,6 +184,7 @@ private data class LayoutUnitEntry(
     val endMs: Long?,
     val seekStartMs: Long?,
     val sustainEligible: Boolean,
+    val sustainStartMs: Long?,
     val sustainEndMs: Long?,
     val primaryRun: MeasuredRun,
     val rubyRuns: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
@@ -341,6 +344,17 @@ private fun expandSegmentByBidiLevels(
     }
 }
 
+internal fun resolveSegmentSustainWindow(segment: PreparedBodySegment, thresholdMs: Int): Pair<Long, Long>? {
+    val timed = segment.timing as? SegmentTiming.Timed ?: return null
+    val timedRuby = segment.rubyRuns.mapNotNull { it.timing as? SegmentTiming.Timed }
+    if (timedRuby.isNotEmpty()) {
+        val qualifying = timedRuby.filter { (it.endMs - it.startMs) >= thresholdMs }
+        if (qualifying.isEmpty()) return null
+        return qualifying.minOf { it.startMs } to qualifying.maxOf { it.endMs }
+    }
+    return if ((timed.endMs - timed.startMs) >= thresholdMs) timed.startMs to timed.endMs else null
+}
+
 /**
  * Splits a single overwide multi-line unit into row-sized chunks without breaking grapheme
  * clusters (and preferring whitespace/legal boundaries for Latin phrases). Whole-phrase Ruby
@@ -355,7 +369,7 @@ private fun splitOverwideLayoutUnit(
     primaryStyle: MeasuredTextStyle,
     rubyList: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
     pronList: List<Pair<PreparedAnnotationRun, MeasuredRun>>,
-    sustainEligible: Boolean,
+    sustainThresholdMs: Int,
     measurer: LyricTextMeasurer
 ): List<LayoutUnitEntry> {
     val cleanText = segment.text.trimEnd('\r', '\n')
@@ -377,6 +391,7 @@ private fun splitOverwideLayoutUnit(
         val run = measurer.measureRun(cleanText, primaryStyle, isRtl)
         val rubyW = rubyList.sumOf { it.second.widthPx.toDouble() }.toFloat()
         val pronW = pronList.sumOf { it.second.widthPx.toDouble() }.toFloat()
+        val sustainWindow = resolveSegmentSustainWindow(segment, sustainThresholdMs)
         return listOf(
             LayoutUnitEntry(
                 sourcePartIndex = segment.sourcePartIndex,
@@ -386,8 +401,9 @@ private fun splitOverwideLayoutUnit(
                 startMs = segTimed?.startMs,
                 endMs = segTimed?.endMs,
                 seekStartMs = segment.seekStartMs,
-                sustainEligible = sustainEligible,
-                sustainEndMs = if (sustainEligible) segTimed?.endMs else null,
+                sustainEligible = sustainWindow != null,
+                sustainStartMs = sustainWindow?.first,
+                sustainEndMs = sustainWindow?.second,
                 primaryRun = run,
                 rubyRuns = rubyList,
                 pronRuns = pronList,
@@ -483,6 +499,7 @@ private fun splitOverwideLayoutUnit(
             endMs = chunkEndMs,
             seekStartMs = segment.seekStartMs,
             sustainEligible = false,
+            sustainStartMs = null,
             sustainEndMs = null,
             primaryRun = chunkRun,
             rubyRuns = chunkRuby,
@@ -622,8 +639,7 @@ internal object LyricLayoutEngine {
                 val timed = segment.timing as? SegmentTiming.Timed
                 val startMs = timed?.startMs
                 val endMs = timed?.endMs
-                val durationMs = if (timed != null) (timed.endMs - timed.startMs).coerceAtLeast(0L) else 0L
-                val sustainEligible = timed != null && durationMs >= style.sustainThresholdMs
+                val sustainWindow = resolveSegmentSustainWindow(segment, style.sustainThresholdMs)
                 LayoutUnitEntry(
                     sourcePartIndex = segment.sourcePartIndex,
                     from = segment.from,
@@ -632,8 +648,9 @@ internal object LyricLayoutEngine {
                     startMs = startMs,
                     endMs = endMs,
                     seekStartMs = segment.seekStartMs,
-                    sustainEligible = sustainEligible,
-                    sustainEndMs = if (sustainEligible) endMs else null,
+                    sustainEligible = sustainWindow != null,
+                    sustainStartMs = sustainWindow?.first,
+                    sustainEndMs = sustainWindow?.second,
                     primaryRun = primaryRuns[index],
                     rubyRuns = rubyMeasurements[index],
                     pronRuns = inlinePronMeasurements[index],
@@ -654,8 +671,7 @@ internal object LyricLayoutEngine {
                     val timed = segment.timing as? SegmentTiming.Timed
                     val startMs = timed?.startMs
                     val endMs = timed?.endMs
-                    val durationMs = if (timed != null) (timed.endMs - timed.startMs).coerceAtLeast(0L) else 0L
-                    val sustainEligible = timed != null && durationMs >= style.sustainThresholdMs
+                    val sustainWindow = resolveSegmentSustainWindow(segment, style.sustainThresholdMs)
                     if (cellW <= availableWidthPx) {
                         add(
                             LayoutUnitEntry(
@@ -666,8 +682,9 @@ internal object LyricLayoutEngine {
                                 startMs = startMs,
                                 endMs = endMs,
                                 seekStartMs = segment.seekStartMs,
-                                sustainEligible = sustainEligible,
-                                sustainEndMs = if (sustainEligible) endMs else null,
+                                sustainEligible = sustainWindow != null,
+                                sustainStartMs = sustainWindow?.first,
+                                sustainEndMs = sustainWindow?.second,
                                 primaryRun = primaryRuns[index],
                                 rubyRuns = rubyList,
                                 pronRuns = pronList,
@@ -700,7 +717,7 @@ internal object LyricLayoutEngine {
                                 primaryStyle = primaryMeasuredStyle,
                                 rubyList = rubyList,
                                 pronList = pronList,
-                                sustainEligible = sustainEligible,
+                                sustainThresholdMs = style.sustainThresholdMs,
                                 measurer = measurer
                             )
                         )
@@ -855,7 +872,8 @@ internal object LyricLayoutEngine {
                             isRtl = rRun.isRtl,
                             startMs = rTimed?.startMs,
                             endMs = rTimed?.endMs,
-                            layoutResult = rRun.layoutResult
+                            layoutResult = rRun.layoutResult,
+                            sustainEligible = rTimed != null && (rTimed.endMs - rTimed.startMs) >= style.sustainThresholdMs
                         )
                     }
                 } else {
@@ -905,7 +923,8 @@ internal object LyricLayoutEngine {
                     inlinePronunciationRuns = placedPron,
                     layoutResult = run.layoutResult,
                     seekStartMs = entry.seekStartMs,
-                    sustainEndMs = entry.sustainEndMs
+                    sustainEndMs = entry.sustainEndMs,
+                    sustainStartMs = entry.sustainStartMs
                 )
 
                 if (entry.seekStartMs != null) {

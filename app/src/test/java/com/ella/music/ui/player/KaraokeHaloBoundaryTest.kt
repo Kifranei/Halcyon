@@ -69,4 +69,110 @@ class KaraokeHaloBoundaryTest {
             }
         }
     }
+
+    private fun testLyricMeasurer() = object : LyricTextMeasurer {
+        override fun measureRun(text: String, style: MeasuredTextStyle) =
+            MeasuredRun(text.length * style.fontSizeSp, style.lineHeightSp, style.fontSizeSp, false)
+    }
+
+    @Test fun multiSyllableWordWithShortRubiesDoesNotTriggerSustainEvenIfTotalExceedsThreshold() {
+        val line = com.ella.music.data.model.LyricLine(
+            timeMs = 1_000L,
+            endMs = 2_350L,
+            text = "生命",
+            parts = listOf(
+                com.ella.music.data.model.TimedTextPart(
+                    from = 0,
+                    until = 2,
+                    text = "生命",
+                    sourceStartMs = 1_000L,
+                    sourceEndMs = 2_350L,
+                    startMs = 1_000L,
+                    endMs = 2_350L,
+                    ruby = listOf(
+                        com.ella.music.data.model.LyricRubyPart("い", 1_000L, 1_450L),
+                        com.ella.music.data.model.LyricRubyPart("の", 1_450L, 1_900L),
+                        com.ella.music.data.model.LyricRubyPart("ち", 1_900L, 2_350L)
+                    )
+                )
+            )
+        )
+        val block = LyricLayoutEngine.layoutVocal(
+            prepareVocalForRender(line, VocalRenderConfig(showRuby = true)),
+            400f,
+            LyricRenderStyle(sustainThresholdMs = 1200, showRuby = true),
+            testLyricMeasurer()
+        ).blocks.single()
+        assertFalse(block.sustainEligible)
+        assertNull(block.sustainStartMs)
+        assertNull(block.sustainEndMs)
+        assertEquals(3, block.rubyRuns.size)
+        assertTrue(block.rubyRuns.none { it.sustainEligible })
+    }
+
+    @Test fun multiSyllableWordWithHeldFinalRubyTargetsOnlyQualifyingSyllableWindow() {
+        val line = com.ella.music.data.model.LyricLine(
+            timeMs = 1_000L,
+            endMs = 3_100L,
+            text = "生命",
+            parts = listOf(
+                com.ella.music.data.model.TimedTextPart(
+                    from = 0,
+                    until = 2,
+                    text = "生命",
+                    sourceStartMs = 1_000L,
+                    sourceEndMs = 3_100L,
+                    startMs = 1_000L,
+                    endMs = 3_100L,
+                    ruby = listOf(
+                        com.ella.music.data.model.LyricRubyPart("い", 1_000L, 1_300L),
+                        com.ella.music.data.model.LyricRubyPart("の", 1_300L, 1_600L),
+                        com.ella.music.data.model.LyricRubyPart("ち", 1_600L, 3_100L)
+                    )
+                )
+            )
+        )
+        val block = LyricLayoutEngine.layoutVocal(
+            prepareVocalForRender(line, VocalRenderConfig(showRuby = true)),
+            400f,
+            LyricRenderStyle(sustainThresholdMs = 1200, showRuby = true),
+            testLyricMeasurer()
+        ).blocks.single()
+        assertTrue(block.sustainEligible)
+        assertEquals(1_600L, block.sustainStartMs)
+        assertEquals(3_100L, block.sustainEndMs)
+        assertEquals(listOf(false, false, true), block.rubyRuns.map { it.sustainEligible })
+    }
+
+    @Test fun heldWordWithoutTimedRubyKeepsWholeWordSustainWindow() {
+        val line = com.ella.music.data.model.LyricLine(
+            timeMs = 1_000L,
+            endMs = 2_600L,
+            text = "明日",
+            parts = listOf(
+                com.ella.music.data.model.TimedTextPart(
+                    from = 0,
+                    until = 2,
+                    text = "明日",
+                    sourceStartMs = 1_000L,
+                    sourceEndMs = 2_600L,
+                    startMs = 1_000L,
+                    endMs = 2_600L,
+                    ruby = listOf(
+                        com.ella.music.data.model.LyricRubyPart("あした", null, null)
+                    )
+                )
+            )
+        )
+        val block = LyricLayoutEngine.layoutVocal(
+            prepareVocalForRender(line, VocalRenderConfig(showRuby = true)),
+            400f,
+            LyricRenderStyle(sustainThresholdMs = 1200, showRuby = true),
+            testLyricMeasurer()
+        ).blocks.single()
+        assertTrue(block.sustainEligible)
+        assertEquals(1_000L, block.sustainStartMs)
+        assertEquals(2_600L, block.sustainEndMs)
+        assertEquals(listOf(false), block.rubyRuns.map { it.sustainEligible })
+    }
 }
