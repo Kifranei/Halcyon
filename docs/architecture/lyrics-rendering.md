@@ -8,6 +8,7 @@
 - **跳转与起步门**：应用内跳转命令携带播放实例、请求序号与目标位置，服务校验调用方并去重。`ServicePlaybackClock.seek()` 记录发令前探针代数并屏蔽同步回调，返回后递增播放段、初始化起步门并发布带 `seekRequestId` 的新段快照；客户端收到同实例且 `seekRequestId >= waiting.requestId` 的快照即结束 `SeekPreview`，命令拒绝、发送失败或断连则通过 `cancelSeekPreview` 回退到实际位置。外部跳转共用 `resetSegment` 起步门。
   - 本地有探针路径以 `(gateGeneration, held)` 控制外推起步：音频输出刷新时以新一代首个可信位置更新参照（未推进前显示仍保持 `held`），播放中观测到同代可信位置严格前进后放开 `canExtrapolate`。本地持续播放且非缓冲超过 1000 ms 仍无有效探针采样时，直接发布 `player.currentPosition` 且 `canExtrapolate = false`，探针恢复后回到正常配对。
   - 远端无探针路径（如 Cast）标记 `directFollow = true` 与 `canExtrapolate = false`，`PlaybackClock` 直接跟随 Media3 公开位置，不叠加本地外推与同段单调下限。本地与远端切换时更换播放实例。
+- **Oboe 倍速与位置检查点**：`OboeAudioSink` 在内部处理器流水线中集成 Media3 `SonicAudioProcessor`（由 `SonicStageAudioProcessor` 包装）：`speed == 1f && pitch == 1f` 时完全绕过 Sonic，保持零拷贝原速直通；非 `1.0x` 或变调时（含 USB 独占模式）启用 Sonic，`PCM_8BIT`、`PCM_24BIT` 与 `PCM_32BIT` 通过 `PreSonicFloatAudioProcessor` 无损转为 `PCM_FLOAT` 送入 Sonic，再由 `PostSonicFormatAudioProcessor` 恢复目标输出编码。播放中修改倍速或音调时，先排空流水线并刷新 Sonic 参数，按当前已提交帧数 `framesSubmitted` 记入 `MediaPositionCheckpoint` 队列，无需关闭重开 Oboe 硬件流（仅在输出编码改变时重开）；`getCurrentPositionUs` 根据 `output.framesRead()` 消费检查点，并在当前段内经 `SonicAudioProcessor.getMediaDuration` 或倍速换算为真实媒体时间，与 `ClockAudioSink` 和 `ServicePlaybackClock` 对齐外推。
 
 ## 歌词版本与来源
 
@@ -21,7 +22,7 @@
 
 ## 人声和窗口
 
-- `LyricTimeline` 将演唱、提前入场（默认 400 ms）与保亮（由可插拔 `LineHoldPolicy` 控制，默认 `DefaultCrossGroupHoldPolicy(800ms)`）编成左闭右开事件表，同刻先结束再开始。绝对位置查询通过二分返回演唱集合、视觉集合、保亮集合、内容焦点和间奏状态；焦点优先级为主唱优先、同角色取最近起唱、同刻取稳定顺序靠后者，空档保持最后实际焦点。
+- `LyricTimeline` 将演唱、提前入场（默认 400 ms）与行尾保亮（由可插拔 `LineHoldPolicy` 控制）编成左闭右开事件表，同刻先结束再开始。默认实现 `DefaultCrossGroupHoldPolicy` 通过 `resolveLineHoldPolicy` 由用户偏好 `lyricLineEndHoldMs`（默认 `800 ms`，`0` 为关闭，支持 `100..3000 ms` 步进或 `-1` 表示直到下一行开始）与真实长间奏列表构造，保亮窗口在跨组下一行视觉起点或下一真实间奏起点处截断；`LyricTimelines` 缓存按行列表身份、提前量及策略值语义索引。所有原生与外部歌词出口（含主歌词页、封面迷你歌词、海报场景、`PlaybackLyricsDisplayPipeline`、`LyricIndexPolicy` 与 Web v2）共享同一保亮策略。绝对位置查询通过二分返回演唱集合、视觉集合、保亮集合、内容焦点和间奏状态；焦点优先级为主唱优先、同角色取最近起唱、同刻取稳定顺序靠后者，空档保持最后实际焦点。
 - `LyricDisplayResolver` 复用按歌词版本预计算的 `LyricDisplayIndex`（片头索引、纯文本回退焦点、单伴唱配对与组展开区间、间奏二分表）以常数时间查表与二分解析每帧状态；行与行之间按实际起点排序，单伴唱早于主唱时紧贴置于主唱之前，同刻或晚于主唱时紧贴置于主唱之后。`AppleMusicLyricsView` 仅对 `EXPANDABLE_SINGLE` 伴唱行挂载展开动画，展开区间覆盖整组 `[最早入场, 最晚结束)` 避免组内空档闪折，并将行位移弹簧挂在折叠裁剪外层，避免滚动时被静止裁剪框水平截断。
 - 滚动目标按行高与重叠分层处理：当较早组的后置伴唱仍在演唱且与下一主唱重叠时，保持滚动焦点在未唱完的伴唱行上，唱完后再滚向下一主唱；普通高度行始终按用户设定的焦点位置（`focusOffsetRatio`）与行内锚点（`blockAlign`）滚动对齐，仅单条焦点行高度严格超过视口时按包含上置独立音译的实际偏移跟踪当前视觉行。间奏按真实人声时间并集计算。底部迷你播放条的主行与副行独立建 key，主行未变而仅副行在翻译与伴唱间切换时主行保持静止、副行轻柔淡入淡出。
 
@@ -35,8 +36,12 @@
   - 断行器 `balancedLyricRows`（静态多行与逐字路径共用）优先最小行数与防孤字，随后对标点（句读及括号边界）与空格给予明确权重；无标点/空格约束时对前行赋予略高于末行的紧凑权重，使前行视觉略长于后行而非机械等分。多行模式下的超宽单元按字素簇内部拆分（英文短语优先空格，并为紧邻末尾标点预留宽度），整体注音按累计比例分配并保留各音节真实时间与来源词点击。
   - 双向混排由 `LyricBidi` 按 Unicode UAX #9（`java.text.Bidi` P2/P3）确定段落方向与字符级层级，跨层级切片拆成单向子片并锁定单向 `TextDirection` 测量，逻辑断行后按排执行 L1/L2 视觉重排，同时统一静态/逐字物理对齐与单行 `LyricWordFocusScroll` 的 RTL 镜像滚动。
   - `VocalPlanCanvas` 在单次绘制中完成正文、显式 Ruby、贴字音译、逐字抬升、长音发光/波浪、羽化、描边与彩虹/HDR 高亮。彩虹高亮同步作用于正文、显式 Ruby、贴字音译及独立成行的 `TimedReadingText`；含定时 Ruby 的多音节词按单个音节时长判定长音，仅在唱到达标音节区间时同时点亮对应 Ruby 音节与所属正文词。整行点击、双击、长按和波纹由 `AppleMusicLyricLine` 统一处理，逐词点击将坐标换算到画布局部坐标查询 `wordTargets`，未命中或未开启时回退整行点击。
+- **Canvas 海报主题、桌面海报浮层与流岚**：
+  - **共享词块与队列解析**：`PosterWordBlock`（`buildPosterWordLine`）直接消费 `prepareVocalForRender` 产出的完整 `PreparedVocalRenderModel`（保留 `[0, text.length)` 含静态夹缝），区分 `PosterWordGrouping.FLOW`（流式整句，保留自然字距与空格）与 `PosterWordGrouping.COLLAGE`（拼贴分镜词块）两种粒度，并分别测量显式 Ruby 与贴字音译 `PosterAnnotationTrack`；未对齐或关闭逐词对齐时输出 `PosterSeparatePronunciation` 走独立音译行（支持音译词时间或跟随正文进度的模拟扫光）。五套 Canvas 主题（`Orbit`、`Clock`、`ColorField`、`Glow`、`Sonnet`）通过 `resolvePosterQueueAndOverlap` 接入 `LyricTimeline` 与 `LyricDisplayResolver`，按 `displayFocusIndex` 选定焦点行，过滤依附主唱的伴唱行（纯伴唱段正常入列），并在主行叠唱时让仍在 `frame.singing` 中的上一主行在邻槽或顶部 `previous` 槽位保持高亮并走完扫光。
+  - **双轨扫光、水平运镜与主题渲染**：`drawPosterWordBlock` 与 `drawPosterSeparatePronunciation` 基于有界 `saveLayer` 对正文、Ruby 与贴字/独立音译双轨独立扫光（无时间读音保持静态）。`Orbit` 与 `Clock` 在轻度自适应缩放到下限后启用 `posterHorizontalCameraOffset` 平滑水平运镜跟随焦点词前沿，配合 `drawHorizontalViewportWithEdgeFade` 在左右边缘施加渐隐遮罩；`ColorField` 的 `posterColorFieldBlockShots` 在暗底白字与浅色纸面反色深墨双通道同步绘制正文与贴字注音；`Glow` 与 `Sonnet` 通过计入注音高度的 `posterTypeLayout` / `posterCollagePages` 排布错落分屏拼贴，背景残影与红青色散仅作用于正文主字形。
+  - **桌面海报浮层与流岚**：桌面悬浮歌词海报样式（`PosterLyricOverlayLine`）透传 `showRuby`、`showPronunciation`、`pronunciationAligned`、`fauxWordTimingEnabled`、`pronunciationBelow` 与 `nextLine`，复用 `PosterWordBlock`、分屏拼贴与双通道反色绘制。流岚（`PosterFlowLyrics`）统一透传 `lyricLineEndHoldMs` 与读音/逐字化偏好，并经 `resolvePosterFlowTextSizes` 计算主行、邻行与伴唱字号，避免对 `fontScale` 重复相乘。
 - **绘制期读时与指标**：播放进度在绘制阶段读取，仅字号或宽度变化时重新测量。Debug 构建的 `LyricClock` 日志对照服务与控制器时间，`LyricRenderMetrics` 记录测量、轨迹、重组、帧间隔与快照发布次数。
 
 ## Web
 
-`/api/lyrics/{id}` 保留 v1（向后兼容单伴唱折叠与独立伴唱字段），`?v=2` 返回版本化独立人声（包含文件偏移，排除手机用户偏移与片头模板，并在行级与词级保留可空 `sourceStartMs` / `sourceEndMs` 与 `inferredEnd`）。浏览器直接读取 `audio.currentTime`，`lyric-timeline.mjs` 与 Kotlin 共享相同的 `holdPolicy` 接口，并通过 `ActiveVocalSweepScheduler` 仅驱动当前活动人声的扫光更新；本地 CSS 与 ES module 不依赖外部 CDN。
+`/api/lyrics/{id}` 保留 v1（向后兼容单伴唱折叠与独立伴唱字段），`?v=2` 返回版本化独立人声（包含文件偏移，排除手机用户偏移与片头模板，并在行级与词级保留可空 `sourceStartMs` / `sourceEndMs`、`inferredEnd` 及可选 `holdMs` 字段）。浏览器直接读取 `audio.currentTime`，`lyric-timeline.mjs` 与 Kotlin 共享相同的 `holdPolicy` 接口（支持 `0`、定长、`< 0` 直到下一行开始及真实间奏起点截断），并通过 `ActiveVocalSweepScheduler` 仅驱动当前活动人声的扫光更新；本地 CSS 与 ES module 不依赖外部 CDN。
