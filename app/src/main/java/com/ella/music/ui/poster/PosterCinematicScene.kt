@@ -590,9 +590,9 @@ private fun DrawScope.drawOrbitElliptical(
     val centerX = size.width * 0.5f
     val centerY = size.height * 0.50f
     val rx = size.width * 0.34f
-    val ry = size.height * 0.28f
-    val tilt = -14f * PI.toFloat() / 180f
-    val slot = 0.68f
+    val ry = size.height * 0.30f
+    val tilt = -6f * PI.toFloat() / 180f
+    val slot = 0.86f
     val activeWindowPos = window.indexOfFirst { it.first == activeIndex }.coerceAtLeast(0)
     val focusPos = activeWindowPos - (1f - settle)
     val baseline = -(active.bodyAscentPx + active.bodyDescentPx) / 2f
@@ -606,10 +606,11 @@ private fun DrawScope.drawOrbitElliptical(
         val scale: Float,
         val alpha: Float,
         val depth: Float,
-        val current: Boolean
+        val current: Boolean,
+        val theta: Float
     )
 
-    val slots = window.mapIndexedNotNull { winPos, (lineIndex, wordLine) ->
+    val rawSlots = window.mapIndexedNotNull { winPos, (lineIndex, wordLine) ->
         val theta = (winPos - focusPos) * slot - lineProgress * slot * 0.24f
         val depth = ((cos(theta) + 1f) * 0.5f).coerceIn(0f, 1f)
         val isCurrent = lineIndex == activeIndex
@@ -621,11 +622,27 @@ private fun DrawScope.drawOrbitElliptical(
         val focus = (1f - abs(theta) / (slot * 1.4f)).coerceIn(0f, 1f)
         val scale = (0.42f + depth * 0.40f) * if (isCurrent) 1.22f else 1f
         val alpha = if (isCurrent) 1f else (0.12f + depth * 0.52f) * (0.5f + focus * 0.5f)
-        Slot(lineIndex, wordLine, x, y, scale, alpha.coerceIn(0f, 1f), depth, isCurrent)
+        Slot(lineIndex, wordLine, x, y, scale, alpha.coerceIn(0f, 1f), depth, isCurrent, theta)
     }
 
     val maxFocusWidth = size.width * 0.86f
     val fontPx = paint.textSize
+    val focusY = rawSlots.firstOrNull { it.current }?.y
+    val clearTop = if (focusY != null) focusY - fontPx * 1.6f else 0f
+    val clearBottom = if (focusY != null) {
+        focusY + fontPx * (if (active.separatePronunciation != null) 2.6f else 1.7f)
+    } else {
+        0f
+    }
+    val slots = if (focusY == null) rawSlots else rawSlots.map { entry ->
+        if (entry.current || entry.y <= clearTop || entry.y >= clearBottom) {
+            entry
+        } else {
+            val weight = (abs(entry.theta) / (slot * 0.6f)).coerceIn(0f, 1f)
+            val pushedY = entry.y + (clearBottom - entry.y) * weight
+            entry.copy(y = pushedY)
+        }
+    }
 
     slots.sortedBy { it.depth }.forEach { slotEntry ->
         val wordLine = slotEntry.wordLine
