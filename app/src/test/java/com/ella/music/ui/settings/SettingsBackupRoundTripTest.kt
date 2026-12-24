@@ -62,12 +62,37 @@ class SettingsBackupRoundTripTest {
         settings.setLyricCompactBackgroundTextSize(28)
         settings.setLyricWideBackgroundTextSize(36)
         settings.setLyricPronunciationWordAligned(true)
+        settings.setLyricLineEndHoldMs(1500)
         val backup = settings.exportSettingsJson()
         context.dataStore.edit { it.clear() }
         settings.restoreSettingsJson(backup)
         assertEquals(28, settings.lyricCompactBackgroundTextSize.first())
         assertEquals(36, settings.lyricWideBackgroundTextSize.first())
         assertEquals(true, settings.lyricPronunciationWordAligned.first())
+        assertEquals(1500, settings.lyricLineEndHoldMs.first())
+    }
+
+    @Test fun lyricLineEndHoldMsSentinelAndZeroSurviveBackupRoundTripAndSchema() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        context.dataStore.edit { it.clear() }
+        val settings = SettingsManager.getInstance(context)
+        assertEquals(SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS, settings.lyricLineEndHoldMs.first())
+        assertEquals(
+            com.ella.music.data.SettingsBackupValueType.INT,
+            settings.restorableSettingsSchema()[SettingsManager.KEY_LYRIC_LINE_END_HOLD_MS.name]
+        )
+        assertEquals(BackupType.Personalization, SettingsManager.KEY_LYRIC_LINE_END_HOLD_MS.name.backupType())
+
+        settings.setLyricLineEndHoldMs(SettingsManager.LYRIC_LINE_END_HOLD_INFINITE_MS)
+        val infiniteBackup = settings.exportSettingsJson()
+        settings.setLyricLineEndHoldMs(0)
+        val zeroBackup = settings.exportSettingsJson()
+
+        settings.restoreSettingsJson(infiniteBackup)
+        assertEquals(SettingsManager.LYRIC_LINE_END_HOLD_INFINITE_MS, settings.lyricLineEndHoldMs.first())
+
+        settings.restoreSettingsJson(zeroBackup)
+        assertEquals(0, settings.lyricLineEndHoldMs.first())
     }
 
     @Before @After

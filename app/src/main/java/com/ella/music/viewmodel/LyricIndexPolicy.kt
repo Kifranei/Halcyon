@@ -1,5 +1,6 @@
 package com.ella.music.viewmodel
 
+import com.ella.music.data.lyrics.timeline.DEFAULT_LINE_END_HOLD_MS
 import com.ella.music.data.lyrics.timeline.LyricTimelines
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.earliestStartMs
@@ -61,10 +62,11 @@ internal fun activeVocalWindowForLine(
 internal fun currentLyricIndexAt(
     positionMs: Long,
     lyrics: List<LyricLine>,
-    suppressLeadingZero: Boolean
+    suppressLeadingZero: Boolean,
+    lineEndHoldMs: Int = DEFAULT_LINE_END_HOLD_MS
 ): LyricIndexResult {
     if (lyrics.isEmpty()) return LyricIndexResult(index = -1, suppressedLeadingZero = false)
-    val timeline = LyricTimelines.get(lyrics)
+    val timeline = LyricTimelines.get(lyrics, holdMs = lineEndHoldMs)
     val displayState = com.ella.music.ui.player.LyricDisplayResolver.resolve(
         lines = lyrics,
         positionMs = positionMs,
@@ -104,11 +106,13 @@ internal fun activeVocalsAt(
 internal fun compactLyricIndexAt(
     positionMs: Long,
     lyrics: List<LyricLine>,
-    suppressLeadingZero: Boolean = false
+    suppressLeadingZero: Boolean = false,
+    lineEndHoldMs: Int = DEFAULT_LINE_END_HOLD_MS
 ): LyricIndexResult = currentLyricIndexAt(
     positionMs = positionMs,
     lyrics = lyrics,
-    suppressLeadingZero = suppressLeadingZero
+    suppressLeadingZero = suppressLeadingZero,
+    lineEndHoldMs = lineEndHoldMs
 )
 
 internal fun LyricLine.hasVisibleLyricText(): Boolean {

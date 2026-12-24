@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LyricTimeline, sweepFractions, ActiveVocalSweepScheduler } from '../../app/src/main/assets/web_player/lyric-timeline.mjs';
+import { LyricTimeline, sweepFractions, ActiveVocalSweepScheduler, computeInterludes } from '../../app/src/main/assets/web_player/lyric-timeline.mjs';
 
 const lines = [
   {id:'p:0:v:0',groupId:'p:0',role:'primary',timeMs:1000,endMs:4000},
@@ -75,4 +75,32 @@ test('custom LineHoldPolicy overrides default 800ms cross-group hold without aff
   const longHoldTl = new LyricTimeline(twoGroups, 400, (_idx, _line, endMs) => endMs + 1500);
   assert.deepEqual(longHoldTl.frameAt(3200).held, [0]);
   assert.deepEqual(longHoldTl.frameAt(3600).held, []);
+});
+
+test('numeric holdMs supports 0, -1 until next line, and real interlude clipping', () => {
+  const shortGap = [
+    {id:'g0:v0',groupId:'g0',role:'primary',timeMs:1000,endMs:2000,text:'Line 1'},
+    {id:'g1:v0',groupId:'g1',role:'primary',timeMs:5000,endMs:6000,text:'Line 2'},
+  ];
+  const zeroHold = new LyricTimeline(shortGap, 400, 0);
+  assert.deepEqual(zeroHold.frameAt(2000).held, []);
+
+  const infiniteHold = new LyricTimeline(shortGap, 400, -1);
+  assert.deepEqual(infiniteHold.frameAt(3500).held, [0]);
+  assert.deepEqual(infiniteHold.frameAt(4599).held, [0]);
+  assert.deepEqual(infiniteHold.frameAt(4600).held, []);
+  assert.deepEqual(infiniteHold.frameAt(4600).visual, [1]);
+  // Final line stays held to the end
+  assert.deepEqual(infiniteHold.frameAt(25000).held, [1]);
+
+  const withInterlude = [
+    {id:'g0:v0',groupId:'g0',role:'primary',timeMs:1000,endMs:3000,text:'Before'},
+    {id:'g1:v0',groupId:'g1',role:'primary',timeMs:11000,endMs:13000,text:'After'},
+  ];
+  assert.deepEqual(computeInterludes(withInterlude), [{ startMs: 3000, endMs: 11000, nextLineIndex: 1 }]);
+  for (const holdMs of [800, -1]) {
+    const tl = new LyricTimeline(withInterlude, 400, holdMs);
+    assert.deepEqual(tl.frameAt(3000).held, []);
+    assert.deepEqual(tl.frameAt(3000).singing, []);
+  }
 });

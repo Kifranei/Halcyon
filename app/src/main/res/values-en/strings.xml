@@ -3304,4 +3304,9 @@
     <string name="lyric_match_discard_edits_confirm">Discard &amp; close</string>
     <string name="settings_lyric_background_font_size">Background vocal size</string>
     <string name="settings_lyric_pronunciation_word_aligned">Align transliteration with words</string>
+    <string name="settings_lyric_line_end_hold">Post-line highlight duration</string>
+    <string name="settings_lyric_line_end_hold_summary">How long a finished lyric line stays highlighted before dimming. Automatically stops when the next line or a long instrumental interlude begins.</string>
+    <string name="settings_lyric_line_end_hold_off">Off</string>
+    <string name="settings_lyric_line_end_hold_until_next">Until next line</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

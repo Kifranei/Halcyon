@@ -434,6 +434,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var hideLyricExtraInfo = true
     private var lyricOpeningTemplate = ""
     private var lyricOpeningAsFallback = false
+    private var lyricLineEndHoldMs = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
     private var appliedDecoderMode: Int? = null
     private var appliedLyricSourceMode: Int? = null
     private var previousButtonAction = SettingsManager.PREVIOUS_BUTTON_PREVIOUS
@@ -492,6 +493,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         initLyricHeaderTagFilter()
         initLyricOffsetOverrides()
         initLyricOpeningTemplate()
+        initLyricLineEndHoldMs()
         playbackSettingsBridge.initBluetoothAutoPlay()
         playbackSettingsBridge.initExternalPlaybackSync()
         lazyOnlineQueueController.observePlaybackEnd()
@@ -996,6 +998,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun initLyricLineEndHoldMs() {
+        viewModelScope.launch {
+            var initialized = false
+            settingsManager.lyricLineEndHoldMs.distinctUntilChanged().collect { holdMs ->
+                lyricLineEndHoldMs = holdMs
+                if (!initialized) {
+                    initialized = true
+                    if (!isServiceLyricCoordinatorOnline()) applyCurrentLyricOffset(notifyExternal = false)
+                    return@collect
+                }
+                if (!isServiceLyricCoordinatorOnline()) applyCurrentLyricOffset(notifyExternal = true)
+            }
+        }
+    }
+
     private fun sendBluetoothLyric(
         index: Int,
         lyrics: List<LyricLine>,
@@ -1028,7 +1045,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val target = compactLyricIndexAt(
             positionMs = effectiveLyricPositionMs(),
             lyrics = currentLyrics,
-            suppressLeadingZero = suppressLeadingZeroLyric
+            suppressLeadingZero = suppressLeadingZeroLyric,
+            lineEndHoldMs = lyricLineEndHoldMs
         )
         val payload = currentLyrics.bluetoothPayloadAt(
             index = target.index,
@@ -1371,7 +1389,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val indexResult = currentLyricIndexAt(
             positionMs = effectivePosition,
             lyrics = currentLyrics,
-            suppressLeadingZero = suppressLeadingZeroLyric
+            suppressLeadingZero = suppressLeadingZeroLyric,
+            lineEndHoldMs = lyricLineEndHoldMs
         )
         val index = indexResult.index
         if (!indexResult.suppressedLeadingZero) {
@@ -1380,7 +1399,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val compactTarget = compactLyricIndexAt(
             positionMs = effectivePosition,
             lyrics = currentLyrics,
-            suppressLeadingZero = suppressLeadingZeroLyric
+            suppressLeadingZero = suppressLeadingZeroLyric,
+            lineEndHoldMs = lyricLineEndHoldMs
         )
         val compactIndex = compactTarget.index
         val compactVocalRole = compactTarget.vocalRole
@@ -1476,7 +1496,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (force) lastTickerPayload = null
         val currentLyrics = loadedLyricsForCurrentSong()
         if (currentLyrics.isEmpty()) return
-        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric)
+        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric, lyricLineEndHoldMs)
         sendTickerLyric(target.index, currentLyrics, target.vocalRole)
     }
 
@@ -1486,7 +1506,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val currentLyrics = loadedLyricsForCurrentSong()
         if (currentLyrics.isEmpty()) return
         val position = effectiveLyricPositionMs()
-        val target = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric)
+        val target = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric, lyricLineEndHoldMs)
         sendLiveUpdateLyric(
             index = target.index,
             lyrics = currentLyrics,
@@ -1500,7 +1520,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val currentLyrics = loadedLyricsForCurrentSong()
         if (currentLyrics.isEmpty()) return
         val position = effectiveLyricPositionMs()
-        val target = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric)
+        val target = compactLyricIndexAt(position, currentLyrics, suppressLeadingZeroLyric, lyricLineEndHoldMs)
         sendXiaomiSuperIslandLyric(
             index = target.index,
             lyrics = currentLyrics,
@@ -1602,7 +1622,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun resendSuperLyric(force: Boolean = false) {
         if (!superLyricBridge.isEnabled() || !isPlaying.value) return
         val currentLyrics = loadedLyricsForCurrentSong()
-        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric)
+        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric, lyricLineEndHoldMs)
         val line = currentLyrics.getOrNull(target.index) ?: return
         superLyricBridge.sendLyric(line, currentPosition.value, _showLyricTranslation.value && superLyricTranslationEnabled, force)
     }
@@ -1619,7 +1639,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun resendLyricGetter(force: Boolean = false) {
         if (!lyricGetterBridge.isEnabled() || !isPlaying.value) return
         val currentLyrics = loadedLyricsForCurrentSong()
-        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric)
+        val target = compactLyricIndexAt(effectiveLyricPositionMs(), currentLyrics, suppressLeadingZeroLyric, lyricLineEndHoldMs)
         lyricGetterBridge.sendLyric(currentLyrics.getOrNull(target.index), force)
     }
 
@@ -1655,7 +1675,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 hideExtraInfo = hideLyricExtraInfo,
                 openingTemplate = lyricOpeningTemplate,
                 openingAsFallback = lyricOpeningAsFallback,
-                preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreLyricHeaderTags)
+                preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreLyricHeaderTags),
+                lineEndHoldMs = lyricLineEndHoldMs
             )
             _preparedLyrics.value = prepared
             val nextLyrics = prepared.lines
@@ -1678,7 +1699,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             openingTemplate = lyricOpeningTemplate,
             openingAsFallback = lyricOpeningAsFallback,
             preferences = PlaybackDisplayPreferences(ignoreHeaderTags = ignoreLyricHeaderTags),
-            songDurationMs = duration.value.takeIf { it > 0L }
+            songDurationMs = duration.value.takeIf { it > 0L },
+            lineEndHoldMs = lyricLineEndHoldMs
         )
         _preparedLyrics.value = prepared
         val nextLyrics = prepared.lines
@@ -1943,13 +1965,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val index = currentLyricIndexAt(
             positionMs = positionMs,
             lyrics = lyrics,
-            suppressLeadingZero = suppressLeadingZero
+            suppressLeadingZero = suppressLeadingZero,
+            lineEndHoldMs = lyricLineEndHoldMs
         ).index
         _currentLyricIndex.value = index
         val compactLine = compactLyricLineAt(
             positionMs = positionMs,
             lyrics = lyrics,
-            suppressLeadingZero = suppressLeadingZero
+            suppressLeadingZero = suppressLeadingZero,
+            lineEndHoldMs = lyricLineEndHoldMs
         )
         PlaybackWidgetUpdater.updateLyrics(
             context = getApplication<Application>(),

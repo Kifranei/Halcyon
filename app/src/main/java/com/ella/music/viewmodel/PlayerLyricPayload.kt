@@ -1,5 +1,6 @@
 package com.ella.music.viewmodel
 
+import com.ella.music.data.lyrics.timeline.DEFAULT_LINE_END_HOLD_MS
 import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 
@@ -53,12 +54,14 @@ internal fun List<LyricLine>.lyricPayloadAt(
 internal fun compactLyricLineAt(
     positionMs: Long,
     lyrics: List<LyricLine>,
-    suppressLeadingZero: Boolean = false
+    suppressLeadingZero: Boolean = false,
+    lineEndHoldMs: Int = DEFAULT_LINE_END_HOLD_MS
 ): LyricLine? {
     val target = compactLyricIndexAt(
         positionMs = positionMs,
         lyrics = lyrics,
-        suppressLeadingZero = suppressLeadingZero
+        suppressLeadingZero = suppressLeadingZero,
+        lineEndHoldMs = lineEndHoldMs
     )
     return lyrics.getOrNull(target.index)
 }

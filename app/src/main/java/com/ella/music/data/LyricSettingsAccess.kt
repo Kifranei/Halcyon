@@ -38,6 +38,7 @@ import com.ella.music.data.SettingsManager.Companion.KEY_APPLE_MUSIC_LYRICS_SUST
 import com.ella.music.data.SettingsManager.Companion.KEY_APPLE_MUSIC_LYRICS_SUSTAIN_TAIL_MODE
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_RAINBOW_ENABLED
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_SUSTAIN_MOTION
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_LINE_END_HOLD_MS
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_HDR_HIGHLIGHT_ENABLED
 import com.ella.music.data.SettingsManager.Companion.KEY_GLOBAL_CJK_FONT_NAME
 import com.ella.music.data.SettingsManager.Companion.KEY_GLOBAL_CJK_FONT_PATH
@@ -160,6 +161,7 @@ interface LyricSettingsAccess {
     val appleMusicLyricsSustainTailMode: Flow<Int>
     val lyricRainbowEnabled: Flow<Boolean>
     val lyricSustainMotion: Flow<Boolean>
+    val lyricLineEndHoldMs: Flow<Int>
     val lyricHdrHighlightEnabled: Flow<Boolean>
     val lyricHdrBrightness: Flow<Int>
     val lyricOpeningTemplate: Flow<String>
@@ -228,6 +230,7 @@ interface LyricSettingsAccess {
     suspend fun setAppleMusicLyricsSustainTailMode(mode: Int)
     suspend fun setLyricRainbowEnabled(enabled: Boolean)
     suspend fun setLyricSustainMotion(enabled: Boolean)
+    suspend fun setLyricLineEndHoldMs(value: Int)
     suspend fun setLyricHdrHighlightEnabled(enabled: Boolean)
     suspend fun setLyricHdrBrightness(tenths: Int)
     suspend fun setLyricOpeningTemplate(template: String)
@@ -353,6 +356,12 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
         context.dataStore.data.map { it[KEY_LYRIC_RAINBOW_ENABLED] ?: false }
     override val lyricSustainMotion: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_LYRIC_SUSTAIN_MOTION] ?: true }
+    override val lyricLineEndHoldMs: Flow<Int> =
+        context.dataStore.data.map {
+            SettingsManager.normalizeLyricLineEndHoldMs(
+                it[KEY_LYRIC_LINE_END_HOLD_MS] ?: SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
+            )
+        }
     override val lyricHdrHighlightEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_LYRIC_HDR_HIGHLIGHT_ENABLED] ?: false }
     override val lyricHdrBrightness: Flow<Int> = context.dataStore.data.map {
@@ -585,6 +594,12 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
 
     override suspend fun setLyricSustainMotion(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRIC_SUSTAIN_MOTION] = enabled }
+    }
+
+    override suspend fun setLyricLineEndHoldMs(value: Int) {
+        context.dataStore.edit {
+            it[KEY_LYRIC_LINE_END_HOLD_MS] = SettingsManager.normalizeLyricLineEndHoldMs(value)
+        }
     }
 
     override suspend fun setLyricHdrHighlightEnabled(enabled: Boolean) {

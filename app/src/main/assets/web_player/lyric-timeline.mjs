@@ -1,29 +1,73 @@
 // Media time comes from HTMLAudioElement. This module never reads a clock or the DOM.
-export function defaultCrossGroupHoldPolicy(holdMs = 800) {
+export const INTERLUDE_MIN_GAP_MS = 7000;
+
+export function computeInterludes(lines, minGapMs = INTERLUDE_MIN_GAP_MS) {
+  if (!Array.isArray(lines) || !lines.length) return [];
+  const intervals = [];
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (!Number.isFinite(line?.timeMs) || !Number.isFinite(line?.endMs)) continue;
+    if (!String(line.text || '').trim()) continue;
+    const start = line.timeMs;
+    const end = Math.max(start + 1, line.endMs);
+    intervals.push({ start, end, index });
+  }
+  intervals.sort((a, b) => a.start - b.start || a.index - b.index);
+  const result = [];
+  let coveredUntil = 0;
+  for (const { start, end, index } of intervals) {
+    if (start - coveredUntil >= minGapMs) {
+      result.push({ startMs: coveredUntil, endMs: start, nextLineIndex: index });
+    }
+    coveredUntil = Math.max(coveredUntil, end);
+  }
+  return result;
+}
+
+export function defaultCrossGroupHoldPolicy(holdMs = 800, interludeStarts = []) {
   return (lineIndex, line, lineEndMs, lines, visualStarts) => {
-    if (holdMs <= 0) return lineEndMs;
+    if (holdMs === 0) return lineEndMs;
     const visualStart = visualStarts[lineIndex];
     let nextEntry = Infinity;
     for (let other = 0; other < lines.length; other++) {
       if (other === lineIndex) continue;
       const candidate = lines[other];
+      if (!Number.isFinite(candidate?.timeMs) || !Number.isFinite(candidate?.endMs) || candidate.endMs <= candidate.timeMs) continue;
+      if (!String(candidate.text || '').trim()) continue;
       const t = visualStarts[other];
       if (!Number.isFinite(t) || t <= visualStart) continue;
       if (!line.groupId || candidate.groupId !== line.groupId) {
         if (t < nextEntry) nextEntry = t;
       }
     }
-    return Math.min(nextEntry, lineEndMs + holdMs);
+    let nextInterlude = Infinity;
+    if (Array.isArray(interludeStarts)) {
+      for (const startMs of interludeStarts) {
+        if (Number.isFinite(startMs) && startMs >= lineEndMs) {
+          nextInterlude = startMs;
+          break;
+        }
+      }
+    }
+    const cap = Math.min(nextEntry, nextInterlude);
+    if (holdMs < 0) return cap;
+    return Math.min(cap, lineEndMs + holdMs);
   };
 }
 
 export class LyricTimeline {
-  constructor(lines, advanceMs = 400, holdMsOrPolicy = 800) {
+  constructor(lines, advanceMs = 400, holdMsOrPolicy = 800, interludeStarts = null) {
     this.lines = lines;
     this.advanceMs = advanceMs;
-    this.holdPolicy = typeof holdMsOrPolicy === 'function'
-      ? holdMsOrPolicy
-      : defaultCrossGroupHoldPolicy(holdMsOrPolicy);
+    if (typeof holdMsOrPolicy === 'function') {
+      this.holdPolicy = holdMsOrPolicy;
+    } else {
+      const normalizedHoldMs = Number.isFinite(holdMsOrPolicy) ? holdMsOrPolicy : 800;
+      const starts = Array.isArray(interludeStarts)
+        ? interludeStarts
+        : computeInterludes(lines).map(item => item.startMs);
+      this.holdPolicy = defaultCrossGroupHoldPolicy(normalizedHoldMs, starts);
+    }
     this.frames = [];
     const visualStarts = lines.map(line =>
       Number.isFinite(line.timeMs) ? Math.max(0, line.timeMs - advanceMs) : Infinity
@@ -41,7 +85,7 @@ export class LyricTimeline {
       interval(visualStart, line.endMs, 1);
       interval(line.endMs, holdUntil, 2);
     });
-    events.sort((a, b) => a.t - b.t || Number(a.start) - Number(b.start) || a.i - b.i);
+    events.sort((a, b) => (a.t === b.t ? 0 : a.t < b.t ? -1 : 1) || Number(a.start) - Number(b.start) || a.i - b.i);
     const sets = [new Set(), new Set(), new Set()];
     let lastFocus = -1;
     for (let cursor = 0; cursor < events.length;) {

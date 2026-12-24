@@ -3,7 +3,12 @@ package com.ella.music.data.lyrics.timeline
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.model.primaryEndMs
+import com.ella.music.ui.player.AppleMusicInterlude
+import com.ella.music.ui.player.interludes
 import java.util.TreeSet
+
+internal const val DEFAULT_LINE_END_HOLD_MS = 800
+internal const val INFINITE_LINE_END_HOLD_MS = -1
 
 internal data class TimelineFrame(
     val intervalStartMs: Long,
@@ -31,10 +36,16 @@ internal interface LineHoldPolicy {
 }
 
 /**
- * Default hold policy: keep a finished line illuminated up to [holdMs] after its singing end,
- * clipped at the earliest visual entry of any subsequent line belonging to a different group.
+ * Default hold policy: keep a finished line illuminated up to [holdMs] after its singing end
+ * (or indefinitely when [holdMs] < 0), clipped at the earliest visual entry of any subsequent
+ * line belonging to a different group and at the start of any subsequent real interlude.
+ *
+ * Uses [List] for [interludeStarts] so structural value equality works directly as a cache key.
  */
-internal data class DefaultCrossGroupHoldPolicy(val holdMs: Long = 800L) : LineHoldPolicy {
+internal data class DefaultCrossGroupHoldPolicy(
+    val holdMs: Long = DEFAULT_LINE_END_HOLD_MS.toLong(),
+    val interludeStarts: List<Long> = emptyList()
+) : LineHoldPolicy {
     override fun holdUntilMs(
         lineIndex: Int,
         line: LyricLine,
@@ -42,16 +53,34 @@ internal data class DefaultCrossGroupHoldPolicy(val holdMs: Long = 800L) : LineH
         lines: List<LyricLine>,
         visualStarts: List<Long>
     ): Long {
-        if (holdMs <= 0L) return lineEndMs
+        if (holdMs == 0L) return lineEndMs
+        val visualStart = visualStarts[lineIndex]
         val nextEntry = lines.indices.asSequence().filter { other ->
             other != lineIndex &&
                 !lines[other].isOpeningMetadata &&
                 lines[other].hasTiming &&
-                visualStarts[other] > visualStarts[lineIndex] &&
+                lines[other].text.isNotBlank() &&
+                visualStarts[other] > visualStart &&
                 (line.groupId.isBlank() || lines[other].groupId != line.groupId)
-        }.minOfOrNull { visualStarts[it] }
-        return minOf(lineEndMs + holdMs, nextEntry ?: Long.MAX_VALUE)
+        }.minOfOrNull { visualStarts[it] } ?: Long.MAX_VALUE
+        val nextInterlude = interludeStarts.firstOrNull { it >= lineEndMs } ?: Long.MAX_VALUE
+        val cap = minOf(nextEntry, nextInterlude)
+        if (holdMs < 0L) return cap
+        val target = if (lineEndMs > Long.MAX_VALUE - holdMs) Long.MAX_VALUE else lineEndMs + holdMs
+        return minOf(target, cap)
     }
+}
+
+internal fun resolveLineHoldPolicy(
+    holdMs: Int = DEFAULT_LINE_END_HOLD_MS,
+    interludes: List<AppleMusicInterlude> = emptyList()
+): LineHoldPolicy {
+    val normalizedHoldMs = if (holdMs < 0) INFINITE_LINE_END_HOLD_MS.toLong() else holdMs.toLong()
+    val starts = if (interludes.isEmpty()) emptyList() else interludes.map { it.startMs }.sorted().distinct()
+    return DefaultCrossGroupHoldPolicy(
+        holdMs = normalizedHoldMs,
+        interludeStarts = starts
+    )
 }
 
 /**
@@ -61,7 +90,7 @@ internal data class DefaultCrossGroupHoldPolicy(val holdMs: Long = 800L) : LineH
 internal class LyricTimeline(
     val lines: List<LyricLine>,
     val advanceMs: Long = 400L,
-    val holdPolicy: LineHoldPolicy = DefaultCrossGroupHoldPolicy(800L)
+    val holdPolicy: LineHoldPolicy = DefaultCrossGroupHoldPolicy(DEFAULT_LINE_END_HOLD_MS.toLong())
 ) {
     constructor(lines: List<LyricLine>, advanceMs: Long, holdMs: Long) :
         this(lines, advanceMs, DefaultCrossGroupHoldPolicy(holdMs))
@@ -125,21 +154,43 @@ internal object LyricTimelines {
         val lines: List<LyricLine>,
         val advanceMs: Long,
         val holdPolicy: LineHoldPolicy,
+        val holdMsTag: Int?,
         val timeline: LyricTimeline
     )
 
     private val cache = ArrayDeque<CacheEntry>()
 
+    @Synchronized
     fun get(
         lines: List<LyricLine>,
         advanceMs: Long = 400L,
-        holdPolicy: LineHoldPolicy = DefaultCrossGroupHoldPolicy(800L)
+        holdMs: Int = DEFAULT_LINE_END_HOLD_MS
+    ): LyricTimeline {
+        val normalizedHoldMs = if (holdMs < 0) INFINITE_LINE_END_HOLD_MS else holdMs
+        cache.firstOrNull {
+            it.lines === lines && it.advanceMs == advanceMs && it.holdMsTag == normalizedHoldMs
+        }?.let { return it.timeline }
+        val policy = resolveLineHoldPolicy(holdMs = normalizedHoldMs, interludes = lines.interludes())
+        cache.firstOrNull {
+            it.lines === lines && it.advanceMs == advanceMs && it.holdPolicy == policy
+        }?.let { return it.timeline }
+        return LyricTimeline(lines, advanceMs, policy).also {
+            cache.addFirst(CacheEntry(lines, advanceMs, policy, normalizedHoldMs, it))
+            if (cache.size > 8) cache.removeLast()
+        }
+    }
+
+    @Synchronized
+    fun get(
+        lines: List<LyricLine>,
+        advanceMs: Long = 400L,
+        holdPolicy: LineHoldPolicy
     ): LyricTimeline {
         cache.firstOrNull {
             it.lines === lines && it.advanceMs == advanceMs && it.holdPolicy == holdPolicy
         }?.let { return it.timeline }
         return LyricTimeline(lines, advanceMs, holdPolicy).also {
-            cache.addFirst(CacheEntry(lines, advanceMs, holdPolicy, it))
+            cache.addFirst(CacheEntry(lines, advanceMs, holdPolicy, holdMsTag = null, it))
             if (cache.size > 8) cache.removeLast()
         }
     }

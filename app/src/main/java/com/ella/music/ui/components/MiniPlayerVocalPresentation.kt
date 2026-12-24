@@ -1,6 +1,7 @@
 package com.ella.music.ui.components
 
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.lyrics.timeline.DEFAULT_LINE_END_HOLD_MS
 import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.primaryEndMs
@@ -23,14 +24,16 @@ internal fun resolveMiniPlayerLyricPresentation(
     lyrics: List<LyricLine>,
     positionMs: Long,
     secondaryMode: Int,
-    suppressLeadingZero: Boolean = false
+    suppressLeadingZero: Boolean = false,
+    lineEndHoldMs: Int = DEFAULT_LINE_END_HOLD_MS
 ): MiniPlayerLyricPresentation {
     if (lyrics.isEmpty()) return MiniPlayerLyricPresentation(null, null, null)
 
     val target = compactLyricIndexAt(
         positionMs = positionMs,
         lyrics = lyrics,
-        suppressLeadingZero = suppressLeadingZero
+        suppressLeadingZero = suppressLeadingZero,
+        lineEndHoldMs = lineEndHoldMs
     )
     val rawLine = lyrics.getOrNull(target.index)
         ?: return MiniPlayerLyricPresentation(null, null, null)

@@ -3302,4 +3302,9 @@
     <string name="lyric_match_discard_edits_confirm">버리고 닫기</string>
     <string name="settings_lyric_background_font_size">코러스 글자 크기</string>
     <string name="settings_lyric_pronunciation_word_aligned">음역을 단어에 맞추기</string>
+    <string name="settings_lyric_line_end_hold">가사 줄 종료 후 강조 시간</string>
+    <string name="settings_lyric_line_end_hold_summary">가창이 끝난 줄의 강조를 유지하는 시간입니다. 다음 줄이나 긴 간주가 시작되면 자동으로 종료됩니다</string>
+    <string name="settings_lyric_line_end_hold_off">끄기</string>
+    <string name="settings_lyric_line_end_hold_until_next">다음 줄 시작까지</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

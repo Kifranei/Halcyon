@@ -1,5 +1,6 @@
 package com.ella.music.web
 
+import com.ella.music.data.SettingsManager
 import com.ella.music.data.lyrics.display.BaseVocalProjection
 import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.LyricDocument
@@ -14,12 +15,22 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** v2 is a pure file projection: no phone offset, blacklist, or opening metadata template. */
-internal fun buildWebLyricsV2Json(document: LyricDocument?, songDurationMs: Long? = null): String =
-    buildWebLyricsV2Json(document?.let { projectDocumentToVocals(it, includeUntimed = true, songDurationMs = songDurationMs) })
+internal fun buildWebLyricsV2Json(
+    document: LyricDocument?,
+    songDurationMs: Long? = null,
+    holdMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
+): String = buildWebLyricsV2Json(
+    projection = document?.let { projectDocumentToVocals(it, includeUntimed = true, songDurationMs = songDurationMs) },
+    holdMs = holdMs
+)
 
-internal fun buildWebLyricsV2Json(projection: BaseVocalProjection?): String = buildJsonObject {
+internal fun buildWebLyricsV2Json(
+    projection: BaseVocalProjection?,
+    holdMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
+): String = buildJsonObject {
     put("version", 2)
     put("fileOffsetMs", projection?.fileOffsetMs ?: 0L)
+    put("holdMs", SettingsManager.normalizeLyricLineEndHoldMs(holdMs))
     put("agents", buildJsonArray {
         projection?.agents?.forEach { agent ->
             add(buildJsonObject {

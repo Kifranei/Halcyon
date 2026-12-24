@@ -9,7 +9,9 @@ import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricTimingKind
 import com.ella.music.data.lyrics.document.Vocal
 import com.ella.music.data.lyrics.document.expandedTimingBounds
+import com.ella.music.data.lyrics.timeline.DEFAULT_LINE_END_HOLD_MS
 import com.ella.music.data.lyrics.timeline.LyricTimeline
+import com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy
 import com.ella.music.data.model.LyricGroup
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
@@ -51,7 +53,8 @@ internal data class PreparedPlaybackLyrics(
     val songHasRuby: Boolean = false,
     val songHasPronunciation: Boolean = false,
     val songHasTranslation: Boolean = false,
-    val sourceFormat: LyricFormat? = null
+    val sourceFormat: LyricFormat? = null,
+    val lineEndHoldMs: Int = DEFAULT_LINE_END_HOLD_MS
 ) {
     val displayIndex: com.ella.music.ui.player.LyricDisplayIndex by lazy {
         com.ella.music.ui.player.LyricDisplayIndex.from(
@@ -160,7 +163,8 @@ internal fun preparePlaybackLyrics(
     openingTemplate: String = "",
     openingAsFallback: Boolean = false,
     preferences: PlaybackDisplayPreferences = PlaybackDisplayPreferences(),
-    songDurationMs: Long? = null
+    songDurationMs: Long? = null,
+    lineEndHoldMs: Int = DEFAULT_LINE_END_HOLD_MS
 ): PreparedPlaybackLyrics {
     val document = loaded?.document ?: return PreparedPlaybackLyrics.EMPTY
     val effectiveDurationMs = songDurationMs?.takeIf { it > 0L } ?: song?.duration?.takeIf { it > 0L }
@@ -179,7 +183,8 @@ internal fun preparePlaybackLyrics(
         openingAsFallback = openingAsFallback,
         sourceFormat = bounded.sourceFormat,
         isPlainTextFallback = bounded.isPlainTextFallback,
-        songDurationMs = effectiveDurationMs
+        songDurationMs = effectiveDurationMs,
+        lineEndHoldMs = lineEndHoldMs
     )
 }
 
@@ -193,7 +198,8 @@ internal fun preparePlaybackLyricsFromLines(
     openingTemplate: String = "",
     openingAsFallback: Boolean = false,
     sourceFormat: LyricFormat? = null,
-    songDurationMs: Long? = null
+    songDurationMs: Long? = null,
+    lineEndHoldMs: Int = DEFAULT_LINE_END_HOLD_MS
 ): PreparedPlaybackLyrics = finalizePlaybackLyrics(
     rawLines = rawLines,
     song = song,
@@ -204,7 +210,8 @@ internal fun preparePlaybackLyricsFromLines(
     openingAsFallback = openingAsFallback,
     sourceFormat = sourceFormat,
     isPlainTextFallback = rawLines.isNotEmpty() && rawLines.all { !it.hasTiming },
-    songDurationMs = songDurationMs?.takeIf { it > 0L } ?: song?.duration?.takeIf { it > 0L }
+    songDurationMs = songDurationMs?.takeIf { it > 0L } ?: song?.duration?.takeIf { it > 0L },
+    lineEndHoldMs = lineEndHoldMs
 )
 
 private fun finalizePlaybackLyrics(
@@ -217,7 +224,8 @@ private fun finalizePlaybackLyrics(
     openingAsFallback: Boolean,
     sourceFormat: LyricFormat?,
     isPlainTextFallback: Boolean,
-    songDurationMs: Long?
+    songDurationMs: Long?,
+    lineEndHoldMs: Int
 ): PreparedPlaybackLyrics {
     if (rawLines.isEmpty()) {
         val withOpening = if (song != null) {
@@ -225,7 +233,7 @@ private fun finalizePlaybackLyrics(
         } else {
             emptyList()
         }
-        return buildPreparedResult(withOpening, sourceFormat, isPlainTextFallback)
+        return buildPreparedResult(withOpening, sourceFormat, isPlainTextFallback, lineEndHoldMs)
     }
 
     var lines = rawLines
@@ -238,20 +246,24 @@ private fun finalizePlaybackLyrics(
 
     val effectiveDurationMs = songDurationMs?.let { (it + userOffsetMs).coerceAtLeast(1L) }
     lines = lines.withVocalPlaybackIntervals(songDurationMs = effectiveDurationMs).withAssociatedBackgroundOrder()
-    return buildPreparedResult(lines, sourceFormat, isPlainTextFallback)
+    return buildPreparedResult(lines, sourceFormat, isPlainTextFallback, lineEndHoldMs)
 }
 
 private fun buildPreparedResult(
     lines: List<LyricLine>,
     sourceFormat: LyricFormat?,
-    isPlainTextFallback: Boolean
+    isPlainTextFallback: Boolean,
+    lineEndHoldMs: Int
 ): PreparedPlaybackLyrics {
     val songHasRuby = lines.any { it.hasExplicitRuby }
     val songHasPronunciation = lines.any { !it.pronunciation.isNullOrBlank() }
     val songHasTranslation = lines.any { !it.translation.isNullOrBlank() }
     val groups = buildLyricGroups(lines)
-    val timeline = LyricTimeline(lines)
     val interludes = lines.interludes()
+    val timeline = LyricTimeline(
+        lines = lines,
+        holdPolicy = resolveLineHoldPolicy(holdMs = lineEndHoldMs, interludes = interludes)
+    )
     return PreparedPlaybackLyrics(
         lines = lines,
         groups = groups,
@@ -261,7 +273,8 @@ private fun buildPreparedResult(
         songHasRuby = songHasRuby,
         songHasPronunciation = songHasPronunciation,
         songHasTranslation = songHasTranslation,
-        sourceFormat = sourceFormat
+        sourceFormat = sourceFormat,
+        lineEndHoldMs = lineEndHoldMs
     )
 }
 

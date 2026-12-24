@@ -44,6 +44,7 @@ import com.ella.music.data.model.LyricLine
 import com.ella.music.ui.player.AppleMusicSingleLyricLine
 import com.ella.music.ui.player.LocalKaraokeRainbowOverride
 import com.ella.music.ui.player.hasMiniLyric
+import com.ella.music.ui.player.interludes
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.random.Random
@@ -65,10 +66,22 @@ internal fun PosterFlowLyrics(
     fontFamily: FontFamily?, translationFontFamily: FontFamily?, fontWeight: FontWeight,
     fontScale: Float, wordLiftEnabled: Boolean,
     showRuby: Boolean = true,
+    lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS,
     modifier: Modifier = Modifier
 ) {
-    val timeline = remember(lyrics) { com.ella.music.data.lyrics.timeline.LyricTimelines.get(lyrics) }
-    val displayIndex = remember(lyrics) { com.ella.music.ui.player.LyricDisplayIndex.from(lyrics) }
+    val interludes = remember(lyrics) { lyrics.interludes() }
+    val holdPolicy = remember(interludes, lineEndHoldMs) {
+        com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy(
+            holdMs = lineEndHoldMs,
+            interludes = interludes
+        )
+    }
+    val timeline = remember(lyrics, holdPolicy) {
+        com.ella.music.data.lyrics.timeline.LyricTimelines.get(lyrics, holdPolicy = holdPolicy)
+    }
+    val displayIndex = remember(lyrics, interludes) {
+        com.ella.music.ui.player.LyricDisplayIndex.from(lyrics, interludes = interludes)
+    }
     val displayState by remember(displayIndex, timeline, position) {
         androidx.compose.runtime.derivedStateOf {
             com.ella.music.ui.player.LyricDisplayResolver.resolve(

@@ -209,4 +209,15 @@ class WebLyricsV2Test {
         assertEquals(30_000, second["endMs"]!!.jsonPrimitive.int)
         assertTrue(second["inferredEnd"]!!.jsonPrimitive.boolean)
     }
+
+    @Test fun webV2IncludesHoldMsAndNormalizesNegativeSentinel() {
+        val defaultJson = Json.parseToJsonElement(buildWebLyricsV2Json(null as LyricDocument?)).jsonObject
+        assertEquals(800, defaultJson["holdMs"]!!.jsonPrimitive.int)
+
+        val zeroJson = Json.parseToJsonElement(buildWebLyricsV2Json(null as LyricDocument?, holdMs = 0)).jsonObject
+        assertEquals(0, zeroJson["holdMs"]!!.jsonPrimitive.int)
+
+        val infiniteJson = Json.parseToJsonElement(buildWebLyricsV2Json(null as LyricDocument?, holdMs = -5)).jsonObject
+        assertEquals(-1, infiniteJson["holdMs"]!!.jsonPrimitive.int)
+    }
 }

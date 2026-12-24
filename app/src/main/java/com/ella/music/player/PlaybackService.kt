@@ -532,7 +532,8 @@ class PlaybackService : MediaLibraryService() {
                     settingsManager.lyricLineBlacklist,
                     settingsManager.hideLyricExtraInfo,
                     settingsManager.lyricOpeningTemplate,
-                    settingsManager.lyricOpeningAsFallback
+                    settingsManager.lyricOpeningAsFallback,
+                    settingsManager.lyricLineEndHoldMs
                 ) { values ->
                     @Suppress("UNCHECKED_CAST")
                     ServiceLyricDisplayInputs(
@@ -540,7 +541,8 @@ class PlaybackService : MediaLibraryService() {
                         blacklist = values[1] as List<String>,
                         hideExtra = values[2] as Boolean,
                         openingTemplate = values[3] as String,
-                        openingAsFallback = values[4] as Boolean
+                        openingAsFallback = values[4] as Boolean,
+                        lineEndHoldMs = values[5] as Int
                     )
                 }.distinctUntilChanged(),
                 readyDurationMs = PlaybackClockSource.snapshots
@@ -1844,7 +1846,8 @@ internal data class ServiceLyricDisplayInputs(
     val blacklist: List<String>,
     val hideExtra: Boolean,
     val openingTemplate: String,
-    val openingAsFallback: Boolean
+    val openingAsFallback: Boolean,
+    val lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
 )
 
 /**
@@ -1979,7 +1982,8 @@ internal suspend fun collectServicePlaybackLyrics(
                 openingTemplate = display.openingTemplate,
                 openingAsFallback = display.openingAsFallback,
                 preferences = PlaybackDisplayPreferences(ignoreHeaderTags = batch.ignoreHeaderTags),
-                songDurationMs = effectiveDurationMs
+                songDurationMs = effectiveDurationMs,
+                lineEndHoldMs = display.lineEndHoldMs
             )
         }
         if (currentInstance() == batch.instance) {

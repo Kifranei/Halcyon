@@ -3302,4 +3302,9 @@
     <string name="lyric_match_discard_edits_confirm">Ignorer et fermer</string>
     <string name="settings_lyric_background_font_size">Taille du texte des chœurs</string>
     <string name="settings_lyric_pronunciation_word_aligned">Aligner la translittération sur les mots</string>
+    <string name="settings_lyric_line_end_hold">Durée de surbrillance après la ligne</string>
+    <string name="settings_lyric_line_end_hold_summary">Durée pendant laquelle une ligne terminée reste en surbrillance. S\'arrête automatiquement au début de la ligne suivante ou d\'un long interlude.</string>
+    <string name="settings_lyric_line_end_hold_off">Désactivé</string>
+    <string name="settings_lyric_line_end_hold_until_next">Jusqu\'à la ligne suivante</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

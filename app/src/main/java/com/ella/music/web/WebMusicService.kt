@@ -54,6 +54,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -225,7 +226,8 @@ class WebMusicService : Service() {
                         val loaded = repository.getLoadedLyrics(song)
                         val durationMs = song.duration.takeIf { it > 0L }
                         val payload = if (call.request.queryParameters["v"] == "2") {
-                            buildWebLyricsV2Json(loaded?.document, songDurationMs = durationMs)
+                            val holdMs = SettingsManager.getInstance(this@WebMusicService).lyricLineEndHoldMs.first()
+                            buildWebLyricsV2Json(loaded?.document, songDurationMs = durationMs, holdMs = holdMs)
                         } else {
                             val lyrics = loaded?.let {
                                 projectDocumentToLines(it.document, songDurationMs = durationMs)

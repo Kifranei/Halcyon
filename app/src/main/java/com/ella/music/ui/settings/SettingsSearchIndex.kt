@@ -118,6 +118,7 @@ private val manualSettingsSearchCatalog = listOf(
     SettingsSearchDefinition(R.string.settings_font_screen_title, R.string.settings_lyric_font, "字体 歌词字体 原文 翻译 CJK 西文 导入", SettingsSearchTarget.LyricFont),
     SettingsSearchDefinition(R.string.settings_lyric_plugin_sources, R.string.settings_lyric_plugin_sources_summary, "歌词 源 插件 导入 在线 匹配", SettingsSearchTarget.LyricPlugins),
     SettingsSearchDefinition(R.string.settings_lyric_line_blacklist, R.string.settings_lyric_line_blacklist_summary, "歌词 黑名单 过滤 行", SettingsSearchTarget.Lyrics("lyric_basic")),
+    SettingsSearchDefinition(R.string.settings_lyric_line_end_hold, R.string.settings_lyric_line_end_hold_summary, "歌词 行结束 高亮 保持 延迟 间隙 下一行 hold highlight", SettingsSearchTarget.Lyrics("")),
     SettingsSearchDefinition(R.string.settings_lyric_word_seek, R.string.settings_lyric_word_seek_summary, "歌词 逐字 精确 定位 点击 跳转", SettingsSearchTarget.Lyrics("lyric_word_seek")),
     SettingsSearchDefinition(R.string.settings_lyric_touch_feedback, R.string.settings_lyric_touch_feedback_summary, "歌词 点击 按下 轮廓 泛光 水波纹 触控", SettingsSearchTarget.Lyrics("lyric_touch_feedback")),
     SettingsSearchDefinition(R.string.settings_mini_player_lyrics, R.string.settings_mini_player_lyrics_summary, "迷你歌词 小窗 翻译 音译 迷你播放器", SettingsSearchTarget.Lyrics("mini_lyrics")),

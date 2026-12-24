@@ -3306,4 +3306,9 @@
     <string name="lyric_match_discard_edits_confirm">放弃并关闭</string>
     <string name="settings_lyric_background_font_size">伴唱字号</string>
     <string name="settings_lyric_pronunciation_word_aligned">音译逐词对齐</string>
+    <string name="settings_lyric_line_end_hold">歌词行结束后高亮时间</string>
+    <string name="settings_lyric_line_end_hold_summary">演唱结束后保留当前行高亮的时长，会在下一行开始或长间奏时自动结束</string>
+    <string name="settings_lyric_line_end_hold_off">关闭</string>
+    <string name="settings_lyric_line_end_hold_until_next">直到下一行开始</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

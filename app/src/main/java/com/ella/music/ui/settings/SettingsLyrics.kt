@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +43,7 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import com.ella.music.ui.components.EllaSpinnerPreference
 
@@ -63,6 +65,12 @@ internal fun SettingsLyricsSection(
     val lyricShareLongPressEnabled by settingsManager.lyricShareLongPressEnabled.collectAsStateSeeded(initial = true)
     val lyricRainbowEnabled by settingsManager.lyricRainbowEnabled.collectAsStateSeeded(initial = false)
     val lyricSustainMotion by settingsManager.lyricSustainMotion.collectAsStateSeeded(initial = true)
+    val lyricLineEndHoldMs by settingsManager.lyricLineEndHoldMs.collectAsStateSeeded(
+        initial = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
+    )
+    var previewHoldTick by remember(lyricLineEndHoldMs) {
+        mutableIntStateOf(lyricLineEndHoldMsToSliderTick(lyricLineEndHoldMs))
+    }
     val lyricHdrHighlightEnabled by settingsManager.lyricHdrHighlightEnabled.collectAsStateSeeded(initial = false)
     val lyricHdrBrightness by settingsManager.lyricHdrBrightness.collectAsStateSeeded(initial = SettingsManager.DEFAULT_LYRIC_HDR_BRIGHTNESS)
     val lyricWordSeekEnabled by settingsManager.lyricWordSeekEnabled.collectAsStateSeeded(initial = false)
@@ -269,6 +277,32 @@ internal fun SettingsLyricsSection(
                 checked = lyricSustainMotion,
                 onCheckedChange = { enabled ->
                     scope.launch { settingsManager.setLyricSustainMotion(enabled) }
+                }
+            )
+            } // search-anchor:end
+
+            val previewHoldMs = sliderTickToLyricLineEndHoldMs(previewHoldTick)
+            val holdValueText = when {
+                previewHoldMs == 0 -> stringResource(R.string.settings_lyric_line_end_hold_off)
+                previewHoldMs < 0 -> stringResource(R.string.settings_lyric_line_end_hold_until_next)
+                else -> stringResource(R.string.settings_lyric_line_end_hold_value, previewHoldMs)
+            }
+            // search-anchor:start
+            SettingsSearchAnchor(R.string.settings_lyric_line_end_hold) {
+            SliderPreference(
+                title = stringResource(R.string.settings_lyric_line_end_hold),
+                summary = stringResource(R.string.settings_lyric_line_end_hold_summary),
+                value = previewHoldTick.toFloat(),
+                valueRange = 0f..LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK.toFloat(),
+                steps = LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK - 1,
+                showKeyPoints = false,
+                valueText = holdValueText,
+                onValueChange = { next ->
+                    val tick = next.roundToInt().coerceIn(0, LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK)
+                    previewHoldTick = tick
+                    scope.launch {
+                        settingsManager.setLyricLineEndHoldMs(sliderTickToLyricLineEndHoldMs(tick))
+                    }
                 }
             )
             } // search-anchor:end
@@ -888,4 +922,21 @@ private fun SettingsPlayerLyricAlignmentPreference() {
     )
     } // search-anchor:end
 
+}
+
+internal const val LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK = 31
+
+internal fun lyricLineEndHoldMsToSliderTick(holdMs: Int): Int = when {
+    holdMs < 0 -> LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK
+    holdMs <= 0 -> 0
+    else -> (holdMs.coerceIn(
+        SettingsManager.LYRIC_LINE_END_HOLD_STEP_MS,
+        SettingsManager.LYRIC_LINE_END_HOLD_MAX_MS
+    ) / SettingsManager.LYRIC_LINE_END_HOLD_STEP_MS).coerceIn(1, LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK - 1)
+}
+
+internal fun sliderTickToLyricLineEndHoldMs(tick: Int): Int = when {
+    tick <= 0 -> 0
+    tick >= LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK -> SettingsManager.LYRIC_LINE_END_HOLD_INFINITE_MS
+    else -> tick * SettingsManager.LYRIC_LINE_END_HOLD_STEP_MS
 }

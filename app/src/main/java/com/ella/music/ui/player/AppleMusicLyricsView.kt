@@ -3,6 +3,7 @@ package com.ella.music.ui.player
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import com.ella.music.data.lyrics.timeline.LyricTimelines
+import com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy
 import com.ella.music.data.lyrics.display.withAssociatedBackgroundOrder
 
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -312,7 +313,15 @@ internal fun AppleMusicLyricsView(
 
     val interludes = remember(renderedLyrics) { renderedLyrics.interludes() }
     val backingSpans = remember(renderedLyrics) { backingVocalSpans(renderedLyrics) }
-    val timeline = remember(renderedLyrics) { LyricTimelines.get(renderedLyrics) }
+    val lineEndHoldMs by remember(context) {
+        SettingsManager.getInstance(context).lyricLineEndHoldMs
+    }.collectAsState(initial = residentPreferences?.lineEndHoldMs ?: SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS)
+    val holdPolicy = remember(interludes, lineEndHoldMs) {
+        resolveLineHoldPolicy(holdMs = lineEndHoldMs, interludes = interludes)
+    }
+    val timeline = remember(renderedLyrics, holdPolicy) {
+        LyricTimelines.get(renderedLyrics, holdPolicy = holdPolicy)
+    }
     val lyricGroups = remember(renderedLyrics) {
         com.ella.music.data.lyrics.display.buildLyricGroups(renderedLyrics)
     }
@@ -749,7 +758,8 @@ internal data class AppleMusicLyricsViewPreferences(
     val wideBackgroundTextSizeSp: Int = SettingsManager.LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP,
     val rainbowEnabled: Boolean = false,
     val hdrHighlightEnabled: Boolean = false,
-    val sharedUnsungOpacity: Int = 36
+    val sharedUnsungOpacity: Int = 36,
+    val lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
 )
 
 internal val LocalAppleMusicLyricsViewPreferences =
@@ -777,7 +787,8 @@ internal fun rememberAppleMusicLyricsViewPreferences(
                 settingsManager.lyricWideBackgroundTextSize,
                 settingsManager.lyricRainbowEnabled,
                 settingsManager.lyricHdrHighlightEnabled,
-                settingsManager.lyricUnsungOpacity
+                settingsManager.lyricUnsungOpacity,
+                settingsManager.lyricLineEndHoldMs
             )
         ) { values ->
             AppleMusicLyricsViewPreferences(
@@ -796,7 +807,8 @@ internal fun rememberAppleMusicLyricsViewPreferences(
                 wideBackgroundTextSizeSp = values[12] as Int,
                 rainbowEnabled = values[13] as Boolean,
                 hdrHighlightEnabled = values[14] as Boolean,
-                sharedUnsungOpacity = values[15] as Int
+                sharedUnsungOpacity = values[15] as Int,
+                lineEndHoldMs = values[16] as Int
             )
         }
     }

@@ -3302,4 +3302,9 @@
     <string name="lyric_match_discard_edits_confirm">Verwerfen &amp; schließen</string>
     <string name="settings_lyric_background_font_size">Schriftgröße des Hintergrundgesangs</string>
     <string name="settings_lyric_pronunciation_word_aligned">Umschrift an Wörtern ausrichten</string>
+    <string name="settings_lyric_line_end_hold">Hervorhebungsdauer nach Zeilenende</string>
+    <string name="settings_lyric_line_end_hold_summary">Wie lange eine beendete Zeile hervorgehoben bleibt. Endet automatisch bei Beginn der nächsten Zeile oder eines längeren Zwischenspiels.</string>
+    <string name="settings_lyric_line_end_hold_off">Aus</string>
+    <string name="settings_lyric_line_end_hold_until_next">Bis zur nächsten Zeile</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

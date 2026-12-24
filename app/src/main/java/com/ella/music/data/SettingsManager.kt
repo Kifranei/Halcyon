@@ -470,6 +470,16 @@ class SettingsManager(private val context: Context) :
         val KEY_APPLE_MUSIC_LYRICS_SUSTAIN_TAIL_MODE = intPreferencesKey("apple_music_lyrics_sustain_tail_mode")
         val KEY_LYRIC_RAINBOW_ENABLED = booleanPreferencesKey("lyric_rainbow_enabled")
         val KEY_LYRIC_SUSTAIN_MOTION = booleanPreferencesKey("lyric_sustain_motion")
+        val KEY_LYRIC_LINE_END_HOLD_MS = intPreferencesKey("lyric_line_end_hold_ms")
+        const val DEFAULT_LYRIC_LINE_END_HOLD_MS = 800
+        const val LYRIC_LINE_END_HOLD_MIN_MS = 0
+        const val LYRIC_LINE_END_HOLD_MAX_MS = 3_000
+        const val LYRIC_LINE_END_HOLD_STEP_MS = 100
+        const val LYRIC_LINE_END_HOLD_INFINITE_MS = -1
+        fun normalizeLyricLineEndHoldMs(value: Int): Int = when {
+            value < 0 -> LYRIC_LINE_END_HOLD_INFINITE_MS
+            else -> value.coerceIn(LYRIC_LINE_END_HOLD_MIN_MS, LYRIC_LINE_END_HOLD_MAX_MS)
+        }
         val KEY_LYRIC_HDR_HIGHLIGHT_ENABLED = booleanPreferencesKey("lyric_hdr_highlight_enabled")
         /** HDR highlight brightness in tenths of SDR white (15 = 1.5×, 25 = 2.5×). */
         val KEY_LYRIC_HDR_BRIGHTNESS = intPreferencesKey("lyric_hdr_brightness_tenths")
@@ -2046,6 +2056,7 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_APPLE_MUSIC_LYRICS_WORD_LIFT)
             setBoolean(KEY_LYRIC_RAINBOW_ENABLED)
             setBoolean(KEY_LYRIC_SUSTAIN_MOTION)
+            setInt(KEY_LYRIC_LINE_END_HOLD_MS)
             setBoolean(KEY_LYRIC_HDR_HIGHLIGHT_ENABLED)
             setInt(KEY_LYRIC_HDR_BRIGHTNESS)
             setBoolean(KEY_PLAYER_PROGRESS_SHOW_QUALITY)

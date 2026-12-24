@@ -3289,4 +3289,9 @@
     <string name="lyric_match_discard_edits_confirm">Сбросить и закрыть</string>
     <string name="settings_lyric_background_font_size">Размер текста бэк-вокала</string>
     <string name="settings_lyric_pronunciation_word_aligned">Выравнивать транслитерацию по словам</string>
+    <string name="settings_lyric_line_end_hold">Время подсветки после окончания строки</string>
+    <string name="settings_lyric_line_end_hold_summary">Сколько времени завершённая строка остаётся подсвеченной. Автоматически сбрасывается перед следующей строкой или длинным проигрышем.</string>
+    <string name="settings_lyric_line_end_hold_off">Выкл</string>
+    <string name="settings_lyric_line_end_hold_until_next">До следующей строки</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

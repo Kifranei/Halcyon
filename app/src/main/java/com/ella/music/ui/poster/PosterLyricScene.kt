@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.ella.music.R
+import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import com.ella.music.ui.player.LocalKaraokeRainbowOverride
 import com.ella.music.ui.player.hasMiniLyric
@@ -55,6 +56,7 @@ internal fun PosterLyricScene(
     fontWeight: FontWeight = FontWeight.ExtraBold,
     fontScale: Float = 1f, wordLiftEnabled: Boolean = true,
     showRuby: Boolean = true,
+    lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS,
     modifier: Modifier = Modifier
 ) {
     val safeIndex = currentIndex.takeIf { it in lyrics.indices }
@@ -67,7 +69,8 @@ internal fun PosterLyricScene(
                     fontWeight, fontScale, showRuby, showPronunciation, Modifier.fillMaxSize())
                 PosterLyricStyle.Flow -> PosterFlowLyrics(lyrics, safeIndex, position, time, fallbackTitle,
                     showTranslation, showPronunciation, fontFamily, translationFontFamily,
-                    fontWeight, fontScale, wordLiftEnabled, showRuby = showRuby, modifier = Modifier.fillMaxSize())
+                    fontWeight, fontScale, wordLiftEnabled, showRuby = showRuby,
+                    lineEndHoldMs = lineEndHoldMs, modifier = Modifier.fillMaxSize())
                 else -> PosterCinematicScene(style, lyrics, safeIndex, position, time, fallbackTitle,
                     showTranslation, showPronunciation, fontFamily, translationFontFamily, fontWeight, fontScale, showRuby)
             }

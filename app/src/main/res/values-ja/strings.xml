@@ -3302,4 +3302,9 @@
     <string name="lyric_match_discard_edits_confirm">破棄して閉じる</string>
     <string name="settings_lyric_background_font_size">コーラスの文字サイズ</string>
     <string name="settings_lyric_pronunciation_word_aligned">音訳を単語に揃える</string>
+    <string name="settings_lyric_line_end_hold">行終了後のハイライト時間</string>
+    <string name="settings_lyric_line_end_hold_summary">歌い終わった歌詞のハイライトを維持する時間です。次の行や長い間奏が始まると自動的に終了します</string>
+    <string name="settings_lyric_line_end_hold_off">オフ</string>
+    <string name="settings_lyric_line_end_hold_until_next">次の行が始まるまで</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

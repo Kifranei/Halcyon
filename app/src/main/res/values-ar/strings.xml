@@ -3262,4 +3262,9 @@
     <string name="lyric_match_discard_edits_confirm">تجاهل وإغلاق</string>
     <string name="settings_lyric_background_font_size">حجم نص الغناء الخلفي</string>
     <string name="settings_lyric_pronunciation_word_aligned">محاذاة النقل الحرفي مع الكلمات</string>
+    <string name="settings_lyric_line_end_hold">مدة التمييز بعد نهاية السطر</string>
+    <string name="settings_lyric_line_end_hold_summary">مدة بقاء السطر المنتهي مميزاً قبل خفوته. يتوقف تلقائياً عند بدء السطر التالي أو الفاصل الموسيقي الطويل.</string>
+    <string name="settings_lyric_line_end_hold_off">إيقاف</string>
+    <string name="settings_lyric_line_end_hold_until_next">حتى السطر التالي</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d مللي ثانية</string>
 </resources>
