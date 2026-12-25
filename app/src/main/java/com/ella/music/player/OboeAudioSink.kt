@@ -80,6 +80,7 @@ class OboeAudioSink internal constructor(
     private var oboeEncodingId = 0
 
     private var pendingOutput: ByteBuffer? = null
+    private var inFlightInputBuffer: ByteBuffer? = null
     private var directScratch: ByteBuffer = EMPTY
 
     private var startMediaTimeUs = C.TIME_UNSET
@@ -162,37 +163,49 @@ class OboeAudioSink internal constructor(
         startMediaTimeUs = C.TIME_UNSET
         activeCheckpoint = null
         checkpoints.clear()
+        inFlightInputBuffer = null
     }
 
     @Throws(AudioSink.InitializationException::class, AudioSink.WriteException::class)
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         if (oboe == null) return false
-        if (!buffer.hasRemaining()) return true
+        val isRetry = inFlightInputBuffer === buffer
+        if (!isRetry) {
+            if (!buffer.hasRemaining()) return true
 
-        if (pendingPlaybackParameters != null) {
-            if (!applyPendingPlaybackParameters(presentationTimeUs)) {
-                return false
+            if (pendingPlaybackParameters != null) {
+                if (!applyPendingPlaybackParameters(presentationTimeUs)) {
+                    return false
+                }
             }
-        }
 
-        if (startMediaTimeUs == C.TIME_UNSET) {
-            startMediaTimeUs = presentationTimeUs
-            checkpoints.clear()
-            activeCheckpoint = MediaPositionCheckpoint(
-                playbackParameters = appliedPlaybackParameters,
-                mediaTimeUs = presentationTimeUs,
-                playoutPositionFrames = framesSubmitted,
-                usesSonic = isSonicEnabledFor(appliedPlaybackParameters)
-            )
+            if (startMediaTimeUs == C.TIME_UNSET) {
+                startMediaTimeUs = presentationTimeUs
+                checkpoints.clear()
+                activeCheckpoint = MediaPositionCheckpoint(
+                    playbackParameters = appliedPlaybackParameters,
+                    mediaTimeUs = presentationTimeUs,
+                    playoutPositionFrames = framesSubmitted
+                )
+            }
+            inFlightInputBuffer = buffer
         }
 
         if (pipeline.isOperational) {
             if (!drainPipeline()) return false
             if (buffer.hasRemaining()) pipeline.queueInput(buffer)
             if (!drainPipeline()) return false
-            return !buffer.hasRemaining()
+            if (!buffer.hasRemaining()) {
+                inFlightInputBuffer = null
+                return true
+            }
+            return false
         }
-        return writeDirect(buffer)
+        val done = writeDirect(buffer)
+        if (done) {
+            inFlightInputBuffer = null
+        }
+        return done
     }
 
     @Throws(AudioSink.WriteException::class)
@@ -264,11 +277,10 @@ class OboeAudioSink internal constructor(
         val current = activeCheckpoint ?: baseCheckpoint
         val playoutFramesDelta = (framesRead - current.playoutPositionFrames).coerceAtLeast(0L)
         val playoutDurationUs = Util.sampleCountToDurationUs(playoutFramesDelta, outputSampleRate)
-        val mediaDeltaUs = if (checkpoints.isEmpty() && current.usesSonic) {
-            sonicAudioProcessor.getMediaDuration(playoutDurationUs)
-        } else {
-            Util.getMediaDurationForPlayoutDuration(playoutDurationUs, current.playbackParameters.speed)
-        }
+        val mediaDeltaUs = Util.getMediaDurationForPlayoutDuration(
+            playoutDurationUs,
+            current.playbackParameters.speed
+        )
         var positionUs = current.mediaTimeUs + mediaDeltaUs
         val next = checkpoints.firstOrNull()
         if (next != null && positionUs > next.mediaTimeUs) {
@@ -379,14 +391,15 @@ class OboeAudioSink internal constructor(
         if (updatedFormat != pipelineOutputFormat) {
             reopenOboeForFormatChange(updatedFormat)
         }
-        checkpoints.addLast(
-            MediaPositionCheckpoint(
-                playbackParameters = newParams,
-                mediaTimeUs = presentationTimeUs,
-                playoutPositionFrames = framesSubmitted,
-                usesSonic = isSonicEnabledFor(newParams)
+        if (activeCheckpoint != null) {
+            checkpoints.addLast(
+                MediaPositionCheckpoint(
+                    playbackParameters = newParams,
+                    mediaTimeUs = presentationTimeUs,
+                    playoutPositionFrames = framesSubmitted
+                )
             )
-        )
+        }
         appliedPlaybackParameters = newParams
         pendingPlaybackParameters = null
         return true
@@ -515,6 +528,7 @@ class OboeAudioSink internal constructor(
         framesSubmitted = 0L
         inputEnded = false
         drainingForParametersChange = false
+        inFlightInputBuffer = null
         checkpoints.clear()
         activeCheckpoint = null
     }
@@ -641,13 +655,14 @@ class OboeAudioSink internal constructor(
     private data class MediaPositionCheckpoint(
         val playbackParameters: PlaybackParameters,
         val mediaTimeUs: Long,
-        val playoutPositionFrames: Long,
-        val usesSonic: Boolean
+        val playoutPositionFrames: Long
     )
 
     /**
-     * Converts non-Sonic integer PCM formats (8/24/32-bit) to [C.ENCODING_PCM_FLOAT] when Sonic is
-     * active, because Media3's [SonicAudioProcessor] only supports 16-bit and Float32.
+     * Converts non-Sonic integer PCM formats to [C.ENCODING_PCM_FLOAT] when Sonic is active,
+     * because Media3's [SonicAudioProcessor] only supports 16-bit and Float32. 8-bit and 24-bit
+     * integer PCM are converted losslessly, while 32-bit integer PCM is bridged via Float32 (24-bit
+     * effective mantissa precision); 1.0x pass-through bypasses Sonic completely and stays bit-exact.
      */
     private class PreSonicFloatAudioProcessor : BaseAudioProcessor() {
         var enabled: Boolean = false

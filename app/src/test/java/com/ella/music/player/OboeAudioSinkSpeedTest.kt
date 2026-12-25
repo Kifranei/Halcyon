@@ -6,6 +6,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioSink
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -32,6 +33,7 @@ class OboeAudioSinkSpeedTest {
     ) : OboeStreamHandle {
         private val written = ByteArrayOutputStream()
         var framesReadValue: Long = 0L
+        var maxFramesPerWrite: Int = Int.MAX_VALUE
         var started: Boolean = true
         var closed: Boolean = false
         var flushedCount: Int = 0
@@ -49,8 +51,10 @@ class OboeAudioSinkSpeedTest {
         fun writtenBytes(): ByteArray = written.toByteArray()
 
         override fun write(buffer: ByteBuffer, offset: Int, length: Int, timeoutNanos: Long): Int {
-            if (closed || length <= 0) return 0
-            val writableBytes = (length / bytesPerFrame) * bytesPerFrame
+            if (closed || length <= 0 || maxFramesPerWrite <= 0) return 0
+            val maxBytes = maxFramesPerWrite.toLong() * bytesPerFrame
+            val cappedLength = minOf(length.toLong(), maxBytes).toInt()
+            val writableBytes = (cappedLength / bytesPerFrame) * bytesPerFrame
             if (writableBytes <= 0) return 0
             val copy = ByteArray(writableBytes)
             val dup = buffer.duplicate()
@@ -463,5 +467,307 @@ class OboeAudioSinkSpeedTest {
             )
             sink.reset()
         }
+    }
+
+    @Test
+    fun speedSwitchBeforePartialWriteRetryDoesNotShiftPositionBackwards() {
+        val sampleRate = 48_000
+        val streams = mutableListOf<FakeOboeStreamHandle>()
+        val sink = createSink(openedStreams = streams)
+        sink.configure(pcmFormat(sampleRate, 2, C.ENCODING_PCM_16BIT), 0, null)
+        sink.play()
+
+        val stream = streams.single()
+        stream.maxFramesPerWrite = 480
+
+        val input = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 960)
+        assertFalse(sink.handleBuffer(input, 1_000_000L, 1))
+        assertEquals(480L, stream.writtenFrames)
+
+        stream.framesReadValue = 480L
+        val before = sink.getCurrentPositionUs(false)
+        assertEquals(1_010_000L, before)
+
+        // Speed switch requested before Media3 retries the remainder of the partial buffer.
+        sink.setPlaybackParameters(PlaybackParameters(2.0f))
+
+        assertTrue(sink.handleBuffer(input, 1_000_000L, 1))
+        assertEquals(960L, stream.writtenFrames)
+        assertEquals(
+            "Position must not jump backwards on retry after speed switch",
+            before,
+            sink.getCurrentPositionUs(false)
+        )
+
+        // Next buffer starts at 1_020_000L and activates 2.0x Sonic at frame 960.
+        stream.maxFramesPerWrite = Int.MAX_VALUE
+        val nextBuffer = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 48_000)
+        feedCompletely(sink, nextBuffer, 1_020_000L)
+        sink.playToEndOfStream()
+
+        stream.framesReadValue = 960L
+        assertEquals(1_020_000L, sink.getCurrentPositionUs(false))
+
+        // 1.0s of media at 2.0x -> ~24_000 playout frames -> end at ~2_020_000 us.
+        var prevPosUs = 1_020_000L
+        var f = 1_960L
+        while (f <= stream.writtenFrames) {
+            stream.framesReadValue = f
+            val posUs = sink.getCurrentPositionUs(f == stream.writtenFrames)
+            assertTrue("Position jumped backward at f=$f: prev=$prevPosUs curr=$posUs", posUs >= prevPosUs)
+            prevPosUs = posUs
+            f += 1_000L
+        }
+        stream.framesReadValue = stream.writtenFrames
+        val finalPosUs = sink.getCurrentPositionUs(true)
+        assertTrue(
+            "Final 2.0x media position ($finalPosUs us) should be near 2_020_000 us",
+            abs(finalPosUs - 2_020_000L) < 25_000L
+        )
+
+        sink.reset()
+    }
+
+    @Test
+    fun zeroWriteStallDuringRetryAndParameterDrainPreservesDataAndMonotonicPosition() {
+        val sampleRate = 48_000
+        val streams = mutableListOf<FakeOboeStreamHandle>()
+        val sink = createSink(openedStreams = streams)
+        sink.configure(pcmFormat(sampleRate, 2, C.ENCODING_PCM_16BIT), 0, null)
+        sink.play()
+
+        val stream = streams.single()
+        stream.maxFramesPerWrite = 480
+
+        val buf1 = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 960)
+        assertFalse(sink.handleBuffer(buf1, 1_000_000L, 1))
+        stream.framesReadValue = 480L
+        val before = sink.getCurrentPositionUs(false)
+        assertEquals(1_010_000L, before)
+
+        // Request 2.0x, then stall Oboe completely with zero-frame writes during retry.
+        sink.setPlaybackParameters(PlaybackParameters(2.0f))
+        stream.maxFramesPerWrite = 0
+        assertFalse(sink.handleBuffer(buf1, 1_000_000L, 1))
+        assertFalse(sink.handleBuffer(buf1, 1_000_000L, 1))
+        assertEquals(480L, stream.writtenFrames)
+        assertEquals(before, sink.getCurrentPositionUs(false))
+
+        // Unblock partial retry.
+        stream.maxFramesPerWrite = 480
+        assertTrue(sink.handleBuffer(buf1, 1_000_000L, 1))
+        assertEquals(960L, stream.writtenFrames)
+        assertEquals(before, sink.getCurrentPositionUs(false))
+
+        // Feed 0.5s at 2.0x starting at 1_020_000L.
+        stream.maxFramesPerWrite = Int.MAX_VALUE
+        feedCompletely(sink, generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 24_000), 1_020_000L)
+        val afterSeg2Frames = stream.writtenFrames
+
+        // Request 0.5x and stall Oboe with zero-frame writes during parameter drain.
+        sink.setPlaybackParameters(PlaybackParameters(0.5f))
+        val buf3 = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 24_000)
+        val buf3InitialRemaining = buf3.remaining()
+        stream.maxFramesPerWrite = 0
+        assertFalse(sink.handleBuffer(buf3, 1_520_000L, 1))
+        assertEquals(
+            "New buffer must not be consumed while old Sonic pipeline is stalled draining",
+            buf3InitialRemaining,
+            buf3.remaining()
+        )
+        assertFalse(sink.handleBuffer(buf3, 1_520_000L, 1))
+        assertEquals(afterSeg2Frames, stream.writtenFrames)
+
+        // Resume writes and verify drain + 0.5x playback complete cleanly without backward jumps.
+        stream.maxFramesPerWrite = 600
+        feedCompletely(sink, buf3, 1_520_000L)
+        stream.maxFramesPerWrite = Int.MAX_VALUE
+        sink.playToEndOfStream()
+
+        var prevPosUs = before
+        var f = 480L
+        while (f <= stream.writtenFrames) {
+            stream.framesReadValue = f
+            val posUs = sink.getCurrentPositionUs(f == stream.writtenFrames)
+            assertTrue("Position jumped backward at f=$f: prev=$prevPosUs curr=$posUs", posUs >= prevPosUs)
+            prevPosUs = posUs
+            f += 600L
+        }
+        stream.framesReadValue = stream.writtenFrames
+        val endPosUs = sink.getCurrentPositionUs(true)
+        assertTrue(
+            "Final media position ($endPosUs us) should be near 2_020_000 us",
+            abs(endPosUs - 2_020_000L) < 30_000L
+        )
+        sink.reset()
+    }
+
+    @Test
+    fun pipelineConsumedInputWithPendingOutputDrainsBeforeApplyingNextSpeedSwitch() {
+        val sampleRate = 48_000
+        val streams = mutableListOf<FakeOboeStreamHandle>()
+        val sink = createSink(openedStreams = streams)
+        sink.setPlaybackParameters(PlaybackParameters(1.5f))
+        sink.configure(pcmFormat(sampleRate, 2, C.ENCODING_PCM_16BIT), 0, null)
+        sink.play()
+
+        val stream = streams.single()
+        // Small write cap so pipeline.queueInput(buf1) consumes all bytes while drainPipeline() stalls on pendingOutput.
+        stream.maxFramesPerWrite = 200
+        val buf1 = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 4_800) // 100ms media
+        val firstDone = sink.handleBuffer(buf1, 1_000_000L, 1)
+        assertFalse("Partial drain of pipeline output must return false", firstDone)
+        assertFalse("Input buffer should be fully consumed into Sonic", buf1.hasRemaining())
+        assertTrue("Some frames should have been written to Oboe", stream.writtenFrames > 0L)
+
+        stream.framesReadValue = stream.writtenFrames
+        val posBeforeSpeedSwitch = sink.getCurrentPositionUs(false)
+
+        // Speed switch requested while pendingOutput from buf1 still remains in Oboe queue.
+        sink.setPlaybackParameters(PlaybackParameters(2.0f))
+
+        // Retry with remaining() == 0 must continue draining pendingOutput and NOT trigger 2.0x switch yet.
+        assertFalse(sink.handleBuffer(buf1, 1_000_000L, 1))
+        stream.framesReadValue = stream.writtenFrames
+        val posMidDrain = sink.getCurrentPositionUs(false)
+        assertTrue("Position must not jump backward mid-drain", posMidDrain >= posBeforeSpeedSwitch)
+
+        stream.maxFramesPerWrite = Int.MAX_VALUE
+        assertTrue("Retry should drain remaining pendingOutput and return true", sink.handleBuffer(buf1, 1_000_000L, 1))
+        stream.framesReadValue = stream.writtenFrames
+        val posAfterDrain = sink.getCurrentPositionUs(false)
+        assertTrue("Position must not jump backward after drain", posAfterDrain >= posMidDrain)
+
+        // Next new buffer at 1_100_000L applies the pending 2.0x switch.
+        val buf2 = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 48_000) // 1.0s media
+        feedCompletely(sink, buf2, 1_100_000L)
+        sink.playToEndOfStream()
+
+        var prevPosUs = posAfterDrain
+        var f = stream.framesReadValue
+        while (f <= stream.writtenFrames) {
+            stream.framesReadValue = f
+            val posUs = sink.getCurrentPositionUs(f == stream.writtenFrames)
+            assertTrue("Position jumped backward at f=$f: prev=$prevPosUs curr=$posUs", posUs >= prevPosUs)
+            prevPosUs = posUs
+            f += 1_000L
+        }
+        stream.framesReadValue = stream.writtenFrames
+        val finalPosUs = sink.getCurrentPositionUs(true)
+        assertTrue(
+            "Final media position ($finalPosUs us) should be near 2_100_000 us",
+            abs(finalPosUs - 2_100_000L) < 35_000L
+        )
+        sink.reset()
+    }
+
+    @Test
+    fun consecutiveSpeedSwitchesUnderPartialWritesRemainStrictlyMonotonic() {
+        val sampleRate = 48_000
+        val streams = mutableListOf<FakeOboeStreamHandle>()
+        val sink = createSink(openedStreams = streams)
+        sink.configure(pcmFormat(sampleRate, 2, C.ENCODING_PCM_16BIT), 0, null)
+        sink.play()
+
+        val stream = streams.single()
+        stream.maxFramesPerWrite = 300
+
+        val speeds = listOf(1.0f, 2.0f, 0.5f, 1.5f)
+        val framesPerSegment = 24_000 // 0.5s media each -> total 2.0s media
+        val chunkFrames = 1_200
+        var mediaTimeUs = 0L
+        var lastPosUs = 0L
+
+        for (speed in speeds) {
+            sink.setPlaybackParameters(PlaybackParameters(speed))
+            var remainingFrames = framesPerSegment
+            while (remainingFrames > 0) {
+                val n = minOf(chunkFrames, remainingFrames)
+                val buf = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, n)
+                var guard = 0
+                while (true) {
+                    assertTrue("Stalled feeding buffer", guard++ < 200)
+                    val done = sink.handleBuffer(buf, mediaTimeUs, 1)
+                    stream.framesReadValue = stream.writtenFrames
+                    val posUs = sink.getCurrentPositionUs(false)
+                    assertTrue(
+                        "Position jumped backward at speed=$speed mediaTimeUs=$mediaTimeUs: prev=$lastPosUs curr=$posUs",
+                        posUs >= lastPosUs
+                    )
+                    lastPosUs = posUs
+                    if (done) break
+                }
+                mediaTimeUs += Util.sampleCountToDurationUs(n.toLong(), sampleRate)
+                remainingFrames -= n
+            }
+        }
+
+        stream.maxFramesPerWrite = Int.MAX_VALUE
+        sink.playToEndOfStream()
+        stream.framesReadValue = stream.writtenFrames
+        val finalPosUs = sink.getCurrentPositionUs(true)
+        assertTrue("Final position must remain >= lastPosUs ($lastPosUs)", finalPosUs >= lastPosUs)
+        assertTrue(
+            "Final media position ($finalPosUs us) should be near 2_000_000 us",
+            abs(finalPosUs - 2_000_000L) < 40_000L
+        )
+        sink.reset()
+    }
+
+    @Test
+    fun flushMidPartialWriteAndMidParameterDrainClearsStateForPostSeekPlayback() {
+        val sampleRate = 48_000
+        val streams = mutableListOf<FakeOboeStreamHandle>()
+        val sink = createSink(openedStreams = streams)
+        sink.configure(pcmFormat(sampleRate, 2, C.ENCODING_PCM_16BIT), 0, null)
+        sink.play()
+
+        // Part A: partial write + pending speed change interrupted by flush().
+        streams.last().maxFramesPerWrite = 480
+        val preSeekBuf = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 960)
+        assertFalse(sink.handleBuffer(preSeekBuf, 1_000_000L, 1))
+        sink.setPlaybackParameters(PlaybackParameters(2.0f))
+
+        sink.flush()
+        assertEquals(2, streams.size)
+        assertTrue(streams[0].closed)
+        assertEquals(AudioSink.CURRENT_POSITION_NOT_SET, sink.getCurrentPositionUs(false))
+
+        val postSeekStreamA = streams.last()
+        feedCompletely(sink, generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 48_000), 30_000_000L)
+        sink.playToEndOfStream()
+        assertTrue(sink.isSonicActiveForTest)
+        assertEquals(30_000_000L, sink.getCurrentPositionUs(false))
+        assertTrue(
+            "Post-seek 2.0x output frames (${postSeekStreamA.writtenFrames}) should be near 24_000",
+            abs(postSeekStreamA.writtenFrames - 24_000L) < 1_500L
+        )
+        postSeekStreamA.framesReadValue = postSeekStreamA.writtenFrames
+        assertTrue(abs(sink.getCurrentPositionUs(true) - 31_000_000L) < 25_000L)
+
+        // Part B: flush() interrupting mid-parameter-drain (1.5x -> 2.0x stalled while draining Sonic).
+        sink.flush()
+        sink.setPlaybackParameters(PlaybackParameters(1.5f))
+        sink.flush()
+        feedCompletely(sink, generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 4_800), 0L)
+
+        sink.setPlaybackParameters(PlaybackParameters(2.0f))
+        streams.last().maxFramesPerWrite = 100
+        val stalledNewBuf = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 960)
+        assertFalse(sink.handleBuffer(stalledNewBuf, 100_000L, 1))
+
+        sink.flush()
+        val postSeekStreamB = streams.last()
+        feedCompletely(sink, generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, 48_000), 50_000_000L)
+        sink.playToEndOfStream()
+        assertTrue(sink.isSonicActiveForTest)
+        assertTrue(
+            "Post-seek 2.0x output frames (${postSeekStreamB.writtenFrames}) should be near 24_000 with no pre-seek leftovers",
+            abs(postSeekStreamB.writtenFrames - 24_000L) < 1_500L
+        )
+        postSeekStreamB.framesReadValue = postSeekStreamB.writtenFrames
+        assertTrue(abs(sink.getCurrentPositionUs(true) - 51_000_000L) < 25_000L)
+
+        sink.reset()
     }
 }
