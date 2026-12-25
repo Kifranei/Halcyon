@@ -2,12 +2,15 @@ package com.ella.music.player
 
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioSink
+import java.lang.reflect.Proxy
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -769,5 +772,266 @@ class OboeAudioSinkSpeedTest {
         assertTrue(abs(sink.getCurrentPositionUs(true) - 51_000_000L) < 25_000L)
 
         sink.reset()
+    }
+
+    @Test
+    fun bufferedAaudioSpeedSwitchWindowTracksActivePlayoutSpeedAndExposesClockDrift() {
+        val sampleRate = 48_000
+        val targetBufferFrames = 5_760L // 120 ms AAudio ring buffer ahead of framesRead()
+        val inputChunkFrames = 480 // 10 ms media per input buffer
+        val streams = mutableListOf<FakeOboeStreamHandle>()
+        val sink = createSink(openedStreams = streams)
+        sink.configure(pcmFormat(sampleRate, 2, C.ENCODING_PCM_16BIT), 0, null)
+        sink.play()
+
+        val stream = streams.single()
+        var nextMediaTimeUs = 0L
+        fun topUpBuffer() {
+            while (stream.writtenFrames - stream.framesReadValue < targetBufferFrames) {
+                val buf = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, inputChunkFrames)
+                feedCompletely(sink, buf, nextMediaTimeUs)
+                nextMediaTimeUs += Util.sampleCountToDurationUs(inputChunkFrames.toLong(), sampleRate)
+            }
+        }
+
+        // Pre-fill 120 ms at 1.0x before wall clock t = 0.
+        topUpBuffer()
+        assertEquals(1.0f, sink.playbackParameters.speed, 0.0f)
+        assertEquals(1.0f, sink.activePlayoutSpeed(), 0.0f)
+
+        var nowMs = 0L
+        val probe = AudioClockProbe()
+        val clockSink = ClockAudioSink(sink, probe, clockMs = { nowMs })
+        // Simulate ExoPlayer's playback thread polling ClockAudioSink.getCurrentPositionUs() on each audio tick.
+        fun pollAudioThreadSink(): Long = clockSink.getCurrentPositionUs(false)
+        pollAudioThreadSink()
+
+        val displayClock = PlaybackClock()
+        val mediaItem = MediaItem.Builder().setMediaId("track-1").build()
+        val player = Proxy.newProxyInstance(
+            Player::class.java.classLoader,
+            arrayOf(Player::class.java)
+        ) { _, method, _ ->
+            when (method.name) {
+                "getCurrentPosition" -> {
+                    val posUs = sink.getCurrentPositionUs(false)
+                    if (posUs != AudioSink.CURRENT_POSITION_NOT_SET && posUs != C.TIME_UNSET) {
+                        posUs / 1_000L
+                    } else {
+                        0L
+                    }
+                }
+                "getPlaybackParameters" -> sink.playbackParameters
+                "isPlaying" -> true
+                "getPlayWhenReady" -> true
+                "getPlaybackState" -> Player.STATE_READY
+                "getDuration" -> 300_000L
+                "getCurrentMediaItem" -> mediaItem
+                "addListener", "removeListener" -> null
+                else -> null
+            }
+        } as Player
+
+        var lastPublishedSnapshot: PlaybackClockSnapshot? = null
+        val serviceClock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { probe },
+            outputIdentity = { "oboe" },
+            clockMs = { nowMs },
+            onPublish = { snap ->
+                lastPublishedSnapshot = snap
+                displayClock.update(snap)
+            },
+            checkLooper = false
+        )
+
+        try {
+            // Prime start gate with a few 1.0x ticks before switching speed.
+            var lastPublishMs = 0L
+            var prevSinkPosUs = sink.getCurrentPositionUs(false)
+            var prevDisplayMs = displayClock.position(nowMs) ?: 0L
+            var sinkRegressions = 0
+            var clockRegressions = 0
+
+            val switchSchedule = linkedMapOf(
+                496L to 2.0f,
+                1_488L to 0.5f,
+                2_480L to 1.92f,
+                3_472L to 1.0f
+            )
+
+            data class TransitionStats(
+                val label: String,
+                val switchAtMs: Long,
+                var lagMsToActiveMatch: Long = -1L,
+                var maxOvershootMs: Long = Long.MIN_VALUE,
+                var maxLagMs: Long = Long.MIN_VALUE,
+                var maxClockPullbackMs: Long = 0L
+            )
+
+            val statsList = mutableListOf<TransitionStats>()
+            var currentStats: TransitionStats? = null
+
+            for (step in 1..280) { // 280 * 16 ms = 4,480 ms
+                nowMs = step * 16L
+                stream.framesReadValue += 16L * (sampleRate / 1_000L) // 768 output frames / 16 ms
+                topUpBuffer()
+                val sinkPosUs = pollAudioThreadSink()
+
+                val newSpeed = switchSchedule[nowMs]
+                if (newSpeed != null) {
+                    val prevSpeed = sink.playbackParameters.speed
+                    sink.setPlaybackParameters(PlaybackParameters(newSpeed))
+                    // Feed one buffer so applyPendingPlaybackParameters records the checkpoint at framesSubmitted.
+                    val buf = generateSineBuffer(sampleRate, 2, C.ENCODING_PCM_16BIT, inputChunkFrames)
+                    feedCompletely(sink, buf, nextMediaTimeUs)
+                    nextMediaTimeUs += Util.sampleCountToDurationUs(inputChunkFrames.toLong(), sampleRate)
+
+                    assertEquals(newSpeed, sink.playbackParameters.speed, 0.0f)
+                    // Because ~120 ms of prior PCM is still queued ahead of framesRead(), activePlayoutSpeed
+                    // remains at the old speed right after the switch request.
+                    assertEquals(
+                        "Active playout speed should still be $prevSpeed immediately on switch to $newSpeed",
+                        prevSpeed,
+                        sink.activePlayoutSpeed(),
+                        0.01f
+                    )
+
+                    currentStats = TransitionStats("${prevSpeed}x->${newSpeed}x", nowMs)
+                    statsList += currentStats
+
+                    serviceClock.publish()
+                    lastPublishMs = nowMs
+                } else if (nowMs - lastPublishMs >= 50L) {
+                    serviceClock.publish()
+                    lastPublishMs = nowMs
+                }
+
+                if (sinkPosUs < prevSinkPosUs) sinkRegressions++
+                prevSinkPosUs = sinkPosUs
+
+                val displayMs = displayClock.position(nowMs)!!
+                val pullback = prevDisplayMs - displayMs
+                if (pullback > 0L) {
+                    clockRegressions++
+                    currentStats?.let {
+                        if (pullback > it.maxClockPullbackMs) it.maxClockPullbackMs = pullback
+                    }
+                }
+                prevDisplayMs = displayMs
+
+                val sinkMs = sinkPosUs / 1_000L
+                val activeSpeed = sink.activePlayoutSpeed()
+                val reqSpeed = sink.playbackParameters.speed
+                currentStats?.let { st ->
+                    if (st.lagMsToActiveMatch < 0L && abs(activeSpeed - reqSpeed) < 0.01f) {
+                        st.lagMsToActiveMatch = nowMs - st.switchAtMs
+                    }
+                    val diff = displayMs - sinkMs
+                    if (diff > st.maxOvershootMs) st.maxOvershootMs = diff
+                    if (-diff > st.maxLagMs) st.maxLagMs = -diff
+                }
+            }
+
+            assertTrue("Expected ServicePlaybackClock extrapolation to be active", lastPublishedSnapshot?.canExtrapolate == true)
+            assertEquals("OboeAudioSink.getCurrentPositionUs() must never regress", 0, sinkRegressions)
+            assertEquals("PlaybackClock must not pull back while continuously playing", 0, clockRegressions)
+
+            assertEquals(4, statsList.size)
+            for (st in statsList) {
+                assertTrue(
+                    "Expected ~120ms activePlayoutSpeed lag for ${st.label}, got ${st.lagMsToActiveMatch}ms",
+                    st.lagMsToActiveMatch in 80L..200L
+                )
+                assertTrue(
+                    "Expected lag <= 5ms for ${st.label}, got ${st.maxLagMs}ms",
+                    st.maxLagMs <= 5L
+                )
+                assertTrue(
+                    "Expected overshoot <= 75ms (bounded by 50ms publish cadence) for ${st.label}, got ${st.maxOvershootMs}ms",
+                    st.maxOvershootMs <= 75L
+                )
+            }
+            assertTrue(
+                "Expected 1.0x->2.0x overshoot <= 20ms, got ${statsList[0].maxOvershootMs}ms",
+                statsList[0].maxOvershootMs <= 20L
+            )
+            assertTrue(
+                "Expected 0.5x->1.92x overshoot <= 35ms, got ${statsList[2].maxOvershootMs}ms",
+                statsList[2].maxOvershootMs <= 35L
+            )
+        } finally {
+            serviceClock.release()
+            sink.reset()
+        }
+    }
+
+    @Test
+    fun probeWithoutOboeOrWithInvalidPlayoutSpeedFallsBackToPlayerPlaybackSpeed() {
+        val probe = AudioClockProbe()
+        var nowMs = 1_000L
+        var sinkPosUs = 500_000L
+        val nonOboeSink = Proxy.newProxyInstance(
+            AudioSink::class.java.classLoader,
+            arrayOf(AudioSink::class.java)
+        ) { _, method, _ ->
+            if (method.name == "getCurrentPositionUs") sinkPosUs else null
+        } as AudioSink
+
+        val clockSink = ClockAudioSink(nonOboeSink, probe, clockMs = { nowMs })
+        assertEquals(500_000L, clockSink.getCurrentPositionUs(false))
+        assertEquals(null, probe.sample.activePlayoutSpeed)
+
+        probe.record(nowMs, Float.NaN)
+        assertEquals(null, probe.sample.activePlayoutSpeed)
+        probe.record(nowMs, 0f)
+        assertEquals(null, probe.sample.activePlayoutSpeed)
+        probe.record(nowMs, -1.5f)
+        assertEquals(null, probe.sample.activePlayoutSpeed)
+
+        var requestedSpeed = 1.75f
+        val mediaItem = MediaItem.Builder().setMediaId("track-fallback").build()
+        val player = Proxy.newProxyInstance(
+            Player::class.java.classLoader,
+            arrayOf(Player::class.java)
+        ) { _, method, _ ->
+            when (method.name) {
+                "getCurrentPosition" -> sinkPosUs / 1_000L
+                "getPlaybackParameters" -> PlaybackParameters(requestedSpeed)
+                "isPlaying" -> true
+                "getPlayWhenReady" -> true
+                "getPlaybackState" -> Player.STATE_READY
+                "getDuration" -> 300_000L
+                "getCurrentMediaItem" -> mediaItem
+                "addListener", "removeListener" -> null
+                else -> null
+            }
+        } as Player
+
+        var lastSnap: PlaybackClockSnapshot? = null
+        val serviceClock = ServicePlaybackClock(
+            sessionPlayer = player,
+            probe = { probe },
+            outputIdentity = { "audiotrack" },
+            clockMs = { nowMs },
+            onPublish = { lastSnap = it },
+            checkLooper = false
+        )
+        try {
+            nowMs += 30L
+            sinkPosUs += 52_500L
+            clockSink.getCurrentPositionUs(false)
+            serviceClock.publish()
+            assertEquals(1.75f, lastSnap?.speed ?: 0f, 0.0f)
+
+            requestedSpeed = 0.8f
+            nowMs += 30L
+            sinkPosUs += 24_000L
+            probe.record(nowMs, Float.POSITIVE_INFINITY)
+            serviceClock.publish()
+            assertEquals(0.8f, lastSnap?.speed ?: 0f, 0.0f)
+        } finally {
+            serviceClock.release()
+        }
     }
 }

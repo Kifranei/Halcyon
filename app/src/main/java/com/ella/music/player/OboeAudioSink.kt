@@ -238,6 +238,22 @@ class OboeAudioSink internal constructor(
 
     override fun getPlaybackParameters(): PlaybackParameters = playbackParameters
 
+    /**
+     * Returns the playback speed of the PCM segment currently playing out at `oboe.framesRead()`.
+     * Unlike [getPlaybackParameters], which must return the requested parameters per Media3's
+     * [AudioSink] contract, this reflects queued-buffer lag until buffered frames drain past the
+     * speed-change checkpoint.
+     */
+    internal fun activePlayoutSpeed(): Float {
+        val output = oboe
+        val base = activeCheckpoint
+        if (output == null || base == null || startMediaTimeUs == C.TIME_UNSET) {
+            return appliedPlaybackParameters.speed
+        }
+        val current = advanceActiveCheckpoint(output.framesRead().coerceAtLeast(0L)) ?: base
+        return current.playbackParameters.speed
+    }
+
     override fun setSkipSilenceEnabled(skipSilenceEnabled: Boolean) {
         this.skipSilenceEnabled = skipSilenceEnabled
     }
@@ -271,10 +287,7 @@ class OboeAudioSink internal constructor(
             return AudioSink.CURRENT_POSITION_NOT_SET
         }
         val framesRead = output.framesRead().coerceAtLeast(0L)
-        while (checkpoints.isNotEmpty() && framesRead >= checkpoints.first().playoutPositionFrames) {
-            activeCheckpoint = checkpoints.removeFirst()
-        }
-        val current = activeCheckpoint ?: baseCheckpoint
+        val current = advanceActiveCheckpoint(framesRead) ?: baseCheckpoint
         val playoutFramesDelta = (framesRead - current.playoutPositionFrames).coerceAtLeast(0L)
         val playoutDurationUs = Util.sampleCountToDurationUs(playoutFramesDelta, outputSampleRate)
         val mediaDeltaUs = Util.getMediaDurationForPlayoutDuration(
@@ -650,6 +663,13 @@ class OboeAudioSink internal constructor(
         C.ENCODING_PCM_24BIT -> 3
         C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
         else -> 2
+    }
+
+    private fun advanceActiveCheckpoint(framesRead: Long): MediaPositionCheckpoint? {
+        while (checkpoints.isNotEmpty() && framesRead >= checkpoints.first().playoutPositionFrames) {
+            activeCheckpoint = checkpoints.removeFirst()
+        }
+        return activeCheckpoint
     }
 
     private data class MediaPositionCheckpoint(

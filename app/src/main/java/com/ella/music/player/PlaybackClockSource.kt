@@ -15,21 +15,38 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** The probe carries no media position: sink microseconds are not necessarily item time. */
 internal class AudioClockProbe {
-    data class Sample(val sequence: Long, val elapsedMs: Long, val generation: Long = 0)
+    data class Sample(
+        val sequence: Long,
+        val elapsedMs: Long,
+        val generation: Long = 0,
+        val activePlayoutSpeed: Float? = null
+    )
     private val sequence = AtomicLong()
     private val generation = AtomicLong()
     @Volatile var sample = Sample(0, 0); private set
-    fun record(nowMs: Long) { sample = Sample(sequence.incrementAndGet(), nowMs, generation.get()) }
+    fun record(nowMs: Long, activePlayoutSpeed: Float? = null) {
+        val validSpeed = activePlayoutSpeed?.takeIf { it > 0f && it.isFinite() }
+        sample = Sample(sequence.incrementAndGet(), nowMs, generation.get(), validSpeed)
+    }
     fun invalidate() { sample = Sample(sequence.get(), 0, generation.incrementAndGet()) }
 }
 
 @UnstableApi
-internal class ClockAudioSink(sink: AudioSink, private val probe: AudioClockProbe) : ForwardingAudioSink(sink) {
+internal class ClockAudioSink(
+    private val delegate: AudioSink,
+    private val probe: AudioClockProbe,
+    private val clockMs: () -> Long = { SystemClock.elapsedRealtime() }
+) : ForwardingAudioSink(delegate) {
     override fun flush() { super.flush(); probe.invalidate() }
     override fun reset() { super.reset(); probe.invalidate() }
     override fun handleDiscontinuity() { super.handleDiscontinuity(); probe.invalidate() }
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long = super.getCurrentPositionUs(sourceEnded).also {
-        if (it != AudioSink.CURRENT_POSITION_NOT_SET && it != C.TIME_UNSET) probe.record(SystemClock.elapsedRealtime())
+        if (it != AudioSink.CURRENT_POSITION_NOT_SET && it != C.TIME_UNSET) {
+            val activeSpeed = (delegate as? OboeAudioSink)
+                ?.activePlayoutSpeed()
+                ?.takeIf { speed -> speed > 0f && speed.isFinite() }
+            probe.record(clockMs(), activeSpeed)
+        }
     }
 }
 
@@ -286,7 +303,10 @@ internal class ServicePlaybackClock(
             paired && (it.sequence > minimumSequence || it.generation > minimumGeneration)
         }
         val sinkAge = freshSample?.let { (now - it.elapsedMs).coerceAtLeast(0L) }
-        val state = Triple(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, player.playbackParameters.speed)
+        val effectiveSpeed = freshSample?.activePlayoutSpeed
+            ?.takeIf { it > 0f && it.isFinite() }
+            ?: player.playbackParameters.speed
+        val state = Triple(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, effectiveSpeed)
         val playing = state.first
         val buffering = state.second
         val trusted = directFollow || (sinkAge != null && sinkAge <= PlaybackClock.MAX_EXTRAPOLATION_MS)
