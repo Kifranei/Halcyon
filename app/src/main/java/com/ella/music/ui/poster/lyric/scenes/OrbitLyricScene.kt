@@ -5,9 +5,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +52,7 @@ import com.ella.music.ui.poster.lyric.core.posterEffectiveOpacity
 import com.ella.music.ui.poster.lyric.core.posterHorizontalCameraOffset
 import com.ella.music.ui.poster.lyric.core.smoothStep
 import com.ella.music.ui.poster.lyric.hud.PosterBottomCompanionHud
+import com.ella.music.ui.poster.lyric.hud.PosterTopOverlapHud
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -81,7 +80,7 @@ private data class OrbitWordLineKey(
 )
 
 private val ORBIT_STAGE_INSETS = PosterStageInsets(
-    topFraction = 0.08f,
+    topFraction = 0.06f,
     bottomFraction = 0.09f,
     horizontalFraction = 0.08f
 )
@@ -89,28 +88,17 @@ private val ORBIT_STAGE_INSETS = PosterStageInsets(
 private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
     start + (stop - start) * fraction
 
-private fun horizontalOverlapFactor(
-    x1: Float,
-    halfW1: Float,
-    x2: Float,
-    halfW2: Float,
-    padX: Float
-): Float {
-    val gap = maxOf((x1 - halfW1) - (x2 + halfW2), (x2 - halfW2) - (x1 + halfW1))
-    val ramp = (padX * 2f).coerceAtLeast(1f)
-    return smoothStep(((ramp - gap) / ramp).coerceIn(0f, 1f))
-}
-
 /**
  * Computes continuous, deterministic, jump-free elliptical placement for Orbit slots.
- * Every geometric property is a continuous function of `slotDelta = slotIndex - animatedFocusPos`
- * (never branching on `slot.isFocus`) so frame-0 focus transitions exhibit zero position/scale jump.
+ * Every geometric property is a continuous, strictly monotonic function of
+ * `slotDelta = slotIndex - animatedFocusPos` so transitions across `0f -> 1f`
+ * exhibit zero midpoint swap and zero position/scale jump.
  */
 internal fun computeOrbitLayout(
     slots: List<Pair<PosterTrackSlot, PosterWordLine>>,
     animatedFocusPos: Float,
-    overlappingPrimaryIndices: Set<Int>,
-    overlapPush: Float,
+    overlappingPrimaryIndices: Set<Int> = emptySet(),
+    overlapPush: Float = 0f,
     canvasWidth: Float,
     canvasHeight: Float,
     fontPx: Float
@@ -118,39 +106,31 @@ internal fun computeOrbitLayout(
     if (slots.isEmpty() || canvasWidth <= 0f || canvasHeight <= 0f) return emptyList()
 
     val centerX = canvasWidth * 0.5f
-    val centerY = canvasHeight * 0.50f
     val rx = canvasWidth * 0.34f
-    val ry = canvasHeight * 0.30f
-    val tilt = -6f * PI.toFloat() / 180f
-    val cosTilt = cos(tilt)
-    val sinTilt = sin(tilt)
-    val slotStep = 0.86f
+    val slotStep = 0.82f
 
     val edgeMargin = canvasWidth * 0.04f
     val maxOnScreenW = (canvasWidth - edgeMargin * 2f).coerceAtLeast(1f)
     val focusViewportW = minOf(canvasWidth * 0.86f, maxOnScreenW)
-    val overlapViewportW = minOf(canvasWidth * 0.80f, maxOnScreenW)
     val decorViewportW = minOf(canvasWidth * 0.44f, maxOnScreenW)
 
-    val safeTopMargin = canvasHeight * 0.08f
-    val safeBottomMargin = canvasHeight * 0.86f
-    val padX = fontPx * 0.18f
+    val safeTop = canvasHeight * 0.13f
+    val safeBottom = canvasHeight * 0.85f
+    val bandHeight = (safeBottom - safeTop).coerceAtLeast(1f)
+    val bandCenterY = (safeTop + safeBottom) * 0.5f
     val padY = fontPx * 0.14f
-    val clampedOverlapPush = overlapPush.coerceIn(0f, 1f)
 
     data class RawOrbitCandidate(
         val slot: PosterTrackSlot,
         val wordLine: PosterWordLine,
         val slotDelta: Float,
         val x: Float,
-        val rawY: Float,
         val rawScale: Float,
         val effectiveScale: Float,
-        val alpha: Float,
+        val baseAlpha: Float,
         val depth: Float,
         val viewportWidthPx: Float,
         val focusWeight: Float,
-        val overlapWeight: Float,
         val halfW: Float,
         val halfUp: Float,
         val halfDown: Float
@@ -161,21 +141,13 @@ internal fun computeOrbitLayout(
         val theta = slotDelta * slotStep
         val depth = ((cos(theta) + 1f) * 0.5f).coerceIn(0f, 1f)
         val focusWeight = smoothStep((1f - abs(slotDelta)).coerceIn(0f, 1f))
-        val overlapWeight = if (slot.displayLineIndex in overlappingPrimaryIndices) 1f else 0f
         val depthFade = smoothStep(((depth - 0.08f) / 0.14f).coerceIn(0f, 1f))
-        if (depthFade <= 0.001f && focusWeight <= 0.001f && overlapWeight <= 0.001f) {
+        if (depthFade <= 0.001f && focusWeight <= 0.001f) {
             return@mapNotNull null
         }
 
-        val ex = sin(theta) * rx
-        val ey = -cos(theta) * ry
-        val rawX = centerX + ex * cosTilt - ey * sinTilt
-        val rawY = centerY + ex * sinTilt + ey * cosTilt + ry * 0.50f
-
-        var targetViewportW = lerpFloat(decorViewportW, focusViewportW, focusWeight)
-        if (overlapWeight > 0f) {
-            targetViewportW = maxOf(targetViewportW, lerpFloat(decorViewportW, overlapViewportW, overlapWeight))
-        }
+        val rawX = centerX + sin(theta) * rx
+        val targetViewportW = lerpFloat(decorViewportW, focusViewportW, focusWeight)
 
         val baseScale = 0.42f + depth * 0.40f
         val rawScale = baseScale * (1f + 0.22f * focusWeight)
@@ -201,151 +173,75 @@ internal fun computeOrbitLayout(
         val halfDown = (bottomLocal * effectiveScale).coerceAtLeast(1f)
 
         val focusFactor = (1f - abs(theta) / (slotStep * 1.4f)).coerceIn(0f, 1f)
-        val bgAlpha = (0.12f + depth * 0.52f) * (0.5f + focusFactor * 0.5f) * depthFade
-        val overlapAlpha = bgAlpha + (0.88f - bgAlpha) * overlapWeight
-        val alpha = maxOf(overlapAlpha, bgAlpha + (1f - bgAlpha) * focusWeight).coerceIn(0f, 1f)
+        val baseAlpha = (0.12f + depth * 0.52f) * (0.5f + focusFactor * 0.5f) * depthFade
 
         RawOrbitCandidate(
             slot = slot,
             wordLine = wordLine,
             slotDelta = slotDelta,
             x = clampedX,
-            rawY = rawY,
             rawScale = rawScale,
             effectiveScale = effectiveScale,
-            alpha = alpha,
+            baseAlpha = baseAlpha,
             depth = depth,
             viewportWidthPx = targetViewportW,
             focusWeight = focusWeight,
-            overlapWeight = overlapWeight,
             halfW = halfW,
             halfUp = halfUp,
             halfDown = halfDown
         )
-    }
+    }.sortedBy { it.slot.slotIndex }
 
     if (candidates.isEmpty()) return emptyList()
 
-    val anchor = candidates.maxWithOrNull(
-        compareBy<RawOrbitCandidate> { it.focusWeight }
-            .thenByDescending { -abs(it.slotDelta) }
-    ) ?: return emptyList()
+    var maxPairHalfSum = 0f
+    for (i in 0 until candidates.lastIndex) {
+        val a = candidates[i]
+        val b = candidates[i + 1]
+        val slotSpan = (b.slot.slotIndex - a.slot.slotIndex).coerceAtLeast(1)
+        val requiredPerSlot = (a.halfDown + b.halfUp) / slotSpan.toFloat()
+        if (requiredPerSlot > maxPairHalfSum) {
+            maxPairHalfSum = requiredPerSlot
+        }
+    }
+    val stepY = maxOf(bandHeight * 0.21f, maxPairHalfSum + padY)
+    val bottomSafeSpan = (canvasHeight - safeBottom).coerceAtLeast(1f)
 
-    val placed = ArrayList<OrbitSlotPlacement>(candidates.size)
+    val placed = candidates.mapNotNull { cand ->
+        val y = bandCenterY + cand.slotDelta * stepY
+        val top = y - cand.halfUp
+        val bottom = y + cand.halfDown
+        val isDecorative = abs(cand.slotDelta) > 1.05f
+        if (isDecorative && (top < 0f || bottom > canvasHeight)) {
+            return@mapNotNull null
+        }
 
-    fun placeCandidate(cand: RawOrbitCandidate, y: Float): OrbitSlotPlacement {
-        val rect = RectF(
-            cand.x - cand.halfW,
-            y - cand.halfUp,
-            cand.x + cand.halfW,
-            y + cand.halfDown
-        )
-        return OrbitSlotPlacement(
+        val decorBlend = smoothStep(((abs(cand.slotDelta) - 1.05f) / 0.25f).coerceIn(0f, 1f))
+        val topFade = smoothStep((top / safeTop.coerceAtLeast(1f)).coerceIn(0f, 1f))
+        val bottomFade = smoothStep(((canvasHeight - bottom) / bottomSafeSpan).coerceIn(0f, 1f))
+        val edgeFade = lerpFloat(1f, minOf(topFade, bottomFade), decorBlend)
+        val dimmedBgAlpha = cand.baseAlpha * edgeFade
+        val alpha = (dimmedBgAlpha + (1f - dimmedBgAlpha) * cand.focusWeight).coerceIn(0f, 1f)
+
+        OrbitSlotPlacement(
             slot = cand.slot,
             wordLine = cand.wordLine,
             x = cand.x,
             y = y,
             scale = cand.rawScale,
             effectiveScale = cand.effectiveScale,
-            alpha = cand.alpha,
+            alpha = alpha,
             depth = cand.depth,
             viewportWidthPx = cand.viewportWidthPx,
             focusWeight = cand.focusWeight,
-            overlapWeight = cand.overlapWeight,
-            rect = rect
+            overlapWeight = 0f,
+            rect = RectF(
+                cand.x - cand.halfW,
+                top,
+                cand.x + cand.halfW,
+                bottom
+            )
         )
-    }
-
-    val anchorMinY = safeTopMargin + anchor.halfUp
-    val anchorMaxY = (safeBottomMargin - anchor.halfDown).coerceAtLeast(anchorMinY)
-    val anchorY = anchor.rawY.coerceIn(anchorMinY, anchorMaxY)
-    val anchorPlacement = placeCandidate(anchor, anchorY)
-    placed += anchorPlacement
-
-    // Deterministic ring ordering by distance from focus (closest neighbors first; -delta before +delta).
-    val remaining = candidates
-        .filter { it !== anchor }
-        .sortedWith(
-            compareBy<RawOrbitCandidate> { abs(it.slotDelta) }
-                .thenBy { it.slotDelta }
-        )
-
-    for (cand in remaining) {
-        val isActiveSlot = cand.focusWeight > 0.02f || cand.overlapWeight > 0.02f
-        val minY = safeTopMargin + cand.halfUp
-        val maxY = safeBottomMargin - cand.halfDown
-        if (minY > maxY) {
-            if (isActiveSlot) {
-                val clampedCenterY = ((minY + maxY) * 0.5f).coerceIn(
-                    cand.halfUp,
-                    (canvasHeight - cand.halfDown).coerceAtLeast(cand.halfUp)
-                )
-                placed += placeCandidate(cand, clampedCenterY)
-            }
-            continue
-        }
-
-        var minClearY = maxOf(cand.rawY, minY)
-        for (other in placed) {
-            val otherHalfW = other.rect.width() * 0.5f
-            val hOverlap = horizontalOverlapFactor(cand.x, cand.halfW, other.x, otherHalfW, padX)
-            val isOverlapPushTarget =
-                cand.slotDelta > 0f && other.overlapWeight > 0f && (other.slot.slotIndex - animatedFocusPos) < 0f
-            val clearFactor = if (isOverlapPushTarget) {
-                maxOf(hOverlap, other.overlapWeight * clampedOverlapPush)
-            } else {
-                hOverlap
-            }
-            if (clearFactor > 0.001f) {
-                val reqY = other.rect.bottom + padY + cand.halfUp
-                val blendedReqY = cand.rawY + (reqY - cand.rawY) * clearFactor
-                minClearY = maxOf(minClearY, blendedReqY)
-            }
-        }
-
-        if (minClearY > maxY + 0.5f && !isActiveSlot) {
-            continue
-        }
-        val finalY = minClearY.coerceIn(minY, maxY)
-        val candidatePlacement = placeCandidate(cand, finalY)
-        val intersectsExisting = { p: OrbitSlotPlacement ->
-            placed.any { RectF.intersects(p.rect, it.rect) }
-        }
-        if (!intersectsExisting(candidatePlacement)) {
-            placed += candidatePlacement
-        } else if (isActiveSlot) {
-            val horizontalOverlaps = placed.filter {
-                it.rect.left < cand.x + cand.halfW && cand.x - cand.halfW < it.rect.right
-            }
-            val paddedCandidates = buildList {
-                add(finalY)
-                add(minY)
-                add(maxY)
-                for (other in horizontalOverlaps) {
-                    add(other.rect.bottom + padY + cand.halfUp)
-                    add(other.rect.top - padY - cand.halfDown)
-                }
-            }
-                .map { it.coerceIn(minY, maxY) }
-                .distinct()
-                .sortedBy { abs(it - finalY) }
-
-            val tightCandidates = buildList {
-                for (other in horizontalOverlaps) {
-                    add(other.rect.bottom + cand.halfUp)
-                    add(other.rect.top - cand.halfDown)
-                }
-            }
-                .map { it.coerceIn(minY, maxY) }
-                .distinct()
-                .sortedBy { abs(it - finalY) }
-
-            val nonOverlapping = (paddedCandidates.asSequence() + tightCandidates.asSequence())
-                .map { placeCandidate(cand, it) }
-                .firstOrNull { !intersectsExisting(it) }
-
-            placed += nonOverlapping ?: candidatePlacement
-        }
     }
 
     return placed.sortedBy { it.depth }
@@ -391,12 +287,6 @@ internal fun OrbitLyricScene(
     }
 
     val queueState by state.queueState
-    val hasOverlappingPrimary = queueState.overlappingPrimaryIndices.isNotEmpty()
-    val overlapPush by animateFloatAsState(
-        targetValue = if (hasOverlappingPrimary) 1f else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "orbitOverlapPush"
-    )
 
     val wordLineCache = remember(
         state.lyrics,
@@ -456,13 +346,12 @@ internal fun OrbitLyricScene(
         )
     }
 
-    val illumination = state.focusIllumination.value
-
     Box(modifier.fillMaxSize().onSizeChanged { viewport = it }) {
         Canvas(Modifier.fillMaxSize().testTag("theater-current-lyric")) {
             val w = size.width
             val h = size.height
             val ambientSec = state.ambientSeconds.value
+            val illumination = state.focusIllumination.value
 
             drawRect(Color(0xFF060709))
             val rx = w * 0.34f
@@ -512,8 +401,6 @@ internal fun OrbitLyricScene(
                 val placements = computeOrbitLayout(
                     slots = windowWordLines,
                     animatedFocusPos = animatedFocusPos.value,
-                    overlappingPrimaryIndices = queueState.overlappingPrimaryIndices,
-                    overlapPush = overlapPush,
                     canvasWidth = w,
                     canvasHeight = h,
                     fontPx = fontPx
@@ -548,10 +435,7 @@ internal fun OrbitLyricScene(
                     val baseOpacity = placement.alpha
                     val slotOpacity = baseOpacity +
                         (posterEffectiveOpacity(baseOpacity, illumination) - baseOpacity) * placement.focusWeight
-                    val glowPx = maxOf(
-                        posterEffectiveGlow(fontPx * 0.10f * placement.focusWeight, illumination),
-                        fontPx * 0.06f * placement.overlapWeight
-                    )
+                    val glowPx = posterEffectiveGlow(fontPx * 0.10f * placement.focusWeight, illumination)
                     val unlit = 0.42f + 0.03f * placement.focusWeight
                     val drawStartX = -localViewportW * 0.5f + cameraX
 
@@ -590,6 +474,16 @@ internal fun OrbitLyricScene(
             }
         }
 
+        PosterTopOverlapHud(
+            lyrics = state.lyrics,
+            secondaryIndex = queueState.secondaryTopIndex,
+            stageInsets = ORBIT_STAGE_INSETS,
+            position = state.position,
+            fontFamily = config.fontFamily,
+            fontScale = config.fontScale,
+            fauxWordTimingEnabled = config.fauxWordTimingEnabled
+        )
+
         if (state.lyrics.isNotEmpty() && focusEntry != null) {
             val activeLine = state.lyrics.getOrNull(state.safeFocusIndex)
             PosterBottomCompanionHud(
@@ -599,7 +493,7 @@ internal fun OrbitLyricScene(
                 showTranslation = config.showTranslation,
                 stageInsets = ORBIT_STAGE_INSETS,
                 position = state.position,
-                illumination = illumination,
+                companionAlpha = state.companionAlpha,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
                 fontScale = config.fontScale

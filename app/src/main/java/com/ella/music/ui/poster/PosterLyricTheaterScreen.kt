@@ -60,7 +60,6 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
     )
     val song by playerViewModel.currentSong.collectAsState()
     val lyrics by playerViewModel.lyrics.collectAsState()
-    val index by playerViewModel.currentLyricIndex.collectAsState()
     val sampled by playerViewModel.currentPosition.collectAsState()
     val playing by playerViewModel.isPlaying.collectAsState()
     val translation by playerViewModel.showLyricTranslation.collectAsState()
@@ -116,7 +115,7 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
         PosterLyricScene(
             style = style,
             lyrics = lyrics,
-            fallbackIndex = index,
+            fallbackIndex = -1,
             position = position,
             time = time,
             fallbackTitle = song?.title.orEmpty(),

@@ -13,6 +13,7 @@ import com.ella.music.data.lyrics.timeline.LyricTimeline
 import com.ella.music.data.lyrics.timeline.LyricTimelines
 import com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.earliestStartMs
 import com.ella.music.ui.player.AppleMusicInterlude
 import com.ella.music.ui.player.LyricDisplayIndex
 import com.ella.music.ui.player.LyricDisplayResolver
@@ -27,8 +28,84 @@ internal data class PosterQueueAndOverlap(
     val focusQueuePosition: Int,
     val overlappingPrimaryIndices: Set<Int>,
     val previousOverlappingPrimaryIndex: Int?,
-    val isFocusIlluminated: Boolean = false
+    val isFocusIlluminated: Boolean = false,
+    val secondaryTopIndex: Int? = previousOverlappingPrimaryIndex,
+    val isCompanionVisible: Boolean = isFocusIlluminated,
+    val isInOutro: Boolean = false
 )
+
+internal class PosterSingleTrackTimeline(
+    lines: List<LyricLine>,
+    val displayIndex: LyricDisplayIndex,
+    val timeline: LyricTimeline
+) {
+    private data class PrimaryStartEvent(
+        val startMs: Long,
+        val index: Int
+    )
+
+    private val boundaries: LongArray
+    private val monotoneFocusByBoundary: IntArray
+
+    init {
+        val candidates = ArrayList<PrimaryStartEvent>(lines.size)
+        var hasPrimary = false
+        for (i in lines.indices) {
+            val line = lines[i]
+            if (!line.isOpeningMetadata && line.hasTiming && line.text.isNotBlank() && !line.isBackground) {
+                hasPrimary = true
+                candidates += PrimaryStartEvent(line.earliestStartMs(), i)
+            }
+        }
+        if (!hasPrimary) {
+            for (i in lines.indices) {
+                val line = lines[i]
+                if (!line.isOpeningMetadata && line.hasTiming && line.text.isNotBlank()) {
+                    candidates += PrimaryStartEvent(line.earliestStartMs(), i)
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            boundaries = LongArray(0)
+            monotoneFocusByBoundary = IntArray(0)
+        } else {
+            candidates.sortWith(compareBy<PrimaryStartEvent> { it.startMs }.thenBy { it.index })
+            val timeList = ArrayList<Long>(candidates.size)
+            val focusList = ArrayList<Int>(candidates.size)
+            var cursor = 0
+            var lastPrimaryFocus = -1
+            while (cursor < candidates.size) {
+                val startMs = candidates[cursor].startMs
+                var maxIdxAtTime = candidates[cursor].index
+                cursor++
+                while (cursor < candidates.size && candidates[cursor].startMs == startMs) {
+                    if (candidates[cursor].index > maxIdxAtTime) {
+                        maxIdxAtTime = candidates[cursor].index
+                    }
+                    cursor++
+                }
+                lastPrimaryFocus = maxOf(lastPrimaryFocus, maxIdxAtTime)
+                timeList += startMs
+                focusList += lastPrimaryFocus
+            }
+            boundaries = timeList.toLongArray()
+            monotoneFocusByBoundary = focusList.toIntArray()
+        }
+    }
+
+    val hasTimedBoundaries: Boolean
+        get() = boundaries.isNotEmpty()
+
+    fun monotonePrimaryFocusAt(positionMs: Long): Int {
+        if (boundaries.isEmpty()) return -1
+        val found = boundaries.binarySearch(positionMs)
+        val idx = if (found >= 0) found else -found - 2
+        return if (idx >= 0) monotoneFocusByBoundary[idx] else -1
+    }
+
+    fun hasLaterPrimaryAfter(positionMs: Long): Boolean =
+        boundaries.isNotEmpty() && positionMs < boundaries.last()
+}
 
 internal data class PosterTrackQueue(
     val queueIndices: List<Int>,
@@ -55,29 +132,18 @@ internal data class PosterTrackQueue(
             if (lines.isEmpty()) {
                 return PosterTrackQueue(emptyList(), IntArray(0))
             }
-            val attachedBackgrounds = HashSet<Int>()
-            val primaryByBackground = HashMap<Int, Int>()
-            displayIndex.groups.forEach { group ->
-                val primary = group.primaryIndex
-                if (primary != null) {
-                    group.backgroundIndices.forEach { bgIdx ->
-                        attachedBackgrounds += bgIdx
-                        primaryByBackground[bgIdx] = primary
-                    }
-                }
-            }
-            val queueIndices = lines.indices.filter { idx ->
+            val primaryIndices = lines.indices.filter { idx ->
                 val line = lines[idx]
-                !line.isOpeningMetadata && (!line.isBackground || idx !in attachedBackgrounds)
+                !line.isOpeningMetadata && !line.isBackground
+            }
+            val queueIndices = if (primaryIndices.isNotEmpty()) {
+                primaryIndices
+            } else {
+                lines.indices.filter { idx -> !lines[idx].isOpeningMetadata }
             }
             val slotByLineIndex = IntArray(lines.size) { -1 }
             for ((slot, lineIdx) in queueIndices.withIndex()) {
                 slotByLineIndex[lineIdx] = slot
-            }
-            for ((bgIdx, primaryIdx) in primaryByBackground) {
-                if (bgIdx in slotByLineIndex.indices && primaryIdx in slotByLineIndex.indices) {
-                    slotByLineIndex[bgIdx] = slotByLineIndex[primaryIdx]
-                }
             }
             return PosterTrackQueue(
                 queueIndices = queueIndices,
@@ -127,6 +193,7 @@ internal fun buildPosterTrackWindow(
 internal fun resolvePosterQueueAndOverlap(
     lines: List<LyricLine>,
     trackQueue: PosterTrackQueue,
+    singleTrackTimeline: PosterSingleTrackTimeline,
     displayIndex: LyricDisplayIndex,
     timeline: LyricTimeline,
     positionMs: Long
@@ -144,12 +211,29 @@ internal fun resolvePosterQueueAndOverlap(
             focusQueuePosition = -1,
             overlappingPrimaryIndices = emptySet(),
             previousOverlappingPrimaryIndex = null,
-            isFocusIlluminated = false
+            isFocusIlluminated = false,
+            secondaryTopIndex = null,
+            isCompanionVisible = false,
+            isInOutro = false
         )
     }
 
-    val focusIndex = displayState.displayFocusIndex
+    val monotoneFocus = singleTrackTimeline.monotonePrimaryFocusAt(positionMs)
+    val focusIndex = when {
+        monotoneFocus >= 0 -> monotoneFocus
+        displayIndex.isPlainTextFallback -> displayState.displayFocusIndex
+        displayState.displayFocusIndex in lines.indices &&
+            lines[displayState.displayFocusIndex].isOpeningMetadata -> displayState.displayFocusIndex
+        else -> -1
+    }
     val isFocusIlluminated = focusIndex >= 0 && focusIndex in displayState.illuminatedIndices
+    val isCompanionVisible = isFocusIlluminated || displayIndex.isPlainTextFallback
+    val isInOutro = focusIndex >= 0 &&
+        !isFocusIlluminated &&
+        displayState.activeInterlude == null &&
+        singleTrackTimeline.hasTimedBoundaries &&
+        !singleTrackTimeline.hasLaterPrimaryAfter(positionMs)
+
     val queueIndices = trackQueue.queueIndices
     var focusQueuePos = trackQueue.slotFor(focusIndex)
     if (focusQueuePos < 0 && focusIndex in lines.indices && !lines[focusIndex].isOpeningMetadata) {
@@ -174,32 +258,39 @@ internal fun resolvePosterQueueAndOverlap(
 
     val singing = displayState.timelineFrame.singing
     val overlappingPrimaryIndices: Set<Int>
-    val previousOverlapping: Int?
+    val secondaryTopIndex: Int?
     if (singing.isEmpty() || (singing.size == 1 && singing.first() == focusIndex)) {
         overlappingPrimaryIndices = emptySet()
-        previousOverlapping = null
+        secondaryTopIndex = null
     } else {
         var set: MutableSet<Int>? = null
-        var maxBefore = -1
-        var maxAny = -1
+        var bestSecondary = -1
+        var bestStart = Long.MIN_VALUE
+        var bestIsBg = false
         for (idx in singing) {
-            if (idx != focusIndex &&
-                idx in lines.indices &&
-                !lines[idx].isBackground &&
-                !lines[idx].isOpeningMetadata
-            ) {
+            if (idx == focusIndex || idx !in lines.indices) continue
+            val line = lines[idx]
+            if (line.isOpeningMetadata) continue
+            if (!line.isBackground) {
                 if (set == null) set = HashSet(4)
                 set.add(idx)
-                if (idx < focusIndex && idx > maxBefore) maxBefore = idx
-                if (idx > maxAny) maxAny = idx
+            }
+            val startMs = line.earliestStartMs()
+            val isBg = line.isBackground
+            val better = bestSecondary < 0 ||
+                startMs > bestStart ||
+                (startMs == bestStart && (
+                    (isBg && !bestIsBg) ||
+                        (isBg == bestIsBg && idx > bestSecondary)
+                    ))
+            if (better) {
+                bestSecondary = idx
+                bestStart = startMs
+                bestIsBg = isBg
             }
         }
         overlappingPrimaryIndices = set ?: emptySet()
-        previousOverlapping = when {
-            maxBefore >= 0 -> maxBefore
-            maxAny >= 0 -> maxAny
-            else -> null
-        }
+        secondaryTopIndex = if (bestSecondary >= 0) bestSecondary else null
     }
 
     return PosterQueueAndOverlap(
@@ -208,10 +299,28 @@ internal fun resolvePosterQueueAndOverlap(
         queueIndices = queueIndices,
         focusQueuePosition = focusQueuePos,
         overlappingPrimaryIndices = overlappingPrimaryIndices,
-        previousOverlappingPrimaryIndex = previousOverlapping,
-        isFocusIlluminated = isFocusIlluminated
+        previousOverlappingPrimaryIndex = secondaryTopIndex,
+        isFocusIlluminated = isFocusIlluminated,
+        secondaryTopIndex = secondaryTopIndex,
+        isCompanionVisible = isCompanionVisible,
+        isInOutro = isInOutro
     )
 }
+
+internal fun resolvePosterQueueAndOverlap(
+    lines: List<LyricLine>,
+    trackQueue: PosterTrackQueue,
+    displayIndex: LyricDisplayIndex,
+    timeline: LyricTimeline,
+    positionMs: Long
+): PosterQueueAndOverlap = resolvePosterQueueAndOverlap(
+    lines = lines,
+    trackQueue = trackQueue,
+    singleTrackTimeline = PosterSingleTrackTimeline(lines, displayIndex, timeline),
+    displayIndex = displayIndex,
+    timeline = timeline,
+    positionMs = positionMs
+)
 
 internal fun resolvePosterQueueAndOverlap(
     lines: List<LyricLine>,
@@ -220,9 +329,11 @@ internal fun resolvePosterQueueAndOverlap(
     positionMs: Long
 ): PosterQueueAndOverlap {
     val trackQueue = PosterTrackQueue.from(lines, displayIndex)
+    val singleTrackTimeline = PosterSingleTrackTimeline(lines, displayIndex, timeline)
     return resolvePosterQueueAndOverlap(
         lines = lines,
         trackQueue = trackQueue,
+        singleTrackTimeline = singleTrackTimeline,
         displayIndex = displayIndex,
         timeline = timeline,
         positionMs = positionMs
@@ -239,9 +350,11 @@ internal fun resolvePosterQueueAndOverlap(
     val timeline = LyricTimelines.get(lines, holdPolicy = policy)
     val displayIndex = LyricDisplayIndex.from(lines, interludes = interludes)
     val trackQueue = PosterTrackQueue.from(lines, displayIndex)
+    val singleTrackTimeline = PosterSingleTrackTimeline(lines, displayIndex, timeline)
     return resolvePosterQueueAndOverlap(
         lines = lines,
         trackQueue = trackQueue,
+        singleTrackTimeline = singleTrackTimeline,
         displayIndex = displayIndex,
         timeline = timeline,
         positionMs = positionMs
@@ -261,9 +374,11 @@ internal class PosterLyricState(
     val trackQueue: PosterTrackQueue,
     val queueState: State<PosterQueueAndOverlap>,
     val safeFocusIndex: Int,
+    val flowFocusIndex: Int,
     val focusSlotIndex: Int,
     val isFocusIlluminated: Boolean,
     val focusIllumination: State<Float>,
+    val companionAlpha: State<Float>,
     val position: State<Long>,
     val ambientSeconds: State<Float>
 )
@@ -289,11 +404,15 @@ internal fun rememberPosterLyricState(
     val trackQueue = remember(lyrics, displayIndex) {
         PosterTrackQueue.from(lyrics, displayIndex)
     }
-    val queueState = remember(lyrics, trackQueue, displayIndex, timeline, position) {
+    val singleTrackTimeline = remember(lyrics, displayIndex, timeline) {
+        PosterSingleTrackTimeline(lyrics, displayIndex, timeline)
+    }
+    val queueState = remember(lyrics, trackQueue, singleTrackTimeline, displayIndex, timeline, position) {
         derivedStateOf {
             resolvePosterQueueAndOverlap(
                 lines = lyrics,
                 trackQueue = trackQueue,
+                singleTrackTimeline = singleTrackTimeline,
                 displayIndex = displayIndex,
                 timeline = timeline,
                 positionMs = position.value
@@ -301,9 +420,15 @@ internal fun rememberPosterLyricState(
         }
     }
     val currentQueue by queueState
+    val fallbackValidIndex = fallbackIndex.takeIf { it in lyrics.indices }
+    val firstMiniIndex = lyrics.indexOfFirst { it.hasMiniLyric() }
     val safeFocusIndex = currentQueue.focusIndex.takeIf { it in lyrics.indices }
-        ?: fallbackIndex.takeIf { it in lyrics.indices }
-        ?: lyrics.indexOfFirst { it.hasMiniLyric() }
+        ?: fallbackValidIndex
+        ?: trackQueue.queueIndices.firstOrNull()
+        ?: firstMiniIndex
+    val flowFocusIndex = currentQueue.displayState.displayFocusIndex.takeIf { it in lyrics.indices }
+        ?: fallbackValidIndex
+        ?: firstMiniIndex
     val focusSlotIndex = if (safeFocusIndex == currentQueue.focusIndex) {
         currentQueue.focusQueuePosition
     } else {
@@ -315,6 +440,11 @@ internal fun rememberPosterLyricState(
         animationSpec = tween(durationMillis = 220),
         label = "posterLyricIllumination"
     )
+    val companionAlpha = animateFloatAsState(
+        targetValue = if (currentQueue.isCompanionVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "posterCompanionAlpha"
+    )
     return remember(
         lyrics,
         interludes,
@@ -324,9 +454,11 @@ internal fun rememberPosterLyricState(
         trackQueue,
         queueState,
         safeFocusIndex,
+        flowFocusIndex,
         focusSlotIndex,
         isFocusIlluminated,
         focusIllumination,
+        companionAlpha,
         position,
         ambientSeconds
     ) {
@@ -339,9 +471,11 @@ internal fun rememberPosterLyricState(
             trackQueue = trackQueue,
             queueState = queueState,
             safeFocusIndex = safeFocusIndex,
+            flowFocusIndex = flowFocusIndex,
             focusSlotIndex = focusSlotIndex,
             isFocusIlluminated = isFocusIlluminated,
             focusIllumination = focusIllumination,
+            companionAlpha = companionAlpha,
             position = position,
             ambientSeconds = ambientSeconds
         )

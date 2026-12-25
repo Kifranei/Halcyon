@@ -454,20 +454,30 @@ class PosterWordBlockTest {
             )
         )
 
-        // Primary beats attached background; attached background is excluded from queue.
+        // Primary beats attached background; attached background is excluded from queue and goes to secondaryTopIndex while singing.
         val at1500 = resolvePosterQueueAndOverlap(lines, positionMs = 1500L)
         assertEquals(0, at1500.focusIndex)
-        assertEquals(listOf(0, 2, 3), at1500.queueIndices)
+        assertEquals(listOf(0, 2), at1500.queueIndices)
         assertEquals(0, at1500.focusQueuePosition)
         assertTrue(at1500.overlappingPrimaryIndices.isEmpty())
-        assertNull(at1500.previousOverlappingPrimaryIndex)
+        assertEquals(1, at1500.previousOverlappingPrimaryIndex)
+        assertEquals(1, at1500.secondaryTopIndex)
 
-        // Primary Two overlaps Primary One during [2500, 4000): latest primary takes focus, One stays overlapping.
+        // Primary Two overlaps Primary One during [2500, 4000): latest primary takes focus, One stays in overlappingPrimaryIndices,
+        // while Attached Bg (1200..3500) started later than Primary One (1000..4000) so secondaryTopIndex selects 1 until 3500ms.
         val at3000 = resolvePosterQueueAndOverlap(lines, positionMs = 3000L)
         assertEquals(2, at3000.focusIndex)
         assertEquals(1, at3000.focusQueuePosition)
         assertEquals(setOf(0), at3000.overlappingPrimaryIndices)
-        assertEquals(0, at3000.previousOverlappingPrimaryIndex)
+        assertEquals(1, at3000.previousOverlappingPrimaryIndex)
+        assertEquals(1, at3000.secondaryTopIndex)
+
+        // After Attached Bg ends at 3500ms while Primary One is still singing until 4000ms, secondaryTopIndex falls back to Primary One (0).
+        val at3700 = resolvePosterQueueAndOverlap(lines, positionMs = 3700L)
+        assertEquals(2, at3700.focusIndex)
+        assertEquals(setOf(0), at3700.overlappingPrimaryIndices)
+        assertEquals(0, at3700.previousOverlappingPrimaryIndex)
+        assertEquals(0, at3700.secondaryTopIndex)
 
         // Once Primary One finishes singing at 4000ms, it leaves overlappingPrimaryIndices.
         val at4500 = resolvePosterQueueAndOverlap(lines, positionMs = 4500L)
@@ -475,10 +485,11 @@ class PosterWordBlockTest {
         assertTrue(at4500.overlappingPrimaryIndices.isEmpty())
         assertNull(at4500.previousOverlappingPrimaryIndex)
 
-        // Standalone background enters queue and takes focus during solo backing section.
+        // Standalone background stays out of main track and routes to secondaryTopIndex while main focus remains on Primary Two.
         val at7000 = resolvePosterQueueAndOverlap(lines, positionMs = 7000L)
-        assertEquals(3, at7000.focusIndex)
-        assertEquals(2, at7000.focusQueuePosition)
+        assertEquals(2, at7000.focusIndex)
+        assertEquals(1, at7000.focusQueuePosition)
+        assertEquals(3, at7000.secondaryTopIndex)
     }
 
     @Test

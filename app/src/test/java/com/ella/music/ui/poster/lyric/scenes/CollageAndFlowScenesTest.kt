@@ -337,12 +337,58 @@ class CollageAndFlowScenesTest {
                     focusScale = 0.92f,
                     tint = Color(0xFFB9CDEB),
                     companionAlpha = 1f,
-                    illumination = 1f,
                     translationFitCache = translationCache
                 )
             }
         }
         assertEquals(0, PosterCoreCounters.fitTextCalls - fitCallsBefore)
         bitmap.recycle()
+    }
+
+    @Test
+    fun flowRowTopsCover30LinesStrictlyIncreasingAndUpdateOnHeightChanges() {
+        val indices = (0 until 30).toList()
+        val gapPx = 90f
+        val estimatedPx = 174f
+
+        val portraitHeights = indices.associateWith { idx ->
+            when {
+                idx % 3 == 0 -> 320
+                idx % 2 == 0 -> 210
+                else -> 130
+            }
+        }
+        val portraitTops = computePosterFlowRowTops(
+            heights = portraitHeights,
+            indices = indices,
+            gapPx = gapPx,
+            estimatedPx = estimatedPx
+        )
+        assertEquals(30, portraitTops.size)
+        for (idx in 13..29) {
+            val prevTop = portraitTops.getValue(idx - 1)
+            val currTop = portraitTops.getValue(idx)
+            assertTrue("Expected positive top at index $idx, got $currTop", currTop > 0f)
+            assertTrue("Expected strictly increasing top at index $idx ($prevTop -> $currTop)", currTop > prevTop)
+            assertEquals(prevTop + portraitHeights.getValue(idx - 1) + gapPx, currTop, 0.01f)
+        }
+
+        // Simulate orientation change / rotation replacing measured heights
+        val landscapeHeights = indices.associateWith { idx ->
+            (portraitHeights.getValue(idx) * 0.6f).toInt()
+        }
+        val landscapeTops = computePosterFlowRowTops(
+            heights = landscapeHeights,
+            indices = indices,
+            gapPx = gapPx,
+            estimatedPx = estimatedPx
+        )
+        for (idx in 13..29) {
+            val prevTop = landscapeTops.getValue(idx - 1)
+            val currTop = landscapeTops.getValue(idx)
+            assertTrue("Landscape top at $idx ($currTop) must be strictly less than portrait (${portraitTops.getValue(idx)})", currTop < portraitTops.getValue(idx))
+            assertTrue("Landscape top at $idx must strictly increase ($prevTop -> $currTop)", currTop > prevTop)
+            assertEquals(prevTop + landscapeHeights.getValue(idx - 1) + gapPx, currTop, 0.01f)
+        }
     }
 }

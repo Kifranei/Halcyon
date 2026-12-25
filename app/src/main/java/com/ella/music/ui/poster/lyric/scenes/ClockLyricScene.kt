@@ -3,6 +3,7 @@ package com.ella.music.ui.poster.lyric.scenes
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -39,13 +40,13 @@ import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.poster.lyric.core.PosterFittedText
 import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
 import com.ella.music.ui.poster.lyric.core.PosterLyricState
+import com.ella.music.ui.poster.lyric.core.PosterStageInsets
 import com.ella.music.ui.poster.lyric.core.PosterTrackSlot
 import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
 import com.ella.music.ui.poster.lyric.core.PosterWordLine
 import com.ella.music.ui.poster.lyric.core.PosterWordLineCache
 import com.ella.music.ui.poster.lyric.core.buildPosterTrackWindow
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
-import com.ella.music.ui.poster.lyric.core.compute2DRotatedLineViewport
 import com.ella.music.ui.poster.lyric.core.computeEdgeFadePx
 import com.ella.music.ui.poster.lyric.core.drawHorizontalViewportWithEdgeFade
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
@@ -55,11 +56,13 @@ import com.ella.music.ui.poster.lyric.core.posterEffectiveOpacity
 import com.ella.music.ui.poster.lyric.core.posterGearPath
 import com.ella.music.ui.poster.lyric.core.smoothStep
 import com.ella.music.ui.poster.lyric.hud.ClockTranslationFitCache
+import com.ella.music.ui.poster.lyric.hud.PosterTopOverlapHud
 import com.ella.music.ui.poster.lyric.hud.computeClockCompanionHudLayout
 import com.ella.music.ui.poster.lyric.hud.drawClockScreenCompanionHud
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -85,9 +88,17 @@ private data class ClockWordLineKey(
     val nextLine: LyricLine?
 )
 
+private val CLOCK_STAGE_INSETS = PosterStageInsets(
+    topFraction = 0.055f,
+    bottomFraction = 0.08f,
+    horizontalFraction = 0.08f
+)
+
 private class ClockCameraHolder {
     var lastSlotIndex: Int = Int.MIN_VALUE
     var drawnSlotIndex: Int = Int.MIN_VALUE
+    var lastInCameraReturn: Boolean = false
+    var drawnInCameraReturn: Boolean = false
     var currentRawCameraX: Float = 0f
     var currentWorldCameraX: Float = 0f
 }
@@ -139,15 +150,50 @@ internal fun computeClockWorldCameraX(
 }
 
 /**
+ * Computes the maximum rotated chord length in px from `(screenLeft, screenY)` along `rotRad`
+ * so the glyph vertical bounds `[-upExtent, downExtent]` stay within horizontal and vertical margins.
+ */
+private fun computeClockRotatedMaxChordPx(
+    screenLeft: Float,
+    screenY: Float,
+    cosT: Float,
+    sinT: Float,
+    upExtent: Float,
+    downExtent: Float,
+    canvasWidth: Float,
+    canvasHeight: Float,
+    edgeMargin: Float,
+    topMargin: Float,
+    bottomMargin: Float
+): Float {
+    var bound = Float.POSITIVE_INFINITY
+    if (cosT > 1e-4f) {
+        val maxVContribX = maxOf(upExtent * sinT, -downExtent * sinT)
+        bound = minOf(bound, ((canvasWidth - edgeMargin - screenLeft - maxVContribX) / cosT).coerceAtLeast(0f))
+    } else if (cosT < -1e-4f) {
+        val minVContribX = minOf(upExtent * sinT, -downExtent * sinT)
+        bound = minOf(bound, ((edgeMargin - screenLeft - minVContribX) / cosT).coerceAtLeast(0f))
+    }
+    if (sinT < -1e-4f) {
+        val minVContribY = minOf(-upExtent * cosT, downExtent * cosT)
+        bound = minOf(bound, ((topMargin - screenY - minVContribY) / sinT).coerceAtLeast(0f))
+    } else if (sinT > 1e-4f) {
+        val maxVContribY = maxOf(-upExtent * cosT, downExtent * cosT)
+        bound = minOf(bound, ((canvasHeight - bottomMargin - screenY - maxVContribY) / sinT).coerceAtLeast(0f))
+    }
+    return if (bound.isFinite()) bound else (canvasWidth - edgeMargin - screenLeft).coerceAtLeast(0f)
+}
+
+/**
  * Computes continuous per-slot Clock render geometry driven solely by
  * `offset = slotIndex - animatedFocusPos` and `focusWeight = smoothStep(1 - |offset|)`.
- * Guarantees zero frame-0 discontinuity when focus flips or when a line enters overlapping primary.
+ * All slots follow one continuous formula with zero frame-0 or overlap discontinuity.
  */
 internal fun computeClockSlotRenderSpec(
     slotIndex: Int,
     wordLine: PosterWordLine,
     animatedFocusPos: Float,
-    isOverlappingPrimary: Boolean,
+    isOverlappingPrimary: Boolean = false,
     wheelX: Float,
     wheelY: Float,
     radius: Float,
@@ -177,91 +223,37 @@ internal fun computeClockSlotRenderSpec(
     val bottomMargin = maxOf(canvasHeight * 0.06f, 36f)
 
     val targetFocusFit = (availableFocusWidth / wordLine.totalWidthPx.coerceAtLeast(1f)).coerceIn(0.82f, 1f)
-    val focusViewportScreenLeft = maxOf(edgeMargin, focusZoneLeft)
-    val focusLocalViewportW = ((canvasWidth - edgeMargin - focusViewportScreenLeft) / targetFocusFit.coerceAtLeast(0.1f))
-        .coerceAtLeast(1f)
-    val focusCamOffsetX = (focusZoneLeft - focusViewportScreenLeft) / targetFocusFit.coerceAtLeast(0.1f)
-    val focusOverflowLeft = (-focusCamOffsetX).coerceAtLeast(0f)
-    val focusOverflowRight = (wordLine.totalWidthPx - focusLocalViewportW + focusCamOffsetX).coerceAtLeast(0f)
-    val (focusFadeLeft, focusFadeRight) = computeEdgeFadePx(
-        viewportWidthPx = focusLocalViewportW,
-        overflowLeftPx = focusOverflowLeft,
-        overflowRightPx = focusOverflowRight,
-        fontPx = fontPx,
-        screenScale = targetFocusFit
-    )
+    val effectiveScale = rimScale + (targetFocusFit - rimScale) * focusWeight
+    val rotDeg = angleDeg * 0.85f * (1f - focusWeight)
+    val rotRad = rotDeg * PI.toFloat() / 180f
+    val cosT = cos(rotRad)
+    val sinT = sin(rotRad)
 
-    val rimBaseAlpha = (0.16f + depth * 0.44f) * (if (offset < 0f) 1f else 0.8f) * rimFade
-    val focusOpacity = posterEffectiveOpacity(1f, illumination)
-    val annotationAlpha = 0.78f * focusWeight
-
-    if (isOverlappingPrimary && focusWeight < 1f && wordLine.totalWidthPx > 0f) {
-        val targetOverlapRotDeg = (angleDeg * 0.35f).coerceIn(-8f, 8f)
-        val rotDeg = targetOverlapRotDeg * (1f - focusWeight)
-        val upExtent = maxOf(abs(wordLine.bodyAscentPx), wordLine.bodyHeightPx * 0.5f) * rimScale
-        val downExtent = maxOf(wordLine.bodyDescentPx, wordLine.bodyHeightPx * 0.5f) * rimScale
-        val safeRimMinY = topMargin + upExtent
-        val safeRimMaxY = (canvasHeight - bottomMargin - downExtent).coerceAtLeast(safeRimMinY)
-        val safeRimY = rimAtY.coerceIn(safeRimMinY, safeRimMaxY)
-        val overlapAnchorY = safeRimY + (wheelY - safeRimY) * focusWeight
-
-        val vp = compute2DRotatedLineViewport(
-            wordLine = wordLine,
-            anchorScreenX = rimAtX,
-            anchorScreenY = overlapAnchorY,
-            rotationDeg = rotDeg,
-            baseScale = rimScale,
-            canvasWidth = canvasWidth,
-            canvasHeight = canvasHeight,
-            fontPx = fontPx,
-            positionMs = positionMs,
-            edgeMargin = edgeMargin,
-            topMargin = topMargin,
-            bottomMargin = bottomMargin
-        )
-        val overlapEffScale = rimScale * vp.fitScale
-        val screenLeft = vp.screenLeft + (focusViewportScreenLeft - vp.screenLeft) * focusWeight
-        val screenY = overlapAnchorY
-        val effectiveScale = overlapEffScale + (targetFocusFit - overlapEffScale) * focusWeight
-        val localViewportWidth = vp.localViewportWidth + (focusLocalViewportW - vp.localViewportWidth) * focusWeight
-        val cameraOffsetX = vp.cameraOffsetX + (focusCamOffsetX - vp.cameraOffsetX) * focusWeight
-        val fadeLeftPx = vp.fadeLeftPx + (focusFadeLeft - vp.fadeLeftPx) * focusWeight
-        val fadeRightPx = vp.fadeRightPx + (focusFadeRight - vp.fadeRightPx) * focusWeight
-
-        val overlapAlpha = (maxOf(rimBaseAlpha, 0.86f) * rimFade).coerceIn(0f, 1f)
-        val alpha = (overlapAlpha + (focusOpacity - overlapAlpha) * focusWeight).coerceIn(0f, 1f)
-        val overlapGlow = fontPx * 0.05f * rimFade
-        val focusGlow = posterEffectiveGlow(fontPx * 0.06f, illumination)
-        val glowPx = overlapGlow + (focusGlow - overlapGlow) * focusWeight
-
-        return ClockSlotRenderSpec(
-            screenLeft = screenLeft,
-            screenY = screenY,
-            rotationDeg = rotDeg,
-            effectiveScale = effectiveScale,
-            localViewportWidth = localViewportWidth,
-            cameraOffsetX = cameraOffsetX,
-            fadeLeftPx = fadeLeftPx,
-            fadeRightPx = fadeRightPx,
-            alpha = alpha,
-            glowPx = glowPx,
-            focusWeight = focusWeight,
-            annotationAlpha = annotationAlpha,
-            isRimPlainText = false
-        )
-    }
+    val upExtent = maxOf(abs(wordLine.bodyAscentPx), wordLine.bodyHeightPx * 0.5f) * effectiveScale
+    val downExtent = maxOf(wordLine.bodyDescentPx, wordLine.bodyHeightPx * 0.5f) * effectiveScale
+    val safeRimMinY = topMargin + upExtent
+    val safeRimMaxY = (canvasHeight - bottomMargin - downExtent).coerceAtLeast(safeRimMinY)
+    val safeRimY = rimAtY.coerceIn(safeRimMinY, safeRimMaxY)
 
     val drawX = rimAtX + (focusZoneLeft - rimAtX) * focusWeight
-    val drawY = rimAtY + (wheelY - rimAtY) * focusWeight
-    val rotDeg = angleDeg * 0.85f * (1f - focusWeight)
-    val effectiveScale = rimScale + (targetFocusFit - rimScale) * focusWeight
-    val alpha = (rimBaseAlpha + (focusOpacity - rimBaseAlpha) * focusWeight).coerceIn(0f, 1f)
-    val glowPx = posterEffectiveGlow(fontPx * 0.06f * focusWeight, illumination)
+    val drawY = safeRimY + (wheelY - safeRimY) * focusWeight
     val isRimPlainText = focusWeight <= 0.02f
-
-    val screenLeft = maxOf(edgeMargin, drawX)
-    val localViewportWidth = ((canvasWidth - edgeMargin - screenLeft) / effectiveScale.coerceAtLeast(0.1f))
-        .coerceAtLeast(1f)
+    val leftOverhang = maxOf(-upExtent * sinT, downExtent * sinT, 0f) * (1f - focusWeight)
+    val screenLeft = if (isRimPlainText) drawX else maxOf(edgeMargin + leftOverhang, drawX)
+    val maxChordPx = computeClockRotatedMaxChordPx(
+        screenLeft = screenLeft,
+        screenY = drawY,
+        cosT = cosT,
+        sinT = sinT,
+        upExtent = upExtent,
+        downExtent = downExtent,
+        canvasWidth = canvasWidth,
+        canvasHeight = canvasHeight,
+        edgeMargin = edgeMargin,
+        topMargin = topMargin,
+        bottomMargin = bottomMargin
+    )
+    val localViewportWidth = (maxChordPx / effectiveScale.coerceAtLeast(0.1f)).coerceAtLeast(0f)
     val cameraOffsetX = (drawX - screenLeft) / effectiveScale.coerceAtLeast(0.1f)
     val overflowLeft = (-cameraOffsetX).coerceAtLeast(0f)
     val overflowRight = (wordLine.totalWidthPx - localViewportWidth + cameraOffsetX).coerceAtLeast(0f)
@@ -273,8 +265,14 @@ internal fun computeClockSlotRenderSpec(
         screenScale = effectiveScale
     )
 
+    val rimBaseAlpha = (0.16f + depth * 0.44f) * (if (offset < 0f) 1f else 0.8f) * rimFade
+    val focusOpacity = posterEffectiveOpacity(1f, illumination)
+    val alpha = (rimBaseAlpha + (focusOpacity - rimBaseAlpha) * focusWeight).coerceIn(0f, 1f)
+    val glowPx = posterEffectiveGlow(fontPx * 0.06f * focusWeight, illumination)
+    val annotationAlpha = 0.78f * focusWeight
+
     return ClockSlotRenderSpec(
-        screenLeft = if (isRimPlainText) drawX else screenLeft,
+        screenLeft = screenLeft,
         screenY = drawY,
         rotationDeg = rotDeg,
         effectiveScale = effectiveScale,
@@ -389,22 +387,60 @@ internal fun ClockLyricScene(
         }
     }
 
-    val fittedRimCache = remember(windowWordLines, focusSlotIndex, paint, viewport.width, viewport.height, fontPx) {
+    val queueState by state.queueState
+    val inCameraReturn = queueState.displayState.activeInterlude != null || queueState.isInOutro
+    val activeEntry = windowWordLines.firstOrNull { it.first.isFocus }
+    val focusTranslation = activeEntry?.second?.source?.translation?.trim()
+        ?.takeIf { config.showTranslation && it.isNotBlank() }
+    val hasSecondaryBelow = activeEntry?.second?.separatePronunciation != null || focusTranslation != null
+
+    val fittedRimCache = remember(
+        windowWordLines,
+        focusSlotIndex,
+        hasSecondaryBelow,
+        paint,
+        viewport.width,
+        viewport.height,
+        fontPx
+    ) {
         val w = viewport.width.toFloat()
         val h = viewport.height.toFloat()
         val wheelX = w * 0.30f
+        val wheelY = h * 0.50f
         val radius = minOf(h * 0.62f, w * 0.42f)
         val arc = radius * 0.96f
         val edgeMargin = maxOf(w * 0.03f, 24f).coerceAtMost(w * 0.2f)
+        val topMargin = maxOf(h * 0.06f, 36f)
+        val bottomMargin = maxOf(h * 0.06f, 36f)
         windowWordLines.associate { (slot, wordLine) ->
             val fitted = if (w > 0f && h > 0f) {
                 val delta = (slot.slotIndex - focusSlotIndex).toFloat()
-                val angleDeg = (delta * 24f).coerceIn(-120f, 120f)
+                val belowPushDeg = if (delta > 0f && hasSecondaryBelow) 9f * minOf(delta, 1f) else 0f
+                val angleDeg = (delta * 24f + belowPushDeg).coerceIn(-120f, 120f)
                 val angle = angleDeg * PI.toFloat() / 180f
                 val atX = wheelX + cos(angle) * arc
+                val atY = wheelY + sin(angle) * arc
                 val depth = (1f - abs(delta) / 6.5f).coerceIn(0.08f, 1f)
                 val rimScale = 0.30f + depth * 0.30f
-                val maxRimVisualWidth = (w - atX - edgeMargin).coerceAtLeast(fontPx * 2.5f)
+                val rotRad = (angleDeg * 0.85f) * PI.toFloat() / 180f
+                val upExtent = maxOf(abs(wordLine.bodyAscentPx), wordLine.bodyHeightPx * 0.5f) * rimScale
+                val downExtent = maxOf(wordLine.bodyDescentPx, wordLine.bodyHeightPx * 0.5f) * rimScale
+                val safeRimMinY = topMargin + upExtent
+                val safeRimMaxY = (h - bottomMargin - downExtent).coerceAtLeast(safeRimMinY)
+                val safeAtY = atY.coerceIn(safeRimMinY, safeRimMaxY)
+                val maxRimVisualWidth = computeClockRotatedMaxChordPx(
+                    screenLeft = atX,
+                    screenY = safeAtY,
+                    cosT = cos(rotRad),
+                    sinT = sin(rotRad),
+                    upExtent = upExtent,
+                    downExtent = downExtent,
+                    canvasWidth = w,
+                    canvasHeight = h,
+                    edgeMargin = edgeMargin,
+                    topMargin = topMargin,
+                    bottomMargin = bottomMargin
+                ).coerceAtLeast(1f)
                 fitPosterTextMeasured(
                     text = wordLine.source.text,
                     paint = paint,
@@ -418,11 +454,10 @@ internal fun ClockLyricScene(
         }
     }
 
-    val activeEntry = windowWordLines.firstOrNull { it.first.isFocus }
-    LaunchedEffect(focusSlotIndex) {
+    LaunchedEffect(focusSlotIndex, inCameraReturn) {
         val w = viewport.width.toFloat()
         val h = viewport.height.toFloat()
-        val newRawWorldCameraX = if (activeEntry != null && w > 0f && h > 0f) {
+        val newRawWorldCameraX = if (!inCameraReturn && activeEntry != null && w > 0f && h > 0f) {
             computeClockWorldCameraX(
                 wordLine = activeEntry.second,
                 canvasWidth = w,
@@ -434,23 +469,23 @@ internal fun ClockLyricScene(
             0f
         }
         val prevSlot = cameraHolder.lastSlotIndex
+        val prevInReturn = cameraHolder.lastInCameraReturn
         cameraHolder.lastSlotIndex = focusSlotIndex
+        cameraHolder.lastInCameraReturn = inCameraReturn
         cameraHolder.currentRawCameraX = newRawWorldCameraX
         if (prevSlot == Int.MIN_VALUE || abs(focusSlotIndex - prevSlot) > 4) {
             cameraBiasX.snapTo(0f)
         } else {
             val delta = cameraHolder.currentWorldCameraX - newRawWorldCameraX
             cameraBiasX.snapTo(delta)
+            val durationMs = if (inCameraReturn != prevInReturn) 800 else 450
             cameraBiasX.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 450)
+                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
             )
         }
     }
 
-    val focusTranslation = activeEntry?.second?.source?.translation?.trim()
-        ?.takeIf { config.showTranslation && it.isNotBlank() }
-    val hasSecondaryBelow = activeEntry?.second?.separatePronunciation != null || focusTranslation != null
     val belowPushFactor by animateFloatAsState(
         targetValue = if (hasSecondaryBelow) 1f else 0f,
         animationSpec = tween(durationMillis = 260),
@@ -500,20 +535,19 @@ internal fun ClockLyricScene(
         )
     }
 
-    val queueState by state.queueState
-    val illumination = state.focusIllumination.value
-
     Box(modifier.fillMaxSize().onSizeChanged { viewport = it }) {
         Canvas(Modifier.fillMaxSize().testTag("theater-current-lyric")) {
             val t = state.ambientSeconds.value
             val w = size.width
             val h = size.height
             val tint = Color(0xFFB9CDEB)
+            val illumination = state.focusIllumination.value
+            val companionAlpha = state.companionAlpha.value
             drawRect(Color(0xFF0A0E1A))
 
             val positionMs = state.position.value
             val activeWordLine = activeEntry?.second
-            val rawWorldCameraX = if (activeWordLine == null) {
+            val rawWorldCameraX = if (activeWordLine == null || inCameraReturn) {
                 0f
             } else {
                 computeClockWorldCameraX(
@@ -524,7 +558,10 @@ internal fun ClockLyricScene(
                     positionMs = positionMs
                 )
             }
-            val effectiveBiasX = if (cameraHolder.lastSlotIndex != focusSlotIndex) {
+            val effectiveBiasX = if (
+                cameraHolder.lastSlotIndex != focusSlotIndex ||
+                cameraHolder.lastInCameraReturn != inCameraReturn
+            ) {
                 if (cameraHolder.drawnSlotIndex == Int.MIN_VALUE || abs(focusSlotIndex - cameraHolder.drawnSlotIndex) > 4) {
                     0f
                 } else {
@@ -535,6 +572,7 @@ internal fun ClockLyricScene(
             }
             val worldCameraX = rawWorldCameraX + effectiveBiasX
             cameraHolder.drawnSlotIndex = focusSlotIndex
+            cameraHolder.drawnInCameraReturn = inCameraReturn
             cameraHolder.currentWorldCameraX = worldCameraX
 
             // World Layer: stars (0.25x parallax)
@@ -566,8 +604,9 @@ internal fun ClockLyricScene(
                 radius * 0.88f,
                 wheel
             )
-            val beat = (t % 1.7f) / 1.7f
-            val wheelDeg = t * 1.1f + beat * beat * (3f - 2f * beat) * 0.45f
+            val cycle = floor(t / 1.7f)
+            val beat = (t - cycle * 1.7f) / 1.7f
+            val wheelDeg = t * 1.1f + (cycle + smoothStep(beat)) * 0.45f
             rotate(wheelDeg, wheel) {
                 drawPath(posterGearPath(wheel, radius, 64), tint.copy(alpha = 0.28f), style = Stroke(1.6f))
                 drawCircle(tint.copy(alpha = 0.22f), radius * 0.80f, wheel, style = Stroke(1.1f))
@@ -632,12 +671,10 @@ internal fun ClockLyricScene(
             } else {
                 val currentFocusPos = animatedFocusPos.value
                 windowWordLines.forEach { (slot, wordLine) ->
-                    val isOverlappingPrimary = slot.displayLineIndex in queueState.overlappingPrimaryIndices
                     val spec = computeClockSlotRenderSpec(
                         slotIndex = slot.slotIndex,
                         wordLine = wordLine,
                         animatedFocusPos = currentFocusPos,
-                        isOverlappingPrimary = isOverlappingPrimary,
                         wheelX = wheel.x,
                         wheelY = wheel.y,
                         radius = radius,
@@ -673,11 +710,7 @@ internal fun ClockLyricScene(
                         native.restore()
                         native.restore()
                     } else {
-                        val blockColor = if (isOverlappingPrimary && spec.focusWeight < 0.99f) {
-                            Color.White
-                        } else {
-                            lerp(tint, Color.White, spec.focusWeight)
-                        }
+                        val blockColor = lerp(tint, Color.White, spec.focusWeight)
                         val unlit = if (spec.focusWeight > 0.5f) 0.38f else 0.42f
                         val clipTop = baseline + wordLine.bodyAscentPx -
                             wordLine.maxTopAnnotationHeightPx * spec.focusWeight - fontPx * 0.25f
@@ -760,8 +793,7 @@ internal fun ClockLyricScene(
                         fontPx = fontPx,
                         focusScale = outFit,
                         tint = tint,
-                        companionAlpha = 1f - progress,
-                        illumination = illumination,
+                        companionAlpha = companionAlpha * (1f - progress),
                         translationFitCache = translationFitCache
                     )
                 }
@@ -776,11 +808,20 @@ internal fun ClockLyricScene(
                     fontPx = fontPx,
                     focusScale = targetFocusFit,
                     tint = tint,
-                    companionAlpha = progress,
-                    illumination = illumination,
+                    companionAlpha = companionAlpha * progress,
                     translationFitCache = translationFitCache
                 )
             }
         }
+
+        PosterTopOverlapHud(
+            lyrics = state.lyrics,
+            secondaryIndex = queueState.secondaryTopIndex,
+            stageInsets = CLOCK_STAGE_INSETS,
+            position = state.position,
+            fontFamily = config.fontFamily,
+            fontScale = config.fontScale,
+            fauxWordTimingEnabled = config.fauxWordTimingEnabled
+        )
     }
 }

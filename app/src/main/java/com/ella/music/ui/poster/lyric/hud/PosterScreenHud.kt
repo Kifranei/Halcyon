@@ -3,8 +3,9 @@ package com.ella.music.ui.poster.lyric.hud
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,11 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
@@ -50,20 +53,20 @@ import com.ella.music.ui.poster.lyric.core.computeEdgeFadePx
 import com.ella.music.ui.poster.lyric.core.drawHorizontalViewportWithEdgeFade
 import com.ella.music.ui.poster.lyric.core.drawLitTextRun
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
-import com.ella.music.ui.poster.lyric.core.posterEffectiveOpacity
 import com.ella.music.ui.poster.lyric.core.posterHorizontalCameraOffset
 import com.ella.music.ui.poster.lyric.core.posterTimingProgress
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.abs
 
-private class RetainedTopOverlapHolder {
-    var wordLine: PosterWordLine? = null
-}
-
 private data class TopOverlapCacheKey(
     val lineIndex: Int,
     val line: LyricLine,
     val nextLine: LyricLine?
+)
+
+private data class TopOverlapPayload(
+    val lineIndex: Int,
+    val wordLine: PosterWordLine
 )
 
 private data class BottomCompanionPayload(
@@ -180,13 +183,13 @@ internal fun DrawScope.drawPosterTopOverlapHud(
 }
 
 /**
- * Canvas overlay displaying the previous overlapping primary line inside [stageInsets]'s top band
- * with a 250ms fade-in/out while retaining the last non-null line in a non-state holder during fade-out.
+ * Canvas overlay displaying the active top secondary vocal line (background vocal or overlapping
+ * primary vocal) inside [stageInsets]'s top band with a 250ms crossfade/fade-in/out.
  */
 @Composable
 internal fun PosterTopOverlapHud(
     lyrics: List<LyricLine>,
-    overlappingPrevIndex: Int?,
+    secondaryIndex: Int?,
     stageInsets: PosterStageInsets,
     position: State<Long>,
     fontFamily: FontFamily?,
@@ -207,11 +210,11 @@ internal fun PosterTopOverlapHud(
     val cache = remember(lyrics, prevPaint, fauxWordTimingEnabled) {
         PosterWordLineCache(maxEntries = 12)
     }
-    val currentWordLine = remember(lyrics, overlappingPrevIndex, cache, prevPaint, fauxWordTimingEnabled) {
-        val idx = overlappingPrevIndex ?: return@remember null
-        val line = lyrics.getOrNull(idx) ?: return@remember null
+    val currentPayload = remember(lyrics, secondaryIndex, cache, prevPaint, fauxWordTimingEnabled) {
+        val idx = secondaryIndex ?: return@remember null
+        val line = lyrics.getOrNull(idx)?.takeIf { !it.isOpeningMetadata } ?: return@remember null
         val nextLine = lyrics.getOrNull(idx + 1)
-        cache.getOrBuild(TopOverlapCacheKey(idx, line, nextLine)) {
+        val wordLine = cache.getOrBuild(TopOverlapCacheKey(idx, line, nextLine)) {
             buildPosterWordLine(
                 line = line,
                 nextLine = nextLine,
@@ -225,34 +228,41 @@ internal fun PosterTopOverlapHud(
                 grouping = PosterWordGrouping.FLOW
             )
         }
+        TopOverlapPayload(lineIndex = idx, wordLine = wordLine)
     }
-    val retainedHolder = remember(lyrics) { RetainedTopOverlapHolder() }
-    if (currentWordLine != null) {
-        retainedHolder.wordLine = currentWordLine
-    }
-    val overlapAlpha by animateFloatAsState(
-        targetValue = if (overlappingPrevIndex != null) 1f else 0f,
-        animationSpec = tween(durationMillis = 250),
-        label = "posterTopOverlapHudAlpha"
-    )
-    val activeWordLine = currentWordLine
-        ?: if (overlapAlpha > 0.001f) retainedHolder.wordLine else null
 
-    Canvas(modifier.fillMaxSize()) {
-        drawPosterTopOverlapHud(
-            wordLine = activeWordLine,
-            paint = prevPaint,
-            stageInsets = stageInsets,
-            positionMs = position.value,
-            alpha = overlapAlpha
-        )
+    key(lyrics) {
+        AnimatedContent(
+            targetState = currentPayload,
+            modifier = modifier.fillMaxSize(),
+            transitionSpec = {
+                fadeIn(tween(durationMillis = 250)) togetherWith fadeOut(tween(durationMillis = 250))
+            },
+            contentKey = { it?.lineIndex ?: -1 },
+            label = "posterTopOverlapHudCrossfade"
+        ) { target ->
+            if (target == null) {
+                Spacer(Modifier.fillMaxSize())
+            } else {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawPosterTopOverlapHud(
+                        wordLine = target.wordLine,
+                        paint = prevPaint,
+                        stageInsets = stageInsets,
+                        positionMs = position.value,
+                        alpha = 1f
+                    )
+                }
+            }
+        }
     }
 }
 
 /**
  * Shared screen-space bottom companion HUD for Orbit, ColorField, Glow, and Sonnet.
  * Renders optional separate pronunciation (with horizontal camera pan and soft edge fade)
- * and translation with smooth 180ms crossfading across focus line switches.
+ * and translation with smooth 180ms crossfading across focus line switches, gated cleanly by
+ * [companionAlpha] in `[0f, 1f]` without any dimmed floor.
  */
 @Composable
 internal fun PosterBottomCompanionHud(
@@ -262,7 +272,7 @@ internal fun PosterBottomCompanionHud(
     showTranslation: Boolean,
     stageInsets: PosterStageInsets,
     position: State<Long>,
-    illumination: Float,
+    companionAlpha: State<Float>,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily?,
     fontScale: Float,
@@ -299,7 +309,8 @@ internal fun PosterBottomCompanionHud(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(widthFraction)
-                .padding(bottom = bottomPaddingDp),
+                .padding(bottom = bottomPaddingDp)
+                .graphicsLayer { alpha = companionAlpha.value.coerceIn(0f, 1f) },
             contentAlignment = Alignment.BottomCenter
         ) {
             AnimatedContent(
@@ -350,7 +361,7 @@ internal fun PosterBottomCompanionHud(
                                     minFitScale = 0.82f,
                                     anchorAlignment = 0.5f,
                                     unlit = 0.42f,
-                                    opacity = posterEffectiveOpacity(1f, illumination),
+                                    opacity = 1f,
                                     litAlpha = 0.80f,
                                     staticAlpha = 0.52f
                                 )
@@ -359,7 +370,7 @@ internal fun PosterBottomCompanionHud(
                         if (activeTrans != null) {
                             Text(
                                 text = activeTrans,
-                                color = Color.White.copy(alpha = posterEffectiveOpacity(0.58f, illumination)),
+                                color = Color.White.copy(alpha = 0.58f),
                                 fontFamily = translationFontFamily ?: fontFamily,
                                 fontSize = 16.sp * fontScale,
                                 maxLines = 2,
@@ -373,54 +384,145 @@ internal fun PosterBottomCompanionHud(
     }
 }
 
+private fun isCjkChar(ch: Char): Boolean {
+    val code = ch.code
+    return code in 0x4E00..0x9FFF ||
+        code in 0x3400..0x4DBF ||
+        code in 0x3040..0x309F ||
+        code in 0x30A0..0x30FF ||
+        code in 0xAC00..0xD7AF ||
+        code in 0x3000..0x303F ||
+        code in 0xFF00..0xFFEF
+}
+
+private fun buildWrappedClockTranslationMetrics(
+    text: String,
+    paint: Paint,
+    maxWidthPx: Float,
+    maxWidthBucket: Int
+): ClockTranslationFitCache.Metrics {
+    val fm = paint.fontMetrics
+    val rawWidth = paint.measureText(text)
+    val safeMaxWidth = maxWidthPx.coerceAtLeast(1f)
+    val minFitScale = 0.88f
+
+    if (rawWidth <= safeMaxWidth) {
+        return ClockTranslationFitCache.Metrics(
+            text = text,
+            textSizePx = paint.textSize,
+            maxWidthBucket = maxWidthBucket,
+            lines = listOf(text),
+            scale = 1f,
+            ascentPx = fm.ascent,
+            descentPx = fm.descent
+        )
+    }
+
+    val singleLineScale = safeMaxWidth / rawWidth.coerceAtLeast(1f)
+    if (singleLineScale >= minFitScale) {
+        return ClockTranslationFitCache.Metrics(
+            text = text,
+            textSizePx = paint.textSize,
+            maxWidthBucket = maxWidthBucket,
+            lines = listOf(text),
+            scale = singleLineScale.coerceIn(minFitScale, 1f),
+            ascentPx = fm.ascent,
+            descentPx = fm.descent
+        )
+    }
+
+    var splitIdx = paint.breakText(text, true, safeMaxWidth, null).coerceIn(1, text.length)
+    if (splitIdx < text.length && Character.isLowSurrogate(text[splitIdx]) && splitIdx > 1) {
+        splitIdx--
+    }
+    if (splitIdx < text.length && !text[splitIdx].isWhitespace()) {
+        val lastChar = text[splitIdx - 1]
+        if (!lastChar.isWhitespace() && !isCjkChar(lastChar)) {
+            var spaceIdx = -1
+            for (k in (splitIdx - 1) downTo 1) {
+                if (text[k].isWhitespace()) {
+                    spaceIdx = k
+                    break
+                }
+            }
+            if (spaceIdx > 0) {
+                splitIdx = spaceIdx
+            }
+        }
+    }
+
+    val line1 = text.substring(0, splitIdx).trimEnd().ifEmpty { text.substring(0, splitIdx) }
+    val rest = text.substring(splitIdx).trimStart()
+    val wrappedLines = if (rest.isEmpty()) {
+        listOf(line1)
+    } else {
+        val line2 = if (paint.measureText(rest) <= safeMaxWidth) {
+            rest
+        } else {
+            TextUtils.ellipsize(
+                rest,
+                TextPaint(paint),
+                safeMaxWidth,
+                TextUtils.TruncateAt.END
+            ).toString()
+        }
+        listOf(line1, line2)
+    }
+
+    return ClockTranslationFitCache.Metrics(
+        text = text,
+        textSizePx = paint.textSize,
+        maxWidthBucket = maxWidthBucket,
+        lines = wrappedLines,
+        scale = 1f,
+        ascentPx = fm.ascent,
+        descentPx = fm.descent
+    )
+}
+
 internal class ClockTranslationFitCache {
     internal data class Metrics(
         val text: String,
         val textSizePx: Float,
-        val rawWidthPx: Float,
+        val maxWidthBucket: Int,
+        val lines: List<String>,
+        val scale: Float,
         val ascentPx: Float,
         val descentPx: Float
     )
 
-    private var primary: Metrics? = null
-    private var secondary: Metrics? = null
+    private val entries = ArrayDeque<Metrics>(4)
 
-    fun measureOrGet(text: String, paint: Paint): Metrics {
+    fun wrapOrGet(text: String, paint: Paint, maxWidthPx: Float): Metrics {
         val size = paint.textSize
-        primary?.let {
-            if (it.text == text && abs(it.textSizePx - size) < 0.01f) {
-                return it
+        val bucket = maxWidthPx.coerceAtLeast(1f).toInt()
+        for (i in entries.indices) {
+            val entry = entries[i]
+            if (entry.text == text &&
+                entry.maxWidthBucket == bucket &&
+                abs(entry.textSizePx - size) < 0.01f
+            ) {
+                if (i != 0) {
+                    entries.removeAt(i)
+                    entries.addFirst(entry)
+                }
+                return entry
             }
         }
-        secondary?.let {
-            if (it.text == text && abs(it.textSizePx - size) < 0.01f) {
-                secondary = primary
-                primary = it
-                return it
-            }
-        }
-        val fm = paint.fontMetrics
-        val created = Metrics(
-            text = text,
-            textSizePx = size,
-            rawWidthPx = paint.measureText(text),
-            ascentPx = fm.ascent,
-            descentPx = fm.descent
-        )
-        secondary = primary
-        primary = created
-        return created
+        val built = buildWrappedClockTranslationMetrics(text, paint, maxWidthPx, bucket)
+        if (entries.size >= 4) entries.removeLast()
+        entries.addFirst(built)
+        return built
     }
 
     fun clear() {
-        primary = null
-        secondary = null
+        entries.clear()
     }
 }
 
 /**
- * Draws the Clock scene's screen-space companion rows (separate pronunciation + translation)
- * anchored inside `[layout.anchorX, layout.anchorX + layout.availableWidth]`.
+ * Draws the Clock scene's screen-space companion rows (separate pronunciation + up to 2-line wrapped
+ * translation) anchored inside `[layout.anchorX, layout.anchorX + layout.availableWidth]`.
  */
 internal fun DrawScope.drawClockScreenCompanionHud(
     paint: Paint,
@@ -433,11 +535,10 @@ internal fun DrawScope.drawClockScreenCompanionHud(
     focusScale: Float,
     tint: Color,
     companionAlpha: Float,
-    illumination: Float,
     translationFitCache: ClockTranslationFitCache? = null
 ) {
     if (wordLine == null || companionAlpha <= 0.001f || layout.availableWidth <= 0f) return
-    val effectiveAlpha = posterEffectiveOpacity(companionAlpha, illumination)
+    val effectiveAlpha = companionAlpha.coerceIn(0f, 1f)
     if (effectiveAlpha <= 0.001f) return
 
     val native = drawContext.canvas.nativeCanvas
@@ -481,61 +582,27 @@ internal fun DrawScope.drawClockScreenCompanionHud(
     auxPaint.style = Paint.Style.FILL
     val transFontPx = (fontPx * 0.42f).coerceAtLeast(1f)
     auxPaint.textSize = transFontPx
-    val metrics = if (translationFitCache != null) {
-        translationFitCache.measureOrGet(cleanTrans, auxPaint)
-    } else {
-        val fm = auxPaint.fontMetrics
-        ClockTranslationFitCache.Metrics(
+    val metrics = translationFitCache?.wrapOrGet(cleanTrans, auxPaint, layout.availableWidth)
+        ?: buildWrappedClockTranslationMetrics(
             text = cleanTrans,
-            textSizePx = transFontPx,
-            rawWidthPx = auxPaint.measureText(cleanTrans),
-            ascentPx = fm.ascent,
-            descentPx = fm.descent
+            paint = auxPaint,
+            maxWidthPx = layout.availableWidth,
+            maxWidthBucket = layout.availableWidth.coerceAtLeast(1f).toInt()
         )
-    }
-    val rawWidth = metrics.rawWidthPx
-    if (rawWidth <= 0f) return
-    val minFitScale = 0.82f
-    val scale = if (rawWidth > layout.availableWidth) {
-        (layout.availableWidth / rawWidth).coerceIn(minFitScale, 1f)
-    } else {
-        1f
-    }
+    if (metrics.lines.isEmpty()) return
 
     val transGap = if (sepPron != null) fontPx * 0.16f else fontPx * 0.24f
-    val transBaselineY = cursorY + transGap - metrics.ascentPx * scale
+    val transBaselineY = cursorY + transGap - metrics.ascentPx * metrics.scale
     auxPaint.color = tint.copy(alpha = (0.66f * effectiveAlpha).coerceIn(0f, 1f)).toArgb()
 
-    val scaledWidth = rawWidth * scale
     native.save()
     native.translate(layout.anchorX, transBaselineY)
-    if (scale < 1f) {
-        native.scale(scale, scale)
+    if (metrics.scale < 1f) {
+        native.scale(metrics.scale, metrics.scale)
     }
-    if (scaledWidth > layout.availableWidth + 0.5f) {
-        val localViewportW = (layout.availableWidth / scale).coerceAtLeast(1f)
-        val overflowRight = (rawWidth - localViewportW).coerceAtLeast(0f)
-        val (_, fadeRight) = computeEdgeFadePx(
-            viewportWidthPx = localViewportW,
-            overflowLeftPx = 0f,
-            overflowRightPx = overflowRight,
-            fontPx = transFontPx,
-            screenScale = scale
-        )
-        drawHorizontalViewportWithEdgeFade(
-            canvas = native,
-            paint = auxPaint,
-            viewportLeft = 0f,
-            viewportRight = localViewportW,
-            viewportTop = metrics.ascentPx - transFontPx * 0.2f,
-            viewportBottom = metrics.descentPx + transFontPx * 0.2f,
-            fadeLeftPx = 0f,
-            fadeRightPx = fadeRight
-        ) {
-            native.drawText(cleanTrans, 0f, 0f, auxPaint)
-        }
-    } else {
-        native.drawText(cleanTrans, 0f, 0f, auxPaint)
+    val lineSpacing = transFontPx * 1.22f
+    metrics.lines.forEachIndexed { lineIdx, lineText ->
+        native.drawText(lineText, 0f, lineIdx * lineSpacing, auxPaint)
     }
     native.restore()
 }

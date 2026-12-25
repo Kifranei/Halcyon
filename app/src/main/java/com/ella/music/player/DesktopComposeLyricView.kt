@@ -276,6 +276,9 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
         val pronunciationAligned by remember(context) {
             SettingsManager.getInstance(context).lyricPronunciationWordAligned
         }.collectAsState(initial = false)
+        val pronunciationBelow by remember(context) {
+            SettingsManager.getInstance(context).lyricPronunciationBelow
+        }.collectAsState(initial = false)
         val desktopPair = remember(shared, displayState.desktopPrimaryIndex, displayState.desktopCompanionIndex, presentation, currentLine) {
             if (shared.instance != 0L) {
                 shared.desktopPair(displayState.desktopPrimaryIndex, presentation.first, presentation.second)
@@ -415,6 +418,9 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                     } else {
                         null
                     }
+                    val posterOutline = if (outlineEnabled && !statusBarMode) {
+                        desktopLyricOutlineColor(AndroidColor.WHITE, outlineColor)
+                    } else null
                     com.ella.music.ui.poster.PosterLyricOverlayLine(
                         style = overlayStyle,
                         line = line,
@@ -434,12 +440,13 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                         showRuby = presentation.third,
                         pronunciationAligned = pronunciationAligned,
                         fauxWordTimingEnabled = fauxWordTimingEnabled,
+                        pronunciationBelow = pronunciationBelow,
                         illuminated = if (shared.instance != 0L) {
                             displayState.desktopPrimaryIndex in displayState.illuminatedIndices
                         } else {
                             true
                         },
-                        outlineColor = outline,
+                        outlineColor = posterOutline,
                         outlineWidthPx = 1.25f * resources.displayMetrics.density,
                         playing = playbackRunning,
                         horizontalPadding = 6.dp,

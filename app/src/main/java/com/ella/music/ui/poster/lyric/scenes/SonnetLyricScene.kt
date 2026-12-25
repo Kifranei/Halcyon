@@ -71,6 +71,63 @@ private data class SonnetWordLineKey(
     val nextLine: LyricLine?
 )
 
+private class SonnetHalftoneGridCache {
+    private data class Entry(
+        val width: Float,
+        val height: Float,
+        val seed: Int,
+        val isOverlay: Boolean,
+        val smallDots: List<Offset>,
+        val largeDots: List<Offset>
+    )
+
+    private val entries = ArrayDeque<Entry>(2)
+
+    @Synchronized
+    fun getOrBuild(
+        width: Float,
+        height: Float,
+        seed: Int,
+        isOverlay: Boolean,
+        fx: Float,
+        fy: Float,
+        fh: Float
+    ): Pair<List<Offset>, List<Offset>> {
+        for (i in entries.indices) {
+            val entry = entries[i]
+            if (entry.width == width &&
+                entry.height == height &&
+                entry.seed == seed &&
+                entry.isOverlay == isOverlay
+            ) {
+                if (i != 0) {
+                    entries.removeAt(i)
+                    entries.addFirst(entry)
+                }
+                return entry.smallDots to entry.largeDots
+            }
+        }
+        val rows = if (isOverlay) 6 else 9
+        val cols = if (isOverlay) 10 else 14
+        val dotStep = if (isOverlay) minOf(width, height) * 0.014f else width * 0.014f
+        val dotTopFrac = if (isOverlay) 0.74f else 0.72f
+        val smallDots = ArrayList<Offset>(rows * cols / 2 + 1)
+        val largeDots = ArrayList<Offset>(rows * cols / 2 + 1)
+        for (row in 0 until rows) {
+            for (column in 0 until cols) {
+                val dot = posterHalftonePoint(row + seed, column)
+                val pt = Offset(fx + width * 0.02f + column * dotStep, fy + fh * dotTopFrac + row * dotStep)
+                if (dot >= 0.5f) largeDots.add(pt) else smallDots.add(pt)
+            }
+        }
+        if (entries.size >= 2) entries.removeLast()
+        entries.addFirst(Entry(width, height, seed, isOverlay, smallDots, largeDots))
+        return smallDots to largeDots
+    }
+}
+
+private val SONNET_HALFTONE_CACHE = SonnetHalftoneGridCache()
+
 /**
  * Draws Sonnet's editorial print stage for both [PosterSurfaceMode.FullScreen] and
  * [PosterSurfaceMode.DesktopOverlay] (using cached initial/slug metrics with zero per-frame
@@ -221,19 +278,15 @@ internal fun DrawScope.drawSonnetBackdrop(
         }
     }
 
-    val rows = if (isOverlay) 6 else 9
-    val cols = if (isOverlay) 10 else 14
-    val dotStep = if (isOverlay) minOf(w, h) * 0.014f else w * 0.014f
-    val dotTopFrac = if (isOverlay) 0.74f else 0.72f
-    val smallDots = ArrayList<Offset>(rows * cols / 2 + 1)
-    val largeDots = ArrayList<Offset>(rows * cols / 2 + 1)
-    for (row in 0 until rows) {
-        for (column in 0 until cols) {
-            val dot = posterHalftonePoint(row + seed, column)
-            val pt = Offset(fx + w * 0.02f + column * dotStep, fy + fh * dotTopFrac + row * dotStep)
-            if (dot >= 0.5f) largeDots.add(pt) else smallDots.add(pt)
-        }
-    }
+    val (smallDots, largeDots) = SONNET_HALFTONE_CACHE.getOrBuild(
+        width = w,
+        height = h,
+        seed = seed,
+        isOverlay = isOverlay,
+        fx = fx,
+        fy = fy,
+        fh = fh
+    )
     if (smallDots.isNotEmpty()) {
         drawPoints(
             points = smallDots,
@@ -475,11 +528,11 @@ internal fun SonnetLyricScene(
     }
 
     val queueState by state.queueState
-    val illumination = state.focusIllumination.value
 
     Box(modifier.fillMaxSize().onSizeChanged { viewport = it }) {
         Canvas(Modifier.fillMaxSize().testTag("theater-current-lyric")) {
             val ambientSec = state.ambientSeconds.value
+            val illumination = state.focusIllumination.value
             if (activeWordLine == null || state.lyrics.isEmpty()) {
                 val resolvedCache = sonnetBackdropCache ?: prepareSonnetBackdropCache(
                     text = resolvedFallback,
@@ -523,7 +576,7 @@ internal fun SonnetLyricScene(
         if (state.lyrics.isNotEmpty() && activeWordLine != null) {
             PosterTopOverlapHud(
                 lyrics = state.lyrics,
-                overlappingPrevIndex = queueState.previousOverlappingPrimaryIndex,
+                secondaryIndex = queueState.secondaryTopIndex,
                 stageInsets = SONNET_STAGE_INSETS,
                 position = state.position,
                 fontFamily = config.fontFamily,
@@ -537,7 +590,7 @@ internal fun SonnetLyricScene(
                 showTranslation = config.showTranslation,
                 stageInsets = SONNET_STAGE_INSETS,
                 position = state.position,
-                illumination = illumination,
+                companionAlpha = state.companionAlpha,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
                 fontScale = config.fontScale

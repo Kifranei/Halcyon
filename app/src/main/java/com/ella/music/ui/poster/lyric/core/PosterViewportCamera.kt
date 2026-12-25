@@ -219,6 +219,7 @@ internal inline fun drawHorizontalViewportWithEdgeFade(
         return
     }
     canvas.saveLayer(viewportLeft, viewportTop, viewportRight, viewportBottom, null)
+    canvas.clipRect(viewportLeft, viewportTop, viewportRight, viewportBottom)
     block()
     val positions = floatArrayOf(
         0f,

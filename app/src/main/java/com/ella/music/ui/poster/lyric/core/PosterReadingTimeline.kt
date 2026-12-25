@@ -121,6 +121,43 @@ internal data class PosterReadingTimeline(
     }
 }
 
+private inline fun <T> buildNormalizedSegments(
+    items: List<T>,
+    startMsOf: (T) -> Long,
+    endMsOf: (T) -> Long,
+    buildSegment: (
+        firstIndex: Int,
+        lastIndex: Int,
+        runStartMs: Long,
+        effectiveEndMs: Long
+    ) -> NormalizedReadingSegment
+): List<NormalizedReadingSegment> {
+    val segments = ArrayList<NormalizedReadingSegment>(items.size)
+    var i = 0
+    while (i < items.size) {
+        val runStartMs = startMsOf(items[i])
+        var j = i
+        while (j + 1 < items.size && startMsOf(items[j + 1]) <= runStartMs) {
+            j++
+        }
+        var maxRunEnd = endMsOf(items[i])
+        for (k in (i + 1)..j) {
+            val end = endMsOf(items[k])
+            if (end > maxRunEnd) maxRunEnd = end
+        }
+        val nextStart = if (j + 1 < items.size) startMsOf(items[j + 1]) else null
+        val boundedEnd = if (nextStart != null && nextStart > runStartMs) {
+            minOf(maxRunEnd, nextStart)
+        } else {
+            maxRunEnd
+        }
+        val effectiveEndMs = boundedEnd.coerceAtLeast(runStartMs + 1L)
+        segments += buildSegment(i, j, runStartMs, effectiveEndMs)
+        i = j + 1
+    }
+    return segments
+}
+
 /**
  * Normalizes raw [entries] by grouping consecutive entries with `entry.startMs <= runStartMs`
  * into a single [NormalizedReadingSegment] bounded by the next strictly advancing entry.
@@ -143,50 +180,34 @@ internal fun buildPosterReadingTimeline(
         )
     }
 
-    val segments = ArrayList<NormalizedReadingSegment>(entries.size)
-    var i = 0
     var cumWeight = 0
-    while (i < entries.size) {
-        val runStartMs = entries[i].startMs
-        var j = i
-        while (j + 1 < entries.size && entries[j + 1].startMs <= runStartMs) {
-            j++
-        }
-
-        var maxRunEnd = entries[i].endMs
-        var minLeft = entries[i].leftPx
-        var maxRight = entries[i].leftPx + entries[i].widthPx
+    val segments = buildNormalizedSegments(
+        items = entries,
+        startMsOf = { it.startMs },
+        endMsOf = { it.endMs }
+    ) { first, last, runStartMs, effectiveEndMs ->
+        var minLeft = entries[first].leftPx
+        var maxRight = entries[first].leftPx + entries[first].widthPx
         var runWeight = 0
-        for (k in i..j) {
+        for (k in first..last) {
             val e = entries[k]
-            if (e.endMs > maxRunEnd) maxRunEnd = e.endMs
             if (e.leftPx < minLeft) minLeft = e.leftPx
             val right = e.leftPx + e.widthPx
             if (right > maxRight) maxRight = right
             runWeight += e.charWeight.coerceAtLeast(1)
         }
-
-        val nextStart = if (j + 1 < entries.size) entries[j + 1].startMs else null
-        val boundedEnd = if (nextStart != null && nextStart > runStartMs) {
-            minOf(maxRunEnd, nextStart)
-        } else {
-            maxRunEnd
-        }
-        val effectiveEndMs = boundedEnd.coerceAtLeast(runStartMs + 1L)
         val startWeight = cumWeight
         val endWeight = startWeight + runWeight
         cumWeight = endWeight
-
-        segments += NormalizedReadingSegment(
+        NormalizedReadingSegment(
             startMs = runStartMs,
             effectiveEndMs = effectiveEndMs,
             leftPx = minLeft,
             rightPx = maxRight,
             startWeight = startWeight,
             endWeight = endWeight,
-            isTiedRun = j > i
+            isTiedRun = last > first
         )
-        i = j + 1
     }
 
     val resolvedTotalWeight = if (totalCharWeight > 0) maxOf(totalCharWeight, cumWeight) else cumWeight.coerceAtLeast(1)
@@ -256,38 +277,22 @@ internal fun buildLineReadingTimeline(
         )
     }
 
-    val segments = ArrayList<NormalizedReadingSegment>(timedParts.size)
-    var i = 0
-    while (i < timedParts.size) {
-        val runStartMs = timedParts[i].startMs
-        var j = i
-        while (j + 1 < timedParts.size && timedParts[j + 1].startMs <= runStartMs) {
-            j++
-        }
-        var maxRunEnd = timedParts[i].endMs
-        for (k in i..j) {
-            if (timedParts[k].endMs > maxRunEnd) maxRunEnd = timedParts[k].endMs
-        }
-        val nextStart = if (j + 1 < timedParts.size) timedParts[j + 1].startMs else null
-        val boundedEnd = if (nextStart != null && nextStart > runStartMs) {
-            minOf(maxRunEnd, nextStart)
-        } else {
-            maxRunEnd
-        }
-        val effectiveEndMs = boundedEnd.coerceAtLeast(runStartMs + 1L)
-        val startWeight = timedParts[i].startChar
-        val endWeight = timedParts[j].endChar
-
-        segments += NormalizedReadingSegment(
+    val segments = buildNormalizedSegments(
+        items = timedParts,
+        startMsOf = { it.startMs },
+        endMsOf = { it.endMs }
+    ) { first, last, runStartMs, effectiveEndMs ->
+        val startWeight = timedParts[first].startChar
+        val endWeight = timedParts[last].endChar
+        NormalizedReadingSegment(
             startMs = runStartMs,
             effectiveEndMs = effectiveEndMs,
             leftPx = startWeight.toFloat(),
             rightPx = endWeight.toFloat(),
             startWeight = startWeight,
             endWeight = endWeight,
-            isTiedRun = j > i
+            isTiedRun = last > first
         )
-        i = j + 1
     }
 
     return PosterReadingTimeline(

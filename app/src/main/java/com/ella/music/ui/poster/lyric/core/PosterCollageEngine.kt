@@ -227,32 +227,46 @@ internal fun schedulePosterBlockSegments(
     }
 
     // Step 2: Explicitly classify each group as ANCHORED, TIED_MEMBER, or UNTIMED_STATIC.
+    var lastAnchorIdx = -1
     var lastAnchorStart = Long.MIN_VALUE
-    val groups = step1Groups.mapTo(ArrayList(step1Groups.size)) { group ->
+    val groups = ArrayList<MutableScheduledGroup>(step1Groups.size)
+    for (group in step1Groups) {
         val rawStart = group.mapNotNull { it.firstStartMs }.minOrNull()
         val rawEnd = group.mapNotNull { it.lastEndMs }.maxOrNull()
         when {
-            rawStart == null -> MutableScheduledGroup(
-                blocks = group.toMutableList(),
-                kind = GroupKind.UNTIMED_STATIC,
-                anchorStart = null,
-                authoredEnd = null
-            )
-            rawStart > lastAnchorStart -> {
+            rawStart == null -> {
+                groups += MutableScheduledGroup(
+                    blocks = group.toMutableList(),
+                    kind = GroupKind.UNTIMED_STATIC,
+                    anchorStart = null,
+                    authoredEnd = null
+                )
+            }
+            lastAnchorIdx < 0 || rawStart > lastAnchorStart -> {
+                lastAnchorIdx = groups.size
                 lastAnchorStart = rawStart
-                MutableScheduledGroup(
+                groups += MutableScheduledGroup(
                     blocks = group.toMutableList(),
                     kind = GroupKind.ANCHORED,
                     anchorStart = rawStart,
                     authoredEnd = rawEnd?.coerceAtLeast(rawStart)
                 )
             }
-            else -> MutableScheduledGroup(
-                blocks = group.toMutableList(),
-                kind = GroupKind.TIED_MEMBER,
-                anchorStart = rawStart,
-                authoredEnd = rawEnd?.coerceAtLeast(rawStart)
-            )
+            else -> {
+                for (back in (groups.size - 1) downTo (lastAnchorIdx + 1)) {
+                    if (groups[back].kind == GroupKind.UNTIMED_STATIC) {
+                        groups[back].kind = GroupKind.TIED_MEMBER
+                        groups[back].anchorStart = lastAnchorStart
+                        groups[back].authoredEnd = null
+                    }
+                }
+                groups += MutableScheduledGroup(
+                    blocks = group.toMutableList(),
+                    kind = GroupKind.TIED_MEMBER,
+                    anchorStart = rawStart,
+                    authoredEnd = rawEnd?.coerceAtLeast(rawStart)
+                )
+            }
         }
     }
 
@@ -442,26 +456,32 @@ internal fun schedulePosterBlockSegments(
     // Pass A: Place ANCHORED and TIED_MEMBER runs.
     var i = 0
     while (i < n) {
-        if (groups[i].kind == GroupKind.ANCHORED) {
-            val (tiedEnd, rawLeaderStart, tiedRunEnd) = tiedRunBounds(i)
-            if (tiedEnd == i) {
-                starts[i] = if (i == 0) minOf(lineStartMs, rawLeaderStart) else rawLeaderStart
-            } else {
-                distributeRunProportionally(
-                    firstIndex = i,
-                    lastIndex = tiedEnd,
-                    fixedFirstStart = true,
-                    leftMs = rawLeaderStart,
-                    rightMs = tiedRunEnd
-                )
-                if (i == 0 && lineStartMs < rawLeaderStart) {
-                    starts[0] = lineStartMs
+        when (groups[i].kind) {
+            GroupKind.ANCHORED -> {
+                val (tiedEnd, rawLeaderStart, tiedRunEnd) = tiedRunBounds(i)
+                if (tiedEnd == i) {
+                    starts[i] = if (i == 0) minOf(lineStartMs, rawLeaderStart) else rawLeaderStart
+                } else {
+                    distributeRunProportionally(
+                        firstIndex = i,
+                        lastIndex = tiedEnd,
+                        fixedFirstStart = true,
+                        leftMs = rawLeaderStart,
+                        rightMs = tiedRunEnd
+                    )
+                    if (i == 0 && lineStartMs < rawLeaderStart) {
+                        starts[0] = lineStartMs
+                    }
+                    tiedEndByIndex[tiedEnd] = tiedRunEnd
                 }
-                tiedEndByIndex[tiedEnd] = tiedRunEnd
+                i = tiedEnd + 1
             }
-            i = tiedEnd + 1
-        } else {
-            i++
+            GroupKind.TIED_MEMBER -> {
+                val prevStart = if (i > 0) starts[i - 1] else lineStartMs
+                starts[i] = maxOf(prevStart, groups[i].anchorStart ?: prevStart)
+                i++
+            }
+            GroupKind.UNTIMED_STATIC -> i++
         }
     }
 

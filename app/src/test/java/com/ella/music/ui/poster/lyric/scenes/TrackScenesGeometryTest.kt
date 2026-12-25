@@ -9,9 +9,11 @@ import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.poster.lyric.core.PosterTrackSlot
 import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
+import com.ella.music.ui.poster.lyric.hud.ClockTranslationFitCache
 import com.ella.music.ui.poster.lyric.hud.computeClockCompanionHudLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -288,8 +290,6 @@ class TrackScenesGeometryTest {
 
                     val maxStepX = canvasW * 0.02f
                     val maxSmoothStepY = maxOf(canvasH * 0.02f, fontPx * 0.35f)
-                    val maxHandoffSwapY = fontPx * 1.8f
-                    val isAnchorHandoffStep = abs(animatedFocusPos - 0.52f) < 0.001f
 
                     prevSlot0?.let { prev ->
                         val dx = abs(slot0.x - prev.x)
@@ -298,10 +298,9 @@ class TrackScenesGeometryTest {
                             "Slot 0 x jump dx=$dx > $maxStepX at focusPos=$animatedFocusPos overlap=$overlapping ${canvasW}x$canvasH",
                             dx <= maxStepX
                         )
-                        val yLimit = if (isAnchorHandoffStep) maxHandoffSwapY else maxSmoothStepY
                         assertTrue(
-                            "Slot 0 y jump dy=$dy > $yLimit at focusPos=$animatedFocusPos overlap=$overlapping ${canvasW}x$canvasH",
-                            dy <= yLimit
+                            "Slot 0 y jump dy=$dy > $maxSmoothStepY at focusPos=$animatedFocusPos overlap=$overlapping ${canvasW}x$canvasH",
+                            dy <= maxSmoothStepY
                         )
                     }
                     prevSlot1?.let { prev ->
@@ -311,10 +310,9 @@ class TrackScenesGeometryTest {
                             "Slot 1 x jump dx=$dx > $maxStepX at focusPos=$animatedFocusPos overlap=$overlapping ${canvasW}x$canvasH",
                             dx <= maxStepX
                         )
-                        val yLimit = if (isAnchorHandoffStep) maxHandoffSwapY else maxSmoothStepY
                         assertTrue(
-                            "Slot 1 y jump dy=$dy > $yLimit at focusPos=$animatedFocusPos overlap=$overlapping ${canvasW}x$canvasH",
-                            dy <= yLimit
+                            "Slot 1 y jump dy=$dy > $maxSmoothStepY at focusPos=$animatedFocusPos overlap=$overlapping ${canvasW}x$canvasH",
+                            dy <= maxSmoothStepY
                         )
                     }
 
@@ -383,6 +381,34 @@ class TrackScenesGeometryTest {
         assertTrue(abs(asFocus.effectiveScale - frame0Overlap.effectiveScale) < 0.01f)
         assertTrue(abs(asFocus.localViewportWidth - frame0Overlap.localViewportWidth) < 1f)
         assertTrue(abs(asFocus.cameraOffsetX - frame0Overlap.cameraOffsetX) < 1f)
+
+        // Sweep animatedFocusPos smoothly from 0f..1f via unified computeClockSlotRenderSpec
+        var prevSpec: ClockSlotRenderSpec? = null
+        for (step in 0..50) {
+            val animPos = step * 0.02f
+            val spec = computeClockSlotRenderSpec(
+                slotIndex = 0,
+                wordLine = wordLine,
+                animatedFocusPos = animPos,
+                wheelX = wheelX,
+                wheelY = wheelY,
+                radius = radius,
+                focusZoneLeft = focusZoneLeft,
+                availableFocusWidth = availableFocusWidth,
+                canvasWidth = canvasW,
+                canvasHeight = canvasH,
+                fontPx = fontPx,
+                positionMs = 2_000L,
+                illumination = 1f
+            )
+            prevSpec?.let { prev ->
+                assertTrue("Clock screenLeft jump at $animPos", abs(spec.screenLeft - prev.screenLeft) < 25f)
+                assertTrue("Clock screenY jump at $animPos", abs(spec.screenY - prev.screenY) < 35f)
+                assertTrue("Clock rotation jump at $animPos", abs(spec.rotationDeg - prev.rotationDeg) < 1.5f)
+                assertTrue("Clock scale jump at $animPos", abs(spec.effectiveScale - prev.effectiveScale) < 0.03f)
+            }
+            prevSpec = spec
+        }
     }
 
     @Test
@@ -407,45 +433,77 @@ class TrackScenesGeometryTest {
         val focusZoneLeft = wheelX + radius * 0.88f + maxOf(radius * 0.04f, canvasW * 0.015f)
         val availableFocusWidth = (canvasW - edgeMargin - focusZoneLeft).coerceAtLeast(fontPx * 3f)
 
-        for (slotIndex in listOf(-1, 0, 2)) {
-            val spec = computeClockSlotRenderSpec(
-                slotIndex = slotIndex,
-                wordLine = wordLine,
-                animatedFocusPos = 1f,
-                isOverlappingPrimary = true,
-                wheelX = wheelX,
-                wheelY = wheelY,
-                radius = radius,
-                focusZoneLeft = focusZoneLeft,
-                availableFocusWidth = availableFocusWidth,
-                canvasWidth = canvasW,
-                canvasHeight = canvasH,
-                fontPx = fontPx,
-                positionMs = 6_000L,
-                illumination = 1f
-            )
+        for (isOverlap in listOf(false, true)) {
+            for (slotIndex in listOf(-1, 0, 1, 2)) {
+                val spec = computeClockSlotRenderSpec(
+                    slotIndex = slotIndex,
+                    wordLine = wordLine,
+                    animatedFocusPos = 1f,
+                    isOverlappingPrimary = isOverlap,
+                    wheelX = wheelX,
+                    wheelY = wheelY,
+                    radius = radius,
+                    focusZoneLeft = focusZoneLeft,
+                    availableFocusWidth = availableFocusWidth,
+                    canvasWidth = canvasW,
+                    canvasHeight = canvasH,
+                    fontPx = fontPx,
+                    positionMs = 6_000L,
+                    illumination = 1f
+                )
 
-            val chord = spec.localViewportWidth * spec.effectiveScale
-            val theta = spec.rotationDeg * PI.toFloat() / 180f
-            val cosT = cos(theta)
-            val sinT = sin(theta)
-            val upExtent = maxOf(abs(wordLine.bodyAscentPx), wordLine.bodyHeightPx * 0.5f) * spec.effectiveScale
-            val downExtent = maxOf(wordLine.bodyDescentPx, wordLine.bodyHeightPx * 0.5f) * spec.effectiveScale
+                val chord = spec.localViewportWidth * spec.effectiveScale
+                val theta = spec.rotationDeg * PI.toFloat() / 180f
+                val cosT = cos(theta)
+                val sinT = sin(theta)
+                val upExtent = maxOf(abs(wordLine.bodyAscentPx), wordLine.bodyHeightPx * 0.5f) * spec.effectiveScale
+                val downExtent = maxOf(wordLine.bodyDescentPx, wordLine.bodyHeightPx * 0.5f) * spec.effectiveScale
 
-            val corners = listOf(
-                0f to -upExtent,
-                0f to downExtent,
-                chord to -upExtent,
-                chord to downExtent
-            )
-            for ((u, v) in corners) {
-                val sx = spec.screenLeft + u * cosT - v * sinT
-                val sy = spec.screenY + u * sinT + v * cosT
-                assertTrue("slot=$slotIndex x=$sx < edgeMargin=$edgeMargin", sx >= edgeMargin - 0.1f)
-                assertTrue("slot=$slotIndex x=$sx > right=${canvasW - edgeMargin}", sx <= canvasW - edgeMargin + 0.1f)
-                assertTrue("slot=$slotIndex y=$sy < topMargin=$topMargin", sy >= topMargin - 0.1f)
-                assertTrue("slot=$slotIndex y=$sy > bottom=${canvasH - bottomMargin}", sy <= canvasH - bottomMargin + 0.1f)
+                val corners = listOf(
+                    0f to -upExtent,
+                    0f to downExtent,
+                    chord to -upExtent,
+                    chord to downExtent
+                )
+                for ((u, v) in corners) {
+                    val sx = spec.screenLeft + u * cosT - v * sinT
+                    val sy = spec.screenY + u * sinT + v * cosT
+                    assertTrue("overlap=$isOverlap slot=$slotIndex x=$sx < edgeMargin=$edgeMargin", sx >= edgeMargin - 0.1f)
+                    assertTrue("overlap=$isOverlap slot=$slotIndex x=$sx > right=${canvasW - edgeMargin}", sx <= canvasW - edgeMargin + 0.1f)
+                    assertTrue("overlap=$isOverlap slot=$slotIndex y=$sy < topMargin=$topMargin", sy >= topMargin - 0.1f)
+                    assertTrue("overlap=$isOverlap slot=$slotIndex y=$sy > bottom=${canvasH - bottomMargin}", sy <= canvasH - bottomMargin + 0.1f)
+                }
             }
+        }
+    }
+
+    @Test
+    fun clockTranslationFitCacheWrapsLongTextIntoTwoLinesAndCachesByBucket() {
+        val cache = ClockTranslationFitCache()
+        val paint = testPaint(28f)
+        val longTranslation = "A fairly long translation sentence that should wrap cleanly onto two lines inside the Clock companion slot"
+        val maxWidthPx = 420f
+
+        val first = cache.wrapOrGet(longTranslation, paint, maxWidthPx)
+        assertEquals(2, first.lines.size)
+        assertEquals(1f, first.scale, 1e-4f)
+        first.lines.forEach { lineText ->
+            assertTrue(
+                "Wrapped line '$lineText' width (${paint.measureText(lineText)}) exceeded maxWidthPx=$maxWidthPx",
+                paint.measureText(lineText) <= maxWidthPx + 0.5f
+            )
+        }
+
+        // Same integer bucket (420.4f -> 420) and textSize returns cached Metrics instance without re-measuring.
+        val second = cache.wrapOrGet(longTranslation, paint, 420.4f)
+        assertSame(first, second)
+
+        // Different width bucket produces a fresh measurement within the narrower bound.
+        val narrower = cache.wrapOrGet(longTranslation, paint, 280f)
+        assertEquals(280, narrower.maxWidthBucket)
+        assertEquals(2, narrower.lines.size)
+        narrower.lines.forEach { lineText ->
+            assertTrue(paint.measureText(lineText) <= 280f + 0.5f)
         }
     }
 

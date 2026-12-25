@@ -280,7 +280,7 @@ internal fun FlowLyricScene(
     val queueState by state.queueState
     val displayState = queueState.displayState
     val frame = displayState.timelineFrame
-    val safeIndex = state.safeFocusIndex
+    val safeIndex = state.flowFocusIndex
     val lyrics = state.lyrics
 
     CompositionLocalProvider(LocalKaraokeRainbowOverride provides false) {
@@ -344,11 +344,10 @@ internal fun FlowLyricScene(
             val indices = ((first..last).toSet() + frame.singing + frame.visual)
                 .sorted()
                 .filter { lyrics.getOrNull(it)?.hasMiniLyric() == true }
-            val stackMax = maxOf(last, indices.maxOrNull() ?: last).coerceAtMost(lyrics.lastIndex)
-            val stackIndices = remember(lyrics, stackMax, safeIndex) {
-                (0..stackMax).filter { it == safeIndex || lyrics.getOrNull(it)?.hasMiniLyric() == true }
+            val stackIndices = remember(lyrics) {
+                lyrics.indices.filter { lyrics[it].hasMiniLyric() }
             }
-            val rowTops by remember(stackIndices, gapPx, estimatedPx) {
+            val rowTopsState = remember(stackIndices, heights, gapPx, estimatedPx) {
                 derivedStateOf {
                     computePosterFlowRowTops(
                         heights = heights,
@@ -358,6 +357,7 @@ internal fun FlowLyricScene(
                     )
                 }
             }
+            val latestRowTopsState by rememberUpdatedState(rowTopsState)
 
             val scrollY = remember(
                 lyrics,
@@ -398,7 +398,7 @@ internal fun FlowLyricScene(
                 snapshotFlow {
                     val focusIdx = currentSafeIndex
                     val focusHeight = heights[focusIdx]?.toFloat() ?: estimatedPx
-                    val focusTop = rowTops[focusIdx] ?: 0f
+                    val focusTop = latestRowTopsState.value[focusIdx] ?: 0f
                     PosterFlowScrollRequest(
                         focusIndex = focusIdx,
                         isMeasured = focusIdx in heights,
@@ -449,6 +449,7 @@ internal fun FlowLyricScene(
                 }
             }
 
+            val isFlowFocusIlluminated = safeIndex >= 0 && safeIndex in displayState.illuminatedIndices
             // Custom Layout passes maxHeight = Constraints.Infinity so tall wrapped lines measure
             // and report their true natural height without viewport clipping.
             Layout(
@@ -466,8 +467,8 @@ internal fun FlowLyricScene(
                                 index = index,
                                 safeFocusIndex = safeIndex,
                                 isIlluminated = isIlluminated,
-                                isFocusIlluminated = state.isFocusIlluminated,
-                                focusIllumination = if (state.isFocusIlluminated) 1f else 0f,
+                                isFocusIlluminated = isFlowFocusIlluminated,
+                                focusIllumination = if (isFlowFocusIlluminated) 1f else 0f,
                                 blurAvailable = blurAvailable
                             )
                             val animatedAlpha = animateFloatAsState(
@@ -491,7 +492,7 @@ internal fun FlowLyricScene(
                                     .fillMaxWidth()
                                     .onSizeChanged { size -> heights[index] = size.height }
                                     .graphicsLayer {
-                                        val top = rowTops[index] ?: 0f
+                                        val top = rowTopsState.value[index] ?: 0f
                                         translationY = top - scrollY.value
                                         alpha = animatedAlpha.value
                                         scaleX = animatedScale.value

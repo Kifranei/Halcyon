@@ -93,6 +93,44 @@ private val OVERLAY_HALFTONE_DOTS: List<NormalizedHalftoneDot> by lazy(LazyThrea
     }
 }
 
+private class ColorFieldHalftonePointsCache {
+    private data class Entry(
+        val width: Float,
+        val height: Float,
+        val isOverlay: Boolean,
+        val dimPoints: List<Offset>,
+        val brightPoints: List<Offset>
+    )
+
+    private val entries = ArrayDeque<Entry>(2)
+
+    @Synchronized
+    fun getOrBuild(width: Float, height: Float, isOverlay: Boolean): Pair<List<Offset>, List<Offset>> {
+        for (i in entries.indices) {
+            val entry = entries[i]
+            if (entry.width == width && entry.height == height && entry.isOverlay == isOverlay) {
+                if (i != 0) {
+                    entries.removeAt(i)
+                    entries.addFirst(entry)
+                }
+                return entry.dimPoints to entry.brightPoints
+            }
+        }
+        val dots = if (isOverlay) OVERLAY_HALFTONE_DOTS else FULL_SCREEN_HALFTONE_DOTS
+        val dimPoints = ArrayList<Offset>(dots.size / 2 + 1)
+        val brightPoints = ArrayList<Offset>(dots.size / 2 + 1)
+        for (dot in dots) {
+            val pt = Offset(dot.nx * width, dot.ny * height)
+            if (dot.bright) brightPoints.add(pt) else dimPoints.add(pt)
+        }
+        if (entries.size >= 2) entries.removeLast()
+        entries.addFirst(Entry(width, height, isOverlay, dimPoints, brightPoints))
+        return dimPoints to brightPoints
+    }
+}
+
+private val COLOR_FIELD_HALFTONE_CACHE = ColorFieldHalftonePointsCache()
+
 /**
  * Mirrors [drawColorFieldBackdrop]'s light paper regions so the inverted dark-ink pass only
  * covers areas that are actually bright, ensuring dark ink never lands on a dark field.
@@ -279,13 +317,7 @@ internal fun DrawScope.drawColorFieldBackdrop(
         }
     }
 
-    val dots = if (isOverlay) OVERLAY_HALFTONE_DOTS else FULL_SCREEN_HALFTONE_DOTS
-    val dimPoints = ArrayList<Offset>(dots.size / 2 + 1)
-    val brightPoints = ArrayList<Offset>(dots.size / 2 + 1)
-    for (dot in dots) {
-        val pt = Offset(dot.nx * w, dot.ny * h)
-        if (dot.bright) brightPoints.add(pt) else dimPoints.add(pt)
-    }
+    val (dimPoints, brightPoints) = COLOR_FIELD_HALFTONE_CACHE.getOrBuild(w, h, isOverlay)
     if (dimPoints.isNotEmpty()) {
         drawPoints(
             points = dimPoints,
@@ -517,11 +549,11 @@ internal fun ColorFieldLyricScene(
 
     val accent = MiuixTheme.colorScheme.primary
     val queueState by state.queueState
-    val illumination = state.focusIllumination.value
 
     Box(modifier.fillMaxSize().onSizeChanged { viewport = it }) {
         Canvas(Modifier.fillMaxSize().testTag("theater-current-lyric")) {
             val ambientSec = state.ambientSeconds.value
+            val illumination = state.focusIllumination.value
             if (activeWordLine == null || colorFieldShots.isEmpty() || state.lyrics.isEmpty()) {
                 drawColorFieldBackdrop(
                     seed = resolvedFallback.hashCode(),
@@ -554,7 +586,7 @@ internal fun ColorFieldLyricScene(
         if (state.lyrics.isNotEmpty() && activeWordLine != null) {
             PosterTopOverlapHud(
                 lyrics = state.lyrics,
-                overlappingPrevIndex = queueState.previousOverlappingPrimaryIndex,
+                secondaryIndex = queueState.secondaryTopIndex,
                 stageInsets = COLOR_FIELD_STAGE_INSETS,
                 position = state.position,
                 fontFamily = config.fontFamily,
@@ -568,7 +600,7 @@ internal fun ColorFieldLyricScene(
                 showTranslation = config.showTranslation,
                 stageInsets = COLOR_FIELD_STAGE_INSETS,
                 position = state.position,
-                illumination = illumination,
+                companionAlpha = state.companionAlpha,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
                 fontScale = config.fontScale

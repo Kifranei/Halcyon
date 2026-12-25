@@ -7,7 +7,12 @@ import android.graphics.Paint
 import androidx.compose.ui.graphics.Color
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.TimedTextPart
+import com.ella.music.data.model.VocalRole
+import com.ella.music.ui.player.LyricDisplayIndex
+import com.ella.music.ui.player.interludes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -425,5 +430,177 @@ class PosterCoreEngineTest {
         }
         assertTrue(nonTransparentPixels > 20)
         bitmap.recycle()
+    }
+
+    @Test
+    fun monotoneSingleTrackPrimaryFocusNeverRollsBackward() {
+        val lines = listOf(
+            LyricLine(1_000L, "Primary A long span", endMs = 12_000L, id = "pA", groupId = "gA", role = VocalRole.PRIMARY),
+            LyricLine(7_000L, "Primary B short", endMs = 10_000L, id = "pB", groupId = "gB", role = VocalRole.PRIMARY),
+            LyricLine(14_000L, "Primary C", endMs = 18_000L, id = "pC", groupId = "gC", role = VocalRole.PRIMARY)
+        )
+
+        val at5s = resolvePosterQueueAndOverlap(lines, positionMs = 5_000L)
+        assertEquals(0, at5s.focusIndex)
+        assertNull(at5s.secondaryTopIndex)
+
+        val at8s = resolvePosterQueueAndOverlap(lines, positionMs = 8_000L)
+        assertEquals(1, at8s.focusIndex)
+        assertEquals(0, at8s.secondaryTopIndex)
+
+        // At 11s: B finished at 10s while A is still singing until 12s; focus must stay on B and never roll back to A.
+        val at11s = resolvePosterQueueAndOverlap(lines, positionMs = 11_000L)
+        assertEquals(1, at11s.focusIndex)
+        assertEquals(0, at11s.secondaryTopIndex)
+
+        val at13s = resolvePosterQueueAndOverlap(lines, positionMs = 13_000L)
+        assertEquals(1, at13s.focusIndex)
+        assertNull(at13s.secondaryTopIndex)
+
+        val at15s = resolvePosterQueueAndOverlap(lines, positionMs = 15_000L)
+        assertEquals(2, at15s.focusIndex)
+        assertNull(at15s.secondaryTopIndex)
+
+        // Direct seek to 11s produces the exact same result as linear playback.
+        val seekTo11s = resolvePosterQueueAndOverlap(lines, positionMs = 11_000L)
+        assertEquals(at11s.focusIndex, seekTo11s.focusIndex)
+        assertEquals(at11s.focusQueuePosition, seekTo11s.focusQueuePosition)
+        assertEquals(at11s.secondaryTopIndex, seekTo11s.secondaryTopIndex)
+    }
+
+    @Test
+    fun backgroundVocalStaysOutOfMainTrackAndGoesToSecondaryTopIndex() {
+        val lines = listOf(
+            LyricLine(500L, "(Pre-primary bg)", endMs = 1_500L, id = "b0", groupId = "g1", role = VocalRole.BACKGROUND),
+            LyricLine(2_000L, "Primary one", endMs = 5_000L, id = "p1", groupId = "g1", role = VocalRole.PRIMARY),
+            LyricLine(2_500L, "(Simultaneous bg)", endMs = 4_000L, id = "b1", groupId = "g1", role = VocalRole.BACKGROUND),
+            LyricLine(5_500L, "(Post-primary bg)", endMs = 7_500L, id = "b2", groupId = "g2", role = VocalRole.BACKGROUND),
+            LyricLine(8_000L, "Primary two", endMs = 11_000L, id = "p2", groupId = "g2", role = VocalRole.PRIMARY)
+        )
+
+        val queue = PosterTrackQueue.from(lines, LyricDisplayIndex.from(lines, interludes = lines.interludes()))
+        assertEquals(listOf(1, 4), queue.queueIndices)
+
+        val atPreBg = resolvePosterQueueAndOverlap(lines, positionMs = 1_000L)
+        assertEquals(-1, atPreBg.focusIndex)
+        assertEquals(0, atPreBg.secondaryTopIndex)
+        assertTrue(atPreBg.overlappingPrimaryIndices.isEmpty())
+        assertEquals(listOf(1, 4), atPreBg.queueIndices)
+
+        val atSimultaneousBg = resolvePosterQueueAndOverlap(lines, positionMs = 3_000L)
+        assertEquals(1, atSimultaneousBg.focusIndex)
+        assertEquals(0, atSimultaneousBg.focusQueuePosition)
+        assertEquals(2, atSimultaneousBg.secondaryTopIndex)
+        assertTrue(atSimultaneousBg.overlappingPrimaryIndices.isEmpty())
+
+        val atPostBg = resolvePosterQueueAndOverlap(lines, positionMs = 6_200L)
+        assertEquals(1, atPostBg.focusIndex)
+        assertEquals(3, atPostBg.secondaryTopIndex)
+        assertTrue(atPostBg.overlappingPrimaryIndices.isEmpty())
+
+        val atPrimary2 = resolvePosterQueueAndOverlap(lines, positionMs = 9_000L)
+        assertEquals(4, atPrimary2.focusIndex)
+        assertEquals(1, atPrimary2.focusQueuePosition)
+        assertNull(atPrimary2.secondaryTopIndex)
+
+        // Zero-primary fallback: only when a song has zero primaries does the queue fall back to all non-opening lines.
+        val bgOnlyLines = listOf(
+            LyricLine(1_000L, "(Solo bg 1)", endMs = 3_000L, id = "sb1", groupId = "sg1", role = VocalRole.BACKGROUND),
+            LyricLine(4_000L, "(Solo bg 2)", endMs = 6_000L, id = "sb2", groupId = "sg2", role = VocalRole.BACKGROUND)
+        )
+        val bgOnlyQueue = PosterTrackQueue.from(bgOnlyLines, LyricDisplayIndex.from(bgOnlyLines))
+        assertEquals(listOf(0, 1), bgOnlyQueue.queueIndices)
+    }
+
+    @Test
+    fun companionVisibilityAndOutroTrackIntroSingingHoldInterludeAndPlainFallback() {
+        val lines = listOf(
+            LyricLine(3_000L, "First verse", endMs = 5_000L, id = "p0", groupId = "g0", role = VocalRole.PRIMARY),
+            LyricLine(7_000L, "Second verse", endMs = 9_000L, id = "p1", groupId = "g1", role = VocalRole.PRIMARY),
+            LyricLine(19_000L, "Final verse", endMs = 21_000L, id = "p2", groupId = "g2", role = VocalRole.PRIMARY)
+        )
+
+        // Intro (before line 0 starts and before 400ms visual advance)
+        val intro = resolvePosterQueueAndOverlap(lines, positionMs = 1_000L, holdMs = 800)
+        assertFalse(intro.isCompanionVisible)
+        assertFalse(intro.isInOutro)
+
+        // Singing line 0
+        val singing = resolvePosterQueueAndOverlap(lines, positionMs = 4_000L, holdMs = 800)
+        assertTrue(singing.isCompanionVisible)
+        assertFalse(singing.isInOutro)
+
+        // Line-end hold (5_000L + 400ms < 5_800L; 2s gap to line 1 is not an interlude)
+        val hold = resolvePosterQueueAndOverlap(lines, positionMs = 5_400L, holdMs = 800)
+        assertTrue(hold.isFocusIlluminated)
+        assertTrue(hold.isCompanionVisible)
+        assertFalse(hold.isInOutro)
+
+        // Real interlude (9_000L..19_000L is 10s >= 7s)
+        val interlude = resolvePosterQueueAndOverlap(lines, positionMs = 13_000L, holdMs = 800)
+        assertTrue(interlude.displayState.activeInterlude != null)
+        assertFalse(interlude.isCompanionVisible)
+        assertFalse(interlude.isInOutro)
+
+        // Singing final line 2
+        val finalSing = resolvePosterQueueAndOverlap(lines, positionMs = 20_000L, holdMs = 800)
+        assertTrue(finalSing.isCompanionVisible)
+        assertFalse(finalSing.isInOutro)
+
+        // Outro after final line's hold expires (21_000L + 800L = 21_800L)
+        val outro = resolvePosterQueueAndOverlap(lines, positionMs = 22_500L, holdMs = 800)
+        assertFalse(outro.isFocusIlluminated)
+        assertFalse(outro.isCompanionVisible)
+        assertTrue(outro.isInOutro)
+
+        // Plain-text fallback lyrics (no timestamps)
+        val plainLines = listOf(
+            LyricLine(timeMs = 0L, text = "Plain lyric one", hasTiming = false),
+            LyricLine(timeMs = 0L, text = "Plain lyric two", hasTiming = false)
+        )
+        val plain = resolvePosterQueueAndOverlap(plainLines, positionMs = 0L, holdMs = 800)
+        assertTrue(plain.isCompanionVisible)
+        assertFalse(plain.isInOutro)
+    }
+
+    @Test
+    fun collageScheduleSandwichedUntimedStaticBetweenAnchoredAndTiedMemberHasNoCollapsedSegments() {
+        val paint = testPaint(50f)
+        val line = LyricLine(
+            timeMs = 15_000L,
+            endMs = 35_000L,
+            text = "alpha static beta",
+            parts = listOf(
+                TimedTextPart(0, 5, "alpha", startMs = 15_000L, endMs = 33_000L),
+                TimedTextPart(5, 13, " static ", startMs = null, endMs = null),
+                TimedTextPart(13, 17, "beta", startMs = 15_000L, endMs = 33_000L)
+            )
+        )
+        val blocks = buildPosterWordLine(line, paint = paint, grouping = PosterWordGrouping.COLLAGE).blocks
+        assertEquals(3, blocks.size)
+        val rawGroups = blocks.map { listOf(it) }
+
+        val scheduled = schedulePosterBlockSegments(
+            rawGroups = rawGroups,
+            lineStartMs = 15_000L,
+            lineEndMs = 35_000L
+        )
+        assertEquals(3, scheduled.size)
+        assertEquals(15_000L, scheduled.first().displayStartMs)
+        assertEquals(35_000L, scheduled.last().displayEndMs)
+        for (i in scheduled.indices) {
+            val seg = scheduled[i]
+            assertTrue(
+                "Segment $i must have strictly positive duration, got ${seg.displayStartMs}..${seg.displayEndMs}",
+                seg.displayEndMs > seg.displayStartMs
+            )
+            if (i > 0) {
+                assertTrue(
+                    "Segment $i displayStartMs (${seg.displayStartMs}) must exceed previous (${scheduled[i - 1].displayStartMs})",
+                    seg.displayStartMs > scheduled[i - 1].displayStartMs
+                )
+                assertEquals(scheduled[i - 1].displayEndMs, seg.displayStartMs)
+            }
+        }
     }
 }

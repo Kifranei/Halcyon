@@ -443,11 +443,11 @@ internal fun GlowLyricScene(
     }
 
     val queueState by state.queueState
-    val illumination = state.focusIllumination.value
 
     Box(modifier.fillMaxSize().onSizeChanged { viewport = it }) {
         Canvas(Modifier.fillMaxSize().testTag("theater-current-lyric")) {
             val ambientSec = state.ambientSeconds.value
+            val illumination = state.focusIllumination.value
             drawGlowBackdrop(
                 ambientSeconds = ambientSec,
                 particles = particles,
@@ -481,7 +481,7 @@ internal fun GlowLyricScene(
             val activeLine = state.lyrics.getOrNull(safeFocusIndex)
             PosterTopOverlapHud(
                 lyrics = state.lyrics,
-                overlappingPrevIndex = queueState.previousOverlappingPrimaryIndex,
+                secondaryIndex = queueState.secondaryTopIndex,
                 stageInsets = GLOW_STAGE_INSETS,
                 position = state.position,
                 fontFamily = config.fontFamily,
@@ -495,7 +495,7 @@ internal fun GlowLyricScene(
                 showTranslation = config.showTranslation,
                 stageInsets = GLOW_STAGE_INSETS,
                 position = state.position,
-                illumination = illumination,
+                companionAlpha = state.companionAlpha,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
                 fontScale = config.fontScale

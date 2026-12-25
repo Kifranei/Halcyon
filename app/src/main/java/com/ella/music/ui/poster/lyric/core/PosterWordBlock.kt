@@ -743,11 +743,7 @@ internal fun drawLitTextRun(
     readabilityShadowRadiusPx: Float = 0f
 ) {
     if (opacity <= 0.001f || text.isEmpty()) return
-    val shadowColor = if (readabilityShadowRadiusPx > 0f && glow <= 0f && !outline) {
-        readabilityShadowColor
-    } else {
-        null
-    }
+    val shadowColor = if (readabilityShadowRadiusPx > 0f) readabilityShadowColor else null
 
     if (progress == null) {
         drawStrokeOutlinePass(
@@ -794,7 +790,7 @@ internal fun drawLitTextRun(
     paint.style = if (outline) Paint.Style.STROKE else Paint.Style.FILL
     paint.strokeWidth = paint.textSize * 0.009f
     paint.color = color.copy(alpha = unlitAlpha).toArgb()
-    if (shadowColor != null && unlitAlpha > 0f) {
+    if (shadowColor != null) {
         paint.setShadowLayer(
             readabilityShadowRadiusPx,
             0f,
@@ -815,6 +811,15 @@ internal fun drawLitTextRun(
     paint.style = Paint.Style.FILL
     paint.color = color.copy(alpha = (litAlpha * opacity).coerceIn(0f, 1f)).toArgb()
     if (glow > 0f) {
+        if (shadowColor != null) {
+            paint.setShadowLayer(
+                readabilityShadowRadiusPx,
+                0f,
+                1f,
+                shadowColor.copy(alpha = (shadowColor.alpha * opacity).coerceIn(0f, 1f)).toArgb()
+            )
+            canvas.drawText(text, x, baselineY, paint)
+        }
         paint.setShadowLayer(
             glow,
             0f,

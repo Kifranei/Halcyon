@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.display.preparePlaybackLyrics
 import com.ella.music.data.lyrics.document.LyricSource
@@ -39,6 +40,7 @@ import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
 import com.ella.music.player.PublishedPlaybackLyrics
+import com.ella.music.player.desktopLyricOutlineColor
 import com.ella.music.ui.player.LyricDisplayIndex
 import com.ella.music.ui.player.SegmentTiming
 import com.ella.music.ui.player.VocalRenderConfig
@@ -52,6 +54,7 @@ import com.ella.music.ui.poster.lyric.core.PreparedColorFieldShot
 import com.ella.music.ui.poster.lyric.core.buildPosterTrackWindow
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
 import com.ella.music.ui.poster.lyric.core.compute2DRotatedLineViewport
+import com.ella.music.ui.poster.lyric.core.drawLitTextRun
 import com.ella.music.ui.poster.lyric.core.drawPosterSeparatePronunciation
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
 import com.ella.music.ui.poster.lyric.core.fitPosterText
@@ -133,7 +136,7 @@ class PosterSceneAndOverlayTest {
         // - holdMs = -1: line 0 stays illuminated until line 2 visualStart (3600ms)
         val hold0 = resolvePosterQueueAndOverlap(lines, positionMs = 2500L, holdMs = 0)
         assertTrue(0 !in hold0.displayState.illuminatedIndices)
-        assertEquals(listOf(0, 2, 3), hold0.queueIndices)
+        assertEquals(listOf(0, 2), hold0.queueIndices)
 
         val hold800 = resolvePosterQueueAndOverlap(lines, positionMs = 2500L, holdMs = 800)
         assertTrue(0 in hold800.displayState.illuminatedIndices)
@@ -714,18 +717,20 @@ class PosterSceneAndOverlayTest {
         val displayIndex = LyricDisplayIndex.from(lines, interludes = interludes)
         val trackQueue = PosterTrackQueue.from(lines, displayIndex)
 
-        // Attached backgrounds share their primary's slot; standalone background has its own slot.
-        assertEquals(listOf(1, 3, 4), trackQueue.queueIndices)
-        assertEquals(0, trackQueue.slotFor(0))
+        // Primary-only main track queue: all backgrounds stay out of queueIndices and route to secondaryTopIndex.
+        assertEquals(listOf(1, 4), trackQueue.queueIndices)
+        assertEquals(-1, trackQueue.slotFor(0))
         assertEquals(0, trackQueue.slotFor(1))
-        assertEquals(0, trackQueue.slotFor(2))
-        assertEquals(1, trackQueue.slotFor(3))
-        assertEquals(2, trackQueue.slotFor(4))
-        assertEquals(2, trackQueue.slotFor(5))
+        assertEquals(-1, trackQueue.slotFor(2))
+        assertEquals(-1, trackQueue.slotFor(3))
+        assertEquals(1, trackQueue.slotFor(4))
+        assertEquals(-1, trackQueue.slotFor(5))
 
         // Check forward & reverse positions:
-        // 1200ms: leading bg (0) or primary (1); 2000ms: primary (1); 3500ms: trailing bg (2) takes group slot 0 as sole focus!
-        // 6000ms: standalone bg (3); 8500ms: overlapping primary+bg (primary 4 wins).
+        // 1200ms: leading bg (0) goes to secondaryTopIndex while no primary has started;
+        // 2000ms: primary (1) is focus; 3500ms: primary (1) remains focus while trailing bg (2) goes to secondaryTopIndex;
+        // 6000ms: primary (1) remains focus while standalone bg (3) goes to secondaryTopIndex;
+        // 8500ms: overlapping primary (4) + bg (5) -> primary 4 is focus and bg 5 goes to secondaryTopIndex.
         val positions = listOf(1200L, 2000L, 3500L, 6000L, 8500L, 6000L, 3500L, 2000L, 1200L)
         for (pos in positions) {
             val state = resolvePosterQueueAndOverlap(lines, trackQueue, displayIndex, timeline, pos)
@@ -736,14 +741,26 @@ class PosterSceneAndOverlayTest {
                 backCount = 2,
                 aheadCount = 2
             )
-            assertEquals("Exactly one focus at $pos", 1, window.count { it.isFocus })
-            assertEquals("Focus displayLineIndex matches state.focusIndex at $pos", state.focusIndex, window.single { it.isFocus }.displayLineIndex)
+            if (pos == 1200L) {
+                assertEquals(-1, state.focusIndex)
+                assertEquals(0, state.secondaryTopIndex)
+                assertTrue(window.isEmpty())
+            } else {
+                assertEquals("Exactly one focus at $pos", 1, window.count { it.isFocus })
+                assertEquals("Focus displayLineIndex matches state.focusIndex at $pos", state.focusIndex, window.single { it.isFocus }.displayLineIndex)
+            }
             if (pos == 3500L) {
-                assertEquals("Trailing bg takes group's slot as sole focus", 2, state.focusIndex)
+                assertEquals("Main focus stays on primary 1 during trailing bg", 1, state.focusIndex)
                 assertEquals(0, window.single { it.isFocus }.slotIndex)
+                assertEquals(2, state.secondaryTopIndex)
+            }
+            if (pos == 6000L) {
+                assertEquals("Main focus stays on primary 1 during standalone bg", 1, state.focusIndex)
+                assertEquals(3, state.secondaryTopIndex)
             }
             if (pos == 8500L) {
                 assertEquals("Overlapping primary wins focus over attached bg", 4, state.focusIndex)
+                assertEquals(5, state.secondaryTopIndex)
             }
         }
     }
@@ -1420,5 +1437,70 @@ class PosterSceneAndOverlayTest {
             assertTrue("$style must draw overlapping previous line in top band (early=$earlyDrawn, late=$lateDrawn)", earlyDrawn > 50 && lateDrawn > 50)
             assertTrue("$style overlapping previous line must sweep rightward (earlyMaxLitX=$earlyMaxLitX -> lateMaxLitX=$lateMaxLitX)", lateMaxLitX > earlyMaxLitX)
         }
+    }
+
+    @Test
+    fun desktopLyricOutlineColorResolvesAutoAndCustomColors() {
+        assertEquals(
+            Color.Black.copy(alpha = 0.9f),
+            desktopLyricOutlineColor(AndroidColor.WHITE, DesktopLyricSettings.AUTO_OUTLINE)
+        )
+        assertEquals(
+            Color.White.copy(alpha = 0.9f),
+            desktopLyricOutlineColor(AndroidColor.BLACK, DesktopLyricSettings.AUTO_OUTLINE)
+        )
+        assertEquals(
+            Color(AndroidColor.RED).copy(alpha = 1f),
+            desktopLyricOutlineColor(AndroidColor.WHITE, AndroidColor.RED)
+        )
+    }
+
+    @Test
+    fun drawLitTextRunWithReadabilityShadowRendersShadowPixelsWhenGlowOrOutlineEnabled() {
+        val paint = testPaint(64f)
+        val text = "Shadow"
+        val widthPx = paint.measureText(text)
+
+        fun countNonWhiteShadowPixels(glow: Float, outline: Boolean, progress: Float?): Int {
+            val bmp = Bitmap.createBitmap(360, 140, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            canvas.drawColor(AndroidColor.WHITE)
+            drawLitTextRun(
+                canvas = canvas,
+                paint = paint,
+                text = text,
+                x = 30f,
+                baselineY = 95f,
+                widthPx = widthPx,
+                progress = progress,
+                color = Color.White,
+                unlit = 0.45f,
+                glow = glow,
+                outline = outline,
+                readabilityShadowColor = Color.Black.copy(alpha = 0.85f),
+                readabilityShadowRadiusPx = 8f
+            )
+            var count = 0
+            for (y in 0 until bmp.height) {
+                for (x in 0 until bmp.width) {
+                    val p = bmp.getPixel(x, y)
+                    if (AndroidColor.red(p) < 245 || AndroidColor.green(p) < 245 || AndroidColor.blue(p) < 245) {
+                        count++
+                    }
+                }
+            }
+            bmp.recycle()
+            return count
+        }
+
+        val glowMid = countNonWhiteShadowPixels(glow = 10f, outline = false, progress = 0.6f)
+        val glowFull = countNonWhiteShadowPixels(glow = 10f, outline = false, progress = 1f)
+        val outlineMid = countNonWhiteShadowPixels(glow = 0f, outline = true, progress = 0.6f)
+        val outlineStatic = countNonWhiteShadowPixels(glow = 0f, outline = true, progress = null)
+
+        assertTrue("Expected shadow pixels with glow > 0f and partial progress, got $glowMid", glowMid > 40)
+        assertTrue("Expected shadow pixels with glow > 0f and full progress, got $glowFull", glowFull > 40)
+        assertTrue("Expected shadow pixels with outline = true and partial progress, got $outlineMid", outlineMid > 40)
+        assertTrue("Expected shadow pixels with outline = true and static progress, got $outlineStatic", outlineStatic > 40)
     }
 }
