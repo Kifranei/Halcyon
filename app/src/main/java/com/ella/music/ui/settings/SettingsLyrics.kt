@@ -2,9 +2,13 @@ package com.ella.music.ui.settings
 
 import com.ella.music.ui.components.EllaIcons
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -15,10 +19,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
@@ -42,8 +48,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import com.ella.music.ui.components.EllaSpinnerPreference
 
@@ -289,13 +295,12 @@ internal fun SettingsLyricsSection(
             }
             // search-anchor:start
             SettingsSearchAnchor(R.string.settings_lyric_line_end_hold) {
-            SliderPreference(
+            LineEndHoldSliderPreference(
                 title = stringResource(R.string.settings_lyric_line_end_hold),
                 summary = stringResource(R.string.settings_lyric_line_end_hold_summary),
                 value = previewHoldTick.toFloat(),
                 valueRange = 0f..LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK.toFloat(),
                 steps = LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK - 1,
-                showKeyPoints = false,
                 valueText = holdValueText,
                 onValueChange = { next ->
                     val tick = next.roundToInt().coerceIn(0, LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK)
@@ -922,6 +927,60 @@ private fun SettingsPlayerLyricAlignmentPreference() {
     )
     } // search-anchor:end
 
+}
+
+@Composable
+private fun LineEndHoldSliderPreference(
+    title: String,
+    summary: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    valueText: String,
+    onValueChange: (Float) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                fontSize = MiuixTheme.textStyles.headline1.fontSize,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = valueText,
+                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = summary,
+            fontSize = MiuixTheme.textStyles.body2.fontSize,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            valueRange = valueRange,
+            steps = steps,
+            showKeyPoints = false
+        )
+    }
 }
 
 internal const val LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK = 31

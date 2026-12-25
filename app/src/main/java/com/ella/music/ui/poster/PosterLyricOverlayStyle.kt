@@ -2,6 +2,8 @@ package com.ella.music.ui.poster
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,8 +88,14 @@ internal fun PosterLyricOverlayLine(
     pronunciationAligned: Boolean = false,
     fauxWordTimingEnabled: Boolean = false,
     pronunciationBelow: Boolean = false,
+    illuminated: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val illumination by animateFloatAsState(
+        targetValue = if (illuminated) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "posterOverlayIllumination"
+    )
     val resolvedTypeface by LocalFontFamilyResolver.current.resolve(fontFamily, fontWeight)
     val density = LocalDensity.current
     val fontPx = with(density) { (textSizeSp * fontScale).sp.toPx() }
@@ -138,7 +146,24 @@ internal fun PosterLyricOverlayLine(
                 width = layoutW,
                 height = layoutH,
                 seed = seed,
-                sonnet = isSonnet
+                sonnet = isSonnet,
+                lineStartMs = active.prepared.timeMs,
+                lineEndMs = active.prepared.endMs
+            )
+        }
+    }
+    val colorFieldShots = remember(active, viewport, fontPx, style, paddingPx) {
+        if (style != PosterOverlayStyle.ColorField || viewport.width <= 0 || viewport.height <= 0) {
+            emptyList()
+        } else {
+            val availableW = (viewport.width - paddingPx).coerceAtLeast(1f)
+            prepareColorFieldShots(
+                blocks = active.blocks,
+                width = availableW,
+                height = (viewport.height * 0.65f).coerceAtLeast(1f),
+                seed = seed,
+                lineStartMs = active.prepared.timeMs,
+                lineEndMs = active.prepared.endMs
             )
         }
     }
@@ -158,16 +183,18 @@ internal fun PosterLyricOverlayLine(
             val availableWidth = (viewport.width - paddingPx).coerceAtLeast(1f)
             when (style) {
                 PosterOverlayStyle.ColorField -> {
-                    overlayColorFieldBackdrop(seed, accent, seconds, showBackdrop)
+                    val activeShot = selectColorFieldShot(colorFieldShots, position.value)
+                    overlayColorFieldBackdrop(activeShot?.seed ?: seed, accent, seconds, showBackdrop)
                     drawColorFieldShots(
                         active = active,
+                        shots = colorFieldShots,
                         position = position.value,
                         seconds = seconds,
-                        seed = seed,
                         paint = paint,
                         accent = accent,
                         drawBackdrop = false,
-                        collageWidth = availableWidth
+                        invertOnPaper = showBackdrop,
+                        illumination = illumination
                     )
                 }
                 PosterOverlayStyle.Glow -> {
@@ -178,7 +205,8 @@ internal fun PosterLyricOverlayLine(
                         pages = collagePages,
                         position = position.value,
                         seconds = seconds,
-                        paint = paint
+                        paint = paint,
+                        illumination = illumination
                     )
                 }
                 PosterOverlayStyle.Sonnet -> {
@@ -191,7 +219,8 @@ internal fun PosterLyricOverlayLine(
                         seed = seed,
                         particles = particles,
                         paint = paint,
-                        drawBackdrop = false
+                        drawBackdrop = false,
+                        illumination = illumination
                     )
                 }
             }
@@ -209,7 +238,7 @@ internal fun PosterLyricOverlayLine(
                     positionMs = position.value,
                     color = Color.White,
                     unlit = 0.42f,
-                    opacity = 1f,
+                    opacity = posterEffectiveOpacity(1f, illumination),
                     litAlpha = 0.85f,
                     staticAlpha = 0.56f
                 )
@@ -223,7 +252,7 @@ internal fun PosterLyricOverlayLine(
  * variant and geometry so each shot still "cuts" to the same composition, but every fill is
  * drawn at low alpha and no dark base is painted, so the overlay never blanks the app below.
  */
-private fun DrawScope.overlayColorFieldBackdrop(seed: Int, accent: Color, seconds: Float, show: Boolean) {
+internal fun DrawScope.overlayColorFieldBackdrop(seed: Int, accent: Color, seconds: Float, show: Boolean) {
     if (!show) return
     val w = size.width; val h = size.height
     val center = Offset(w * 0.5f, h * 0.48f)

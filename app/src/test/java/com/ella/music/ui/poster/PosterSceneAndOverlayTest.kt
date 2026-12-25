@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
+import android.graphics.RectF
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableLongStateOf
@@ -14,6 +15,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -27,14 +29,19 @@ import androidx.compose.ui.unit.dp
 import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.display.preparePlaybackLyrics
 import com.ella.music.data.lyrics.document.LyricSource
+import com.ella.music.data.lyrics.timeline.LyricTimelines
+import com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
 import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
 import com.ella.music.player.PublishedPlaybackLyrics
+import com.ella.music.ui.player.LyricDisplayIndex
 import com.ella.music.ui.player.VocalRenderConfig
+import com.ella.music.ui.player.interludes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -399,6 +406,531 @@ class PosterSceneAndOverlayTest {
         for (style in PosterOverlayStyle.entries) {
             overlayStyle.value = style
             compose.waitForIdle()
+        }
+    }
+
+    @Test
+    fun collageAndColorFieldPagesAreAllReachableWithoutWordTimingAndPreserveOrder() {
+        val paint = testPaint(120f)
+        val fiftyChars = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥天地玄黄宇宙洪荒日月盈昃辰宿列张寒来"
+        assertEquals(50, fiftyChars.length)
+
+        val untimedLine = LyricLine(timeMs = 1000L, text = fiftyChars, endMs = 9000L)
+        val untimedWordLine = buildPosterWordLine(
+            line = untimedLine,
+            paint = paint,
+            config = VocalRenderConfig(fauxWordTimingEnabled = false),
+            grouping = PosterWordGrouping.COLLAGE
+        )
+        assertTrue(
+            "Untimed line must not have fake firstStartMs written",
+            untimedWordLine.blocks.all { it.firstStartMs == null }
+        )
+
+        val sonnetPages = posterCollagePages(
+            blocks = untimedWordLine.blocks,
+            width = 680f,
+            height = 170f,
+            seed = fiftyChars.hashCode(),
+            sonnet = true,
+            lineStartMs = 1000L,
+            lineEndMs = 9000L
+        )
+        val glowPages = posterCollagePages(
+            blocks = untimedWordLine.blocks,
+            width = 680f,
+            height = 240f,
+            seed = fiftyChars.hashCode(),
+            sonnet = false,
+            lineStartMs = 1000L,
+            lineEndMs = 9000L
+        )
+        val cfShots = prepareColorFieldShots(
+            blocks = untimedWordLine.blocks,
+            width = 840f,
+            height = 310f,
+            seed = fiftyChars.hashCode(),
+            lineStartMs = 1000L,
+            lineEndMs = 9000L
+        )
+
+        assertTrue("Sonnet should generate multiple pages (${sonnetPages.size})", sonnetPages.size >= 2)
+        assertTrue("Glow should generate multiple pages (${glowPages.size})", glowPages.size >= 2)
+        assertTrue("ColorField should generate multiple shots (${cfShots.size})", cfShots.size >= 2)
+
+        // Every page/shot is reached during 1000..8999 and preserves full text in display order.
+        val sampleTimes = (1000L..8999L step 25L).toList() + listOf(8999L)
+        val reachedSonnet = sampleTimes.map { selectCollagePage(sonnetPages, it) }.distinct()
+        val reachedGlow = sampleTimes.map { selectCollagePage(glowPages, it) }.distinct()
+        val reachedCf = sampleTimes.mapNotNull { selectColorFieldShot(cfShots, it) }.distinct()
+        assertEquals(sonnetPages.size, reachedSonnet.size)
+        assertEquals(glowPages.size, reachedGlow.size)
+        assertEquals(cfShots.size, reachedCf.size)
+        assertEquals(fiftyChars, reachedSonnet.flatMap { it.blocks }.joinToString("") { it.text })
+        assertEquals(fiftyChars, reachedGlow.flatMap { it.blocks }.joinToString("") { it.text })
+        assertEquals(fiftyChars, reachedCf.flatMap { it.blocks }.joinToString("") { it.text })
+
+        // Forward and backward seeks must select identical pages/shots.
+        val forward = (1000L..8999L step 200L).map { selectColorFieldShot(cfShots, it) }
+        val backward = (1000L..8999L step 200L).reversed().map { selectColorFieldShot(cfShots, it) }.reversed()
+        assertEquals(forward, backward)
+
+        // Mixed-timing lines: timed -> static middle -> timed; timed -> static tail with gap; timed -> static tail with 0ms gap.
+        val mixedMiddle = LyricLine(
+            timeMs = 1000L,
+            text = "甲乙丙丁戊己庚辛",
+            endMs = 6000L,
+            parts = listOf(
+                TimedTextPart(0, 1, "甲", startMs = 1000L, endMs = 1800L),
+                TimedTextPart(1, 7, "乙丙丁戊己庚", startMs = null, endMs = null),
+                TimedTextPart(7, 8, "辛", startMs = 5000L, endMs = 6000L)
+            )
+        )
+        val mixedMiddleLine = buildPosterWordLine(mixedMiddle, paint = paint, grouping = PosterWordGrouping.COLLAGE)
+        val mixedMiddleShots = prepareColorFieldShots(mixedMiddleLine.blocks, 840f, 310f, seed = 11, lineStartMs = 1000L, lineEndMs = 6000L)
+        assertTrue(mixedMiddleShots.isNotEmpty())
+        assertEquals("甲乙丙丁戊己庚辛", mixedMiddleShots.flatMap { it.blocks }.joinToString("") { it.text })
+
+        val staticTailGap = LyricLine(
+            timeMs = 1000L,
+            text = "甲乙丙丁戊己庚辛",
+            endMs = 6000L,
+            parts = listOf(
+                TimedTextPart(0, 2, "甲乙", startMs = 1000L, endMs = 2200L),
+                TimedTextPart(2, 8, "丙丁戊己庚辛", startMs = null, endMs = null)
+            )
+        )
+        val staticTailGapLine = buildPosterWordLine(staticTailGap, paint = paint, grouping = PosterWordGrouping.COLLAGE)
+        val staticTailGapShots = prepareColorFieldShots(staticTailGapLine.blocks, 840f, 310f, seed = 12, lineStartMs = 1000L, lineEndMs = 6000L)
+        assertTrue(staticTailGapShots.size >= 2)
+        assertEquals("甲乙丙丁戊己庚辛", staticTailGapShots.flatMap { it.blocks }.joinToString("") { it.text })
+
+        val staticTailZeroGap = LyricLine(
+            timeMs = 1000L,
+            text = "甲乙丙丁戊己庚辛",
+            endMs = 5000L,
+            parts = listOf(
+                TimedTextPart(0, 2, "甲乙", startMs = 1000L, endMs = 5000L),
+                TimedTextPart(2, 8, "丙丁戊己庚辛", startMs = null, endMs = null)
+            )
+        )
+        val zeroGapLine = buildPosterWordLine(staticTailZeroGap, paint = paint, grouping = PosterWordGrouping.COLLAGE)
+        val zeroGapShots = prepareColorFieldShots(zeroGapLine.blocks, 840f, 310f, seed = 13, lineStartMs = 1000L, lineEndMs = 5000L)
+        assertTrue(zeroGapShots.isNotEmpty())
+        assertEquals("甲乙丙丁戊己庚辛", zeroGapShots.flatMap { it.blocks }.joinToString("") { it.text })
+
+        // Very short untimed line (500ms) merges to 1 page.
+        val shortPages = posterCollagePages(
+            blocks = untimedWordLine.blocks,
+            width = 680f,
+            height = 170f,
+            seed = fiftyChars.hashCode(),
+            sonnet = true,
+            lineStartMs = 1000L,
+            lineEndMs = 1500L
+        )
+        assertEquals(1, shortPages.size)
+        assertEquals(fiftyChars, shortPages[0].blocks.joinToString("") { it.text })
+    }
+
+    @Test
+    fun focusIlluminationDimsCanvasPixelsAcrossHoldSettingsAndLongInterlude() {
+        val lines = listOf(
+            LyricLine(1000L, "First line", endMs = 2000L, id = "p1", groupId = "g1", role = VocalRole.PRIMARY),
+            LyricLine(4000L, "Second line", endMs = 5500L, id = "p2", groupId = "g2", role = VocalRole.PRIMARY),
+            LyricLine(15000L, "After interlude", endMs = 17000L, id = "p3", groupId = "g3", role = VocalRole.PRIMARY)
+        )
+
+        // At end + 500ms (2500ms): holdMs = 0 -> false, holdMs = 800 -> true, holdMs = -1 -> true.
+        assertFalse(resolvePosterQueueAndOverlap(lines, positionMs = 2500L, holdMs = 0).isFocusIlluminated)
+        assertTrue(resolvePosterQueueAndOverlap(lines, positionMs = 2500L, holdMs = 800).isFocusIlluminated)
+        assertTrue(resolvePosterQueueAndOverlap(lines, positionMs = 2500L, holdMs = -1).isFocusIlluminated)
+
+        // At end + 900ms (2900ms): holdMs = 0 -> false, holdMs = 800 -> false, holdMs = -1 -> true.
+        assertFalse(resolvePosterQueueAndOverlap(lines, positionMs = 2900L, holdMs = 0).isFocusIlluminated)
+        assertFalse(resolvePosterQueueAndOverlap(lines, positionMs = 2900L, holdMs = 800).isFocusIlluminated)
+        assertTrue(resolvePosterQueueAndOverlap(lines, positionMs = 2900L, holdMs = -1).isFocusIlluminated)
+
+        // Next-group advance handoff: at 3650ms (line 1 enters visual window at 3600ms), infinite hold releases line 0;
+        // once line 1 starts at 4000ms, focus hands off to line 1 illuminated.
+        val releaseAtNextEntry = resolvePosterQueueAndOverlap(lines, positionMs = 3650L, holdMs = -1)
+        assertFalse(releaseAtNextEntry.isFocusIlluminated)
+        val handoff = resolvePosterQueueAndOverlap(lines, positionMs = 4050L, holdMs = -1)
+        assertEquals(1, handoff.focusIndex)
+        assertTrue(handoff.isFocusIlluminated)
+
+        // Long interlude after line 1 (5500ms..15000ms, gap = 9500ms >= 7000ms): all three hold policies dim.
+        assertFalse(resolvePosterQueueAndOverlap(lines, positionMs = 8000L, holdMs = 0).isFocusIlluminated)
+        assertFalse(resolvePosterQueueAndOverlap(lines, positionMs = 8000L, holdMs = 800).isFocusIlluminated)
+        assertFalse(resolvePosterQueueAndOverlap(lines, positionMs = 8000L, holdMs = -1).isFocusIlluminated)
+
+        // Pixel verification: render ColorField, Glow, Sonnet, and WordBlock + SeparatePronunciation at illumination = 1f vs 0f.
+        val line = LyricLine(
+            timeMs = 1000L,
+            text = "Glowing Horizon",
+            endMs = 2000L,
+            parts = listOf(
+                TimedTextPart(0, 7, "Glowing", startMs = 1000L, endMs = 1500L),
+                TimedTextPart(8, 15, "Horizon", startMs = 1500L, endMs = 2000L)
+            ),
+            pronunciationTrack = SelectedCompanionTrack(text = "glo-wing ho-ri-zon")
+        )
+        val paint = testPaint(64f)
+        val wordLine = buildPosterWordLine(
+            line = line,
+            paint = paint,
+            config = VocalRenderConfig(showRuby = false, showPronunciation = true, alignPronunciation = false),
+            grouping = PosterWordGrouping.COLLAGE
+        )
+        val w = 480
+        val h = 240
+        val postEndPos = 2900L
+
+        fun avgBrightness(drawBlock: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit): Double {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawColor(AndroidColor.BLACK)
+            CanvasDrawScope().draw(
+                density = Density(1f),
+                layoutDirection = LayoutDirection.Ltr,
+                canvas = ComposeCanvas(c),
+                size = Size(w.toFloat(), h.toFloat())
+            ) {
+                drawBlock()
+            }
+            var sum = 0.0
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val p = bmp.getPixel(x, y)
+                    sum += (AndroidColor.red(p) + AndroidColor.green(p) + AndroidColor.blue(p)) / 3.0
+                }
+            }
+            return sum / (w * h)
+        }
+
+        val cfShots = prepareColorFieldShots(wordLine.blocks, w.toFloat(), h * 0.65f, seed = 2, lineStartMs = 1000L, lineEndMs = 2000L)
+        val cfLit = avgBrightness {
+            drawColorFieldShots(wordLine, cfShots, postEndPos, 2.9f, paint, Color.Cyan, drawBackdrop = false, illumination = 1f, invertOnPaper = false)
+        }
+        val cfDim = avgBrightness {
+            drawColorFieldShots(wordLine, cfShots, postEndPos, 2.9f, paint, Color.Cyan, drawBackdrop = false, illumination = 0f, invertOnPaper = false)
+        }
+        assertTrue("ColorField lit ($cfLit) must exceed dimmed ($cfDim) and remain non-zero", cfLit > cfDim * 1.8 && cfDim > 0.2)
+
+        val glowPages = posterCollagePages(wordLine.blocks, w.toFloat(), h * 0.65f, seed = 2, sonnet = false, lineStartMs = 1000L, lineEndMs = 2000L)
+        val glowLit = avgBrightness {
+            drawCinematicGlow(listOf(wordLine), wordLine, glowPages, postEndPos, 2.9f, paint, illumination = 1f)
+        }
+        val glowDim = avgBrightness {
+            drawCinematicGlow(listOf(wordLine), wordLine, glowPages, postEndPos, 2.9f, paint, illumination = 0f)
+        }
+        assertTrue("Glow lit ($glowLit) must exceed dimmed ($glowDim) and remain non-zero", glowLit > glowDim * 1.5 && glowDim > 0.2)
+
+        val sonnetPages = posterCollagePages(wordLine.blocks, w * 0.81f, h * 0.36f, seed = 2, sonnet = true, lineStartMs = 1000L, lineEndMs = 2000L)
+        val sonnetLit = avgBrightness {
+            drawSonnetComposition(wordLine, sonnetPages, postEndPos, 2.9f, 2, emptyList(), paint, drawBackdrop = false, illumination = 1f)
+        }
+        val sonnetDim = avgBrightness {
+            drawSonnetComposition(wordLine, sonnetPages, postEndPos, 2.9f, 2, emptyList(), paint, drawBackdrop = false, illumination = 0f)
+        }
+        assertTrue("Sonnet lit ($sonnetLit) must exceed dimmed ($sonnetDim) and remain non-zero", sonnetLit > sonnetDim * 1.8 && sonnetDim > 0.2)
+
+        val blockLit = avgBrightness {
+            val nc = drawContext.canvas.nativeCanvas
+            val op = posterEffectiveOpacity(1f, 1f)
+            drawPosterWordBlock(nc, paint, wordLine.blocks.first(), 60f, 120f, postEndPos, Color.White, unlit = 0.45f, opacity = op)
+            wordLine.separatePronunciation?.let { sep ->
+                drawPosterSeparatePronunciation(nc, paint, sep, wordLine.prepared, 240f, 180f, 400f, postEndPos, Color.White, opacity = op)
+            }
+        }
+        val blockDim = avgBrightness {
+            val nc = drawContext.canvas.nativeCanvas
+            val op = posterEffectiveOpacity(1f, 0f)
+            drawPosterWordBlock(nc, paint, wordLine.blocks.first(), 60f, 120f, postEndPos, Color.White, unlit = 0.45f, opacity = op)
+            wordLine.separatePronunciation?.let { sep ->
+                drawPosterSeparatePronunciation(nc, paint, sep, wordLine.prepared, 240f, 180f, 400f, postEndPos, Color.White, opacity = op)
+            }
+        }
+        assertTrue("WordBlock+SepPron lit ($blockLit) must exceed dimmed ($blockDim) and remain non-zero", blockLit > blockDim * 1.8 && blockDim > 0.2)
+    }
+
+    @Test
+    fun sharedTrackWindowHandlesLeadingOverlappingTrailingAndStandaloneBackgrounds() {
+        val lines = listOf(
+            // Group 1: leading attached background (idx 0) before primary (idx 1), plus trailing attached background (idx 2)
+            LyricLine(1000L, "(Lead bg)", endMs = 1500L, id = "b0", groupId = "g1", role = VocalRole.BACKGROUND),
+            LyricLine(1500L, "Main one", endMs = 3000L, id = "p1", groupId = "g1", role = VocalRole.PRIMARY),
+            LyricLine(3000L, "(Trail bg)", endMs = 4500L, id = "b2", groupId = "g1", role = VocalRole.BACKGROUND),
+            // Standalone background (no groupId / no primary)
+            LyricLine(5500L, "(Solo bg)", endMs = 7000L, id = "b3", groupId = "", role = VocalRole.BACKGROUND),
+            // Group 2: primary + overlapping background
+            LyricLine(8000L, "Main two", endMs = 10000L, id = "p2", groupId = "g2", role = VocalRole.PRIMARY),
+            LyricLine(8200L, "(Overlap bg)", endMs = 9500L, id = "b4", groupId = "g2", role = VocalRole.BACKGROUND)
+        )
+
+        val interludes = lines.interludes()
+        val policy = resolveLineHoldPolicy(holdMs = 800, interludes = interludes)
+        val timeline = LyricTimelines.get(lines, holdPolicy = policy)
+        val displayIndex = LyricDisplayIndex.from(lines, interludes = interludes)
+        val trackQueue = PosterTrackQueue.from(lines, displayIndex)
+
+        // Attached backgrounds share their primary's slot; standalone background has its own slot.
+        assertEquals(listOf(1, 3, 4), trackQueue.queueIndices)
+        assertEquals(0, trackQueue.slotFor(0))
+        assertEquals(0, trackQueue.slotFor(1))
+        assertEquals(0, trackQueue.slotFor(2))
+        assertEquals(1, trackQueue.slotFor(3))
+        assertEquals(2, trackQueue.slotFor(4))
+        assertEquals(2, trackQueue.slotFor(5))
+
+        // Check forward & reverse positions:
+        // 1200ms: leading bg (0) or primary (1); 2000ms: primary (1); 3500ms: trailing bg (2) takes group slot 0 as sole focus!
+        // 6000ms: standalone bg (3); 8500ms: overlapping primary+bg (primary 4 wins).
+        val positions = listOf(1200L, 2000L, 3500L, 6000L, 8500L, 6000L, 3500L, 2000L, 1200L)
+        for (pos in positions) {
+            val state = resolvePosterQueueAndOverlap(lines, trackQueue, displayIndex, timeline, pos)
+            val window = buildPosterTrackWindow(
+                trackQueue = trackQueue,
+                focusSlotIndex = state.focusQueuePosition,
+                focusLineIndex = state.focusIndex,
+                backCount = 2,
+                aheadCount = 2
+            )
+            assertEquals("Exactly one focus at $pos", 1, window.count { it.isFocus })
+            assertEquals("Focus displayLineIndex matches state.focusIndex at $pos", state.focusIndex, window.single { it.isFocus }.displayLineIndex)
+            if (pos == 3500L) {
+                assertEquals("Trailing bg takes group's slot as sole focus", 2, state.focusIndex)
+                assertEquals(0, window.single { it.isFocus }.slotIndex)
+            }
+            if (pos == 8500L) {
+                assertEquals("Overlapping primary wins focus over attached bg", 4, state.focusIndex)
+            }
+        }
+    }
+
+    @Test
+    fun orbitLayoutNeverOverlapsPlacedSlotsInLandscapeAndPortrait() {
+        val sampleTexts = listOf(
+            "あの夏の日に見上げた夜空の花火",
+            "消えない記憶の欠片が胸に響く",
+            "静かに揺れる波音に耳を澄ませて",
+            "遠い約束を今も覚えているから",
+            "光と影が織りなす季節の途中で"
+        )
+        val lines = sampleTexts.mapIndexed { i, text ->
+            LyricLine(
+                timeMs = 1000L + i * 3000L,
+                text = text,
+                endMs = 4000L + i * 3000L,
+                pronunciationTrack = SelectedCompanionTrack(text = "romanization line $i")
+            )
+        }
+
+        val viewports = listOf(
+            2400f to 1080f,
+            840f to 480f,
+            1080f to 2400f
+        )
+
+        for ((w, h) in viewports) {
+            val fontPx = minOf(w * 0.065f, h * 0.155f) * 1.4f
+            val paint = testPaint(fontPx)
+            val focusIdx = 2
+            val activeWordLine = buildPosterWordLine(
+                line = lines[focusIdx],
+                nextLine = lines.getOrNull(focusIdx + 1),
+                paint = paint,
+                config = VocalRenderConfig(showPronunciation = true, alignPronunciation = false),
+                grouping = PosterWordGrouping.FLOW
+            )
+            val inputs = lines.mapIndexed { idx, line ->
+                val wl = if (idx == focusIdx) activeWordLine else buildPosterWordLine(
+                    line = line,
+                    nextLine = lines.getOrNull(idx + 1),
+                    paint = paint,
+                    grouping = PosterWordGrouping.FLOW
+                )
+                val fitted = if (idx == focusIdx) {
+                    PosterFittedText(wl.source.text, 1f, wl.totalWidthPx)
+                } else {
+                    fitPosterTextMeasured(wl.source.text, paint, w * 0.42f, minFitScale = 0.78f)
+                }
+                OrbitSlotInput(
+                    slot = PosterTrackSlot(idx, idx, isFocus = idx == focusIdx),
+                    wordLine = wl,
+                    fittedText = fitted
+                )
+            }
+
+            val focusLine = lines[focusIdx]
+            for (pos in listOf(focusLine.timeMs, (focusLine.timeMs + focusLine.endMs) / 2, focusLine.endMs)) {
+                val settle = smooth(((pos - focusLine.timeMs) / 650f).coerceIn(0f, 1f))
+                val placed = layoutOrbitSlots(
+                    window = inputs,
+                    focusSlotIndex = focusIdx,
+                    overlappingPrimaryIndices = emptySet(),
+                    canvasWidth = w,
+                    canvasHeight = h,
+                    fontPx = fontPx,
+                    positionMs = pos,
+                    settle = settle
+                )
+                assertTrue("Focus slot must be placed at ${w}x${h} pos=$pos", placed.any { it.slot.isFocus })
+                for (i in placed.indices) {
+                    for (j in i + 1 until placed.size) {
+                        assertFalse(
+                            "Slots ${placed[i].slot.slotIndex} (${placed[i].rect}) and ${placed[j].slot.slotIndex} (${placed[j].rect}) overlap at ${w}x${h} pos=$pos",
+                            RectF.intersects(placed[i].rect, placed[j].rect)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun desktopColorFieldBackdropAndInvertedInkShareActiveShotSeedOnLaterShots() {
+        val line = LyricLine(
+            timeMs = 1000L,
+            text = "Alpha Beta Gamma Delta Epsilon Zeta Eta Theta",
+            endMs = 9000L
+        )
+        val paint = testPaint(56f)
+        val wordLine = buildPosterWordLine(
+            line = line,
+            paint = paint,
+            grouping = PosterWordGrouping.COLLAGE
+        )
+        val w = 600
+        val h = 400
+        // Pick a deterministic seed where shot 1 uses case 3 (x >= 0.58 * w light paper) while seed % 6 != 3.
+        val seed = (0..100).first { candidate ->
+            val shots = prepareColorFieldShots(wordLine.blocks, w.toFloat(), h * 0.65f, candidate, 1000L, 9000L)
+            shots.size >= 2 &&
+                Math.floorMod(shots[1].seed, 6) == 3 &&
+                Math.floorMod(candidate, 6) != 3
+        }
+        val shots = prepareColorFieldShots(wordLine.blocks, w.toFloat(), h * 0.65f, seed, 1000L, 9000L)
+        val shot1 = shots[1]
+        val shot1Mid = (shot1.displayStartMs + shot1.displayEndMs) / 2L
+
+        fun renderShot1(invertOnPaper: Boolean): Bitmap {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            // Medium dark gray background so overlay paper (0xB5B5B5 @ 12%) is visibly lighter than inverted ink (0x090909).
+            canvas.drawColor(AndroidColor.rgb(48, 48, 48))
+            CanvasDrawScope().draw(
+                density = Density(1f),
+                layoutDirection = LayoutDirection.Ltr,
+                canvas = ComposeCanvas(canvas),
+                size = Size(w.toFloat(), h.toFloat())
+            ) {
+                overlayColorFieldBackdrop(shot1.seed, Color(0xFF4285F4), shot1Mid / 1000f, show = true)
+                drawColorFieldShots(
+                    active = wordLine,
+                    shots = shots,
+                    position = shot1Mid,
+                    seconds = shot1Mid / 1000f,
+                    paint = paint,
+                    accent = Color(0xFF4285F4),
+                    drawBackdrop = false,
+                    invertOnPaper = invertOnPaper
+                )
+            }
+            return bmp
+        }
+
+        val withInvert = renderShot1(invertOnPaper = true)
+        val withoutInvert = renderShot1(invertOnPaper = false)
+
+        // In shot1.seed % 6 == 3, light paper is x >= 0.58 * w (348).
+        var darkInkOnPaper = 0
+        var darkInkOutsidePaper = 0
+        var darkInkWhenDisabled = 0
+        for (y in 40 until h - 40) {
+            for (x in 20 until w - 20) {
+                val pOn = withInvert.getPixel(x, y)
+                val isDarkInkOn = AndroidColor.red(pOn) < 25 && AndroidColor.green(pOn) < 25 && AndroidColor.blue(pOn) < 25
+                if (isDarkInkOn) {
+                    if (x >= 352) darkInkOnPaper++ else if (x < 330) darkInkOutsidePaper++
+                }
+                val pOff = withoutInvert.getPixel(x, y)
+                if (AndroidColor.red(pOff) < 25 && AndroidColor.green(pOff) < 25 && AndroidColor.blue(pOff) < 25) {
+                    darkInkWhenDisabled++
+                }
+            }
+        }
+        assertTrue("Expected dark inverted ink pixels inside shot 1 light paper region (got $darkInkOnPaper)", darkInkOnPaper > 20)
+        assertEquals("Expected zero dark inverted ink pixels outside shot 1 paper region", 0, darkInkOutsidePaper)
+        assertEquals("Expected zero dark inverted ink pixels when invertOnPaper = false", 0, darkInkWhenDisabled)
+    }
+
+    @Test
+    fun steadyPlaybackFramesPerformZeroRebuildsLayoutsOrTextFitting() {
+        val lines = listOf(
+            LyricLine(
+                timeMs = 1000L,
+                text = "First line steady playback",
+                endMs = 4000L,
+                translationTrack = SelectedCompanionTrack(text = "Translation one"),
+                pronunciationTrack = SelectedCompanionTrack(text = "pronunciation one")
+            ),
+            LyricLine(
+                timeMs = 4500L,
+                text = "Second line",
+                endMs = 7000L
+            )
+        )
+        val pos = mutableLongStateOf(1500L)
+        val time = mutableStateOf(1.5f)
+        val styleState = mutableStateOf(PosterLyricStyle.Orbit)
+
+        compose.setContent {
+            Box(Modifier.size(840.dp, 480.dp)) {
+                PosterLyricScene(
+                    style = styleState.value,
+                    lyrics = lines,
+                    currentIndex = 0,
+                    position = pos,
+                    time = time,
+                    fallbackTitle = "Title",
+                    showTranslation = true,
+                    showPronunciation = true,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontScale = 1.2f,
+                    showRuby = true,
+                    pronunciationAligned = false,
+                    pronunciationBelow = false,
+                    fauxWordTimingEnabled = true,
+                    lineEndHoldMs = 800
+                )
+            }
+        }
+
+        val testedStyles = listOf(
+            PosterLyricStyle.Orbit,
+            PosterLyricStyle.Clock,
+            PosterLyricStyle.ColorField,
+            PosterLyricStyle.Glow,
+            PosterLyricStyle.Sonnet
+        )
+        for (style in testedStyles) {
+            styleState.value = style
+            pos.longValue = 1500L
+            time.value = 1.5f
+            compose.waitForIdle()
+            PosterRenderCounters.reset()
+
+            for (framePos in 1600L..2500L step 100L) {
+                pos.longValue = framePos
+                time.value = framePos / 1000f
+                compose.waitForIdle()
+            }
+
+            assertEquals("$style wordLineBuildCalls", 0, PosterRenderCounters.wordLineBuildCalls)
+            assertEquals("$style layoutCalls", 0, PosterRenderCounters.layoutCalls)
+            assertEquals("$style colorFieldShotBuildCalls", 0, PosterRenderCounters.colorFieldShotBuildCalls)
+            assertEquals("$style fitTextCalls", 0, PosterRenderCounters.fitTextCalls)
         }
     }
 }

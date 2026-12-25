@@ -434,6 +434,11 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                         showRuby = presentation.third,
                         pronunciationAligned = pronunciationAligned,
                         fauxWordTimingEnabled = fauxWordTimingEnabled,
+                        illuminated = if (shared.instance != 0L) {
+                            displayState.desktopPrimaryIndex in displayState.illuminatedIndices
+                        } else {
+                            true
+                        },
                         horizontalPadding = 6.dp,
                         modifier = Modifier.fillMaxWidth()
                     )

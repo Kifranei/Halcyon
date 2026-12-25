@@ -2,6 +2,8 @@ package com.ella.music.ui.poster
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,10 +106,14 @@ internal fun PosterPendoloScene(
     val displayIndex = remember(lyrics, interludes) {
         LyricDisplayIndex.from(lyrics, interludes = interludes)
     }
-    val queueState by remember(lyrics, displayIndex, timeline, position) {
+    val trackQueue = remember(lyrics, displayIndex) {
+        PosterTrackQueue.from(lyrics, displayIndex)
+    }
+    val queueState by remember(lyrics, trackQueue, displayIndex, timeline, position) {
         derivedStateOf {
             resolvePosterQueueAndOverlap(
                 lines = lyrics,
+                trackQueue = trackQueue,
                 displayIndex = displayIndex,
                 timeline = timeline,
                 positionMs = position.value
@@ -118,18 +124,30 @@ internal fun PosterPendoloScene(
     val safeFocusIndex = queueState.focusIndex.takeIf { it in lyrics.indices }
         ?: currentIndex.takeIf { it in lyrics.indices }
         ?: lyrics.indexOfFirst { it.hasMiniLyric() }
-    val queueIndices = queueState.queueIndices
-    val focusQueuePos = if (safeFocusIndex == queueState.focusIndex) {
+    val focusSlotIndex = if (safeFocusIndex == queueState.focusIndex) {
         queueState.focusQueuePosition
     } else {
-        queueIndices.indexOf(safeFocusIndex).takeIf { it >= 0 }
-            ?: queueState.focusQueuePosition
+        trackQueue.slotFor(safeFocusIndex)
+    }
+    val focusIllumination by animateFloatAsState(
+        targetValue = if (queueState.isFocusIlluminated) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "posterPendoloIllumination"
+    )
+
+    val trackSlots = remember(trackQueue, focusSlotIndex, safeFocusIndex) {
+        buildPosterTrackWindow(
+            trackQueue = trackQueue,
+            focusSlotIndex = focusSlotIndex,
+            focusLineIndex = safeFocusIndex,
+            backCount = 5,
+            aheadCount = 2
+        )
     }
 
-    val window = remember(
+    val windowWordLines = remember(
         lyrics,
-        queueIndices,
-        focusQueuePos,
+        trackSlots,
         paint,
         showRuby,
         showPronunciation,
@@ -137,31 +155,114 @@ internal fun PosterPendoloScene(
         pronunciationBelow,
         fauxWordTimingEnabled
     ) {
-        if (focusQueuePos !in queueIndices.indices) {
-            emptyList()
-        } else {
-            val start = (focusQueuePos - 5).coerceAtLeast(0)
-            val end = (focusQueuePos + 2).coerceAtMost(queueIndices.lastIndex)
-            (start..end).mapNotNull { qPos ->
-                val lineIndex = queueIndices[qPos]
-                val line = lyrics.getOrNull(lineIndex) ?: return@mapNotNull null
-                val nextLine = lyrics.getOrNull(lineIndex + 1)
-                val isFocus = qPos == focusQueuePos
-                val wordLine = buildPosterWordLine(
-                    line = line,
-                    nextLine = nextLine,
-                    paint = paint,
-                    config = VocalRenderConfig(
-                        fauxWordTimingEnabled = fauxWordTimingEnabled,
-                        showRuby = isFocus && showRuby,
-                        showPronunciation = isFocus && showPronunciation,
-                        alignPronunciation = isFocus && pronunciationAligned
-                    ),
-                    grouping = PosterWordGrouping.FLOW,
-                    pronunciationBelow = pronunciationBelow
+        trackSlots.mapNotNull { slot ->
+            val line = lyrics.getOrNull(slot.displayLineIndex) ?: return@mapNotNull null
+            val nextLine = lyrics.getOrNull(slot.displayLineIndex + 1)
+            val wordLine = buildPosterWordLine(
+                line = line,
+                nextLine = nextLine,
+                paint = paint,
+                config = VocalRenderConfig(
+                    fauxWordTimingEnabled = fauxWordTimingEnabled,
+                    showRuby = slot.isFocus && showRuby,
+                    showPronunciation = slot.isFocus && showPronunciation,
+                    alignPronunciation = slot.isFocus && pronunciationAligned
+                ),
+                grouping = PosterWordGrouping.FLOW,
+                pronunciationBelow = pronunciationBelow
+            )
+            slot to wordLine
+        }
+    }
+
+    val window = remember(
+        windowWordLines,
+        focusSlotIndex,
+        paint,
+        viewport.width,
+        viewport.height,
+        fontPx
+    ) {
+        val w = viewport.width.toFloat()
+        val h = viewport.height.toFloat()
+        val wheelX = w * 0.30f
+        val radius = minOf(h * 0.62f, w * 0.42f)
+        val arc = radius * 0.96f
+        windowWordLines.map { (slot, wordLine) ->
+            val fittedRimText = if (slot.isFocus) {
+                PosterFittedText(
+                    text = wordLine.source.text,
+                    scale = 1f,
+                    widthPx = wordLine.totalWidthPx
                 )
-                Triple(qPos, lineIndex, wordLine)
+            } else {
+                val maxLocalRimWidth = if (w > 0f && h > 0f) {
+                    val delta = (slot.slotIndex - focusSlotIndex).toFloat()
+                    val angleDeg = (delta * 24f).coerceIn(-120f, 120f)
+                    val angle = angleDeg * PI.toFloat() / 180f
+                    val atX = wheelX + cos(angle) * arc
+                    val depth = (1f - abs(delta) / 6.5f).coerceIn(0.08f, 1f)
+                    val rimScale = 0.30f + depth * 0.30f
+                    val maxRimVisualWidth = (w - atX - maxOf(w * 0.03f, 24f))
+                        .coerceAtLeast(fontPx * 2.5f)
+                        .coerceAtMost(w * 0.44f)
+                    maxRimVisualWidth / rimScale.coerceAtLeast(0.1f)
+                } else {
+                    0f
+                }
+                fitPosterTextMeasured(
+                    text = wordLine.source.text,
+                    paint = paint,
+                    maxWidthPx = maxLocalRimWidth,
+                    minFitScale = 0.78f
+                )
             }
+            PendoloWindowEntry(slot = slot, wordLine = wordLine, fittedRimText = fittedRimText)
+        }
+    }
+
+    val fittedFallbackTitle = remember(fallbackTitle, paint, viewport.width) {
+        fitPosterTextMeasured(
+            text = fallbackTitle,
+            paint = paint,
+            maxWidthPx = viewport.width * 0.7f,
+            minFitScale = 0.25f
+        )
+    }
+
+    val activeEntry = window.firstOrNull { it.slot.isFocus }
+    val focusTranslation = activeEntry?.wordLine?.source?.translation?.trim()
+        ?.takeIf { showTranslation && it.isNotBlank() }
+    val fittedFocusTranslation = remember(
+        focusTranslation,
+        activeEntry,
+        auxPaint,
+        viewport.width,
+        viewport.height,
+        fontPx
+    ) {
+        focusTranslation?.let { trans ->
+            val w = viewport.width.toFloat()
+            val h = viewport.height.toFloat()
+            val maxLocalFocusW = if (w > 0f && h > 0f && activeEntry != null) {
+                val wheelX = w * 0.30f
+                val radius = minOf(h * 0.62f, w * 0.42f)
+                val needleTipX = wheelX + radius * 0.88f
+                val focusZoneLeft = needleTipX + maxOf(radius * 0.04f, w * 0.015f)
+                val focusZoneRight = w - maxOf(w * 0.03f, 24f)
+                val availableFocusWidth = (focusZoneRight - focusZoneLeft).coerceAtLeast(fontPx * 3f)
+                val fitScale = (availableFocusWidth / activeEntry.wordLine.totalWidthPx.coerceAtLeast(1f))
+                    .coerceIn(0.82f, 1f)
+                (availableFocusWidth / fitScale.coerceAtLeast(0.1f)).coerceAtLeast(1f)
+            } else {
+                0f
+            }
+            fitPosterTextMeasured(
+                text = trans,
+                paint = auxPaint,
+                maxWidthPx = maxLocalFocusW,
+                minFitScale = 0.82f
+            )
         }
     }
 
@@ -244,28 +345,27 @@ internal fun PosterPendoloScene(
             val availableFocusWidth = (focusZoneRight - focusZoneLeft).coerceAtLeast(fontPx * 3f)
 
             val native = drawContext.canvas.nativeCanvas
-            val active = window.firstOrNull { it.first == focusQueuePos }
+            val active = activeEntry
             if (active == null) {
                 paint.clearShadowLayer()
                 paint.style = Paint.Style.FILL
-                paint.color = Color.White.copy(alpha = 0.8f).toArgb()
-                val fit = minOf(1f, w * 0.7f / paint.measureText(fallbackTitle).coerceAtLeast(1f))
+                paint.color = Color.White.copy(alpha = posterEffectiveOpacity(0.8f, focusIllumination)).toArgb()
                 native.save()
                 native.translate(w / 2f, h / 2f)
-                native.scale(fit, fit)
-                native.drawText(fallbackTitle, -paint.measureText(fallbackTitle) / 2f, 0f, paint)
+                native.scale(fittedFallbackTitle.scale, fittedFallbackTitle.scale)
+                native.drawText(fittedFallbackTitle.text, -fittedFallbackTitle.widthPx / 2f, 0f, paint)
                 native.restore()
             } else {
-                val activeWordLine = active.third
+                val activeWordLine = active.wordLine
                 val baseline = -(activeWordLine.bodyAscentPx + activeWordLine.bodyDescentPx) / 2f
                 val settle = smooth(((position.value - activeWordLine.prepared.timeMs) / 650f).coerceIn(0f, 1f))
-                val animatedFocusPos = focusQueuePos - (1f - settle)
-
-                val focusTranslation = activeWordLine.source.translation?.trim()
-                    ?.takeIf { showTranslation && it.isNotBlank() }
+                val animatedFocusPos = focusSlotIndex - (1f - settle)
                 val hasSecondaryBelow = activeWordLine.separatePronunciation != null || focusTranslation != null
 
-                window.forEach { (qPos, lineIndex, wordLine) ->
+                window.forEach { entry ->
+                    val qPos = entry.slot.slotIndex
+                    val lineIndex = entry.slot.displayLineIndex
+                    val wordLine = entry.wordLine
                     val offset = qPos - animatedFocusPos
                     val arc = radius * 0.96f
                     val belowPushDeg = if (offset > 0f && hasSecondaryBelow) 9f * minOf(offset, 1f) else 0f
@@ -275,7 +375,7 @@ internal fun PosterPendoloScene(
                     val depth = (1f - abs(offset) / 6.5f).coerceIn(0.08f, 1f)
                     val rimScale = 0.30f + depth * 0.30f
 
-                    if (qPos == focusQueuePos) {
+                    if (entry.slot.isFocus) {
                         val k = (1f - offset).coerceIn(0f, 1f)
                         val fitScale = (availableFocusWidth / wordLine.totalWidthPx.coerceAtLeast(1f))
                             .coerceIn(0.82f, 1f)
@@ -306,6 +406,8 @@ internal fun PosterPendoloScene(
                         }
                         val clipTop = baseline + wordLine.bodyAscentPx - wordLine.maxTopAnnotationHeightPx - fontPx * 0.25f
                         val clipBottom = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx + fontPx * 0.25f
+                        val focusOpacity = posterEffectiveOpacity(1f, focusIllumination)
+                        val focusGlow = posterEffectiveGlow(fontPx * 0.06f, focusIllumination)
 
                         drawHorizontalViewportWithEdgeFade(
                             canvas = native,
@@ -327,8 +429,8 @@ internal fun PosterPendoloScene(
                                     positionMs = position.value,
                                     color = Color.White,
                                     unlit = 0.38f,
-                                    opacity = 1f,
-                                    glow = fontPx * 0.06f,
+                                    opacity = focusOpacity,
+                                    glow = focusGlow,
                                     drawAnnotations = true
                                 )
                             }
@@ -353,7 +455,7 @@ internal fun PosterPendoloScene(
                                 positionMs = position.value,
                                 color = tint,
                                 unlit = 0.42f,
-                                opacity = k,
+                                opacity = posterEffectiveOpacity(k, focusIllumination),
                                 litAlpha = 0.88f,
                                 staticAlpha = 0.62f
                             )
@@ -362,7 +464,7 @@ internal fun PosterPendoloScene(
                             bodyBottom
                         }
 
-                        if (focusTranslation != null) {
+                        if (fittedFocusTranslation != null) {
                             auxPaint.clearShadowLayer()
                             auxPaint.style = Paint.Style.FILL
                             auxPaint.textSize = (fontPx * 0.42f).coerceAtLeast(1f)
@@ -371,17 +473,13 @@ internal fun PosterPendoloScene(
                             } else {
                                 bodyBottom + fontPx * 0.62f
                             }
-                            val (fittedTrans, transFit) = fitPosterText(
-                                text = focusTranslation,
-                                paint = auxPaint,
-                                maxWidthPx = localViewportWidth,
-                                minFitScale = 0.82f
-                            )
-                            auxPaint.color = tint.copy(alpha = 0.66f * k).toArgb()
+                            auxPaint.color = tint.copy(alpha = posterEffectiveOpacity(0.66f * k, focusIllumination)).toArgb()
                             native.save()
                             native.translate(0f, transY)
-                            if (transFit < 1f) native.scale(transFit, transFit)
-                            native.drawText(fittedTrans, 0f, 0f, auxPaint)
+                            if (fittedFocusTranslation.scale < 1f) {
+                                native.scale(fittedFocusTranslation.scale, fittedFocusTranslation.scale)
+                            }
+                            native.drawText(fittedFocusTranslation.text, 0f, 0f, auxPaint)
                             native.restore()
                         }
 
@@ -431,18 +529,19 @@ internal fun PosterPendoloScene(
                             }
                             native.restore()
                         } else {
-                            val (fittedRimText, rimFit) = fitPosterText(
-                                text = wordLine.source.text,
-                                paint = paint,
-                                maxWidthPx = maxLocalRimWidth,
-                                minFitScale = 0.78f
-                            )
                             paint.clearShadowLayer()
                             paint.style = Paint.Style.FILL
                             paint.color = lerp(tint, Color.White, kOut).copy(alpha = alpha).toArgb()
                             native.save()
-                            if (rimFit < 1f) native.scale(rimFit, rimFit)
-                            native.drawText(fittedRimText, -paint.measureText(fittedRimText) / 2f, baseline, paint)
+                            if (entry.fittedRimText.scale < 1f) {
+                                native.scale(entry.fittedRimText.scale, entry.fittedRimText.scale)
+                            }
+                            native.drawText(
+                                entry.fittedRimText.text,
+                                -entry.fittedRimText.widthPx / 2f,
+                                baseline,
+                                paint
+                            )
                             native.restore()
                         }
                         native.restore()
@@ -452,3 +551,9 @@ internal fun PosterPendoloScene(
         }
     }
 }
+
+private data class PendoloWindowEntry(
+    val slot: PosterTrackSlot,
+    val wordLine: PosterWordLine,
+    val fittedRimText: PosterFittedText
+)
