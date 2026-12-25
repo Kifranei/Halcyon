@@ -1,0 +1,429 @@
+package com.ella.music.ui.poster.lyric.core
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import androidx.compose.ui.graphics.Color
+import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.TimedTextPart
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PosterCoreEngineTest {
+
+    @Before
+    fun setUp() {
+        PosterCoreCounters.reset()
+    }
+
+    private fun testPaint(sizePx: Float = 60f): Paint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = sizePx
+            textAlign = Paint.Align.LEFT
+        }
+
+    private fun makeTiedLine(
+        wordCount: Int,
+        startMs: Long = 15_000L,
+        wordEndMs: Long = 33_000L,
+        lineEndMs: Long = 35_000L
+    ): LyricLine {
+        val parts = (0 until wordCount).map { idx ->
+            val token = if (idx == wordCount - 1) "w" else "w "
+            TimedTextPart(
+                from = idx * 2,
+                until = idx * 2 + token.length,
+                text = token,
+                startMs = startMs,
+                endMs = wordEndMs
+            )
+        }
+        return LyricLine(
+            timeMs = startMs,
+            endMs = lineEndMs,
+            text = parts.joinToString("") { it.text },
+            parts = parts
+        )
+    }
+
+    @Test
+    fun readingTimelineTiedStartProgressesSmoothlyNeverStuck() {
+        val entries = (0 until 50).map { idx ->
+            ReadingSpanEntry(
+                leftPx = idx * 20f,
+                widthPx = 20f,
+                charWeight = 1,
+                startMs = 15_000L,
+                endMs = 33_000L
+            )
+        }
+        val timeline = buildPosterReadingTimeline(
+            entries = entries,
+            lineStartMs = 15_000L,
+            lineEndMs = 35_000L,
+            totalWidthPx = 1000f,
+            totalCharWeight = 50
+        )
+
+        assertEquals(1, timeline.segments.size)
+        assertTrue(timeline.segments.first().isTiedRun)
+        assertEquals(0f, timeline.readingFractionAt(15_000L), 1e-4f)
+        assertEquals(0.25f, timeline.readingFractionAt(19_500L), 1e-3f)
+        assertEquals(0.50f, timeline.readingFractionAt(24_000L), 1e-3f)
+        assertEquals(0.75f, timeline.readingFractionAt(28_500L), 1e-3f)
+        assertEquals(1.00f, timeline.readingFractionAt(33_000L), 1e-4f)
+
+        assertEquals(0f, timeline.focusXAt(15_000L), 1e-3f)
+        assertEquals(250f, timeline.focusXAt(19_500L), 1f)
+        assertEquals(500f, timeline.focusXAt(24_000L), 1f)
+        assertEquals(750f, timeline.focusXAt(28_500L), 1f)
+        assertEquals(1000f, timeline.focusXAt(33_000L), 1e-3f)
+
+        // Also verify buildLineReadingTimeline on 50 tied parts inside 15s..35s
+        val line = makeTiedLine(wordCount = 50, startMs = 15_000L, wordEndMs = 33_000L, lineEndMs = 35_000L)
+        val lineTimeline = buildLineReadingTimeline(line, nextLine = null)
+        assertEquals(1, lineTimeline.segments.size)
+        assertTrue(lineTimeline.segments.first().isTiedRun)
+        assertEquals(0.50f, lineTimeline.readingFractionAt(24_000L), 1e-2f)
+        assertTrue(lineTimeline.readingFractionAt(20_000L) > 0.20f)
+    }
+
+    @Test
+    fun readingTimelineMixedTimedAndGapsAndUntimedHoldThenPan() {
+        val mixed = buildPosterReadingTimeline(
+            entries = listOf(
+                ReadingSpanEntry(leftPx = 0f, widthPx = 100f, charWeight = 4, startMs = 1_000L, endMs = 2_000L),
+                ReadingSpanEntry(leftPx = 120f, widthPx = 80f, charWeight = 4, startMs = 3_000L, endMs = 4_000L)
+            ),
+            lineStartMs = 1_000L,
+            lineEndMs = 5_000L,
+            totalWidthPx = 200f,
+            totalCharWeight = 8
+        )
+        assertEquals(0f, mixed.focusXAt(500L), 1e-3f)
+        assertEquals(50f, mixed.focusXAt(1_500L), 1e-3f)
+        // Gap [2000, 3000] interpolates [100, 120]
+        assertEquals(110f, mixed.focusXAt(2_500L), 1e-3f)
+        assertEquals(160f, mixed.focusXAt(3_500L), 1e-3f)
+        assertEquals(200f, mixed.focusXAt(4_500L), 1e-3f)
+
+        assertEquals(0f, mixed.readingFractionAt(1_000L), 1e-4f)
+        assertEquals(0.25f, mixed.readingFractionAt(1_500L), 1e-3f)
+        assertEquals(0.50f, mixed.readingFractionAt(2_500L), 1e-3f)
+        assertEquals(0.75f, mixed.readingFractionAt(3_500L), 1e-3f)
+        assertEquals(1f, mixed.readingFractionAt(4_000L), 1e-4f)
+
+        // Untimed hold-then-pan
+        val untimed = buildPosterReadingTimeline(
+            entries = emptyList(),
+            lineStartMs = 1_000L,
+            lineEndMs = 6_000L,
+            totalWidthPx = 1_000f,
+            totalCharWeight = 20
+        )
+        assertEquals(0f, untimed.focusXAt(1_200L, viewportWidth = 400f, holdFraction = 0.32f), 1e-3f)
+        val endFocusX = untimed.focusXAt(6_000L, viewportWidth = 400f, holdFraction = 0.32f)
+        assertEquals(728f, endFocusX, 1e-3f)
+        assertEquals(
+            -600f,
+            posterHorizontalCameraOffset(
+                totalWidth = 1_000f,
+                viewportWidth = 400f,
+                focusX = endFocusX,
+                holdFraction = 0.32f
+            ),
+            1e-3f
+        )
+        assertEquals(0.5f, untimed.readingFractionAt(3_500L), 1e-3f)
+    }
+
+    @Test
+    fun collageScheduleDistributesTiedStartWithTrailingGapAndSeekMatches() {
+        val paint = testPaint(50f)
+        val parts = (0 until 24).map { idx ->
+            val word = "word%02d".format(idx)
+            val prefix = if (idx == 0) "" else " "
+            val text = "$prefix$word"
+            TimedTextPart(
+                from = idx * 7,
+                until = idx * 7 + text.length,
+                text = text,
+                startMs = 15_000L,
+                endMs = 33_000L
+            )
+        }
+        val line = LyricLine(
+            timeMs = 15_000L,
+            endMs = 35_000L,
+            text = parts.joinToString("") { it.text },
+            parts = parts
+        )
+        val wordLine = buildPosterWordLine(
+            line = line,
+            paint = paint,
+            grouping = PosterWordGrouping.COLLAGE
+        )
+        val rawGroups = wordLine.blocks.chunked(2)
+        assertEquals(12, rawGroups.size)
+
+        val scheduled = schedulePosterBlockSegments(
+            rawGroups = rawGroups,
+            lineStartMs = 15_000L,
+            lineEndMs = 35_000L
+        )
+        assertEquals(12, scheduled.size)
+        // Shot 0 must NOT swallow [15s, 33s]; it should end around 16.5s
+        assertEquals(15_000L, scheduled.first().displayStartMs)
+        assertTrue(
+            "Expected shot 0 to end well before 20s, got ${scheduled.first().displayEndMs}",
+            scheduled.first().displayEndMs < 20_000L
+        )
+        // Shot 11 starts before 33s and extends across the trailing gap to 35s
+        assertTrue(scheduled.last().displayStartMs < 33_000L)
+        assertEquals(35_000L, scheduled.last().displayEndMs)
+        // Strictly monotonic non-overlapping
+        for (i in 1 until scheduled.size) {
+            assertTrue(scheduled[i].displayStartMs > scheduled[i - 1].displayStartMs)
+            assertEquals(scheduled[i - 1].displayEndMs, scheduled[i].displayStartMs)
+        }
+
+        // Forward and backward seek select identical shots
+        val shots = scheduled.mapIndexed { idx, seg ->
+            PreparedColorFieldShot(
+                blocks = seg.blocks,
+                boxes = emptyList(),
+                seed = idx,
+                displayStartMs = seg.displayStartMs,
+                displayEndMs = seg.displayEndMs
+            )
+        }
+        val sampleTimes = (15_000L..35_000L step 500L).toList()
+        val forward = sampleTimes.map { selectColorFieldShot(shots, it)?.seed }
+        val backward = sampleTimes.reversed().map { selectColorFieldShot(shots, it)?.seed }.reversed()
+        assertEquals(forward, backward)
+        assertEquals(12, forward.distinct().size)
+    }
+
+    @Test
+    fun collageScheduleUntimedSuffixPureUntimedAndZeroBudgetMerge() {
+        val paint = testPaint(50f)
+
+        // 1) Truly untimed static suffix after a timed anchor (1s..3s timed + untimed tail to 9s)
+        val mixedLine = LyricLine(
+            timeMs = 1_000L,
+            endMs = 9_000L,
+            text = "one two three",
+            parts = listOf(
+                TimedTextPart(0, 3, "one", startMs = 1_000L, endMs = 3_000L),
+                TimedTextPart(3, 13, " two three", startMs = null, endMs = null)
+            )
+        )
+        val mixedBlocks = buildPosterWordLine(mixedLine, paint = paint, grouping = PosterWordGrouping.COLLAGE).blocks
+        val mixedScheduled = schedulePosterBlockSegments(
+            rawGroups = mixedBlocks.map { listOf(it) },
+            lineStartMs = 1_000L,
+            lineEndMs = 9_000L
+        )
+        assertEquals(3, mixedScheduled.size)
+        assertEquals(1_000L, mixedScheduled[0].displayStartMs)
+        assertEquals(3_000L, mixedScheduled[0].displayEndMs)
+        assertEquals(3_000L, mixedScheduled[1].displayStartMs)
+        assertTrue(mixedScheduled[1].displayEndMs in 3_001L..8_999L)
+        assertEquals(9_000L, mixedScheduled[2].displayEndMs)
+
+        // 2) Pure untimed line
+        val untimedLine = LyricLine(timeMs = 2_000L, endMs = 8_000L, text = "alpha beta gamma")
+        val untimedBlocks = buildPosterWordLine(untimedLine, paint = paint, grouping = PosterWordGrouping.COLLAGE).blocks
+        val untimedScheduled = schedulePosterBlockSegments(
+            rawGroups = untimedBlocks.map { listOf(it) },
+            lineStartMs = 2_000L,
+            lineEndMs = 8_000L
+        )
+        assertEquals(3, untimedScheduled.size)
+        assertEquals(2_000L, untimedScheduled.first().displayStartMs)
+        assertEquals(8_000L, untimedScheduled.last().displayEndMs)
+
+        // 3) Zero-budget merge on tied zero-duration line
+        val zeroLine = makeTiedLine(wordCount = 6, startMs = 5_000L, wordEndMs = 5_000L, lineEndMs = 5_000L)
+        val zeroBlocks = buildPosterWordLine(zeroLine, paint = paint, grouping = PosterWordGrouping.COLLAGE).blocks
+        val zeroScheduled = schedulePosterBlockSegments(
+            rawGroups = zeroBlocks.map { listOf(it) },
+            lineStartMs = 5_000L,
+            lineEndMs = 5_000L
+        )
+        assertEquals(1, zeroScheduled.size)
+        assertEquals(zeroBlocks.size, zeroScheduled.first().blocks.size)
+    }
+
+    @Test
+    fun rotatedViewportStaysStrictlyWithinAllMarginsInLandscapeAndPortrait() {
+        val paint = testPaint(64f)
+        val longLine = LyricLine(
+            timeMs = 1_000L,
+            endMs = 12_000L,
+            text = "A very long lyric line stretching far across the landscape and portrait viewports without ever clipping off the top"
+        )
+        val wordLine = buildPosterWordLine(longLine, paint = paint, grouping = PosterWordGrouping.FLOW)
+
+        // Landscape 2400x1080 with negative tilt near upper rim
+        val canvasW = 2400f
+        val canvasH = 1080f
+        val rotationDeg = -20.4f
+        val anchorY = 278f
+        val anchorX = 680f
+        val baseScale = 0.56f
+        val edgeMargin = maxOf(canvasW * 0.03f, 24f).coerceAtMost(canvasW * 0.2f)
+        val topMargin = maxOf(canvasH * 0.06f, 36f)
+        val bottomMargin = maxOf(canvasH * 0.06f, 36f)
+
+        val vp = compute2DRotatedLineViewport(
+            wordLine = wordLine,
+            anchorScreenX = anchorX,
+            anchorScreenY = anchorY,
+            rotationDeg = rotationDeg,
+            baseScale = baseScale,
+            canvasWidth = canvasW,
+            canvasHeight = canvasH,
+            fontPx = paint.textSize,
+            positionMs = 6_000L,
+            edgeMargin = edgeMargin,
+            topMargin = topMargin,
+            bottomMargin = bottomMargin
+        )
+
+        val effectiveScale = baseScale * vp.fitScale
+        val chord = vp.localViewportWidth * effectiveScale
+        val theta = rotationDeg * PI.toFloat() / 180f
+        val cosT = cos(theta)
+        val sinT = sin(theta)
+        val upExtent = maxOf(abs(wordLine.bodyAscentPx), wordLine.bodyHeightPx * 0.5f) * effectiveScale
+        val downExtent = maxOf(wordLine.bodyDescentPx, wordLine.bodyHeightPx * 0.5f) * effectiveScale
+
+        val corners = listOf(
+            0f to -upExtent,
+            0f to downExtent,
+            chord to -upExtent,
+            chord to downExtent
+        )
+        for ((u, v) in corners) {
+            val sx = vp.screenLeft + u * cosT - v * sinT
+            val sy = anchorY + u * sinT + v * cosT
+            assertTrue("corner x=$sx < edgeMargin=$edgeMargin", sx >= edgeMargin - 0.01f)
+            assertTrue("corner x=$sx > right=${canvasW - edgeMargin}", sx <= canvasW - edgeMargin + 0.01f)
+            assertTrue("corner y=$sy < topMargin=$topMargin", sy >= topMargin - 0.01f)
+            assertTrue("corner y=$sy > bottom=${canvasH - bottomMargin}", sy <= canvasH - bottomMargin + 0.01f)
+        }
+
+        // Portrait 1080x2400: focus frontier visible & scale-compensated edge fade
+        val pW = 1080f
+        val pH = 2400f
+        val midPos = 6_500L
+        val pVp = compute2DRotatedLineViewport(
+            wordLine = wordLine,
+            anchorScreenX = 120f,
+            anchorScreenY = 1200f,
+            rotationDeg = 12f,
+            baseScale = 0.72f,
+            canvasWidth = pW,
+            canvasHeight = pH,
+            fontPx = paint.textSize,
+            positionMs = midPos
+        )
+        val focusX = wordLine.readingTimeline.focusXAt(midPos, pVp.localViewportWidth)
+        val visibleFocusX = focusX + pVp.cameraOffsetX
+        assertTrue(
+            "focus frontier $visibleFocusX should stay inside [0, ${pVp.localViewportWidth}]",
+            visibleFocusX >= -0.5f && visibleFocusX <= pVp.localViewportWidth + 0.5f
+        )
+        assertTrue(pVp.fadeLeftPx <= pVp.localViewportWidth * 0.22f + 0.01f)
+        assertTrue(pVp.fadeRightPx <= pVp.localViewportWidth * 0.22f + 0.01f)
+
+        val (_, fadeFull) = computeEdgeFadePx(1000f, 0f, 500f, fontPx = 60f, screenScale = 1f)
+        val (_, fadeHalf) = computeEdgeFadePx(1000f, 0f, 500f, fontPx = 60f, screenScale = 0.5f)
+        assertTrue("Expected scale-compensated fade to widen at 0.5x scale", fadeHalf > fadeFull)
+    }
+
+    @Test
+    fun wordLineCacheHitsAndEvictsLru() {
+        val paint = testPaint(54f)
+        val cache = PosterWordLineCache(maxEntries = 2)
+        val lines = (0 until 3).map { idx ->
+            LyricLine(timeMs = idx * 2_000L, endMs = (idx + 1) * 2_000L, text = "Line $idx")
+        }
+
+        // Repeated lookups hit cache
+        val first = cache.getOrBuild("k0") { buildPosterWordLine(lines[0], paint = paint) }
+        val second = cache.getOrBuild("k0") { buildPosterWordLine(lines[0], paint = paint) }
+        assertEquals(first, second)
+        assertEquals(1, PosterCoreCounters.wordLineBuildCalls)
+
+        // Fill capacity (2) and touch k0 so k1 becomes LRU
+        cache.getOrBuild("k1") { buildPosterWordLine(lines[1], paint = paint) }
+        cache.getOrBuild("k0") { buildPosterWordLine(lines[0], paint = paint) }
+        assertEquals(2, PosterCoreCounters.wordLineBuildCalls)
+
+        // Insert k2 -> evicts k1, keeps k0
+        cache.getOrBuild("k2") { buildPosterWordLine(lines[2], paint = paint) }
+        assertEquals(3, PosterCoreCounters.wordLineBuildCalls)
+
+        // k0 is still cached
+        cache.getOrBuild("k0") { buildPosterWordLine(lines[0], paint = paint) }
+        assertEquals(3, PosterCoreCounters.wordLineBuildCalls)
+
+        // k1 was evicted, so rebuilding increments counter
+        cache.getOrBuild("k1") { buildPosterWordLine(lines[1], paint = paint) }
+        assertEquals(4, PosterCoreCounters.wordLineBuildCalls)
+    }
+
+    @Test
+    fun drawLitTextRunWithOutlineAndReadabilityShadowRendersCleanly() {
+        val paint = testPaint(48f)
+        val line = LyricLine(
+            timeMs = 1_000L,
+            endMs = 3_000L,
+            text = "Hello",
+            parts = listOf(TimedTextPart(0, 5, "Hello", startMs = 1_000L, endMs = 3_000L))
+        )
+        val wordLine = buildPosterWordLine(line, paint = paint, grouping = PosterWordGrouping.COLLAGE)
+        val bitmap = Bitmap.createBitmap(256, 128, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        drawPosterWordBlock(
+            canvas = canvas,
+            paint = paint,
+            block = wordLine.blocks.first(),
+            x = 20f,
+            baselineY = 80f,
+            positionMs = 2_000L,
+            color = Color.White,
+            unlit = 0.45f,
+            strokeOutlineColor = Color.Black,
+            strokeOutlineWidthPx = 4f,
+            readabilityShadowColor = Color.Black.copy(alpha = 0.5f),
+            readabilityShadowRadiusPx = 6f
+        )
+
+        var nonTransparentPixels = 0
+        for (px in 0 until bitmap.width step 2) {
+            for (py in 0 until bitmap.height step 2) {
+                if ((bitmap.getPixel(px, py) ushr 24) > 0) nonTransparentPixels++
+            }
+        }
+        assertTrue(nonTransparentPixels > 20)
+        bitmap.recycle()
+    }
+}

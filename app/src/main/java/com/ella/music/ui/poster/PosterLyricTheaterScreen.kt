@@ -36,6 +36,7 @@ import com.ella.music.ui.components.EllaCheckOptionGroup
 import com.ella.music.ui.components.EllaMiuixBottomSheet
 import com.ella.music.ui.player.rememberLyricFramePosition
 import com.ella.music.ui.player.rememberPlayerLyricFontState
+import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
 import com.ella.music.viewmodel.PlayerViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -98,15 +99,30 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
     }.clickable(
         interactionSource = remember { MutableInteractionSource() }, indication = null
     ) { controlsVisible = !controlsVisible }) {
-        PosterLyricScene(style, lyrics, index, position, time, song?.title.orEmpty(), translation, pronunciation,
-            fontFamily = fonts.originalFontFamily, translationFontFamily = fonts.translationFontFamily,
-            fontWeight = fonts.fontWeight, fontScale = fonts.fontScale, wordLiftEnabled = wordLift,
+        val lyricConfig = PosterLyricConfig(
+            showTranslation = translation,
+            showPronunciation = pronunciation,
             showRuby = ruby,
             pronunciationAligned = pronunciationWordAligned,
             pronunciationBelow = pronunciationBelow,
             fauxWordTimingEnabled = fauxWordTiming,
+            wordLiftEnabled = wordLift,
             lineEndHoldMs = lineEndHoldMs,
-            modifier = Modifier.fillMaxSize())
+            fontFamily = fonts.originalFontFamily,
+            translationFontFamily = fonts.translationFontFamily,
+            fontWeight = fonts.fontWeight,
+            fontScale = fonts.fontScale
+        )
+        PosterLyricScene(
+            style = style,
+            lyrics = lyrics,
+            fallbackIndex = index,
+            position = position,
+            time = time,
+            fallbackTitle = song?.title.orEmpty(),
+            config = lyricConfig,
+            modifier = Modifier.fillMaxSize()
+        )
         if (controlsVisible) {
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))

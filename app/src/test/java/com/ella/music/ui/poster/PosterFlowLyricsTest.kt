@@ -11,10 +11,21 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
+import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
+import com.ella.music.ui.poster.lyric.core.rememberPosterLyricState
+import com.ella.music.ui.poster.lyric.scenes.FlowLyricScene
+import com.ella.music.ui.poster.lyric.scenes.PosterFlowRowRect
+import com.ella.music.ui.poster.lyric.scenes.computePosterFlowLineProgress
+import com.ella.music.ui.poster.lyric.scenes.computePosterFlowRowTops
+import com.ella.music.ui.poster.lyric.scenes.computePosterFlowScrollTargetY
+import com.ella.music.ui.poster.lyric.scenes.computePosterFlowVisibleRowRects
+import com.ella.music.ui.poster.lyric.scenes.resolvePosterFlowStablePrimarySp
+import com.ella.music.ui.poster.lyric.scenes.resolvePosterFlowTextSizes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -310,21 +321,28 @@ class PosterFlowLyricsTest {
         val heightDp = mutableStateOf(800.dp)
 
         compose.setContent {
+            val state = rememberPosterLyricState(
+                lyrics = lines,
+                fallbackIndex = 1,
+                position = pos,
+                ambientSeconds = time,
+                lineEndHoldMs = 0
+            )
+            val config = PosterLyricConfig(
+                showTranslation = true,
+                showPronunciation = true,
+                fontFamily = null,
+                translationFontFamily = null,
+                fontWeight = FontWeight.Bold,
+                fontScale = 1.2f,
+                wordLiftEnabled = true,
+                lineEndHoldMs = 0
+            )
             Box(Modifier.size(widthDp.value, heightDp.value)) {
-                PosterFlowLyrics(
-                    lyrics = lines,
-                    currentIndex = 1,
-                    position = pos,
-                    time = time,
-                    fallbackTitle = "Test",
-                    showTranslation = true,
-                    showPronunciation = true,
-                    fontFamily = null,
-                    translationFontFamily = null,
-                    fontWeight = FontWeight.Bold,
-                    fontScale = 1.2f,
-                    wordLiftEnabled = true,
-                    lineEndHoldMs = 0
+                FlowLyricScene(
+                    state = state,
+                    config = config,
+                    fallbackTitle = "Test"
                 )
             }
         }
@@ -391,20 +409,27 @@ class PosterFlowLyricsTest {
         val time = mutableStateOf(1.0f)
 
         compose.setContent {
+            val state = rememberPosterLyricState(
+                lyrics = lines,
+                fallbackIndex = 0,
+                position = pos,
+                ambientSeconds = time,
+                lineEndHoldMs = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
+            )
+            val config = PosterLyricConfig(
+                showTranslation = true,
+                showPronunciation = true,
+                fontFamily = null,
+                translationFontFamily = null,
+                fontWeight = FontWeight.Bold,
+                fontScale = 1.3f,
+                wordLiftEnabled = false
+            )
             Box(Modifier.size(320.dp, viewportHeight)) {
-                PosterFlowLyrics(
-                    lyrics = lines,
-                    currentIndex = 0,
-                    position = pos,
-                    time = time,
-                    fallbackTitle = "Tall",
-                    showTranslation = true,
-                    showPronunciation = true,
-                    fontFamily = null,
-                    translationFontFamily = null,
-                    fontWeight = FontWeight.Bold,
-                    fontScale = 1.3f,
-                    wordLiftEnabled = false
+                FlowLyricScene(
+                    state = state,
+                    config = config,
+                    fallbackTitle = "Tall"
                 )
             }
         }

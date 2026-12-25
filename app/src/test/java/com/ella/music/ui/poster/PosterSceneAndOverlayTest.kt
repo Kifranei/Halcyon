@@ -43,6 +43,32 @@ import com.ella.music.ui.player.LyricDisplayIndex
 import com.ella.music.ui.player.SegmentTiming
 import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.player.interludes
+import com.ella.music.ui.poster.lyric.core.PosterCoreCounters
+import com.ella.music.ui.poster.lyric.core.PosterSurfaceMode
+import com.ella.music.ui.poster.lyric.core.PosterTrackQueue
+import com.ella.music.ui.poster.lyric.core.PosterTrackSlot
+import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
+import com.ella.music.ui.poster.lyric.core.PreparedColorFieldShot
+import com.ella.music.ui.poster.lyric.core.buildPosterTrackWindow
+import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
+import com.ella.music.ui.poster.lyric.core.compute2DRotatedLineViewport
+import com.ella.music.ui.poster.lyric.core.drawPosterSeparatePronunciation
+import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
+import com.ella.music.ui.poster.lyric.core.fitPosterText
+import com.ella.music.ui.poster.lyric.core.posterCollagePages
+import com.ella.music.ui.poster.lyric.core.posterEffectiveOpacity
+import com.ella.music.ui.poster.lyric.core.posterHorizontalCameraOffset
+import com.ella.music.ui.poster.lyric.core.posterTypeLayout
+import com.ella.music.ui.poster.lyric.core.prepareColorFieldShots
+import com.ella.music.ui.poster.lyric.core.resolvePosterQueueAndOverlap
+import com.ella.music.ui.poster.lyric.core.selectCollagePage
+import com.ella.music.ui.poster.lyric.core.selectColorFieldShot
+import com.ella.music.ui.poster.lyric.scenes.computeClockWorldCameraX
+import com.ella.music.ui.poster.lyric.scenes.computeOrbitLayout
+import com.ella.music.ui.poster.lyric.scenes.drawColorFieldForeground
+import com.ella.music.ui.poster.lyric.scenes.drawGlowForeground
+import com.ella.music.ui.poster.lyric.scenes.drawSonnetForeground
+import com.ella.music.ui.poster.lyric.scenes.resolvePosterFlowTextSizes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -188,20 +214,28 @@ class PosterSceneAndOverlayTest {
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val androidCanvas = Canvas(bitmap)
         val drawScope = CanvasDrawScope()
+        val shots = listOf(
+            PreparedColorFieldShot(
+                blocks = wordLine.blocks,
+                boxes = posterTypeLayout(wordLine.blocks, w.toFloat(), h * 0.65f, seed = 3, sonnet = false),
+                seed = 3,
+                displayStartMs = 1000L,
+                displayEndMs = 3000L
+            )
+        )
         drawScope.draw(
             density = Density(1f),
             layoutDirection = LayoutDirection.Ltr,
             canvas = ComposeCanvas(androidCanvas),
             size = Size(w.toFloat(), h.toFloat())
         ) {
-            drawColorFieldShots(
-                active = wordLine,
-                position = 3000L,
-                seconds = 0f,
-                seed = 3,
+            drawColorFieldForeground(
+                shots = shots,
+                positionMs = 3000L,
+                ambientSeconds = 0f,
                 paint = paint,
                 accent = Color(0xFF4285F4),
-                drawBackdrop = true
+                surfaceMode = PosterSurfaceMode.FullScreen
             )
         }
 
@@ -401,6 +435,7 @@ class PosterSceneAndOverlayTest {
                     showRuby = true,
                     pronunciationAligned = true,
                     fauxWordTimingEnabled = true,
+                    playing = false,
                     horizontalPadding = 6.dp
                 )
             }
@@ -612,29 +647,31 @@ class PosterSceneAndOverlayTest {
         }
 
         val cfShots = prepareColorFieldShots(wordLine.blocks, w.toFloat(), h * 0.65f, seed = 2, lineStartMs = 1000L, lineEndMs = 2000L)
+        val cfMode = PosterSurfaceMode.DesktopOverlay(showBackdrop = false, outlineColor = null)
         val cfLit = avgBrightness {
-            drawColorFieldShots(wordLine, cfShots, postEndPos, 2.9f, paint, Color.Cyan, drawBackdrop = false, illumination = 1f, invertOnPaper = false)
+            drawColorFieldForeground(cfShots, postEndPos, 2.9f, paint, Color.Cyan, cfMode, illumination = 1f)
         }
         val cfDim = avgBrightness {
-            drawColorFieldShots(wordLine, cfShots, postEndPos, 2.9f, paint, Color.Cyan, drawBackdrop = false, illumination = 0f, invertOnPaper = false)
+            drawColorFieldForeground(cfShots, postEndPos, 2.9f, paint, Color.Cyan, cfMode, illumination = 0f)
         }
         assertTrue("ColorField lit ($cfLit) must exceed dimmed ($cfDim) and remain non-zero", cfLit > cfDim * 1.8 && cfDim > 0.2)
 
         val glowPages = posterCollagePages(wordLine.blocks, w.toFloat(), h * 0.65f, seed = 2, sonnet = false, lineStartMs = 1000L, lineEndMs = 2000L)
         val glowLit = avgBrightness {
-            drawCinematicGlow(listOf(wordLine), wordLine, glowPages, postEndPos, 2.9f, paint, illumination = 1f)
+            drawGlowForeground(listOf(wordLine), wordLine, glowPages, postEndPos, 2.9f, paint, PosterSurfaceMode.FullScreen, illumination = 1f)
         }
         val glowDim = avgBrightness {
-            drawCinematicGlow(listOf(wordLine), wordLine, glowPages, postEndPos, 2.9f, paint, illumination = 0f)
+            drawGlowForeground(listOf(wordLine), wordLine, glowPages, postEndPos, 2.9f, paint, PosterSurfaceMode.FullScreen, illumination = 0f)
         }
         assertTrue("Glow lit ($glowLit) must exceed dimmed ($glowDim) and remain non-zero", glowLit > glowDim * 1.5 && glowDim > 0.2)
 
         val sonnetPages = posterCollagePages(wordLine.blocks, w * 0.81f, h * 0.36f, seed = 2, sonnet = true, lineStartMs = 1000L, lineEndMs = 2000L)
+        val sonnetMode = PosterSurfaceMode.DesktopOverlay(showBackdrop = false, outlineColor = null)
         val sonnetLit = avgBrightness {
-            drawSonnetComposition(wordLine, sonnetPages, postEndPos, 2.9f, 2, emptyList(), paint, drawBackdrop = false, illumination = 1f)
+            drawSonnetForeground(wordLine, sonnetPages, postEndPos, 2.9f, 2, emptyList(), paint, null, sonnetMode, illumination = 1f)
         }
         val sonnetDim = avgBrightness {
-            drawSonnetComposition(wordLine, sonnetPages, postEndPos, 2.9f, 2, emptyList(), paint, drawBackdrop = false, illumination = 0f)
+            drawSonnetForeground(wordLine, sonnetPages, postEndPos, 2.9f, 2, emptyList(), paint, null, sonnetMode, illumination = 0f)
         }
         assertTrue("Sonnet lit ($sonnetLit) must exceed dimmed ($sonnetDim) and remain non-zero", sonnetLit > sonnetDim * 1.8 && sonnetDim > 0.2)
 
@@ -746,37 +783,26 @@ class PosterSceneAndOverlayTest {
                 config = VocalRenderConfig(showPronunciation = true, alignPronunciation = false),
                 grouping = PosterWordGrouping.FLOW
             )
-            val inputs = lines.mapIndexed { idx, line ->
+            val slots = lines.mapIndexed { idx, line ->
                 val wl = if (idx == focusIdx) activeWordLine else buildPosterWordLine(
                     line = line,
                     nextLine = lines.getOrNull(idx + 1),
                     paint = paint,
                     grouping = PosterWordGrouping.FLOW
                 )
-                val fitted = if (idx == focusIdx) {
-                    PosterFittedText(wl.source.text, 1f, wl.totalWidthPx)
-                } else {
-                    fitPosterTextMeasured(wl.source.text, paint, w * 0.42f, minFitScale = 0.78f)
-                }
-                OrbitSlotInput(
-                    slot = PosterTrackSlot(idx, idx, isFocus = idx == focusIdx),
-                    wordLine = wl,
-                    fittedText = fitted
-                )
+                PosterTrackSlot(idx, idx, isFocus = idx == focusIdx) to wl
             }
 
             val focusLine = lines[focusIdx]
             for (pos in listOf(focusLine.timeMs, (focusLine.timeMs + focusLine.endMs) / 2, focusLine.endMs)) {
-                val settle = smooth(((pos - focusLine.timeMs) / 650f).coerceIn(0f, 1f))
-                val placed = layoutOrbitSlots(
-                    window = inputs,
-                    focusSlotIndex = focusIdx,
+                val placed = computeOrbitLayout(
+                    slots = slots,
+                    animatedFocusPos = focusIdx.toFloat(),
                     overlappingPrimaryIndices = emptySet(),
+                    overlapPush = 0f,
                     canvasWidth = w,
                     canvasHeight = h,
-                    fontPx = fontPx,
-                    positionMs = pos,
-                    settle = settle
+                    fontPx = fontPx
                 )
                 assertTrue("Focus slot must be placed at ${w}x${h} pos=$pos", placed.any { it.slot.isFocus })
                 for (i in placed.indices) {
@@ -828,16 +854,16 @@ class PosterSceneAndOverlayTest {
                 canvas = ComposeCanvas(canvas),
                 size = Size(w.toFloat(), h.toFloat())
             ) {
-                overlayColorFieldBackdrop(shot1.seed, Color(0xFF4285F4), shot1Mid / 1000f, show = true)
-                drawColorFieldShots(
-                    active = wordLine,
+                drawColorFieldForeground(
                     shots = shots,
-                    position = shot1Mid,
-                    seconds = shot1Mid / 1000f,
+                    positionMs = shot1Mid,
+                    ambientSeconds = shot1Mid / 1000f,
                     paint = paint,
                     accent = Color(0xFF4285F4),
-                    drawBackdrop = false,
-                    invertOnPaper = invertOnPaper
+                    surfaceMode = PosterSurfaceMode.DesktopOverlay(
+                        showBackdrop = invertOnPaper,
+                        outlineColor = null
+                    )
                 )
             }
             return bmp
@@ -927,6 +953,7 @@ class PosterSceneAndOverlayTest {
                         accent = Color(0xFF4285F4),
                         showBackdrop = true,
                         showPronunciation = true,
+                        time = time,
                         horizontalPadding = 6.dp
                     )
                 }
@@ -945,7 +972,7 @@ class PosterSceneAndOverlayTest {
             pos.longValue = 1500L
             time.value = 1.5f
             compose.waitForIdle()
-            PosterRenderCounters.reset()
+            PosterCoreCounters.reset()
 
             for (framePos in 1600L..2500L step 100L) {
                 pos.longValue = framePos
@@ -953,11 +980,11 @@ class PosterSceneAndOverlayTest {
                 compose.waitForIdle()
             }
 
-            assertEquals("$style wordLineBuildCalls", 0, PosterRenderCounters.wordLineBuildCalls)
-            assertEquals("$style layoutCalls", 0, PosterRenderCounters.layoutCalls)
-            assertEquals("$style colorFieldShotBuildCalls", 0, PosterRenderCounters.colorFieldShotBuildCalls)
-            assertEquals("$style fitTextCalls", 0, PosterRenderCounters.fitTextCalls)
-            assertEquals("$style backdropMeasureCalls", 0, PosterRenderCounters.backdropMeasureCalls)
+            assertEquals("$style wordLineBuildCalls", 0, PosterCoreCounters.wordLineBuildCalls)
+            assertEquals("$style layoutCalls", 0, PosterCoreCounters.layoutCalls)
+            assertEquals("$style colorFieldShotBuildCalls", 0, PosterCoreCounters.colorFieldShotBuildCalls)
+            assertEquals("$style fitTextCalls", 0, PosterCoreCounters.fitTextCalls)
+            assertEquals("$style backdropMeasureCalls", 0, PosterCoreCounters.backdropMeasureCalls)
         }
 
         // Also verify desktop PosterLyricOverlayLine performs zero per-frame rebuilds/measurements across steady playback.
@@ -965,19 +992,21 @@ class PosterSceneAndOverlayTest {
         for (overlayStyle in PosterOverlayStyle.entries) {
             overlayStyleState.value = overlayStyle
             pos.longValue = 1500L
+            time.value = 1.5f
             compose.waitForIdle()
-            PosterRenderCounters.reset()
+            PosterCoreCounters.reset()
 
             for (framePos in 1600L..2500L step 100L) {
                 pos.longValue = framePos
+                time.value = framePos / 1000f
                 compose.waitForIdle()
             }
 
-            assertEquals("Overlay $overlayStyle wordLineBuildCalls", 0, PosterRenderCounters.wordLineBuildCalls)
-            assertEquals("Overlay $overlayStyle layoutCalls", 0, PosterRenderCounters.layoutCalls)
-            assertEquals("Overlay $overlayStyle colorFieldShotBuildCalls", 0, PosterRenderCounters.colorFieldShotBuildCalls)
-            assertEquals("Overlay $overlayStyle fitTextCalls", 0, PosterRenderCounters.fitTextCalls)
-            assertEquals("Overlay $overlayStyle backdropMeasureCalls", 0, PosterRenderCounters.backdropMeasureCalls)
+            assertEquals("Overlay $overlayStyle wordLineBuildCalls", 0, PosterCoreCounters.wordLineBuildCalls)
+            assertEquals("Overlay $overlayStyle layoutCalls", 0, PosterCoreCounters.layoutCalls)
+            assertEquals("Overlay $overlayStyle colorFieldShotBuildCalls", 0, PosterCoreCounters.colorFieldShotBuildCalls)
+            assertEquals("Overlay $overlayStyle fitTextCalls", 0, PosterCoreCounters.fitTextCalls)
+            assertEquals("Overlay $overlayStyle backdropMeasureCalls", 0, PosterCoreCounters.backdropMeasureCalls)
         }
     }
 
@@ -1114,28 +1143,19 @@ class PosterSceneAndOverlayTest {
                 Triple(1, setOf(0), listOf(3600L, 4500L, 5500L, 6490L))
             )
             for ((focusIdx, overlapping, times) in checkCases) {
-                val inputs = orbitWordLines.mapIndexed { i, wl ->
-                    OrbitSlotInput(
-                        slot = PosterTrackSlot(i, i, isFocus = i == focusIdx),
-                        wordLine = wl,
-                        fittedText = if (i == focusIdx) {
-                            PosterFittedText(wl.source.text, 1f, wl.totalWidthPx)
-                        } else {
-                            fitPosterTextMeasured(wl.source.text, orbitPaint, w * 0.42f, minFitScale = 0.78f)
-                        }
-                    )
+                val slots = orbitWordLines.mapIndexed { i, wl ->
+                    PosterTrackSlot(i, i, isFocus = i == focusIdx) to wl
                 }
                 for (pos in times) {
                     for (animOffset in listOf(focusIdx - 0.75f, focusIdx - 0.35f, focusIdx.toFloat())) {
-                        val placed = layoutOrbitSlots(
-                            window = inputs,
-                            focusSlotIndex = focusIdx,
+                        val placed = computeOrbitLayout(
+                            slots = slots,
+                            animatedFocusPos = animOffset,
                             overlappingPrimaryIndices = overlapping,
+                            overlapPush = 1f,
                             canvasWidth = w,
                             canvasHeight = h,
-                            fontPx = orbitFontPx,
-                            positionMs = pos,
-                            animatedFocusOffset = animOffset
+                            fontPx = orbitFontPx
                         )
                         val placedFocus = placed.single { it.slot.isFocus }
                         val focusVpLeft = placedFocus.x - placedFocus.viewportWidthPx / 2f
@@ -1160,18 +1180,20 @@ class PosterSceneAndOverlayTest {
                             val ovWl = placedOverlap.wordLine
                             val localVpW = placedOverlap.viewportWidthPx / placedOverlap.effectiveScale
                             val camX = posterHorizontalCameraOffset(ovWl, pos, localVpW, anchorAlignment = 0.5f)
-                            val focusX = posterLineFocusX(ovWl, pos, localVpW)
-                            val activeEntry = ovWl.timedFocusEntries.lastOrNull { pos >= it.startMs } ?: ovWl.timedFocusEntries.first()
-                            val sungLeftScreen = placedOverlap.x + (-localVpW / 2f + camX + activeEntry.leftPx) * placedOverlap.effectiveScale
-                            val sungRightScreen = sungLeftScreen + activeEntry.widthPx * placedOverlap.effectiveScale
+                            val focusX = ovWl.readingTimeline.focusXAt(pos, localVpW)
+                            val activeSeg = ovWl.readingTimeline.segments.lastOrNull { pos >= it.startMs }
+                                ?: ovWl.readingTimeline.segments.first()
+                            val segWidth = activeSeg.rightPx - activeSeg.leftPx
+                            val sungLeftScreen = placedOverlap.x + (-localVpW / 2f + camX + activeSeg.leftPx) * placedOverlap.effectiveScale
+                            val sungRightScreen = placedOverlap.x + (-localVpW / 2f + camX + activeSeg.rightPx) * placedOverlap.effectiveScale
                             val frontierScreen = placedOverlap.x + (-localVpW / 2f + camX + focusX) * placedOverlap.effectiveScale
                             assertTrue("Orbit ${w}x${h} overlapping frontier ($frontierScreen) inside [0,$w]", frontierScreen >= -0.5f && frontierScreen <= w + 0.5f)
-                            if (activeEntry.widthPx * placedOverlap.effectiveScale <= placedOverlap.viewportWidthPx) {
+                            if (segWidth * placedOverlap.effectiveScale <= placedOverlap.viewportWidthPx) {
                                 assertTrue("Orbit ${w}x${h} sung word [$sungLeftScreen,$sungRightScreen] inside [0,$w]", sungLeftScreen >= -0.5f && sungRightScreen <= w + 0.5f)
                             }
                             if (pos >= 6490L) {
-                                val last = ovWl.timedFocusEntries.last()
-                                val lastRightScreen = placedOverlap.x + (-localVpW / 2f + camX + last.leftPx + last.widthPx) * placedOverlap.effectiveScale
+                                val last = ovWl.readingTimeline.segments.last()
+                                val lastRightScreen = placedOverlap.x + (-localVpW / 2f + camX + last.rightPx) * placedOverlap.effectiveScale
                                 assertTrue("Orbit ${w}x${h} overlapping last word right ($lastRightScreen) <= $w", lastRightScreen <= w + 0.5f)
                             }
                         }
@@ -1188,11 +1210,11 @@ class PosterSceneAndOverlayTest {
 
             // Short focus line keeps worldCameraX == 0f across all timestamps.
             for (pos in listOf(10000L, 11000L, 12000L)) {
-                assertEquals(0f, computePendoloWorldCameraX(clockShort, w, h, clockFontPx, pos), 0.01f)
+                assertEquals(0f, computeClockWorldCameraX(clockShort, w, h, clockFontPx, pos), 0.01f)
             }
 
             // Long focus line starts at 0f and pans smoothly left so sung word & last word stay inside [edgeMargin, w - edgeMargin].
-            val camAtStart = computePendoloWorldCameraX(clockLong, w, h, clockFontPx, 1000L)
+            val camAtStart = computeClockWorldCameraX(clockLong, w, h, clockFontPx, 1000L)
             assertEquals(0f, camAtStart, 0.01f)
             val wheelBaseX = w * 0.30f
             val radius = minOf(h * 0.62f, w * 0.42f)
@@ -1201,17 +1223,17 @@ class PosterSceneAndOverlayTest {
             val focusFit = (availableFocusWidth / clockLong.totalWidthPx).coerceIn(0.82f, 1f)
             var prevCam = camAtStart
             for (pos in 1500L..6500L step 500L) {
-                val cam = computePendoloWorldCameraX(clockLong, w, h, clockFontPx, pos)
+                val cam = computeClockWorldCameraX(clockLong, w, h, clockFontPx, pos)
                 assertTrue("Clock ${w}x${h} cam ($cam) must stay <= prevCam ($prevCam)", cam <= prevCam + 0.01f)
                 prevCam = cam
-                val fx = posterLineFocusX(clockLong, pos, availableFocusWidth / focusFit)
+                val fx = clockLong.readingTimeline.focusXAt(pos, availableFocusWidth / focusFit)
                 val frontierScreen = focusZoneBaseLeft + cam + fx * focusFit
                 assertTrue(
                     "Clock ${w}x${h} focus frontier ($frontierScreen) inside [$edgeMargin, ${w - edgeMargin}] at pos=$pos",
                     frontierScreen >= edgeMargin - 0.5f && frontierScreen <= w - edgeMargin + 0.5f
                 )
             }
-            val camAtEnd = computePendoloWorldCameraX(clockLong, w, h, clockFontPx, 6500L)
+            val camAtEnd = computeClockWorldCameraX(clockLong, w, h, clockFontPx, 6500L)
             val endRightScreen = focusZoneBaseLeft + camAtEnd + clockLong.totalWidthPx * focusFit
             assertTrue("Clock ${w}x${h} long line end ($endRightScreen) inside [$edgeMargin, ${w - edgeMargin}]", endRightScreen <= w - edgeMargin + 0.5f)
             assertTrue("Clock ${w}x${h} long line must actually pan (camAtEnd=$camAtEnd)", camAtEnd < -50f)
@@ -1220,12 +1242,17 @@ class PosterSceneAndOverlayTest {
             for (worldCam in listOf(0f, -600f)) {
                 val anchorX = wheelBaseX + worldCam + cos(-24f * PI.toFloat() / 180f) * radius * 0.96f
                 val rimScale = 0.55f
+                val rotDeg = -24f * 0.85f
+                val rotRad = rotDeg * PI.toFloat() / 180f
                 for (pos in listOf(3600L, 4500L, 5500L, 6490L)) {
-                    val vp = computePendoloLineViewport(
+                    val vp = compute2DRotatedLineViewport(
                         wordLine = clockLong,
                         anchorScreenX = anchorX,
+                        anchorScreenY = h * 0.5f,
+                        rotationDeg = rotDeg,
                         baseScale = rimScale,
                         canvasWidth = w,
+                        canvasHeight = h,
                         fontPx = clockFontPx,
                         positionMs = pos
                     )
@@ -1234,14 +1261,14 @@ class PosterSceneAndOverlayTest {
                     assertTrue("Clock ${w}x${h} overlap vp.fitScale (${vp.fitScale}) >= 0.78", vp.fitScale >= 0.779f)
 
                     val effScale = rimScale * vp.fitScale
-                    val fx = posterLineFocusX(clockLong, pos, vp.localViewportWidth)
-                    val frontierScreen = vp.screenLeft + (vp.cameraOffsetX + fx) * effScale
+                    val fx = clockLong.readingTimeline.focusXAt(pos, vp.localViewportWidth)
+                    val frontierScreen = vp.screenLeft + (vp.cameraOffsetX + fx) * effScale * cos(rotRad)
                     assertTrue(
                         "Clock ${w}x${h} overlap frontier ($frontierScreen) inside [${vp.screenLeft}, ${vp.screenRight}]",
                         frontierScreen >= vp.screenLeft - 0.5f && frontierScreen <= vp.screenRight + 0.5f
                     )
                     if (pos >= 6490L) {
-                        val lastRight = vp.screenLeft + (vp.cameraOffsetX + clockLong.totalWidthPx) * effScale
+                        val lastRight = vp.screenLeft + (vp.cameraOffsetX + clockLong.totalWidthPx) * effScale * cos(rotRad)
                         assertTrue("Clock ${w}x${h} overlap end ($lastRight) <= ${vp.screenRight}", lastRight <= vp.screenRight + 0.5f)
                     }
                 }
@@ -1304,9 +1331,16 @@ class PosterSceneAndOverlayTest {
             }
         }
 
-        fun topBandDiffStats(overlapBmp: Bitmap, soloBmp: Bitmap, minBrightDelta: Int = 120): Pair<Int, Int> {
-            val yStart = (overlapBmp.height * 0.11f).toInt()
-            val yEnd = (overlapBmp.height * 0.21f).toInt()
+        fun topBandDiffStats(
+            style: PosterLyricStyle,
+            overlapBmp: Bitmap,
+            soloBmp: Bitmap,
+            minBrightDelta: Int = 120
+        ): Pair<Int, Int> {
+            val yStartFrac = if (style == PosterLyricStyle.Sonnet) 0.04f else 0.08f
+            val yEndFrac = if (style == PosterLyricStyle.Sonnet) 0.12f else 0.21f
+            val yStart = (overlapBmp.height * yStartFrac).toInt()
+            val yEnd = (overlapBmp.height * yEndFrac).toInt()
             val xStart = (overlapBmp.width * 0.22f).toInt()
             val xEnd = (overlapBmp.width * 0.78f).toInt()
             var drawnCount = 0
@@ -1328,9 +1362,11 @@ class PosterSceneAndOverlayTest {
             return drawnCount to maxLitX
         }
 
-        fun topBandEquals(a: Bitmap, b: Bitmap): Boolean {
-            val yStart = (a.height * 0.11f).toInt()
-            val yEnd = (a.height * 0.21f).toInt()
+        fun topBandEquals(style: PosterLyricStyle, a: Bitmap, b: Bitmap): Boolean {
+            val yStartFrac = if (style == PosterLyricStyle.Sonnet) 0.04f else 0.08f
+            val yEndFrac = if (style == PosterLyricStyle.Sonnet) 0.12f else 0.21f
+            val yStart = (a.height * yStartFrac).toInt()
+            val yEnd = (a.height * yEndFrac).toInt()
             val xStart = (a.width * 0.22f).toInt()
             val xEnd = (a.width * 0.78f).toInt()
             for (y in yStart..yEnd) {
@@ -1354,7 +1390,7 @@ class PosterSceneAndOverlayTest {
             linesState.value = listOf(lateNonOverlap)
             compose.waitForIdle()
             val solo = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
-            assertTrue("$style must NOT draw static previous line in top band during non-overlapping playback", topBandEquals(withPreceding, solo))
+            assertTrue("$style must NOT draw static previous line in top band during non-overlapping playback", topBandEquals(style, withPreceding, solo))
 
             // 2. Overlapping at t=3200ms vs t=4000ms: top band draws and sweeps overlapLine0.
             linesState.value = listOf(centerLine1)
@@ -1373,13 +1409,13 @@ class PosterSceneAndOverlayTest {
             timeState.value = 3.2f
             compose.waitForIdle()
             val earlyOverlapBmp = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
-            val (earlyDrawn, earlyMaxLitX) = topBandDiffStats(earlyOverlapBmp, soloEarlyBmp)
+            val (earlyDrawn, earlyMaxLitX) = topBandDiffStats(style, earlyOverlapBmp, soloEarlyBmp)
 
             posState.longValue = 4000L
             timeState.value = 4.0f
             compose.waitForIdle()
             val lateOverlapBmp = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
-            val (lateDrawn, lateMaxLitX) = topBandDiffStats(lateOverlapBmp, soloLateBmp)
+            val (lateDrawn, lateMaxLitX) = topBandDiffStats(style, lateOverlapBmp, soloLateBmp)
 
             assertTrue("$style must draw overlapping previous line in top band (early=$earlyDrawn, late=$lateDrawn)", earlyDrawn > 50 && lateDrawn > 50)
             assertTrue("$style overlapping previous line must sweep rightward (earlyMaxLitX=$earlyMaxLitX -> lateMaxLitX=$lateMaxLitX)", lateMaxLitX > earlyMaxLitX)

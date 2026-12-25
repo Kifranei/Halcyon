@@ -1,4 +1,4 @@
-package com.ella.music.ui.poster
+package com.ella.music.ui.poster.lyric.core
 
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
@@ -12,32 +12,20 @@ import android.text.TextUtils
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.ella.music.data.lyrics.display.visibleSingableGraphemeCount
-import com.ella.music.data.lyrics.timeline.DEFAULT_LINE_END_HOLD_MS
-import com.ella.music.data.lyrics.timeline.LyricTimeline
-import com.ella.music.data.lyrics.timeline.LyricTimelines
-import com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.primaryEndMs
-import com.ella.music.ui.player.LyricDisplayIndex
-import com.ella.music.ui.player.LyricDisplayResolver
-import com.ella.music.ui.player.LyricWordFocusScrollSpec
 import com.ella.music.ui.player.PreparedAnnotationRun
 import com.ella.music.ui.player.PreparedBodySegment
 import com.ella.music.ui.player.PreparedPronunciation
 import com.ella.music.ui.player.PreparedVocalRenderModel
 import com.ella.music.ui.player.SegmentTiming
 import com.ella.music.ui.player.VocalRenderConfig
-import com.ella.music.ui.player.WindowDisplayState
-import com.ella.music.ui.player.interludes
 import com.ella.music.ui.player.prepareVocalForRender
 import java.text.Bidi
+import java.text.BreakIterator
+import java.util.Locale
 
-internal enum class PosterWordGrouping {
-    /** Streaming single-line mode (Clock / Orbit): keeps original spacing and real spaces. */
-    FLOW,
-    /** Collage / cut mode (ColorField / Glow / Sonnet / Desktop overlay): visual word blocks. */
-    COLLAGE
-}
+internal val POSTER_DST_IN_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
 
 internal data class PosterTimedTextRun(
     val text: String,
@@ -97,14 +85,8 @@ internal data class PosterSeparatePronunciation(
     val ascentPx: Float,
     val descentPx: Float,
     val followBodyProgress: Boolean,
-    val isRtl: Boolean
-)
-
-internal data class PosterTimedFocusEntry(
-    val leftPx: Float,
-    val widthPx: Float,
-    val startMs: Long,
-    val endMs: Long
+    val isRtl: Boolean,
+    val readingTimeline: PosterReadingTimeline? = null
 )
 
 internal data class PosterWordLine(
@@ -120,7 +102,7 @@ internal data class PosterWordLine(
     val maxTopAnnotationHeightPx: Float,
     val maxBottomAnnotationHeightPx: Float,
     val separatePronunciation: PosterSeparatePronunciation?,
-    val timedFocusEntries: List<PosterTimedFocusEntry> = emptyList()
+    val readingTimeline: PosterReadingTimeline
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -132,7 +114,7 @@ internal data class PosterWordLine(
             blockOffsetsX.contentEquals(other.blockOffsetsX) &&
             totalWidthPx == other.totalWidthPx &&
             separatePronunciation == other.separatePronunciation &&
-            timedFocusEntries == other.timedFocusEntries
+            readingTimeline == other.readingTimeline
     }
 
     override fun hashCode(): Int {
@@ -143,20 +125,44 @@ internal data class PosterWordLine(
         result = 31 * result + blockOffsetsX.contentHashCode()
         result = 31 * result + totalWidthPx.hashCode()
         result = 31 * result + (separatePronunciation?.hashCode() ?: 0)
-        result = 31 * result + timedFocusEntries.hashCode()
+        result = 31 * result + readingTimeline.hashCode()
         return result
     }
 }
 
-internal data class PosterQueueAndOverlap(
-    val displayState: WindowDisplayState,
-    val focusIndex: Int,
-    val queueIndices: List<Int>,
-    val focusQueuePosition: Int,
-    val overlappingPrimaryIndices: Set<Int>,
-    val previousOverlappingPrimaryIndex: Int?,
-    val isFocusIlluminated: Boolean = false
+internal data class PosterFittedText(
+    val text: String,
+    val scale: Float,
+    val widthPx: Float
 )
+
+/**
+ * Bounded LRU cache for measured [PosterWordLine] instances keyed by scene-provided layout keys.
+ */
+internal class PosterWordLineCache(private val maxEntries: Int = 32) {
+    private val capacity = maxEntries.coerceAtLeast(1)
+    private val entries = object : LinkedHashMap<Any, PosterWordLine>(capacity + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Any, PosterWordLine>?): Boolean =
+            size > capacity
+    }
+
+    fun getOrBuild(key: Any, builder: () -> PosterWordLine): PosterWordLine {
+        synchronized(entries) {
+            entries[key]?.let { return it }
+        }
+        val built = builder()
+        synchronized(entries) {
+            entries[key] = built
+        }
+        return built
+    }
+
+    fun clear() {
+        synchronized(entries) {
+            entries.clear()
+        }
+    }
+}
 
 internal fun prepareVocalForRender(
     line: LyricLine,
@@ -199,7 +205,7 @@ internal fun buildPosterWordLine(
     annotationScale: Float = 0.27f,
     separatePronScale: Float = 0.36f
 ): PosterWordLine {
-    PosterRenderCounters.wordLineBuildCalls++
+    PosterCoreCounters.wordLineBuildCalls++
     val bodySize = paint.textSize.coerceAtLeast(1f)
     val measurePaint = Paint(paint)
     val bodyMetrics = measurePaint.fontMetrics
@@ -323,18 +329,21 @@ internal fun buildPosterWordLine(
     val separatePron = buildSeparatePronunciation(
         pron = prepared.pronunciation,
         paint = measurePaint,
-        textSizePx = (bodySize * separatePronScale).coerceAtLeast(1f)
+        textSizePx = (bodySize * separatePronScale).coerceAtLeast(1f),
+        lineStartMs = prepared.timeMs,
+        lineEndMs = prepared.endMs
     )
 
-    val timedFocusEntries = buildList {
+    val spanEntries = buildList {
         blocks.forEachIndexed { idx, block ->
             val blockOffset = offsets[idx] + block.bodyOffsetX
             for (run in block.bodyRuns) {
                 val timed = run.timing as? SegmentTiming.Timed ?: continue
                 add(
-                    PosterTimedFocusEntry(
+                    ReadingSpanEntry(
                         leftPx = blockOffset + run.leftOffsetPx,
                         widthPx = run.widthPx,
+                        charWeight = run.text.visibleSingableGraphemeCount().coerceAtLeast(1),
                         startMs = timed.startMs,
                         endMs = timed.endMs
                     )
@@ -342,6 +351,14 @@ internal fun buildPosterWordLine(
             }
         }
     }
+    val totalCharWeight = spanEntries.sumOf { it.charWeight }.coerceAtLeast(1)
+    val readingTimeline = buildPosterReadingTimeline(
+        entries = spanEntries,
+        lineStartMs = prepared.timeMs,
+        lineEndMs = prepared.endMs,
+        totalWidthPx = xCursor,
+        totalCharWeight = totalCharWeight
+    )
 
     return PosterWordLine(
         source = source,
@@ -356,7 +373,7 @@ internal fun buildPosterWordLine(
         maxTopAnnotationHeightPx = blocks.maxOfOrNull { it.topAnnotationHeightPx } ?: 0f,
         maxBottomAnnotationHeightPx = blocks.maxOfOrNull { it.bottomAnnotationHeightPx } ?: 0f,
         separatePronunciation = separatePron,
-        timedFocusEntries = timedFocusEntries
+        readingTimeline = readingTimeline
     )
 }
 
@@ -569,7 +586,9 @@ private fun buildAnnotationTrack(
 private fun buildSeparatePronunciation(
     pron: PreparedPronunciation,
     paint: Paint,
-    textSizePx: Float
+    textSizePx: Float,
+    lineStartMs: Long,
+    lineEndMs: Long
 ): PosterSeparatePronunciation? {
     val separate = pron as? PreparedPronunciation.SeparateRow ?: return null
     if (separate.text.isBlank()) return null
@@ -629,6 +648,31 @@ private fun buildSeparatePronunciation(
         run
     }
 
+    val hasTimedRuns = placedRuns.any { it.timing is SegmentTiming.Timed }
+    val readingTimeline = if (hasTimedRuns) {
+        val entries = ArrayList<ReadingSpanEntry>(placedRuns.size)
+        for (run in placedRuns) {
+            val timed = run.timing as? SegmentTiming.Timed ?: continue
+            entries += ReadingSpanEntry(
+                leftPx = run.leftOffsetPx,
+                widthPx = run.widthPx,
+                charWeight = run.text.length.coerceAtLeast(1),
+                startMs = timed.startMs,
+                endMs = timed.endMs
+            )
+        }
+        val totalWeight = entries.sumOf { it.charWeight }.coerceAtLeast(1)
+        buildPosterReadingTimeline(
+            entries = entries,
+            lineStartMs = lineStartMs,
+            lineEndMs = lineEndMs,
+            totalWidthPx = totalWidth,
+            totalCharWeight = totalWeight
+        )
+    } else {
+        null
+    }
+
     return PosterSeparatePronunciation(
         text = measuredText,
         runs = placedRuns,
@@ -638,7 +682,8 @@ private fun buildSeparatePronunciation(
         ascentPx = ascent,
         descentPx = descent,
         followBodyProgress = separate.followBodyProgress,
-        isRtl = isRtl
+        isRtl = isRtl,
+        readingTimeline = readingTimeline
     )
 }
 
@@ -650,6 +695,30 @@ internal fun posterTimingProgress(timing: SegmentTiming, positionMs: Long): Floa
         positionMs >= timing.endMs -> 1f
         else -> ((positionMs - timing.startMs).toFloat() / (timing.endMs - timing.startMs)).coerceIn(0f, 1f)
     }
+}
+
+private fun drawStrokeOutlinePass(
+    canvas: Canvas,
+    paint: Paint,
+    text: String,
+    x: Float,
+    baselineY: Float,
+    opacity: Float,
+    strokeOutlineColor: Color?,
+    strokeOutlineWidthPx: Float
+) {
+    if (strokeOutlineColor == null || strokeOutlineWidthPx <= 0f || text.isBlank()) return
+    val savedJoin = paint.strokeJoin
+    val savedCap = paint.strokeCap
+    paint.clearShadowLayer()
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = strokeOutlineWidthPx
+    paint.strokeJoin = Paint.Join.ROUND
+    paint.strokeCap = Paint.Cap.ROUND
+    paint.color = strokeOutlineColor.copy(alpha = (strokeOutlineColor.alpha * opacity).coerceIn(0f, 1f)).toArgb()
+    canvas.drawText(text, x, baselineY, paint)
+    paint.strokeJoin = savedJoin
+    paint.strokeCap = savedCap
 }
 
 internal fun drawLitTextRun(
@@ -667,27 +736,77 @@ internal fun drawLitTextRun(
     staticAlpha: Float = 1f,
     glow: Float = 0f,
     outline: Boolean = false,
-    isRtl: Boolean = false
+    isRtl: Boolean = false,
+    strokeOutlineColor: Color? = null,
+    strokeOutlineWidthPx: Float = 0f,
+    readabilityShadowColor: Color? = null,
+    readabilityShadowRadiusPx: Float = 0f
 ) {
     if (opacity <= 0.001f || text.isEmpty()) return
+    val shadowColor = if (readabilityShadowRadiusPx > 0f && glow <= 0f && !outline) {
+        readabilityShadowColor
+    } else {
+        null
+    }
+
     if (progress == null) {
+        drawStrokeOutlinePass(
+            canvas = canvas,
+            paint = paint,
+            text = text,
+            x = x,
+            baselineY = baselineY,
+            opacity = opacity,
+            strokeOutlineColor = strokeOutlineColor,
+            strokeOutlineWidthPx = strokeOutlineWidthPx
+        )
         paint.clearShadowLayer()
         paint.style = if (outline) Paint.Style.STROKE else Paint.Style.FILL
         paint.strokeWidth = paint.textSize * 0.009f
         paint.color = color.copy(alpha = (staticAlpha * opacity).coerceIn(0f, 1f)).toArgb()
+        if (shadowColor != null) {
+            paint.setShadowLayer(
+                readabilityShadowRadiusPx,
+                0f,
+                1f,
+                shadowColor.copy(alpha = (shadowColor.alpha * opacity).coerceIn(0f, 1f)).toArgb()
+            )
+        }
         canvas.drawText(text, x, baselineY, paint)
+        if (shadowColor != null) paint.clearShadowLayer()
         return
     }
 
     val clampedProgress = progress.coerceIn(0f, 1f)
+    drawStrokeOutlinePass(
+        canvas = canvas,
+        paint = paint,
+        text = text,
+        x = x,
+        baselineY = baselineY,
+        opacity = opacity,
+        strokeOutlineColor = strokeOutlineColor,
+        strokeOutlineWidthPx = strokeOutlineWidthPx
+    )
+
+    val unlitAlpha = (unlit * opacity).coerceIn(0f, 1f)
     paint.clearShadowLayer()
     paint.style = if (outline) Paint.Style.STROKE else Paint.Style.FILL
     paint.strokeWidth = paint.textSize * 0.009f
-    paint.color = color.copy(alpha = (unlit * opacity).coerceIn(0f, 1f)).toArgb()
+    paint.color = color.copy(alpha = unlitAlpha).toArgb()
+    if (shadowColor != null && unlitAlpha > 0f) {
+        paint.setShadowLayer(
+            readabilityShadowRadiusPx,
+            0f,
+            1f,
+            shadowColor.copy(alpha = (shadowColor.alpha * opacity).coerceIn(0f, 1f)).toArgb()
+        )
+    }
     canvas.drawText(text, x, baselineY, paint)
+    paint.clearShadowLayer()
     if (clampedProgress <= 0f || text.isBlank()) return
 
-    val padding = paint.textSize * 0.15f + glow
+    val padding = paint.textSize * 0.15f + maxOf(glow, readabilityShadowRadiusPx)
     val left = x - padding
     val right = x + widthPx + padding
     val top = baselineY + paint.fontMetrics.top - padding
@@ -702,6 +821,13 @@ internal fun drawLitTextRun(
             0f,
             color.copy(alpha = (litAlpha * opacity * 0.7f).coerceIn(0f, 1f)).toArgb()
         )
+    } else if (shadowColor != null && unlitAlpha <= 0f) {
+        paint.setShadowLayer(
+            readabilityShadowRadiusPx,
+            0f,
+            1f,
+            shadowColor.copy(alpha = (shadowColor.alpha * opacity).coerceIn(0f, 1f)).toArgb()
+        )
     }
     canvas.drawText(text, x, baselineY, paint)
     paint.clearShadowLayer()
@@ -715,7 +841,7 @@ internal fun drawLitTextRun(
             val edge = x - feather + (widthPx + feather * 2f) * clampedProgress
             LinearGradient(edge - feather, 0f, edge + feather, 0f, gradientColors, null, Shader.TileMode.CLAMP)
         }
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        paint.xfermode = POSTER_DST_IN_XFERMODE
         paint.color = AndroidColor.WHITE
         canvas.drawRect(left, top, right, bottom, paint)
         paint.xfermode = null
@@ -739,7 +865,11 @@ internal fun drawPosterWordBlock(
     drawAnnotations: Boolean = true,
     annotationAlpha: Float = 0.78f,
     annotationUnlitFactor: Float = 0.55f,
-    chromaticSplitPx: Float = 0f
+    chromaticSplitPx: Float = 0f,
+    strokeOutlineColor: Color? = null,
+    strokeOutlineWidthPx: Float = 0f,
+    readabilityShadowColor: Color? = null,
+    readabilityShadowRadiusPx: Float = 0f
 ) {
     if (block.isWhitespace || opacity <= 0.001f) return
     val savedSize = paint.textSize
@@ -773,7 +903,11 @@ internal fun drawPosterWordBlock(
             staticAlpha = 1f,
             glow = glow,
             outline = outline,
-            isRtl = block.isRtl
+            isRtl = block.isRtl,
+            strokeOutlineColor = strokeOutlineColor,
+            strokeOutlineWidthPx = strokeOutlineWidthPx,
+            readabilityShadowColor = readabilityShadowColor,
+            readabilityShadowRadiusPx = readabilityShadowRadiusPx
         )
     }
 
@@ -793,6 +927,8 @@ internal fun drawPosterWordBlock(
             }
         }
 
+        val annOutlineWidth = strokeOutlineWidthPx * 0.45f
+        val annShadowRadius = readabilityShadowRadiusPx * 0.6f
         block.rubyTrack?.let { ruby ->
             drawAnnotationTrack(
                 canvas = canvas,
@@ -808,7 +944,11 @@ internal fun drawPosterWordBlock(
                 annotationAlpha = annotationAlpha,
                 annotationUnlitFactor = annotationUnlitFactor,
                 glow = glow * 0.35f,
-                isRtl = block.isRtl
+                isRtl = block.isRtl,
+                strokeOutlineColor = strokeOutlineColor,
+                strokeOutlineWidthPx = annOutlineWidth,
+                readabilityShadowColor = readabilityShadowColor,
+                readabilityShadowRadiusPx = annShadowRadius
             )
         }
         block.inlinePronTrack?.let { pron ->
@@ -826,7 +966,11 @@ internal fun drawPosterWordBlock(
                 annotationAlpha = annotationAlpha,
                 annotationUnlitFactor = annotationUnlitFactor,
                 glow = 0f,
-                isRtl = block.isRtl
+                isRtl = block.isRtl,
+                strokeOutlineColor = strokeOutlineColor,
+                strokeOutlineWidthPx = annOutlineWidth,
+                readabilityShadowColor = readabilityShadowColor,
+                readabilityShadowRadiusPx = annShadowRadius
             )
         }
     }
@@ -848,7 +992,11 @@ private fun drawAnnotationTrack(
     annotationAlpha: Float,
     annotationUnlitFactor: Float,
     glow: Float,
-    isRtl: Boolean
+    isRtl: Boolean,
+    strokeOutlineColor: Color?,
+    strokeOutlineWidthPx: Float,
+    readabilityShadowColor: Color?,
+    readabilityShadowRadiusPx: Float
 ) {
     paint.textSize = track.textSizePx
     val trackStartX = blockLeftX + ((blockWidthPx - track.totalWidthPx) / 2f).coerceAtLeast(0f)
@@ -870,7 +1018,11 @@ private fun drawAnnotationTrack(
             staticAlpha = annotationAlpha,
             glow = glow,
             outline = false,
-            isRtl = isRtl
+            isRtl = isRtl,
+            strokeOutlineColor = strokeOutlineColor,
+            strokeOutlineWidthPx = strokeOutlineWidthPx,
+            readabilityShadowColor = readabilityShadowColor,
+            readabilityShadowRadiusPx = readabilityShadowRadiusPx
         )
     }
 }
@@ -889,7 +1041,11 @@ internal fun drawPosterSeparatePronunciation(
     opacity: Float = 1f,
     litAlpha: Float = 0.78f,
     staticAlpha: Float = 0.52f,
-    glow: Float = 0f
+    glow: Float = 0f,
+    strokeOutlineColor: Color? = null,
+    strokeOutlineWidthPx: Float = 0f,
+    readabilityShadowColor: Color? = null,
+    readabilityShadowRadiusPx: Float = 0f
 ) {
     if (opacity <= 0.001f || pronunciation.totalWidthPx <= 0f) return
     val savedSize = paint.textSize
@@ -923,7 +1079,11 @@ internal fun drawPosterSeparatePronunciation(
                 staticAlpha = staticAlpha,
                 glow = glow,
                 outline = false,
-                isRtl = pronunciation.isRtl
+                isRtl = pronunciation.isRtl,
+                strokeOutlineColor = strokeOutlineColor,
+                strokeOutlineWidthPx = strokeOutlineWidthPx,
+                readabilityShadowColor = readabilityShadowColor,
+                readabilityShadowRadiusPx = readabilityShadowRadiusPx
             )
         }
     } else {
@@ -947,7 +1107,11 @@ internal fun drawPosterSeparatePronunciation(
             staticAlpha = staticAlpha,
             glow = glow,
             outline = false,
-            isRtl = pronunciation.isRtl
+            isRtl = pronunciation.isRtl,
+            strokeOutlineColor = strokeOutlineColor,
+            strokeOutlineWidthPx = strokeOutlineWidthPx,
+            readabilityShadowColor = readabilityShadowColor,
+            readabilityShadowRadiusPx = readabilityShadowRadiusPx
         )
     }
 
@@ -955,86 +1119,13 @@ internal fun drawPosterSeparatePronunciation(
     paint.textSize = savedSize
 }
 
-internal inline fun drawHorizontalViewportWithEdgeFade(
-    canvas: Canvas,
-    paint: Paint,
-    viewportLeft: Float,
-    viewportRight: Float,
-    viewportTop: Float,
-    viewportBottom: Float,
-    fadeLeftPx: Float,
-    fadeRightPx: Float,
-    block: () -> Unit
-) {
-    val leftFade = fadeLeftPx.coerceAtLeast(0f)
-    val rightFade = fadeRightPx.coerceAtLeast(0f)
-    val span = (viewportRight - viewportLeft).coerceAtLeast(1f)
-    if (leftFade <= 0.5f && rightFade <= 0.5f) {
-        block()
-        return
-    }
-    canvas.saveLayer(viewportLeft, viewportTop, viewportRight, viewportBottom, null)
-    block()
-    val positions = floatArrayOf(
-        0f,
-        (leftFade / span).coerceIn(0f, 0.48f),
-        (1f - rightFade / span).coerceIn(0.52f, 1f),
-        1f
-    )
-    val colors = intArrayOf(
-        if (leftFade > 0.5f) AndroidColor.TRANSPARENT else AndroidColor.WHITE,
-        AndroidColor.WHITE,
-        AndroidColor.WHITE,
-        if (rightFade > 0.5f) AndroidColor.TRANSPARENT else AndroidColor.WHITE
-    )
-    val savedShader = paint.shader
-    val savedXfermode = paint.xfermode
-    val savedStyle = paint.style
-    val savedColor = paint.color
-    paint.clearShadowLayer()
-    paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.WHITE
-    paint.shader = LinearGradient(
-        viewportLeft,
-        0f,
-        viewportRight,
-        0f,
-        colors,
-        positions,
-        Shader.TileMode.CLAMP
-    )
-    paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-    canvas.drawRect(viewportLeft, viewportTop, viewportRight, viewportBottom, paint)
-    paint.xfermode = savedXfermode
-    paint.shader = savedShader
-    paint.style = savedStyle
-    paint.color = savedColor
-    canvas.restore()
-}
-
-internal const val POSTER_DIMMED_OPACITY_MULTIPLIER = 0.38f
-
-internal fun posterEffectiveOpacity(baseOpacity: Float, illumination: Float): Float {
-    val clamped = illumination.coerceIn(0f, 1f)
-    return baseOpacity * (POSTER_DIMMED_OPACITY_MULTIPLIER + (1f - POSTER_DIMMED_OPACITY_MULTIPLIER) * clamped)
-}
-
-internal fun posterEffectiveGlow(baseGlow: Float, illumination: Float): Float =
-    baseGlow * illumination.coerceIn(0f, 1f)
-
-internal data class PosterFittedText(
-    val text: String,
-    val scale: Float,
-    val widthPx: Float
-)
-
 internal fun fitPosterText(
     text: String,
     paint: Paint,
     maxWidthPx: Float,
     minFitScale: Float = 0.78f
 ): Pair<String, Float> {
-    PosterRenderCounters.fitTextCalls++
+    PosterCoreCounters.fitTextCalls++
     val trimmed = text.trim()
     if (trimmed.isEmpty() || !(maxWidthPx > 0f)) return trimmed to 1f
     val measured = paint.measureText(trimmed)
@@ -1067,346 +1158,57 @@ internal fun fitPosterTextMeasured(
     return PosterFittedText(text = fitted, scale = scale, widthPx = widthPx)
 }
 
-/**
- * Computes the horizontal camera draw-start X offset within `[0, viewportWidth]` for a
- * single-line lyric of width [totalWidth].
- *
- * - When `totalWidth <= viewportWidth`: returns the static aligned offset
- *   `(viewportWidth - totalWidth) * anchorAlignment` (0.5f = centered, 0f = left-anchored).
- * - When `totalWidth > viewportWidth`: holds at 0f while `focusX <= viewportWidth * holdFraction`,
- *   smoothly tracks `focusX` pinned at `viewportWidth * holdFraction`, and clamps at
- *   `viewportWidth - totalWidth` once the line's trailing edge enters view.
- */
-internal fun posterHorizontalCameraOffset(
-    totalWidth: Float,
-    viewportWidth: Float,
-    focusX: Float,
-    anchorAlignment: Float = 0.5f,
-    holdFraction: Float = LyricWordFocusScrollSpec.DEFAULT_ANCHOR_FRACTION
-): Float {
-    if (!(viewportWidth > 0f) || !(totalWidth > 0f)) return 0f
-    val overflow = totalWidth - viewportWidth
-    if (overflow <= 0f) {
-        return (viewportWidth - totalWidth) * anchorAlignment.coerceIn(0f, 1f)
+internal fun posterWordRanges(text: String, atomicIntervals: List<IntRange> = emptyList()): List<IntRange> {
+    val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
+    val ranges = mutableListOf<IntRange>()
+    var start = characters.first()
+    var groupStart = -1
+    var groupEnd = -1
+    fun flush() {
+        if (groupStart >= 0) ranges += groupStart until groupEnd
+        groupStart = -1
     }
-    val holdPx = viewportWidth * holdFraction.coerceIn(0f, 0.9f)
-    val scrollX = (focusX - holdPx).coerceIn(0f, overflow)
-    return -scrollX
-}
-
-/**
- * Computes the current horizontal focus frontier `focusX` in `[0, line.totalWidthPx]` at [positionMs].
- *
- * - Timed karaoke lines track the active timed word/syllable sweep front smoothly.
- * - Untimed lines fall back to an initial hold followed by a smoothstep sweep across the line's
- *   duration (matching `LyricWordFocusScroll.untimedOffsetPx`).
- */
-internal fun posterLineFocusX(
-    line: PosterWordLine,
-    positionMs: Long,
-    viewportWidth: Float,
-    holdFraction: Float = LyricWordFocusScrollSpec.DEFAULT_ANCHOR_FRACTION
-): Float {
-    val totalWidth = line.totalWidthPx
-    if (totalWidth <= 0f) return 0f
-
-    val timedEntries = line.timedFocusEntries
-    if (timedEntries.isEmpty()) {
-        val startMs = line.prepared.timeMs
-        val endMs = line.prepared.endMs.coerceAtLeast(startMs + 1L)
-        val t = ((positionMs - startMs).toFloat() / (endMs - startMs)).coerceIn(0f, 1f)
-        if (viewportWidth <= 0f || totalWidth <= viewportWidth) {
-            return totalWidth * t
+    var end = characters.next()
+    while (end != BreakIterator.DONE) {
+        val atomic = atomicIntervals.firstOrNull { start in it }
+        if (atomic != null && start == atomic.first) {
+            flush()
+            ranges += atomic
+            var nextEnd = end
+            while (nextEnd != BreakIterator.DONE && nextEnd <= atomic.last) {
+                nextEnd = characters.next()
+            }
+            start = nextEnd
+            end = if (start != BreakIterator.DONE) characters.next() else BreakIterator.DONE
+            continue
         }
-        val overflow = totalWidth - viewportWidth
-        val holdPx = viewportWidth * holdFraction.coerceIn(0f, 0.9f)
-        val holdT = (holdPx / totalWidth).coerceIn(0f, 0.85f)
-        if (t <= holdT) return 0f
-        val after = ((t - holdT) / (1f - holdT).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
-        val eased = after * after * (3f - 2f * after)
-        return holdPx + overflow * eased
-    }
-
-    var activeIndex = -1
-    for (i in timedEntries.indices) {
-        if (positionMs >= timedEntries[i].startMs) {
-            activeIndex = i
-        } else {
-            break
-        }
-    }
-    if (activeIndex < 0) {
-        return timedEntries.first().leftPx
-    }
-    val activeStartMs = timedEntries[activeIndex].startMs
-    var runStart = activeIndex
-    while (runStart > 0 && timedEntries[runStart - 1].startMs == activeStartMs) {
-        runStart--
-    }
-    var runEnd = activeIndex
-    while (runEnd + 1 < timedEntries.size && timedEntries[runEnd + 1].startMs == activeStartMs) {
-        runEnd++
-    }
-    if (runStart == runEnd) {
-        val entry = timedEntries[activeIndex]
-        val span = (entry.endMs - entry.startMs).coerceAtLeast(1L)
-        val progress = ((positionMs - entry.startMs).toFloat() / span).coerceIn(0f, 1f)
-        return entry.leftPx + entry.widthPx * progress
-    }
-    val runLeft = timedEntries[runStart].leftPx
-    val runRight = timedEntries[runEnd].leftPx + timedEntries[runEnd].widthPx
-    val runSpanW = (runRight - runLeft).coerceAtLeast(1f)
-    val nextDistinctStart = timedEntries.getOrNull(runEnd + 1)?.startMs
-    val maxRunEnd = (runStart..runEnd).maxOf { timedEntries[it].endMs }
-    val effectiveEndMs = (
-        if (nextDistinctStart != null && nextDistinctStart > activeStartMs) {
-            minOf(maxRunEnd, nextDistinctStart)
-        } else {
-            maxRunEnd
-        }
-    ).coerceAtLeast(activeStartMs + 1L)
-    val t = ((positionMs - activeStartMs).toFloat() / (effectiveEndMs - activeStartMs)).coerceIn(0f, 1f)
-    return runLeft + runSpanW * t
-}
-
-internal fun posterHorizontalCameraOffset(
-    line: PosterWordLine,
-    positionMs: Long,
-    viewportWidth: Float,
-    anchorAlignment: Float = 0.5f,
-    holdFraction: Float = LyricWordFocusScrollSpec.DEFAULT_ANCHOR_FRACTION
-): Float {
-    val focusX = posterLineFocusX(
-        line = line,
-        positionMs = positionMs,
-        viewportWidth = viewportWidth,
-        holdFraction = holdFraction
-    )
-    return posterHorizontalCameraOffset(
-        totalWidth = line.totalWidthPx,
-        viewportWidth = viewportWidth,
-        focusX = focusX,
-        anchorAlignment = anchorAlignment,
-        holdFraction = holdFraction
-    )
-}
-
-internal data class PosterTrackQueue(
-    val queueIndices: List<Int>,
-    val slotByLineIndex: IntArray
-) {
-    fun slotFor(lineIndex: Int): Int =
-        if (lineIndex in slotByLineIndex.indices) slotByLineIndex[lineIndex] else -1
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is PosterTrackQueue) return false
-        return queueIndices == other.queueIndices &&
-            slotByLineIndex.contentEquals(other.slotByLineIndex)
-    }
-
-    override fun hashCode(): Int {
-        var result = queueIndices.hashCode()
-        result = 31 * result + slotByLineIndex.contentHashCode()
-        return result
-    }
-
-    companion object {
-        fun from(lines: List<LyricLine>, displayIndex: LyricDisplayIndex): PosterTrackQueue {
-            if (lines.isEmpty()) {
-                return PosterTrackQueue(emptyList(), IntArray(0))
+        val part = text.substring(start, end)
+        val codePoint = text.codePointAt(start)
+        val script = Character.UnicodeScript.of(codePoint)
+        val separateCharacter = script == Character.UnicodeScript.HAN ||
+            script == Character.UnicodeScript.HIRAGANA ||
+            script == Character.UnicodeScript.KATAKANA ||
+            script == Character.UnicodeScript.HANGUL ||
+            codePoint >= 0x1F000
+        when {
+            part.isBlank() -> flush()
+            separateCharacter -> {
+                flush()
+                ranges += start until end
             }
-            val attachedBackgrounds = HashSet<Int>()
-            val primaryByBackground = HashMap<Int, Int>()
-            displayIndex.groups.forEach { group ->
-                val primary = group.primaryIndex
-                if (primary != null) {
-                    group.backgroundIndices.forEach { bgIdx ->
-                        attachedBackgrounds += bgIdx
-                        primaryByBackground[bgIdx] = primary
-                    }
-                }
+            part.all { !it.isLetterOrDigit() && it != '\'' && it != '’' } && groupStart < 0 && ranges.isNotEmpty() -> {
+                ranges[ranges.lastIndex] = ranges.last().first until end
             }
-            val queueIndices = lines.indices.filter { idx ->
-                val line = lines[idx]
-                !line.isOpeningMetadata && (!line.isBackground || idx !in attachedBackgrounds)
-            }
-            val slotByLineIndex = IntArray(lines.size) { -1 }
-            for ((slot, lineIdx) in queueIndices.withIndex()) {
-                slotByLineIndex[lineIdx] = slot
-            }
-            for ((bgIdx, primaryIdx) in primaryByBackground) {
-                if (bgIdx in slotByLineIndex.indices && primaryIdx in slotByLineIndex.indices) {
-                    slotByLineIndex[bgIdx] = slotByLineIndex[primaryIdx]
-                }
-            }
-            return PosterTrackQueue(
-                queueIndices = queueIndices,
-                slotByLineIndex = slotByLineIndex
-            )
-        }
-    }
-}
-
-internal data class PosterTrackSlot(
-    val slotIndex: Int,
-    val displayLineIndex: Int,
-    val isFocus: Boolean
-)
-
-internal fun buildPosterTrackWindow(
-    trackQueue: PosterTrackQueue,
-    focusSlotIndex: Int,
-    focusLineIndex: Int,
-    backCount: Int,
-    aheadCount: Int
-): List<PosterTrackSlot> {
-    if (focusLineIndex < 0) return emptyList()
-    val queue = trackQueue.queueIndices
-    if (focusSlotIndex in queue.indices) {
-        val start = (focusSlotIndex - backCount).coerceAtLeast(0)
-        val end = (focusSlotIndex + aheadCount).coerceAtMost(queue.lastIndex)
-        val result = ArrayList<PosterTrackSlot>(end - start + 1)
-        for (qPos in start..end) {
-            result += if (qPos == focusSlotIndex) {
-                PosterTrackSlot(qPos, focusLineIndex, isFocus = true)
-            } else {
-                PosterTrackSlot(qPos, queue[qPos], isFocus = false)
+            else -> {
+                if (groupStart < 0) groupStart = start
+                groupEnd = end
             }
         }
-        return result
+        start = end
+        end = characters.next()
     }
-    val ahead = minOf(aheadCount.coerceAtLeast(0), queue.size)
-    val result = ArrayList<PosterTrackSlot>(1 + ahead)
-    result += PosterTrackSlot(-1, focusLineIndex, isFocus = true)
-    for (qPos in 0 until ahead) {
-        result += PosterTrackSlot(qPos, queue[qPos], isFocus = false)
-    }
-    return result
-}
-
-internal fun resolvePosterQueueAndOverlap(
-    lines: List<LyricLine>,
-    trackQueue: PosterTrackQueue,
-    displayIndex: LyricDisplayIndex,
-    timeline: LyricTimeline,
-    positionMs: Long
-): PosterQueueAndOverlap {
-    val displayState = LyricDisplayResolver.resolve(
-        index = displayIndex,
-        timeline = timeline,
-        positionMs = positionMs
-    )
-    if (lines.isEmpty()) {
-        return PosterQueueAndOverlap(
-            displayState = displayState,
-            focusIndex = -1,
-            queueIndices = emptyList(),
-            focusQueuePosition = -1,
-            overlappingPrimaryIndices = emptySet(),
-            previousOverlappingPrimaryIndex = null,
-            isFocusIlluminated = false
-        )
-    }
-
-    val focusIndex = displayState.displayFocusIndex
-    val isFocusIlluminated = focusIndex >= 0 && focusIndex in displayState.illuminatedIndices
-    val queueIndices = trackQueue.queueIndices
-    var focusQueuePos = trackQueue.slotFor(focusIndex)
-    if (focusQueuePos < 0 && focusIndex in lines.indices && !lines[focusIndex].isOpeningMetadata) {
-        if (queueIndices.isEmpty()) {
-            focusQueuePos = -1
-        } else {
-            var lo = 0
-            var hi = queueIndices.lastIndex
-            var lastLess = -1
-            while (lo <= hi) {
-                val mid = (lo + hi) ushr 1
-                if (queueIndices[mid] < focusIndex) {
-                    lastLess = mid
-                    lo = mid + 1
-                } else {
-                    hi = mid - 1
-                }
-            }
-            focusQueuePos = if (lastLess >= 0) lastLess else 0
-        }
-    }
-
-    val singing = displayState.timelineFrame.singing
-    val overlappingPrimaryIndices: Set<Int>
-    val previousOverlapping: Int?
-    if (singing.isEmpty() || (singing.size == 1 && singing.first() == focusIndex)) {
-        overlappingPrimaryIndices = emptySet()
-        previousOverlapping = null
-    } else {
-        var set: MutableSet<Int>? = null
-        var maxBefore = -1
-        var maxAny = -1
-        for (idx in singing) {
-            if (idx != focusIndex &&
-                idx in lines.indices &&
-                !lines[idx].isBackground &&
-                !lines[idx].isOpeningMetadata
-            ) {
-                if (set == null) set = HashSet(4)
-                set.add(idx)
-                if (idx < focusIndex && idx > maxBefore) maxBefore = idx
-                if (idx > maxAny) maxAny = idx
-            }
-        }
-        overlappingPrimaryIndices = set ?: emptySet()
-        previousOverlapping = when {
-            maxBefore >= 0 -> maxBefore
-            maxAny >= 0 -> maxAny
-            else -> null
-        }
-    }
-
-    return PosterQueueAndOverlap(
-        displayState = displayState,
-        focusIndex = focusIndex,
-        queueIndices = queueIndices,
-        focusQueuePosition = focusQueuePos,
-        overlappingPrimaryIndices = overlappingPrimaryIndices,
-        previousOverlappingPrimaryIndex = previousOverlapping,
-        isFocusIlluminated = isFocusIlluminated
-    )
-}
-
-internal fun resolvePosterQueueAndOverlap(
-    lines: List<LyricLine>,
-    displayIndex: LyricDisplayIndex,
-    timeline: LyricTimeline,
-    positionMs: Long
-): PosterQueueAndOverlap {
-    val trackQueue = PosterTrackQueue.from(lines, displayIndex)
-    return resolvePosterQueueAndOverlap(
-        lines = lines,
-        trackQueue = trackQueue,
-        displayIndex = displayIndex,
-        timeline = timeline,
-        positionMs = positionMs
-    )
-}
-
-internal fun resolvePosterQueueAndOverlap(
-    lines: List<LyricLine>,
-    positionMs: Long,
-    holdMs: Int = DEFAULT_LINE_END_HOLD_MS
-): PosterQueueAndOverlap {
-    val interludes = lines.interludes()
-    val policy = resolveLineHoldPolicy(holdMs = holdMs, interludes = interludes)
-    val timeline = LyricTimelines.get(lines, holdPolicy = policy)
-    val displayIndex = LyricDisplayIndex.from(lines, interludes = interludes)
-    val trackQueue = PosterTrackQueue.from(lines, displayIndex)
-    return resolvePosterQueueAndOverlap(
-        lines = lines,
-        trackQueue = trackQueue,
-        displayIndex = displayIndex,
-        timeline = timeline,
-        positionMs = positionMs
-    )
+    flush()
+    return ranges
 }
 
 private fun hasRtlCharacters(text: String): Boolean {

@@ -1,137 +1,10 @@
-package com.ella.music.ui.poster
+package com.ella.music.ui.poster.lyric.core
 
-import com.ella.music.data.lyrics.display.extractCompleteTimedPartsOrEmpty
-import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.TimedTextPart
-import com.ella.music.data.model.primaryEndMs
-import java.text.BreakIterator
-import java.util.Locale
-import kotlin.math.*
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
-
-internal object PosterRenderCounters {
-    var wordLineBuildCalls: Int = 0
-    var layoutCalls: Int = 0
-    var colorFieldShotBuildCalls: Int = 0
-    var fitTextCalls: Int = 0
-    var backdropMeasureCalls: Int = 0
-
-    fun reset() {
-        wordLineBuildCalls = 0
-        layoutCalls = 0
-        colorFieldShotBuildCalls = 0
-        fitTextCalls = 0
-        backdropMeasureCalls = 0
-    }
-}
-
-internal data class SonnetBackdropCache(
-    val initial: String?,
-    val initialWidthPx: Float,
-    val slug: String
-)
-
-internal fun prepareSonnetBackdropCache(
-    text: String,
-    seed: Int,
-    paint: android.graphics.Paint,
-    initialTextSizePx: Float
-): SonnetBackdropCache {
-    PosterRenderCounters.backdropMeasureCalls++
-    val initial = text.firstOrNull { !it.isWhitespace() }?.uppercase()
-    val initialWidthPx = if (initial != null && initialTextSizePx > 0f) {
-        val measurePaint = android.graphics.Paint(paint).apply { textSize = initialTextSizePx }
-        measurePaint.measureText(initial)
-    } else {
-        0f
-    }
-    val slug = "NO.%02d".format(Math.floorMod(seed, 42) + 1)
-    return SonnetBackdropCache(
-        initial = initial,
-        initialWidthPx = initialWidthPx,
-        slug = slug
-    )
-}
-
-internal data class CinematicWord(val line: LyricLine, val glyphs: List<PosterTimedGlyph>,
-    val offsets: List<Float>, val width: Float, val ruby: String = "")
-internal data class CinematicLine(val source: LyricLine, val words: List<CinematicWord>)
-
-internal fun posterTokenRuby(token: LyricLine): String =
-    token.parts.joinToString("") { part -> part.ruby.joinToString("") { it.text } }
-
-/** Split a lyric line into word tokens whose glyphs are measured with [paint]. */
-internal fun posterCinematicLine(line: LyricLine, next: LyricLine?, paint: android.graphics.Paint,
-    showRuby: Boolean = false): CinematicLine {
-    val words = posterLyricWords(line, next).map { token ->
-        val glyphs = posterTimedGlyphs(token)
-        var prefix = ""
-        val offsets = mutableListOf(0f)
-        glyphs.forEach { prefix += it.text; offsets += paint.measureText(prefix) }
-        CinematicWord(token, glyphs, offsets, offsets.last(), if (showRuby) posterTokenRuby(token) else "")
-    }
-    return CinematicLine(line, words)
-}
-
-internal data class PosterTimedGlyph(val text: String, val startMs: Long, val endMs: Long, val word: Int)
-
-/** Keep the source's sung intervals, whitespace, punctuation and grapheme clusters. */
-internal fun posterTimedGlyphs(line: LyricLine, next: LyricLine? = null): List<PosterTimedGlyph> {
-    val lineFallbackEndMs = line.primaryEndMs(next)
-    val parts = if (line.hasAuthoredBodyTiming || line.hasTimedBodyParts || line.isOpeningMetadata) {
-        extractCompleteTimedPartsOrEmpty(line.parts, line.text, lineFallbackEndMs)
-    } else {
-        emptyList()
-    }.ifEmpty {
-        listOf(
-            TimedTextPart(
-                from = 0,
-                until = line.text.length,
-                text = line.text,
-                startMs = line.timeMs,
-                endMs = lineFallbackEndMs
-            )
-        )
-    }
-    val glyphs = buildList {
-        parts.forEachIndexed { index, part ->
-            val partStart = part.startMs ?: line.timeMs
-            val partEnd = (part.endMs ?: lineFallbackEndMs).coerceAtLeast(partStart)
-            val iterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(part.text) }
-            val boundaries = mutableListOf<Int>()
-            var boundary = iterator.first()
-            while (boundary != BreakIterator.DONE) { boundaries += boundary; boundary = iterator.next() }
-            val count = (boundaries.size - 1).coerceAtLeast(1)
-            val duration = (partEnd - partStart).coerceAtLeast(0)
-            for (i in 0 until boundaries.size - 1) add(PosterTimedGlyph(
-                part.text.substring(boundaries[i], boundaries[i + 1]),
-                partStart + duration * i / count, partStart + duration * (i + 1) / count, index))
-        }
-    }
-    // Some lyric formats store word timing without the spaces present in the full line.
-    // Recover only whitespace, without guessing word boundaries or altering sung intervals.
-    val text = line.text
-    if (text.filterNot(Char::isWhitespace) != glyphs.joinToString("") { it.text }.filterNot(Char::isWhitespace)) return glyphs
-    var cursor = 0
-    return buildList {
-        glyphs.filterNot { it.text.isBlank() }.forEach { glyph ->
-            val start = cursor
-            while (cursor < text.length && text[cursor].isWhitespace()) cursor++
-            if (cursor > start) add(PosterTimedGlyph(text.substring(start, cursor), glyph.startMs, glyph.startMs, glyph.word))
-            add(glyph)
-            cursor += glyph.text.length
-        }
-        if (cursor < text.length) glyphs.lastOrNull()?.let { last ->
-            add(PosterTimedGlyph(text.substring(cursor), last.endMs, last.endMs, last.word))
-        }
-    }
-}
-
-internal fun posterGlyphProgress(glyph: PosterTimedGlyph, position: Long): Float = when {
-    position < glyph.startMs -> 0f
-    position >= glyph.endMs -> 1f
-    else -> ((position - glyph.startMs).toFloat() / (glyph.endMs - glyph.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
-}
 
 internal data class PosterTypeLayoutItem(
     val width: Float,
@@ -150,7 +23,6 @@ internal data class PosterTypeBox(
     val height: Float,
     val scale: Float = 1f,
     val rotation: Float = 0f,
-    val vertical: Boolean = false,
     val bodyHeight: Float = height,
     val topAnnotationHeight: Float = 0f,
     val bottomAnnotationHeight: Float = 0f
@@ -206,11 +78,11 @@ internal fun posterTypeLayout(
     sonnet: Boolean
 ): List<PosterTypeBox> {
     if (items.isEmpty() || width <= 0f || height <= 0f) return emptyList()
-    PosterRenderCounters.layoutCalls++
+    PosterCoreCounters.layoutCalls++
     val variant = Math.floorMod(seed, if (sonnet) 5 else 4)
     val hero = items.indices.maxBy { items[it].width }
     val fontHeight = items.maxOfOrNull { it.bodyHeight }?.coerceAtLeast(1f) ?: 1f
-    val vertical = false // Keep sung lines readable; ornamentation can carry vertical motion.
+
     fun place(fit: Float): List<PosterTypeBox> {
         val scales = items.indices.map { (if (it == hero) if (sonnet) 1.75f else 1.55f else 0.80f) * fit }
         val limit = width * 0.84f
@@ -218,7 +90,7 @@ internal fun posterTypeLayout(
         val rows = mutableListOf<MutableList<Int>>()
         var used = 0f
         items.indices.forEach { i ->
-            val advance = if (vertical) items[i].totalHeight * scales[i] else items[i].width * scales[i]
+            val advance = items[i].width * scales[i]
             if (rows.isEmpty() || (used + advance + gap > limit && rows.last().isNotEmpty())) {
                 rows += mutableListOf<Int>()
                 used = 0f
@@ -227,23 +99,18 @@ internal fun posterTypeLayout(
             used += advance + gap
         }
         val rowHeights = rows.map { row ->
-            row.maxOf { i ->
-                if (vertical) items[i].width * scales[i] else items[i].totalHeight * scales[i]
-            }
+            row.maxOf { i -> items[i].totalHeight * scales[i] }
         }
         val totalHeight = rowHeights.sum() + gap * (rows.size - 1)
         var top = -totalHeight / 2f
         val placed = arrayOfNulls<PosterTypeBox>(items.size)
         rows.forEachIndexed { r, row ->
-            val advances = row.map { i ->
-                if (vertical) items[i].totalHeight * scales[i] else items[i].width * scales[i]
-            }
+            val advances = row.map { i -> items[i].width * scales[i] }
             val rowWidth = advances.sum() + gap * (row.size - 1)
             var left = -rowWidth / 2f
             row.forEachIndexed { c, i ->
                 val advance = advances[c]
                 val rotation = when {
-                    vertical -> 90f
                     sonnet && variant == 2 -> -10f
                     sonnet && variant == 3 -> if (i == hero) -7f else 7f
                     !sonnet && variant == 2 -> -8f
@@ -251,15 +118,13 @@ internal fun posterTypeLayout(
                 }
                 val item = items[i]
                 val scale = scales[i]
-                val boxHeight = if (vertical) item.width * scale else item.totalHeight * scale
                 placed[i] = PosterTypeBox(
                     x = left + advance / 2f,
                     y = top + rowHeights[r] / 2f,
                     width = advance,
-                    height = boxHeight,
+                    height = item.totalHeight * scale,
                     scale = scale,
                     rotation = rotation,
-                    vertical = vertical,
                     bodyHeight = item.bodyHeight * scale,
                     topAnnotationHeight = item.topAnnotationHeight * scale,
                     bottomAnnotationHeight = item.bottomAnnotationHeight * scale
@@ -270,16 +135,18 @@ internal fun posterTypeLayout(
         }
         return placed.map { checkNotNull(it) }
     }
+
     for (fit in listOf(1f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f, 0.4f, 0.3f, 0.2f)) {
         val boxes = place(fit)
         if (boxes.all { box ->
-            val angle = box.rotation * PI.toFloat() / 180f
-            val rawW = if (box.vertical) box.height else box.width
-            val rawH = if (box.vertical) box.width else box.height
-            val halfW = (abs(cos(angle)) * rawW + abs(sin(angle)) * rawH) / 2f
-            val halfH = (abs(sin(angle)) * rawW + abs(cos(angle)) * rawH) / 2f
-            abs(box.x) + halfW <= width * 0.48f && abs(box.y) + halfH <= height * 0.45f
-        }) return boxes
+                val angle = box.rotation * PI.toFloat() / 180f
+                val halfW = (abs(cos(angle)) * box.width + abs(sin(angle)) * box.height) / 2f
+                val halfH = (abs(sin(angle)) * box.width + abs(cos(angle)) * box.height) / 2f
+                abs(box.x) + halfW <= width * 0.48f && abs(box.y) + halfH <= height * 0.45f
+            }
+        ) {
+            return boxes
+        }
     }
     return place(0.15f)
 }
@@ -306,12 +173,29 @@ internal data class ScheduledBlockSegment(
     val displayEndMs: Long
 )
 
+private enum class GroupKind {
+    ANCHORED,
+    TIED_MEMBER,
+    UNTIMED_STATIC
+}
+
 private data class MutableScheduledGroup(
     val blocks: MutableList<PosterWordBlock>,
+    var kind: GroupKind,
     var anchorStart: Long?,
     var authoredEnd: Long?
 )
 
+private fun maxNullable(a: Long?, b: Long?): Long? = when {
+    a == null -> b
+    b == null -> a
+    else -> maxOf(a, b)
+}
+
+/**
+ * Schedules block groups monotonically over `[lineStartMs, lineEndMs]` while treating
+ * tied-start runs as proportional shared spans rather than untimed suffixes.
+ */
 internal fun schedulePosterBlockSegments(
     rawGroups: List<List<PosterWordBlock>>,
     lineStartMs: Long,
@@ -342,109 +226,185 @@ internal fun schedulePosterBlockSegments(
         nonEmpty
     }
 
-    // Step 2: Extract strictly advancing authored anchors and merge zero-budget / overcrowded runs.
+    // Step 2: Explicitly classify each group as ANCHORED, TIED_MEMBER, or UNTIMED_STATIC.
     var lastAnchorStart = Long.MIN_VALUE
     val groups = step1Groups.mapTo(ArrayList(step1Groups.size)) { group ->
         val rawStart = group.mapNotNull { it.firstStartMs }.minOrNull()
         val rawEnd = group.mapNotNull { it.lastEndMs }.maxOrNull()
-        if (rawStart != null && rawStart > lastAnchorStart) {
-            lastAnchorStart = rawStart
-            MutableScheduledGroup(
+        when {
+            rawStart == null -> MutableScheduledGroup(
                 blocks = group.toMutableList(),
-                anchorStart = rawStart,
-                authoredEnd = rawEnd?.coerceAtLeast(rawStart)
-            )
-        } else {
-            MutableScheduledGroup(
-                blocks = group.toMutableList(),
+                kind = GroupKind.UNTIMED_STATIC,
                 anchorStart = null,
                 authoredEnd = null
+            )
+            rawStart > lastAnchorStart -> {
+                lastAnchorStart = rawStart
+                MutableScheduledGroup(
+                    blocks = group.toMutableList(),
+                    kind = GroupKind.ANCHORED,
+                    anchorStart = rawStart,
+                    authoredEnd = rawEnd?.coerceAtLeast(rawStart)
+                )
+            }
+            else -> MutableScheduledGroup(
+                blocks = group.toMutableList(),
+                kind = GroupKind.TIED_MEMBER,
+                anchorStart = rawStart,
+                authoredEnd = rawEnd?.coerceAtLeast(rawStart)
             )
         }
     }
 
+    fun visibleCharCount(group: MutableScheduledGroup): Int =
+        group.blocks.sumOf { it.text.trim().length }
+
+    fun mergeSmallestAdjacentPair(from: Int, to: Int) {
+        var bestPairStart = from
+        var bestCombinedChars = Int.MAX_VALUE
+        for (k in from until to) {
+            val combined = visibleCharCount(groups[k]) + visibleCharCount(groups[k + 1])
+            if (combined < bestCombinedChars) {
+                bestCombinedChars = combined
+                bestPairStart = k
+            }
+        }
+        val survivor = groups[bestPairStart]
+        val absorbed = groups[bestPairStart + 1]
+        survivor.blocks.addAll(absorbed.blocks)
+        survivor.authoredEnd = maxNullable(survivor.authoredEnd, absorbed.authoredEnd)
+        groups.removeAt(bestPairStart + 1)
+    }
+
+    fun findTiedLeader(memberIdx: Int): Int {
+        var leader = memberIdx
+        while (leader > 0 && groups[leader].kind == GroupKind.TIED_MEMBER) {
+            leader--
+        }
+        return leader
+    }
+
+    fun tiedRunBounds(leaderIdx: Int): Triple<Int, Long, Long> {
+        var tiedEnd = leaderIdx
+        while (tiedEnd + 1 < groups.size && groups[tiedEnd + 1].kind == GroupKind.TIED_MEMBER) {
+            tiedEnd++
+        }
+        val rawLeaderStart = groups[leaderIdx].anchorStart ?: lineStartMs
+        val maxAuthoredEnd = (leaderIdx..tiedEnd).mapNotNull { groups[it].authoredEnd }.maxOrNull() ?: rawLeaderStart
+        val nextAnchorStart = ((tiedEnd + 1) until groups.size)
+            .firstOrNull { groups[it].kind == GroupKind.ANCHORED }
+            ?.let { groups[it].anchorStart } ?: safeEndMs
+        val tiedRunEnd = minOf(maxAuthoredEnd, nextAnchorStart).coerceAtLeast(rawLeaderStart)
+        return Triple(tiedEnd, rawLeaderStart, tiedRunEnd)
+    }
+
+    // Merge overcrowded TIED_MEMBER runs and overcrowded / zero-budget UNTIMED_STATIC runs.
     while (groups.size > 1) {
         var merged = false
         var idx = 0
         while (idx < groups.size) {
-            if (groups[idx].anchorStart != null) {
-                idx++
-                continue
-            }
-            val a = idx
-            var b = idx
-            while (b + 1 < groups.size && groups[b + 1].anchorStart == null) {
-                b++
-            }
-            val tRight = if (b + 1 < groups.size) {
-                groups[b + 1].anchorStart ?: safeEndMs
-            } else {
-                safeEndMs
-            }
-            val runCount = b - a + 1
-            val tLeft: Long
-            val effectiveGroupCount: Int
-            if (a == 0) {
-                tLeft = lineStartMs
-                effectiveGroupCount = runCount
-            } else {
-                val prev = groups[a - 1]
-                val prevAnchor = prev.anchorStart ?: lineStartMs
-                val prevStart = if (a - 1 == 0) minOf(lineStartMs, prevAnchor) else prevAnchor
-                val prevEnd = prev.authoredEnd
-                if (prevEnd != null && prevEnd > prevStart && prevEnd < tRight) {
-                    tLeft = prevEnd
-                    effectiveGroupCount = runCount
-                } else {
-                    // prev spans together with a..b across [prevStart, tRight], so (a - 1)..b share this budget.
-                    tLeft = prevStart
-                    effectiveGroupCount = runCount + 1
-                }
-            }
-            if ((tRight - tLeft) < effectiveGroupCount * 120L) {
-                if (tRight <= tLeft) {
-                    if (a > 0) {
-                        groups[a - 1].blocks.addAll(groups[a].blocks)
-                        groups.removeAt(a)
-                    } else {
-                        groups[a].blocks.addAll(groups[a + 1].blocks)
-                        groups[a].anchorStart = groups[a + 1].anchorStart
-                        groups[a].authoredEnd = groups[a + 1].authoredEnd
-                        groups.removeAt(a + 1)
+            when (groups[idx].kind) {
+                GroupKind.ANCHORED -> {
+                    val (tiedEnd, rawLeaderStart, tiedRunEnd) = tiedRunBounds(idx)
+                    val count = tiedEnd - idx + 1
+                    if (count > 1 && (tiedRunEnd - rawLeaderStart) < count * 120L) {
+                        if (tiedRunEnd <= rawLeaderStart) {
+                            val survivor = groups[idx]
+                            val absorbed = groups[idx + 1]
+                            survivor.blocks.addAll(absorbed.blocks)
+                            survivor.authoredEnd = maxNullable(survivor.authoredEnd, absorbed.authoredEnd)
+                            groups.removeAt(idx + 1)
+                        } else {
+                            mergeSmallestAdjacentPair(idx, tiedEnd)
+                        }
+                        merged = true
+                        break
                     }
-                    merged = true
-                    break
-                } else if (a < b) {
-                    var bestPairStart = a
-                    var bestCombinedChars = Int.MAX_VALUE
-                    for (k in a until b) {
-                        val combined = groups[k].blocks.sumOf { it.text.trim().length } +
-                            groups[k + 1].blocks.sumOf { it.text.trim().length }
-                        if (combined < bestCombinedChars) {
-                            bestCombinedChars = combined
-                            bestPairStart = k
+                    idx = tiedEnd + 1
+                }
+                GroupKind.TIED_MEMBER -> {
+                    // Should always be consumed via its ANCHORED leader, advance safely.
+                    idx++
+                }
+                GroupKind.UNTIMED_STATIC -> {
+                    val a = idx
+                    var b = idx
+                    while (b + 1 < groups.size && groups[b + 1].kind == GroupKind.UNTIMED_STATIC) {
+                        b++
+                    }
+                    val tRight = if (b + 1 < groups.size) {
+                        groups[b + 1].anchorStart ?: safeEndMs
+                    } else {
+                        safeEndMs
+                    }
+                    val runCount = b - a + 1
+                    val tLeft: Long
+                    val effectiveGroupCount: Int
+                    if (a == 0) {
+                        tLeft = lineStartMs
+                        effectiveGroupCount = runCount
+                    } else {
+                        val prev = groups[a - 1]
+                        if (prev.kind == GroupKind.TIED_MEMBER) {
+                            val leaderIdx = findTiedLeader(a - 1)
+                            val (_, rawLeaderStart, prevTiedEnd) = tiedRunBounds(leaderIdx)
+                            if (prevTiedEnd > rawLeaderStart && prevTiedEnd < tRight) {
+                                tLeft = prevTiedEnd
+                                effectiveGroupCount = runCount
+                            } else {
+                                tLeft = rawLeaderStart
+                                effectiveGroupCount = (a - leaderIdx) + runCount
+                            }
+                        } else {
+                            val prevAnchor = prev.anchorStart ?: lineStartMs
+                            val prevStart = if (a - 1 == 0) minOf(lineStartMs, prevAnchor) else prevAnchor
+                            val prevEnd = prev.authoredEnd
+                            if (prevEnd != null && prevEnd > prevStart && prevEnd < tRight) {
+                                tLeft = prevEnd
+                                effectiveGroupCount = runCount
+                            } else {
+                                tLeft = prevStart
+                                effectiveGroupCount = runCount + 1
+                            }
                         }
                     }
-                    groups[bestPairStart].blocks.addAll(groups[bestPairStart + 1].blocks)
-                    groups.removeAt(bestPairStart + 1)
-                    merged = true
-                    break
+
+                    if ((tRight - tLeft) < effectiveGroupCount * 120L) {
+                        if (tRight <= tLeft) {
+                            if (a > 0) {
+                                val survivor = groups[a - 1]
+                                val absorbed = groups[a]
+                                survivor.blocks.addAll(absorbed.blocks)
+                                survivor.authoredEnd = maxNullable(survivor.authoredEnd, absorbed.authoredEnd)
+                                groups.removeAt(a)
+                            } else {
+                                val survivor = groups[a]
+                                val next = groups[a + 1]
+                                survivor.blocks.addAll(next.blocks)
+                                survivor.kind = next.kind
+                                survivor.anchorStart = next.anchorStart
+                                survivor.authoredEnd = next.authoredEnd
+                                groups.removeAt(a + 1)
+                            }
+                            merged = true
+                            break
+                        } else if (a < b) {
+                            mergeSmallestAdjacentPair(a, b)
+                            merged = true
+                            break
+                        }
+                    }
+                    idx = b + 1
                 }
             }
-            idx = b + 1
         }
         if (!merged) break
     }
 
-    // Step 3: Compute monotonic displayStartMs and displayEndMs without faking word timings.
+    // Step 3: Compute monotonic displayStartMs and displayEndMs.
     val n = groups.size
     val starts = LongArray(n)
-    for (i in 0 until n) {
-        val anchor = groups[i].anchorStart
-        if (anchor != null) {
-            starts[i] = if (i == 0) minOf(lineStartMs, anchor) else anchor
-        }
-    }
+    val tiedEndByIndex = LongArray(n) { Long.MIN_VALUE }
 
     fun distributeRunProportionally(
         firstIndex: Int,
@@ -457,7 +417,7 @@ internal fun schedulePosterBlockSegments(
         val count = lastIndex - firstIndex + 1
         if (count <= 0) return
         val weights = IntArray(count) { offset ->
-            groups[firstIndex + offset].blocks.sumOf { it.text.trim().length }.coerceAtLeast(1)
+            visibleCharCount(groups[firstIndex + offset]).coerceAtLeast(1)
         }
         val totalWeight = weights.sum().coerceAtLeast(1)
         val span = safeRight - leftMs
@@ -479,15 +439,42 @@ internal fun schedulePosterBlockSegments(
         }
     }
 
+    // Pass A: Place ANCHORED and TIED_MEMBER runs.
+    var i = 0
+    while (i < n) {
+        if (groups[i].kind == GroupKind.ANCHORED) {
+            val (tiedEnd, rawLeaderStart, tiedRunEnd) = tiedRunBounds(i)
+            if (tiedEnd == i) {
+                starts[i] = if (i == 0) minOf(lineStartMs, rawLeaderStart) else rawLeaderStart
+            } else {
+                distributeRunProportionally(
+                    firstIndex = i,
+                    lastIndex = tiedEnd,
+                    fixedFirstStart = true,
+                    leftMs = rawLeaderStart,
+                    rightMs = tiedRunEnd
+                )
+                if (i == 0 && lineStartMs < rawLeaderStart) {
+                    starts[0] = lineStartMs
+                }
+                tiedEndByIndex[tiedEnd] = tiedRunEnd
+            }
+            i = tiedEnd + 1
+        } else {
+            i++
+        }
+    }
+
+    // Pass B: Place UNTIMED_STATIC runs.
     var idx = 0
     while (idx < n) {
-        if (groups[idx].anchorStart != null) {
+        if (groups[idx].kind != GroupKind.UNTIMED_STATIC) {
             idx++
             continue
         }
         val a = idx
         var b = idx
-        while (b + 1 < n && groups[b + 1].anchorStart == null) {
+        while (b + 1 < n && groups[b + 1].kind == GroupKind.UNTIMED_STATIC) {
             b++
         }
         if (a == 0) {
@@ -501,41 +488,59 @@ internal fun schedulePosterBlockSegments(
                 rightMs = tRight
             )
         } else {
-            val prevStart = starts[a - 1]
-            val prevEnd = groups[a - 1].authoredEnd
+            val prev = groups[a - 1]
             val tRight = if (b + 1 < n) starts[b + 1] else safeEndMs
-            if (prevEnd != null && prevEnd > prevStart && prevEnd < tRight) {
+            if (prev.kind == GroupKind.TIED_MEMBER) {
+                val prevTiedEnd = tiedEndByIndex[a - 1]
+                val leftBound = if (prevTiedEnd > starts[a - 1] && prevTiedEnd < tRight) {
+                    prevTiedEnd
+                } else {
+                    minOf(tRight, maxOf(starts[a - 1], prevTiedEnd))
+                }
                 distributeRunProportionally(
                     firstIndex = a,
                     lastIndex = b,
                     fixedFirstStart = true,
-                    leftMs = prevEnd,
-                    rightMs = tRight
+                    leftMs = leftBound,
+                    rightMs = maxOf(leftBound, tRight)
                 )
             } else {
-                distributeRunProportionally(
-                    firstIndex = a - 1,
-                    lastIndex = b,
-                    fixedFirstStart = true,
-                    leftMs = prevStart,
-                    rightMs = maxOf(prevStart, tRight)
-                )
+                val prevStart = starts[a - 1]
+                val prevEnd = prev.authoredEnd
+                if (prevEnd != null && prevEnd > prevStart && prevEnd < tRight) {
+                    distributeRunProportionally(
+                        firstIndex = a,
+                        lastIndex = b,
+                        fixedFirstStart = true,
+                        leftMs = prevEnd,
+                        rightMs = tRight
+                    )
+                } else {
+                    distributeRunProportionally(
+                        firstIndex = a - 1,
+                        lastIndex = b,
+                        fixedFirstStart = true,
+                        leftMs = prevStart,
+                        rightMs = maxOf(prevStart, tRight)
+                    )
+                }
             }
         }
         idx = b + 1
     }
 
-    for (i in 1 until n) {
-        if (starts[i] < starts[i - 1]) {
-            starts[i] = starts[i - 1]
+    // Pass C: Guarantee non-decreasing starts.
+    for (k in 1 until n) {
+        if (starts[k] < starts[k - 1]) {
+            starts[k] = starts[k - 1]
         }
     }
 
-    return List(n) { i ->
-        val start = starts[i]
-        val end = if (i + 1 < n) starts[i + 1] else maxOf(safeEndMs, start + 1L)
+    return List(n) { k ->
+        val start = starts[k]
+        val end = if (k + 1 < n) starts[k + 1] else maxOf(safeEndMs, start + 1L)
         ScheduledBlockSegment(
-            blocks = groups[i].blocks,
+            blocks = groups[k].blocks,
             displayStartMs = start,
             displayEndMs = end
         )
@@ -650,7 +655,7 @@ internal fun posterCollagePages(
     )
     val unmerged = scheduled.size == rawGroups.size &&
         scheduled.indices.all { i -> scheduled[i].blocks.size == rawGroups[i].size }
-    return if (unmerged && precomputedPages != null && precomputedPages.size == scheduled.size) {
+    return if (unmerged && precomputedPages.size == scheduled.size) {
         scheduled.mapIndexed { idx, seg ->
             precomputedPages[idx].copy(
                 displayStartMs = seg.displayStartMs,
@@ -679,7 +684,7 @@ internal fun prepareColorFieldShots(
     lineStartMs: Long,
     lineEndMs: Long
 ): List<PreparedColorFieldShot> {
-    PosterRenderCounters.colorFieldShotBuildCalls++
+    PosterCoreCounters.colorFieldShotBuildCalls++
     if (blocks.isEmpty() || width <= 0f || height <= 0f) return emptyList()
     val random = Random(seed)
     val minChars = 4
@@ -735,8 +740,14 @@ internal fun selectColorFieldShot(shots: List<PreparedColorFieldShot>, positionM
     return shots[activeIdx]
 }
 
-internal data class PosterGlowEchoPose(val x: Float, val y: Float, val rotation: Float,
-    val scale: Float, val alpha: Float, val spread: Float)
+internal data class PosterGlowEchoPose(
+    val x: Float,
+    val y: Float,
+    val rotation: Float,
+    val scale: Float,
+    val alpha: Float,
+    val spread: Float
+)
 
 /** Decorative word echoes travel through the light field and disappear; the sung line stays readable. */
 internal fun posterGlowEchoPose(birthMs: Long, positionMs: Long, seed: Int): PosterGlowEchoPose {
@@ -748,14 +759,17 @@ internal fun posterGlowEchoPose(birthMs: Long, positionMs: Long, seed: Int): Pos
         mixed = mixed xor (mixed ushr 16)
         return (mixed.toLong() and 0xffff).toFloat() / 65535f
     }
-    fun ease(value: Float): Float { val v = value.coerceIn(0f, 1f); return v * v * (3f - 2f * v) }
     val seconds = positionMs / 1000f
     val swing = sin(seconds * 0.19f) * 0.28f
     val distance = 0.08f + age * (0.065f + fraction(71) * 0.030f)
     val across = (fraction(113) - 0.5f) * (0.28f + distance * 0.50f)
-    val alpha = ease(age / 0.9f) * (1f - ease((age - 4.5f) / 2.5f))
-    return PosterGlowEchoPose(0.5f + sin(swing) * distance + cos(swing) * across,
-        0.06f + cos(swing) * distance - sin(swing) * across,
-        (fraction(157) - 0.5f) * 24f + (fraction(191) - 0.5f) * age * 2f,
-        1.10f + fraction(223) * 0.70f, alpha * 0.13f, age * age * 0.008f)
+    val alpha = smoothStep(age / 0.9f) * (1f - smoothStep((age - 4.5f) / 2.5f))
+    return PosterGlowEchoPose(
+        x = 0.5f + sin(swing) * distance + cos(swing) * across,
+        y = 0.06f + cos(swing) * distance - sin(swing) * across,
+        rotation = (fraction(157) - 0.5f) * 24f + (fraction(191) - 0.5f) * age * 2f,
+        scale = 1.10f + fraction(223) * 0.70f,
+        alpha = alpha * 0.13f,
+        spread = age * age * 0.008f
+    )
 }

@@ -1,4 +1,4 @@
-package com.ella.music.ui.poster
+package com.ella.music.ui.poster.lyric.scenes
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -28,9 +28,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -39,8 +42,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -48,24 +49,20 @@ import androidx.compose.ui.unit.sp
 import com.ella.music.R
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.primaryEndMs
+import com.ella.music.ui.player.AppleMusicLyricLine
 import com.ella.music.ui.player.LocalKaraokeRainbowOverride
 import com.ella.music.ui.player.hasMiniLyric
-import com.ella.music.ui.player.interludes
-import kotlin.math.abs
-import kotlin.math.sin
-import kotlin.random.Random
+import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
+import com.ella.music.ui.poster.lyric.core.PosterLyricState
+import com.ella.music.ui.poster.lyric.core.buildLineReadingTimeline
+import com.ella.music.ui.poster.lyric.core.posterEffectiveOpacity
 import kotlinx.coroutines.flow.collectLatest
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.material.isRenderEffectSupported
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.random.Random
 
-/**
- * Original stacked-lyric stage in the spirit of theatrical karaoke walls: the active
- * line stays sharp and word-lit at center while neighbours drift away with distance —
- * dimmer, smaller and softly defocused — and the whole column springs after the
- * playback position. Layout, falloff curves and motion are all native; only the
- * shared karaoke renderer is reused.
- */
 internal data class PosterFlowTextSizes(
     val basePrimarySp: Float,
     val baseNeighbourSp: Float,
@@ -121,6 +118,12 @@ internal data class PosterFlowScrollBounds(
         return minScrollY + (maxScrollY - minScrollY) * p
     }
 }
+
+internal data class PosterFlowRowVisualState(
+    val alpha: Float,
+    val scale: Float,
+    val blurPx: Float
+)
 
 private data class PosterFlowScrollRequest(
     val focusIndex: Int,
@@ -210,8 +213,8 @@ internal fun computePosterFlowVisibleRowRects(
 }
 
 /**
- * Computes monotonic sung progress in `[0f, 1f]` for [line] at [positionMs], following
- * word-level timing when available and falling back to line elapsed duration otherwise.
+ * Computes monotonic sung progress in `[0f, 1f]` for [line] at [positionMs] via
+ * [buildLineReadingTimeline], ensuring tied-start word runs progress smoothly across the line.
  */
 internal fun computePosterFlowLineProgress(
     line: LyricLine,
@@ -219,105 +222,92 @@ internal fun computePosterFlowLineProgress(
     positionMs: Long
 ): Float {
     if (!line.hasTiming) return 0f
-    if (line.parts.isNotEmpty()) {
-        var charCursor = 0
-        data class TimedSpan(val startChar: Int, val endChar: Int, val startMs: Long, val endMs: Long)
-        val timedSpans = ArrayList<TimedSpan>(line.parts.size)
-        for (part in line.parts) {
-            val partLen = part.text.length
-            val startChar = charCursor
-            val endChar = charCursor + partLen
-            charCursor = endChar
-            val s = part.startMs
-            val e = part.endMs
-            if (s != null && e != null) {
-                timedSpans.add(TimedSpan(startChar, endChar, s, e.coerceAtLeast(s)))
-            }
-        }
-        val totalChars = charCursor.coerceAtLeast(1)
-        if (timedSpans.isNotEmpty()) {
-            if (positionMs <= timedSpans.first().startMs) return 0f
-            if (positionMs >= timedSpans.last().endMs) return 1f
-            for (i in timedSpans.indices) {
-                val cur = timedSpans[i]
-                if (positionMs <= cur.endMs) {
-                    val dur = (cur.endMs - cur.startMs).coerceAtLeast(1L)
-                    val frac = ((positionMs - cur.startMs).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                    val charPos = cur.startChar + (cur.endChar - cur.startChar) * frac
-                    return (charPos / totalChars.toFloat()).coerceIn(0f, 1f)
-                }
-                if (i + 1 < timedSpans.size) {
-                    val next = timedSpans[i + 1]
-                    if (positionMs < next.startMs) {
-                        val gapDur = (next.startMs - cur.endMs).coerceAtLeast(1L)
-                        val gapFrac = ((positionMs - cur.endMs).toFloat() / gapDur.toFloat()).coerceIn(0f, 1f)
-                        val charPos = cur.endChar + (next.startChar - cur.endChar) * gapFrac
-                        return (charPos / totalChars.toFloat()).coerceIn(0f, 1f)
-                    }
-                }
-            }
-            return 1f
-        }
+    return buildLineReadingTimeline(line, nextLine).readingFractionAt(positionMs)
+}
+
+/**
+ * Computes target visual opacity, scale, and blur for a Flow row using unified line-end hold
+ * dimming: the focus row retains full scale and zero blur during hold dimming while fading
+ * smoothly via [posterEffectiveOpacity].
+ */
+internal fun computePosterFlowRowVisualState(
+    index: Int,
+    safeFocusIndex: Int,
+    isIlluminated: Boolean,
+    isFocusIlluminated: Boolean,
+    focusIllumination: Float,
+    blurAvailable: Boolean
+): PosterFlowRowVisualState {
+    if (isIlluminated) {
+        return PosterFlowRowVisualState(alpha = 1f, scale = 1f, blurPx = 0f)
     }
-    val startMs = line.timeMs
-    val endMs = line.primaryEndMs(nextLine = nextLine).coerceAtLeast(startMs + 1L)
-    return ((positionMs - startMs).toFloat() / (endMs - startMs).toFloat()).coerceIn(0f, 1f)
+    if (index == safeFocusIndex) {
+        val alpha = if (isFocusIlluminated) {
+            1f
+        } else {
+            posterEffectiveOpacity(1f, focusIllumination)
+        }
+        return PosterFlowRowVisualState(alpha = alpha, scale = 1f, blurPx = 0f)
+    }
+    val distance = abs(index - safeFocusIndex)
+    val past = index < safeFocusIndex
+    val alpha = if (past) {
+        (0.40f - 0.055f * distance).coerceAtLeast(0.08f)
+    } else {
+        (0.30f - 0.045f * distance).coerceAtLeast(0.06f)
+    }
+    val scale = (0.86f - 0.04f * (distance - 1).coerceAtLeast(0)).coerceAtLeast(0.72f)
+    val blurPx = if (blurAvailable && distance > 0) {
+        ((distance - 0.35f) * 4.5f).coerceIn(0f, 16f)
+    } else {
+        0f
+    }
+    return PosterFlowRowVisualState(alpha = alpha, scale = scale, blurPx = blurPx)
+}
+
+private class FlowGrainPointsHolder {
+    var lastSize: Size = Size.Unspecified
+    val points: ArrayList<Offset> = ArrayList(420)
 }
 
 @Composable
-internal fun PosterFlowLyrics(
-    lyrics: List<LyricLine>, currentIndex: Int, position: State<Long>, time: State<Float>,
-    fallbackTitle: String, showTranslation: Boolean, showPronunciation: Boolean,
-    fontFamily: FontFamily?, translationFontFamily: FontFamily?, fontWeight: FontWeight,
-    fontScale: Float, wordLiftEnabled: Boolean,
-    showRuby: Boolean = true,
-    pronunciationAligned: Boolean = false,
-    pronunciationBelow: Boolean = false,
-    fauxWordTimingEnabled: Boolean = false,
-    lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS,
+internal fun FlowLyricScene(
+    state: PosterLyricState,
+    config: PosterLyricConfig,
+    fallbackTitle: String,
     modifier: Modifier = Modifier
 ) {
-    val interludes = remember(lyrics) { lyrics.interludes() }
-    val holdPolicy = remember(interludes, lineEndHoldMs) {
-        com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy(
-            holdMs = lineEndHoldMs,
-            interludes = interludes
-        )
-    }
-    val timeline = remember(lyrics, holdPolicy) {
-        com.ella.music.data.lyrics.timeline.LyricTimelines.get(lyrics, holdPolicy = holdPolicy)
-    }
-    val displayIndex = remember(lyrics, interludes) {
-        com.ella.music.ui.player.LyricDisplayIndex.from(lyrics, interludes = interludes)
-    }
-    val displayState by remember(displayIndex, timeline, position) {
-        derivedStateOf {
-            com.ella.music.ui.player.LyricDisplayResolver.resolve(
-                index = displayIndex,
-                timeline = timeline,
-                positionMs = position.value
-            )
-        }
-    }
+    val queueState by state.queueState
+    val displayState = queueState.displayState
     val frame = displayState.timelineFrame
-    val safeIndex = displayState.displayFocusIndex.takeIf { it in lyrics.indices }
-        ?: currentIndex.takeIf { it in lyrics.indices }
-        ?: lyrics.indexOfFirst { it.hasMiniLyric() }
+    val safeIndex = state.safeFocusIndex
+    val lyrics = state.lyrics
+
     CompositionLocalProvider(LocalKaraokeRainbowOverride provides false) {
         BoxWithConstraints(
-            modifier.fillMaxSize().clipToBounds().background(Color(0xFF06070C))
+            modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .background(Color(0xFF06070C))
                 .testTag("lyric-scene-Flow")
         ) {
-            PosterFlowBackdrop(time, Modifier.fillMaxSize())
-            if (safeIndex < 0) {
+            PosterFlowBackdrop(state.ambientSeconds, Modifier.fillMaxSize())
+            if (safeIndex < 0 || lyrics.isEmpty()) {
                 Text(
                     fallbackTitle.ifBlank { stringResource(R.string.player_no_lyrics) },
-                    color = Color.White, fontSize = 34.sp, fontFamily = fontFamily,
-                    fontWeight = fontWeight, textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 32.dp)
+                    color = Color.White,
+                    fontSize = 34.sp,
+                    fontFamily = config.fontFamily,
+                    fontWeight = config.fontWeight,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp)
                 )
                 return@BoxWithConstraints
             }
+
             val density = LocalDensity.current
             val viewportWidth = maxWidth
             val viewportHeightPx = with(density) { maxHeight.toPx() }
@@ -325,28 +315,26 @@ internal fun PosterFlowLyrics(
             val gapPx = with(density) { 30.dp.toPx() }
             val estimatedPx = with(density) { 58.dp.toPx() }
             val blurAvailable = remember { isRenderEffectSupported() }
-            val textSizes = remember(maxHeight.value, fontScale) {
-                resolvePosterFlowTextSizes(maxHeight.value, fontScale)
+            val textSizes = remember(maxHeight.value, config.fontScale) {
+                resolvePosterFlowTextSizes(maxHeight.value, config.fontScale)
             }
             val stablePrimarySp = remember(viewportWidth.value, textSizes) {
                 resolvePosterFlowStablePrimarySp(viewportWidth.value, textSizes)
             }
 
-            // Key measured heights on all layout-affecting parameters so stale heights never leak
-            // across songs, orientations, font scales, or companion-track toggles.
             val heights = remember(
                 lyrics,
                 viewportWidth,
                 viewportHeightPx,
-                fontScale,
-                showTranslation,
-                showPronunciation,
-                showRuby,
-                fontFamily,
-                translationFontFamily,
-                fontWeight,
-                pronunciationAligned,
-                pronunciationBelow
+                config.fontScale,
+                config.showTranslation,
+                config.showPronunciation,
+                config.showRuby,
+                config.fontFamily,
+                config.translationFontFamily,
+                config.fontWeight,
+                config.pronunciationAligned,
+                config.pronunciationBelow
             ) {
                 mutableStateMapOf<Int, Int>()
             }
@@ -375,15 +363,15 @@ internal fun PosterFlowLyrics(
                 lyrics,
                 viewportWidth,
                 viewportHeightPx,
-                fontScale,
-                showTranslation,
-                showPronunciation,
-                showRuby,
-                fontFamily,
-                translationFontFamily,
-                fontWeight,
-                pronunciationAligned,
-                pronunciationBelow
+                config.fontScale,
+                config.showTranslation,
+                config.showPronunciation,
+                config.showRuby,
+                config.fontFamily,
+                config.translationFontFamily,
+                config.fontWeight,
+                config.pronunciationAligned,
+                config.pronunciationBelow
             ) {
                 Animatable(0f)
             }
@@ -393,15 +381,15 @@ internal fun PosterFlowLyrics(
                 lyrics,
                 viewportWidth,
                 viewportHeightPx,
-                fontScale,
-                showTranslation,
-                showPronunciation,
-                showRuby,
-                fontFamily,
-                translationFontFamily,
-                fontWeight,
-                pronunciationAligned,
-                pronunciationBelow
+                config.fontScale,
+                config.showTranslation,
+                config.showPronunciation,
+                config.showRuby,
+                config.fontFamily,
+                config.translationFontFamily,
+                config.fontWeight,
+                config.pronunciationAligned,
+                config.pronunciationBelow
             ) {
                 var anchored = false
                 var anchoredMeasured = false
@@ -423,11 +411,12 @@ internal fun PosterFlowLyrics(
                 }.collectLatest { req ->
                     val focusLine = lyrics.getOrNull(req.focusIndex)
                     val nextLine = lyrics.getOrNull(req.focusIndex + 1)
-                    val initialProgress = if (req.bounds.isTallLine && focusLine != null) {
-                        computePosterFlowLineProgress(focusLine, nextLine, position.value)
+                    val readingTimeline = if (req.bounds.isTallLine && focusLine != null && focusLine.hasTiming) {
+                        buildLineReadingTimeline(focusLine, nextLine)
                     } else {
-                        0f
+                        null
                     }
+                    val initialProgress = readingTimeline?.readingFractionAt(state.position.value) ?: 0f
                     val targetY = req.bounds.targetAt(initialProgress)
                     val isInitialAnchor = !anchored ||
                         (!anchoredMeasured && req.focusIndex == lastFocusIndex && req.isMeasured)
@@ -445,9 +434,9 @@ internal fun PosterFlowLyrics(
                         )
                     }
 
-                    if (req.bounds.isTallLine && focusLine != null) {
+                    if (readingTimeline != null) {
                         snapshotFlow {
-                            computePosterFlowLineProgress(focusLine, nextLine, position.value)
+                            readingTimeline.readingFractionAt(state.position.value)
                         }.collect { progress ->
                             val followTarget = req.bounds.targetAt(progress)
                             if (abs(followTarget - scrollY.value) > 24f) {
@@ -471,36 +460,28 @@ internal fun PosterFlowLyrics(
                     indices.forEach { index ->
                         key(index) {
                             val line = lyrics[index]
-                            val distance = abs(index - safeIndex)
-                            val past = index < safeIndex
-                            val active = index in displayState.illuminatedIndices
-                            val targetAlpha = when {
-                                active -> 1f
-                                past -> (0.40f - 0.055f * distance).coerceAtLeast(0.08f)
-                                else -> (0.30f - 0.045f * distance).coerceAtLeast(0.06f)
-                            }
-                            val targetScale = if (active) {
-                                1f
-                            } else {
-                                (0.86f - 0.04f * (distance - 1).coerceAtLeast(0)).coerceAtLeast(0.72f)
-                            }
-                            val targetBlurPx = if (blurAvailable && !active && distance > 0) {
-                                ((distance - 0.35f) * 4.5f).coerceIn(0f, 16f)
-                            } else {
-                                0f
-                            }
+                            val isIlluminated = index in displayState.illuminatedIndices
+                            val rowActive = isIlluminated || index == safeIndex
+                            val visualState = computePosterFlowRowVisualState(
+                                index = index,
+                                safeFocusIndex = safeIndex,
+                                isIlluminated = isIlluminated,
+                                isFocusIlluminated = state.isFocusIlluminated,
+                                focusIllumination = if (state.isFocusIlluminated) 1f else 0f,
+                                blurAvailable = blurAvailable
+                            )
                             val animatedAlpha = animateFloatAsState(
-                                targetValue = targetAlpha,
+                                targetValue = visualState.alpha,
                                 animationSpec = tween(durationMillis = 260),
                                 label = "posterFlowAlpha"
                             )
                             val animatedScale = animateFloatAsState(
-                                targetValue = targetScale,
+                                targetValue = visualState.scale,
                                 animationSpec = tween(durationMillis = 260),
                                 label = "posterFlowScale"
                             )
                             val animatedBlurPx = animateFloatAsState(
-                                targetValue = targetBlurPx,
+                                targetValue = visualState.blurPx,
                                 animationSpec = tween(durationMillis = 260),
                                 label = "posterFlowBlur"
                             )
@@ -526,26 +507,43 @@ internal fun PosterFlowLyrics(
                                     }
                             ) {
                                 Box(Modifier.fillMaxWidth().testTag("poster-flow-row-$index")) {
-                                    com.ella.music.ui.player.AppleMusicLyricLine(
-                                        line = line, active = active,
-                                        primaryActive = active && !timeline.isBackground(index),
-                                        backgroundActive = active && timeline.isBackground(index),
-                                        paused = false, distance = 0, userScrolling = true,
-                                        nonCurrentLineBlurEnabled = false, inactiveOpacityBase = 1f,
-                                        currentPositionMs = Long.MIN_VALUE, currentPositionState = position.takeIf { active },
-                                        showTranslation = showTranslation, showPronunciation = showPronunciation, showRuby = showRuby,
-                                        pronunciationBelow = pronunciationBelow,
-                                        pronunciationAligned = pronunciationAligned,
-                                        fauxWordTimingEnabled = fauxWordTimingEnabled,
-                                        fontFamily = fontFamily, translationFontFamily = translationFontFamily, fontWeight = fontWeight,
-                                        fontScale = fontScale, secondaryFontScale = textSizes.secondaryFontScale,
+                                    AppleMusicLyricLine(
+                                        line = line,
+                                        active = rowActive,
+                                        primaryActive = rowActive && !state.timeline.isBackground(index),
+                                        backgroundActive = rowActive && state.timeline.isBackground(index),
+                                        paused = false,
+                                        distance = 0,
+                                        userScrolling = true,
+                                        nonCurrentLineBlurEnabled = false,
+                                        inactiveOpacityBase = 1f,
+                                        currentPositionMs = Long.MIN_VALUE,
+                                        currentPositionState = state.position.takeIf { rowActive },
+                                        showTranslation = config.showTranslation,
+                                        showPronunciation = config.showPronunciation,
+                                        showRuby = config.showRuby,
+                                        pronunciationBelow = config.pronunciationBelow,
+                                        pronunciationAligned = config.pronunciationAligned,
+                                        fauxWordTimingEnabled = config.fauxWordTimingEnabled,
+                                        fontFamily = config.fontFamily,
+                                        translationFontFamily = config.translationFontFamily,
+                                        fontWeight = config.fontWeight,
+                                        fontScale = config.fontScale,
+                                        secondaryFontScale = textSizes.secondaryFontScale,
                                         primaryTextSizeSp = stablePrimarySp,
-                                        secondaryTextSizeSp = textSizes.baseSecondarySp, defaultTextAlign = TextAlign.Start,
-                                        contentColor = Color.White, wordLiftEnabled = wordLiftEnabled,
+                                        secondaryTextSizeSp = textSizes.baseSecondarySp,
+                                        defaultTextAlign = TextAlign.Start,
+                                        contentColor = Color.White,
+                                        wordLiftEnabled = config.wordLiftEnabled,
                                         sustainThresholdMs = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS,
-                                        reserveExtraLyricSpace = false, singleLine = false,
-                                        onClick = {}, onLongClick = {}, onDoubleClick = null, interactive = false,
-                                        primaryGlowColor = Color.White.copy(alpha = 0.22f), primaryGlowRadius = 10f,
+                                        reserveExtraLyricSpace = false,
+                                        singleLine = false,
+                                        onClick = {},
+                                        onLongClick = {},
+                                        onDoubleClick = null,
+                                        interactive = false,
+                                        primaryGlowColor = Color.White.copy(alpha = 0.22f),
+                                        primaryGlowRadius = 10f,
                                         backgroundTextSizeSp = textSizes.backgroundTextSizeSp,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -566,17 +564,24 @@ internal fun PosterFlowLyrics(
                     placeables.forEach { it.placeRelative(0, 0) }
                 }
             }
+
             // Edge falloff so lines dissolve into the backdrop instead of clipping.
             Canvas(Modifier.fillMaxSize()) {
                 val fade = size.height * 0.17f
                 drawRect(
-                    Brush.verticalGradient(listOf(Color(0xFF06070C), Color.Transparent),
-                        startY = 0f, endY = fade),
-                    size = androidx.compose.ui.geometry.Size(size.width, fade)
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF06070C), Color.Transparent),
+                        startY = 0f,
+                        endY = fade
+                    ),
+                    size = Size(size.width, fade)
                 )
                 drawRect(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF06070C)),
-                        startY = size.height - fade, endY = size.height),
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color(0xFF06070C)),
+                        startY = size.height - fade,
+                        endY = size.height
+                    ),
                     topLeft = Offset(0f, size.height - fade)
                 )
             }
@@ -584,12 +589,13 @@ internal fun PosterFlowLyrics(
     }
 }
 
-/** Slow ambient wash behind the stack: two drifting glows and a fine grain field. */
+/** Slow ambient wash behind the stack: two drifting glows and a batched 420-point grain field. */
 @Composable
-private fun PosterFlowBackdrop(time: State<Float>, modifier: Modifier = Modifier) {
+private fun PosterFlowBackdrop(ambientSeconds: State<Float>, modifier: Modifier = Modifier) {
     val grain = remember { Random(29).let { r -> List(420) { Offset(r.nextFloat(), r.nextFloat()) } } }
+    val grainHolder = remember { FlowGrainPointsHolder() }
     Canvas(modifier) {
-        val phase = time.value
+        val phase = ambientSeconds.value
         val first = Offset(
             size.width * (0.30f + sin(phase * 0.11f) * 0.10f),
             size.height * (0.34f + sin(phase * 0.07f) * 0.08f)
@@ -601,23 +607,34 @@ private fun PosterFlowBackdrop(time: State<Float>, modifier: Modifier = Modifier
         drawCircle(
             Brush.radialGradient(
                 listOf(Color(0xFF6E7FAE).copy(alpha = 0.16f), Color.Transparent),
-                first, size.width * 0.38f
+                first,
+                size.width * 0.38f
             ),
-            size.width * 0.38f, first
+            size.width * 0.38f,
+            first
         )
         drawCircle(
             Brush.radialGradient(
                 listOf(Color(0xFF4C3F66).copy(alpha = 0.14f), Color.Transparent),
-                second, size.width * 0.32f
+                second,
+                size.width * 0.32f
             ),
-            size.width * 0.32f, second
+            size.width * 0.32f,
+            second
         )
-        grain.forEach { point ->
-            drawCircle(
-                Color.White.copy(alpha = 0.028f),
-                0.55.dp.toPx(),
-                Offset(point.x * size.width, point.y * size.height)
-            )
+        if (grainHolder.lastSize != size) {
+            grainHolder.lastSize = size
+            grainHolder.points.clear()
+            for (point in grain) {
+                grainHolder.points.add(Offset(point.x * size.width, point.y * size.height))
+            }
         }
+        drawPoints(
+            points = grainHolder.points,
+            pointMode = PointMode.Points,
+            color = Color.White.copy(alpha = 0.028f),
+            strokeWidth = 1.1.dp.toPx(),
+            cap = StrokeCap.Round
+        )
     }
 }

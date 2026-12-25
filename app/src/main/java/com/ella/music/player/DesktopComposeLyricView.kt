@@ -439,6 +439,9 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                         } else {
                             true
                         },
+                        outlineColor = outline,
+                        outlineWidthPx = 1.25f * resources.displayMetrics.density,
+                        playing = playbackRunning,
                         horizontalPadding = 6.dp,
                         modifier = Modifier.fillMaxWidth()
                     )

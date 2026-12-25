@@ -5,6 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import androidx.compose.ui.graphics.Color
+import com.ella.music.ui.player.SegmentTiming
+import com.ella.music.ui.poster.lyric.core.drawLitTextRun
+import com.ella.music.ui.poster.lyric.core.posterGlowEchoPose
+import com.ella.music.ui.poster.lyric.core.posterTimingProgress
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,14 +34,35 @@ class PosterCinematicRenderingTest {
         val bitmap = Bitmap.createBitmap(160, 140, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 100f }
-        val glyph = PosterTimedGlyph("■", 1000, 2000, 0)
-        val width = paint.measureText(glyph.text)
-        drawLitGlyph(canvas, paint, glyph, 20f, 105f, width, 1500, Color.White, 0f)
+        val text = "■"
+        val timing = SegmentTiming.Timed(1000L, 2000L)
+        val width = paint.measureText(text)
+        drawLitTextRun(
+            canvas = canvas,
+            paint = paint,
+            text = text,
+            x = 20f,
+            baselineY = 105f,
+            widthPx = width,
+            progress = posterTimingProgress(timing, 1500L),
+            color = Color.White,
+            unlit = 0f
+        )
         val alphas = (20..(20 + width.toInt())).map { android.graphics.Color.alpha(bitmap.getPixel(it, 75)) }
         assertTrue("A sweep needs multiple intermediate alpha values", alphas.distinct().size > 10)
         assertTrue(alphas.any { it == 255 } && alphas.any { it == 0 })
         bitmap.eraseColor(android.graphics.Color.TRANSPARENT)
-        drawLitGlyph(canvas, paint, glyph, 20f, 105f, width, 999, Color.White, 0f)
+        drawLitTextRun(
+            canvas = canvas,
+            paint = paint,
+            text = text,
+            x = 20f,
+            baselineY = 105f,
+            widthPx = width,
+            progress = posterTimingProgress(timing, 999L),
+            color = Color.White,
+            unlit = 0f
+        )
         assertTrue((20..120).all { android.graphics.Color.alpha(bitmap.getPixel(it, 75)) == 0 })
     }
 }

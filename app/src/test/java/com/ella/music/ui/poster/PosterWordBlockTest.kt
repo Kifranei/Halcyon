@@ -16,6 +16,14 @@ import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
 import com.ella.music.ui.player.SegmentTiming
 import com.ella.music.ui.player.VocalRenderConfig
+import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
+import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
+import com.ella.music.ui.poster.lyric.core.drawPosterSeparatePronunciation
+import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
+import com.ella.music.ui.poster.lyric.core.posterHorizontalCameraOffset
+import com.ella.music.ui.poster.lyric.core.posterTimingProgress
+import com.ella.music.ui.poster.lyric.core.posterTypeLayout
+import com.ella.music.ui.poster.lyric.core.resolvePosterQueueAndOverlap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -722,7 +730,7 @@ class PosterWordBlockTest {
 
         val sampleTimes = listOf(1000L, 2000L, 3500L, 5000L, 6500L, 8000L, 9000L)
         val focusPositions = sampleTimes.map { pos ->
-            posterLineFocusX(wordLine, positionMs = pos, viewportWidth = viewportWidth)
+            wordLine.readingTimeline.focusXAt(positionMs = pos, viewportWidth = viewportWidth)
         }
         assertEquals(0f, focusPositions.first(), 0.5f)
         assertEquals(wordLine.totalWidthPx, focusPositions.last(), 0.5f)
