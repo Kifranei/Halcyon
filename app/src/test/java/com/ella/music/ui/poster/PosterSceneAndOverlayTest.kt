@@ -14,9 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -38,6 +40,7 @@ import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
 import com.ella.music.player.PublishedPlaybackLyrics
 import com.ella.music.ui.player.LyricDisplayIndex
+import com.ella.music.ui.player.SegmentTiming
 import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.player.interludes
 import org.junit.Assert.assertEquals
@@ -885,25 +888,48 @@ class PosterSceneAndOverlayTest {
         val time = mutableStateOf(1.5f)
         val styleState = mutableStateOf(PosterLyricStyle.Orbit)
 
+        val showOverlayState = mutableStateOf(false)
+        val overlayStyleState = mutableStateOf(PosterOverlayStyle.ColorField)
+
         compose.setContent {
-            Box(Modifier.size(840.dp, 480.dp)) {
-                PosterLyricScene(
-                    style = styleState.value,
-                    lyrics = lines,
-                    currentIndex = 0,
-                    position = pos,
-                    time = time,
-                    fallbackTitle = "Title",
-                    showTranslation = true,
-                    showPronunciation = true,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontScale = 1.2f,
-                    showRuby = true,
-                    pronunciationAligned = false,
-                    pronunciationBelow = false,
-                    fauxWordTimingEnabled = true,
-                    lineEndHoldMs = 800
-                )
+            if (!showOverlayState.value) {
+                Box(Modifier.size(840.dp, 480.dp)) {
+                    PosterLyricScene(
+                        style = styleState.value,
+                        lyrics = lines,
+                        currentIndex = 0,
+                        position = pos,
+                        time = time,
+                        fallbackTitle = "Title",
+                        showTranslation = true,
+                        showPronunciation = true,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontScale = 1.2f,
+                        showRuby = true,
+                        pronunciationAligned = false,
+                        pronunciationBelow = false,
+                        fauxWordTimingEnabled = true,
+                        lineEndHoldMs = 800
+                    )
+                }
+            } else {
+                Box(Modifier.size(320.dp, 140.dp)) {
+                    PosterLyricOverlayLine(
+                        style = overlayStyleState.value,
+                        line = lines[0],
+                        nextLine = lines[1],
+                        position = pos,
+                        fontFamily = null,
+                        fontWeight = FontWeight.Bold,
+                        fontScale = 1f,
+                        textSizeSp = 24f,
+                        contentAlpha = 1f,
+                        accent = Color(0xFF4285F4),
+                        showBackdrop = true,
+                        showPronunciation = true,
+                        horizontalPadding = 6.dp
+                    )
+                }
             }
         }
 
@@ -931,6 +957,432 @@ class PosterSceneAndOverlayTest {
             assertEquals("$style layoutCalls", 0, PosterRenderCounters.layoutCalls)
             assertEquals("$style colorFieldShotBuildCalls", 0, PosterRenderCounters.colorFieldShotBuildCalls)
             assertEquals("$style fitTextCalls", 0, PosterRenderCounters.fitTextCalls)
+            assertEquals("$style backdropMeasureCalls", 0, PosterRenderCounters.backdropMeasureCalls)
+        }
+
+        // Also verify desktop PosterLyricOverlayLine performs zero per-frame rebuilds/measurements across steady playback.
+        showOverlayState.value = true
+        for (overlayStyle in PosterOverlayStyle.entries) {
+            overlayStyleState.value = overlayStyle
+            pos.longValue = 1500L
+            compose.waitForIdle()
+            PosterRenderCounters.reset()
+
+            for (framePos in 1600L..2500L step 100L) {
+                pos.longValue = framePos
+                compose.waitForIdle()
+            }
+
+            assertEquals("Overlay $overlayStyle wordLineBuildCalls", 0, PosterRenderCounters.wordLineBuildCalls)
+            assertEquals("Overlay $overlayStyle layoutCalls", 0, PosterRenderCounters.layoutCalls)
+            assertEquals("Overlay $overlayStyle colorFieldShotBuildCalls", 0, PosterRenderCounters.colorFieldShotBuildCalls)
+            assertEquals("Overlay $overlayStyle fitTextCalls", 0, PosterRenderCounters.fitTextCalls)
+            assertEquals("Overlay $overlayStyle backdropMeasureCalls", 0, PosterRenderCounters.backdropMeasureCalls)
+        }
+    }
+
+    @Test
+    fun equalTimestampTtmlMakesAllColorFieldGlowAndSonnetShotsReachableAndIdenticalOnReverseSeek() {
+        val fiftyChars = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥天地玄黄宇宙洪荒日月盈昃辰宿列张寒来"
+        assertEquals(50, fiftyChars.length)
+        val spans = fiftyChars.map { ch -> """<span begin="1s" end="9s">$ch</span>""" }.joinToString("")
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word" xml:lang="zh">
+            <body><div>
+            <p begin="1s" end="9s" itunes:key="L1">$spans</p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val line = preparePlaybackLyrics(loaded).lines.single()
+        val paint = testPaint(120f)
+        val wordLine = buildPosterWordLine(
+            line = line,
+            paint = paint,
+            config = VocalRenderConfig(fauxWordTimingEnabled = false),
+            grouping = PosterWordGrouping.COLLAGE
+        )
+
+        // Authored word sweep timestamps remain completely untouched.
+        assertEquals(50, wordLine.blocks.size)
+        wordLine.blocks.forEach { block ->
+            assertEquals(listOf(SegmentTiming.Timed(1000L, 9000L)), block.bodyRuns.map { it.timing })
+        }
+
+        val cfShots = prepareColorFieldShots(wordLine.blocks, 840f, 310f, seed = 42, lineStartMs = 1000L, lineEndMs = 9000L)
+        val glowPages = posterCollagePages(wordLine.blocks, 680f, 240f, seed = 42, sonnet = false, lineStartMs = 1000L, lineEndMs = 9000L)
+        val sonnetPages = posterCollagePages(wordLine.blocks, 680f, 170f, seed = 42, sonnet = true, lineStartMs = 1000L, lineEndMs = 9000L)
+
+        assertTrue("ColorField must produce >= 2 shots (${cfShots.size})", cfShots.size >= 2)
+        assertTrue("Glow must produce >= 2 pages (${glowPages.size})", glowPages.size >= 2)
+        assertTrue("Sonnet must produce >= 2 pages (${sonnetPages.size})", sonnetPages.size >= 2)
+
+        for (i in 1 until cfShots.size) {
+            assertTrue("ColorField shot $i start must strictly advance", cfShots[i].displayStartMs > cfShots[i - 1].displayStartMs)
+        }
+        for (i in 1 until glowPages.size) {
+            assertTrue("Glow page $i start must strictly advance", glowPages[i].displayStartMs > glowPages[i - 1].displayStartMs)
+        }
+        for (i in 1 until sonnetPages.size) {
+            assertTrue("Sonnet page $i start must strictly advance", sonnetPages[i].displayStartMs > sonnetPages[i - 1].displayStartMs)
+        }
+
+        val sampleTimes = (1000L..8999L step 25L).toList() + listOf(8999L)
+        val reachedCf = sampleTimes.mapNotNull { selectColorFieldShot(cfShots, it) }.distinct()
+        val reachedGlow = sampleTimes.map { selectCollagePage(glowPages, it) }.distinct()
+        val reachedSonnet = sampleTimes.map { selectCollagePage(sonnetPages, it) }.distinct()
+        assertEquals(cfShots.size, reachedCf.size)
+        assertEquals(glowPages.size, reachedGlow.size)
+        assertEquals(sonnetPages.size, reachedSonnet.size)
+
+        assertEquals(fiftyChars, reachedCf.flatMap { it.blocks }.joinToString("") { it.text })
+        assertEquals(fiftyChars, reachedGlow.flatMap { it.blocks }.joinToString("") { it.text })
+        assertEquals(fiftyChars, reachedSonnet.flatMap { it.blocks }.joinToString("") { it.text })
+
+        val seekTimes = (1000L..8999L step 150L).toList()
+        assertEquals(
+            seekTimes.map { selectColorFieldShot(cfShots, it) },
+            seekTimes.reversed().map { selectColorFieldShot(cfShots, it) }.reversed()
+        )
+        assertEquals(
+            seekTimes.map { selectCollagePage(glowPages, it) },
+            seekTimes.reversed().map { selectCollagePage(glowPages, it) }.reversed()
+        )
+        assertEquals(
+            seekTimes.map { selectCollagePage(sonnetPages, it) },
+            seekTimes.reversed().map { selectCollagePage(sonnetPages, it) }.reversed()
+        )
+    }
+
+    @Test
+    fun orbitAndClockOverlappingLongLinesAndCameraPanStayStrictlyOnScreenInPortraitAndLandscape() {
+        fun timedWordsLine(
+            text: String,
+            startMs: Long,
+            endMs: Long,
+            id: String,
+            groupId: String
+        ): LyricLine {
+            val words = text.split(" ")
+            val totalChars = words.sumOf { it.length }.coerceAtLeast(1)
+            val span = (endMs - startMs).coerceAtLeast(1L)
+            var cursor = 0
+            var charAcc = 0
+            val parts = buildList {
+                words.forEachIndexed { idx, w ->
+                    val from = cursor
+                    val until = from + w.length
+                    val pStart = startMs + span * charAcc / totalChars
+                    charAcc += w.length
+                    val pEnd = if (idx == words.lastIndex) endMs else startMs + span * charAcc / totalChars
+                    add(TimedTextPart(from, until, w, startMs = pStart, endMs = pEnd))
+                    if (idx < words.lastIndex) {
+                        add(TimedTextPart(until, until + 1, " ", startMs = null, endMs = null))
+                    }
+                    cursor = until + 1
+                }
+            }
+            return LyricLine(
+                timeMs = startMs,
+                text = text,
+                endMs = endMs,
+                id = id,
+                groupId = groupId,
+                role = VocalRole.PRIMARY,
+                parts = parts
+            )
+        }
+
+        val longText1 = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+        val longText2 = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron"
+        val shortText = "Short line"
+        val lines = listOf(
+            timedWordsLine(longText1, 1000L, 6500L, "p0", "g0"),
+            timedWordsLine(longText2, 3500L, 9500L, "p1", "g1"),
+            timedWordsLine(shortText, 10000L, 12000L, "p2", "g2")
+        )
+
+        for ((w, h) in listOf(1080f to 2400f, 2400f to 1080f)) {
+            // --- 1. Orbit ---
+            val orbitFontPx = minOf(w * 0.065f, h * 0.155f) * 1.4f
+            val orbitPaint = testPaint(orbitFontPx)
+            val orbitWordLines = lines.mapIndexed { i, line ->
+                buildPosterWordLine(line, lines.getOrNull(i + 1), orbitPaint, grouping = PosterWordGrouping.FLOW)
+            }
+            // Frame-by-frame across switch (focus 0 -> focus 1 with 0 overlapping) and transition offsets.
+            val checkCases = listOf(
+                Triple(0, emptySet<Int>(), listOf(1200L, 2500L, 3400L)),
+                Triple(1, setOf(0), listOf(3600L, 4500L, 5500L, 6490L))
+            )
+            for ((focusIdx, overlapping, times) in checkCases) {
+                val inputs = orbitWordLines.mapIndexed { i, wl ->
+                    OrbitSlotInput(
+                        slot = PosterTrackSlot(i, i, isFocus = i == focusIdx),
+                        wordLine = wl,
+                        fittedText = if (i == focusIdx) {
+                            PosterFittedText(wl.source.text, 1f, wl.totalWidthPx)
+                        } else {
+                            fitPosterTextMeasured(wl.source.text, orbitPaint, w * 0.42f, minFitScale = 0.78f)
+                        }
+                    )
+                }
+                for (pos in times) {
+                    for (animOffset in listOf(focusIdx - 0.75f, focusIdx - 0.35f, focusIdx.toFloat())) {
+                        val placed = layoutOrbitSlots(
+                            window = inputs,
+                            focusSlotIndex = focusIdx,
+                            overlappingPrimaryIndices = overlapping,
+                            canvasWidth = w,
+                            canvasHeight = h,
+                            fontPx = orbitFontPx,
+                            positionMs = pos,
+                            animatedFocusOffset = animOffset
+                        )
+                        val placedFocus = placed.single { it.slot.isFocus }
+                        val focusVpLeft = placedFocus.x - placedFocus.viewportWidthPx / 2f
+                        val focusVpRight = placedFocus.x + placedFocus.viewportWidthPx / 2f
+                        assertTrue("Orbit ${w}x${h} focus vp left ($focusVpLeft) >= 0", focusVpLeft >= -0.5f)
+                        assertTrue("Orbit ${w}x${h} focus vp right ($focusVpRight) <= $w", focusVpRight <= w + 0.5f)
+                        assertTrue("Orbit ${w}x${h} focus rect inside [0,$w]", placedFocus.rect.left >= -0.5f && placedFocus.rect.right <= w + 0.5f)
+
+                        if (0 in overlapping) {
+                            val placedOverlap = placed.firstOrNull { it.slot.displayLineIndex == 0 }
+                            assertNotNull("Orbit ${w}x${h} overlapping slot must be placed at pos=$pos", placedOverlap)
+                            requireNotNull(placedOverlap)
+                            assertFalse(
+                                "Orbit ${w}x${h} overlapping slot must not overlap focus",
+                                RectF.intersects(placedOverlap.rect, placedFocus.rect)
+                            )
+                            val ovVpLeft = placedOverlap.x - placedOverlap.viewportWidthPx / 2f
+                            val ovVpRight = placedOverlap.x + placedOverlap.viewportWidthPx / 2f
+                            assertTrue("Orbit ${w}x${h} overlap vp left ($ovVpLeft) >= 0", ovVpLeft >= -0.5f)
+                            assertTrue("Orbit ${w}x${h} overlap vp right ($ovVpRight) <= $w", ovVpRight <= w + 0.5f)
+
+                            val ovWl = placedOverlap.wordLine
+                            val localVpW = placedOverlap.viewportWidthPx / placedOverlap.effectiveScale
+                            val camX = posterHorizontalCameraOffset(ovWl, pos, localVpW, anchorAlignment = 0.5f)
+                            val focusX = posterLineFocusX(ovWl, pos, localVpW)
+                            val activeEntry = ovWl.timedFocusEntries.lastOrNull { pos >= it.startMs } ?: ovWl.timedFocusEntries.first()
+                            val sungLeftScreen = placedOverlap.x + (-localVpW / 2f + camX + activeEntry.leftPx) * placedOverlap.effectiveScale
+                            val sungRightScreen = sungLeftScreen + activeEntry.widthPx * placedOverlap.effectiveScale
+                            val frontierScreen = placedOverlap.x + (-localVpW / 2f + camX + focusX) * placedOverlap.effectiveScale
+                            assertTrue("Orbit ${w}x${h} overlapping frontier ($frontierScreen) inside [0,$w]", frontierScreen >= -0.5f && frontierScreen <= w + 0.5f)
+                            if (activeEntry.widthPx * placedOverlap.effectiveScale <= placedOverlap.viewportWidthPx) {
+                                assertTrue("Orbit ${w}x${h} sung word [$sungLeftScreen,$sungRightScreen] inside [0,$w]", sungLeftScreen >= -0.5f && sungRightScreen <= w + 0.5f)
+                            }
+                            if (pos >= 6490L) {
+                                val last = ovWl.timedFocusEntries.last()
+                                val lastRightScreen = placedOverlap.x + (-localVpW / 2f + camX + last.leftPx + last.widthPx) * placedOverlap.effectiveScale
+                                assertTrue("Orbit ${w}x${h} overlapping last word right ($lastRightScreen) <= $w", lastRightScreen <= w + 0.5f)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- 2. Clock ---
+            val clockFontPx = minOf(w * 0.052f, h * 0.115f) * 1.4f
+            val clockPaint = testPaint(clockFontPx)
+            val clockLong = buildPosterWordLine(lines[0], lines[1], clockPaint, grouping = PosterWordGrouping.FLOW)
+            val clockShort = buildPosterWordLine(lines[2], null, clockPaint, grouping = PosterWordGrouping.FLOW)
+            val edgeMargin = maxOf(w * 0.03f, 24f)
+
+            // Short focus line keeps worldCameraX == 0f across all timestamps.
+            for (pos in listOf(10000L, 11000L, 12000L)) {
+                assertEquals(0f, computePendoloWorldCameraX(clockShort, w, h, clockFontPx, pos), 0.01f)
+            }
+
+            // Long focus line starts at 0f and pans smoothly left so sung word & last word stay inside [edgeMargin, w - edgeMargin].
+            val camAtStart = computePendoloWorldCameraX(clockLong, w, h, clockFontPx, 1000L)
+            assertEquals(0f, camAtStart, 0.01f)
+            val wheelBaseX = w * 0.30f
+            val radius = minOf(h * 0.62f, w * 0.42f)
+            val focusZoneBaseLeft = wheelBaseX + radius * 0.88f + maxOf(radius * 0.04f, w * 0.015f)
+            val availableFocusWidth = (w - edgeMargin - focusZoneBaseLeft).coerceAtLeast(clockFontPx * 3f)
+            val focusFit = (availableFocusWidth / clockLong.totalWidthPx).coerceIn(0.82f, 1f)
+            var prevCam = camAtStart
+            for (pos in 1500L..6500L step 500L) {
+                val cam = computePendoloWorldCameraX(clockLong, w, h, clockFontPx, pos)
+                assertTrue("Clock ${w}x${h} cam ($cam) must stay <= prevCam ($prevCam)", cam <= prevCam + 0.01f)
+                prevCam = cam
+                val fx = posterLineFocusX(clockLong, pos, availableFocusWidth / focusFit)
+                val frontierScreen = focusZoneBaseLeft + cam + fx * focusFit
+                assertTrue(
+                    "Clock ${w}x${h} focus frontier ($frontierScreen) inside [$edgeMargin, ${w - edgeMargin}] at pos=$pos",
+                    frontierScreen >= edgeMargin - 0.5f && frontierScreen <= w - edgeMargin + 0.5f
+                )
+            }
+            val camAtEnd = computePendoloWorldCameraX(clockLong, w, h, clockFontPx, 6500L)
+            val endRightScreen = focusZoneBaseLeft + camAtEnd + clockLong.totalWidthPx * focusFit
+            assertTrue("Clock ${w}x${h} long line end ($endRightScreen) inside [$edgeMargin, ${w - edgeMargin}]", endRightScreen <= w - edgeMargin + 0.5f)
+            assertTrue("Clock ${w}x${h} long line must actually pan (camAtEnd=$camAtEnd)", camAtEnd < -50f)
+
+            // Overlapping primary line viewport on Clock (both when main camera == 0f and when panned == -600f).
+            for (worldCam in listOf(0f, -600f)) {
+                val anchorX = wheelBaseX + worldCam + cos(-24f * PI.toFloat() / 180f) * radius * 0.96f
+                val rimScale = 0.55f
+                for (pos in listOf(3600L, 4500L, 5500L, 6490L)) {
+                    val vp = computePendoloLineViewport(
+                        wordLine = clockLong,
+                        anchorScreenX = anchorX,
+                        baseScale = rimScale,
+                        canvasWidth = w,
+                        fontPx = clockFontPx,
+                        positionMs = pos
+                    )
+                    assertTrue("Clock ${w}x${h} overlap vp.screenLeft (${vp.screenLeft}) >= $edgeMargin", vp.screenLeft >= edgeMargin - 0.5f)
+                    assertTrue("Clock ${w}x${h} overlap vp.screenRight (${vp.screenRight}) <= ${w - edgeMargin}", vp.screenRight <= w - edgeMargin + 0.5f)
+                    assertTrue("Clock ${w}x${h} overlap vp.fitScale (${vp.fitScale}) >= 0.78", vp.fitScale >= 0.779f)
+
+                    val effScale = rimScale * vp.fitScale
+                    val fx = posterLineFocusX(clockLong, pos, vp.localViewportWidth)
+                    val frontierScreen = vp.screenLeft + (vp.cameraOffsetX + fx) * effScale
+                    assertTrue(
+                        "Clock ${w}x${h} overlap frontier ($frontierScreen) inside [${vp.screenLeft}, ${vp.screenRight}]",
+                        frontierScreen >= vp.screenLeft - 0.5f && frontierScreen <= vp.screenRight + 0.5f
+                    )
+                    if (pos >= 6490L) {
+                        val lastRight = vp.screenLeft + (vp.cameraOffsetX + clockLong.totalWidthPx) * effScale
+                        assertTrue("Clock ${w}x${h} overlap end ($lastRight) <= ${vp.screenRight}", lastRight <= vp.screenRight + 0.5f)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun colorFieldGlowAndSonnetHideTopPreviousLineUnlessOverlapping() {
+        val overlapLine0 = LyricLine(
+            timeMs = 3000L,
+            text = "UPPER OVERLAP SWEEP",
+            endMs = 4200L,
+            id = "p0",
+            groupId = "g0",
+            role = VocalRole.PRIMARY,
+            parts = listOf(TimedTextPart(0, 19, "UPPER OVERLAP SWEEP", startMs = 3000L, endMs = 4200L))
+        )
+        val centerLine1 = LyricLine(
+            timeMs = 3100L,
+            text = "CENTER ACTIVE",
+            endMs = 4500L,
+            id = "p1",
+            groupId = "g1",
+            role = VocalRole.PRIMARY
+        )
+        val lateNonOverlap = LyricLine(
+            timeMs = 12000L,
+            text = "SOLO NON OVERLAPPING",
+            endMs = 15000L,
+            id = "p2",
+            groupId = "g2",
+            role = VocalRole.PRIMARY
+        )
+
+        val linesState = mutableStateOf(listOf(overlapLine0, centerLine1, lateNonOverlap))
+        val styleState = mutableStateOf(PosterLyricStyle.Sonnet)
+        val posState = mutableLongStateOf(12500L)
+        val timeState = mutableStateOf(12.5f)
+
+        compose.setContent {
+            Box(Modifier.size(600.dp, 400.dp)) {
+                PosterLyricScene(
+                    style = styleState.value,
+                    lyrics = linesState.value,
+                    currentIndex = 0,
+                    position = posState,
+                    time = timeState,
+                    fallbackTitle = "Title",
+                    showTranslation = false,
+                    showPronunciation = false,
+                    fontWeight = FontWeight.Bold,
+                    fontScale = 1.2f,
+                    showRuby = false,
+                    pronunciationAligned = false,
+                    pronunciationBelow = false,
+                    fauxWordTimingEnabled = false,
+                    lineEndHoldMs = 0
+                )
+            }
+        }
+
+        fun topBandDiffStats(overlapBmp: Bitmap, soloBmp: Bitmap, minBrightDelta: Int = 120): Pair<Int, Int> {
+            val yStart = (overlapBmp.height * 0.11f).toInt()
+            val yEnd = (overlapBmp.height * 0.21f).toInt()
+            val xStart = (overlapBmp.width * 0.22f).toInt()
+            val xEnd = (overlapBmp.width * 0.78f).toInt()
+            var drawnCount = 0
+            var maxLitX = -1
+            for (y in yStart..yEnd) {
+                for (x in xStart..xEnd) {
+                    val po = overlapBmp.getPixel(x, y)
+                    val ps = soloBmp.getPixel(x, y)
+                    val dr = AndroidColor.red(po) - AndroidColor.red(ps)
+                    val dg = AndroidColor.green(po) - AndroidColor.green(ps)
+                    val db = AndroidColor.blue(po) - AndroidColor.blue(ps)
+                    val maxAbs = maxOf(abs(dr), abs(dg), abs(db))
+                    if (maxAbs > 25) drawnCount++
+                    if ((dr + dg + db) / 3 > minBrightDelta && x > maxLitX) {
+                        maxLitX = x
+                    }
+                }
+            }
+            return drawnCount to maxLitX
+        }
+
+        fun topBandEquals(a: Bitmap, b: Bitmap): Boolean {
+            val yStart = (a.height * 0.11f).toInt()
+            val yEnd = (a.height * 0.21f).toInt()
+            val xStart = (a.width * 0.22f).toInt()
+            val xEnd = (a.width * 0.78f).toInt()
+            for (y in yStart..yEnd) {
+                for (x in xStart..xEnd) {
+                    if (a.getPixel(x, y) != b.getPixel(x, y)) return false
+                }
+            }
+            return true
+        }
+
+        for (style in listOf(PosterLyricStyle.ColorField, PosterLyricStyle.Glow, PosterLyricStyle.Sonnet)) {
+            // 1. Non-overlapping at t=12500ms (centerLine1 ended >7.5s ago so Glow echoes also expired):
+            // top band with preceding lines must match solo lateNonOverlap identically (no static previous line drawn).
+            styleState.value = style
+            linesState.value = listOf(overlapLine0, centerLine1, lateNonOverlap)
+            posState.longValue = 12500L
+            timeState.value = 12.5f
+            compose.waitForIdle()
+            val withPreceding = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
+
+            linesState.value = listOf(lateNonOverlap)
+            compose.waitForIdle()
+            val solo = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
+            assertTrue("$style must NOT draw static previous line in top band during non-overlapping playback", topBandEquals(withPreceding, solo))
+
+            // 2. Overlapping at t=3200ms vs t=4000ms: top band draws and sweeps overlapLine0.
+            linesState.value = listOf(centerLine1)
+            posState.longValue = 3200L
+            timeState.value = 3.2f
+            compose.waitForIdle()
+            val soloEarlyBmp = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
+
+            posState.longValue = 4000L
+            timeState.value = 4.0f
+            compose.waitForIdle()
+            val soloLateBmp = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
+
+            linesState.value = listOf(overlapLine0, centerLine1)
+            posState.longValue = 3200L
+            timeState.value = 3.2f
+            compose.waitForIdle()
+            val earlyOverlapBmp = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
+            val (earlyDrawn, earlyMaxLitX) = topBandDiffStats(earlyOverlapBmp, soloEarlyBmp)
+
+            posState.longValue = 4000L
+            timeState.value = 4.0f
+            compose.waitForIdle()
+            val lateOverlapBmp = compose.onNodeWithTag("theater-current-lyric").captureToImage().asAndroidBitmap()
+            val (lateDrawn, lateMaxLitX) = topBandDiffStats(lateOverlapBmp, soloLateBmp)
+
+            assertTrue("$style must draw overlapping previous line in top band (early=$earlyDrawn, late=$lateDrawn)", earlyDrawn > 50 && lateDrawn > 50)
+            assertTrue("$style overlapping previous line must sweep rightward (earlyMaxLitX=$earlyMaxLitX -> lateMaxLitX=$lateMaxLitX)", lateMaxLitX > earlyMaxLitX)
         }
     }
 }

@@ -1138,10 +1138,35 @@ internal fun posterLineFocusX(
     if (activeIndex < 0) {
         return timedEntries.first().leftPx
     }
-    val entry = timedEntries[activeIndex]
-    val span = (entry.endMs - entry.startMs).coerceAtLeast(1L)
-    val progress = ((positionMs - entry.startMs).toFloat() / span).coerceIn(0f, 1f)
-    return entry.leftPx + entry.widthPx * progress
+    val activeStartMs = timedEntries[activeIndex].startMs
+    var runStart = activeIndex
+    while (runStart > 0 && timedEntries[runStart - 1].startMs == activeStartMs) {
+        runStart--
+    }
+    var runEnd = activeIndex
+    while (runEnd + 1 < timedEntries.size && timedEntries[runEnd + 1].startMs == activeStartMs) {
+        runEnd++
+    }
+    if (runStart == runEnd) {
+        val entry = timedEntries[activeIndex]
+        val span = (entry.endMs - entry.startMs).coerceAtLeast(1L)
+        val progress = ((positionMs - entry.startMs).toFloat() / span).coerceIn(0f, 1f)
+        return entry.leftPx + entry.widthPx * progress
+    }
+    val runLeft = timedEntries[runStart].leftPx
+    val runRight = timedEntries[runEnd].leftPx + timedEntries[runEnd].widthPx
+    val runSpanW = (runRight - runLeft).coerceAtLeast(1f)
+    val nextDistinctStart = timedEntries.getOrNull(runEnd + 1)?.startMs
+    val maxRunEnd = (runStart..runEnd).maxOf { timedEntries[it].endMs }
+    val effectiveEndMs = (
+        if (nextDistinctStart != null && nextDistinctStart > activeStartMs) {
+            minOf(maxRunEnd, nextDistinctStart)
+        } else {
+            maxRunEnd
+        }
+    ).coerceAtLeast(activeStartMs + 1L)
+    val t = ((positionMs - activeStartMs).toFloat() / (effectiveEndMs - activeStartMs)).coerceIn(0f, 1f)
+    return runLeft + runSpanW * t
 }
 
 internal fun posterHorizontalCameraOffset(

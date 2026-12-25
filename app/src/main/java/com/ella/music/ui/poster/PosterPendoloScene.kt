@@ -2,12 +2,16 @@ package com.ella.music.ui.poster
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -134,6 +138,23 @@ internal fun PosterPendoloScene(
         animationSpec = tween(durationMillis = 220),
         label = "posterPendoloIllumination"
     )
+    val animatedFocusPos = remember { Animatable(focusSlotIndex.toFloat()) }
+    LaunchedEffect(focusSlotIndex) {
+        val target = focusSlotIndex.toFloat()
+        if (abs(target - animatedFocusPos.value) > 4f) {
+            animatedFocusPos.snapTo(target)
+        } else {
+            animatedFocusPos.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+    val cameraBiasX = remember { Animatable(0f) }
+    val cameraHolder = remember { PendoloCameraHolder() }
 
     val trackSlots = remember(trackQueue, focusSlotIndex, safeFocusIndex) {
         buildPosterTrackWindow(
@@ -203,9 +224,8 @@ internal fun PosterPendoloScene(
                     val atX = wheelX + cos(angle) * arc
                     val depth = (1f - abs(delta) / 6.5f).coerceIn(0.08f, 1f)
                     val rimScale = 0.30f + depth * 0.30f
-                    val maxRimVisualWidth = (w - atX - maxOf(w * 0.03f, 24f))
-                        .coerceAtLeast(fontPx * 2.5f)
-                        .coerceAtMost(w * 0.44f)
+                    val edgeMargin = maxOf(w * 0.03f, 24f).coerceAtMost(w * 0.2f)
+                    val maxRimVisualWidth = (w - atX - edgeMargin).coerceAtLeast(fontPx * 2.5f)
                     maxRimVisualWidth / rimScale.coerceAtLeast(0.1f)
                 } else {
                     0f
@@ -231,8 +251,42 @@ internal fun PosterPendoloScene(
     }
 
     val activeEntry = window.firstOrNull { it.slot.isFocus }
+    LaunchedEffect(focusSlotIndex) {
+        val w = viewport.width.toFloat()
+        val h = viewport.height.toFloat()
+        val newRawWorldCameraX = if (activeEntry != null && w > 0f && h > 0f) {
+            computePendoloWorldCameraX(
+                wordLine = activeEntry.wordLine,
+                canvasWidth = w,
+                canvasHeight = h,
+                fontPx = fontPx,
+                positionMs = position.value
+            )
+        } else {
+            0f
+        }
+        val prevSlot = cameraHolder.lastSlotIndex
+        cameraHolder.lastSlotIndex = focusSlotIndex
+        cameraHolder.currentRawCameraX = newRawWorldCameraX
+        if (prevSlot == Int.MIN_VALUE || abs(focusSlotIndex - prevSlot) > 4) {
+            cameraBiasX.snapTo(0f)
+        } else {
+            val delta = cameraHolder.currentWorldCameraX - newRawWorldCameraX
+            cameraBiasX.snapTo(delta)
+            cameraBiasX.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 450)
+            )
+        }
+    }
     val focusTranslation = activeEntry?.wordLine?.source?.translation?.trim()
         ?.takeIf { showTranslation && it.isNotBlank() }
+    val hasSecondaryBelow = activeEntry?.wordLine?.separatePronunciation != null || focusTranslation != null
+    val belowPushFactor by animateFloatAsState(
+        targetValue = if (hasSecondaryBelow) 1f else 0f,
+        animationSpec = tween(durationMillis = 260),
+        label = "posterPendoloBelowPush"
+    )
     val fittedFocusTranslation = remember(
         focusTranslation,
         activeEntry,
@@ -245,11 +299,12 @@ internal fun PosterPendoloScene(
             val w = viewport.width.toFloat()
             val h = viewport.height.toFloat()
             val maxLocalFocusW = if (w > 0f && h > 0f && activeEntry != null) {
+                val edgeMargin = maxOf(w * 0.03f, 24f).coerceAtMost(w * 0.2f)
                 val wheelX = w * 0.30f
                 val radius = minOf(h * 0.62f, w * 0.42f)
                 val needleTipX = wheelX + radius * 0.88f
                 val focusZoneLeft = needleTipX + maxOf(radius * 0.04f, w * 0.015f)
-                val focusZoneRight = w - maxOf(w * 0.03f, 24f)
+                val focusZoneRight = (w - edgeMargin).coerceAtLeast(focusZoneLeft + 1f)
                 val availableFocusWidth = (focusZoneRight - focusZoneLeft).coerceAtLeast(fontPx * 3f)
                 val fitScale = (availableFocusWidth / activeEntry.wordLine.totalWidthPx.coerceAtLeast(1f))
                     .coerceIn(0.82f, 1f)
@@ -273,15 +328,47 @@ internal fun PosterPendoloScene(
             val h = size.height
             val tint = Color(0xFFB9CDEB)
             drawRect(Color(0xFF0A0E1A))
+            val active = activeEntry
+            val rawWorldCameraX = if (active == null) {
+                0f
+            } else {
+                computePendoloWorldCameraX(
+                    wordLine = active.wordLine,
+                    canvasWidth = w,
+                    canvasHeight = h,
+                    fontPx = fontPx,
+                    positionMs = position.value
+                )
+            }
+            val effectiveBiasX = if (cameraHolder.lastSlotIndex != focusSlotIndex) {
+                if (cameraHolder.drawnSlotIndex == Int.MIN_VALUE || abs(focusSlotIndex - cameraHolder.drawnSlotIndex) > 4) {
+                    0f
+                } else {
+                    cameraHolder.currentWorldCameraX - rawWorldCameraX
+                }
+            } else {
+                cameraBiasX.value
+            }
+            val worldCameraX = rawWorldCameraX + effectiveBiasX
+            cameraHolder.drawnSlotIndex = focusSlotIndex
+            cameraHolder.currentWorldCameraX = worldCameraX
+
+            val starShift = worldCameraX * 0.25f
             stars.forEachIndexed { i, s ->
                 val twinkle = (sin(t * (0.35f + s.third * 0.7f) + i * 1.3f) + 1f) / 2f
+                val starX = if (w > 0f) {
+                    val rawX = s.first * w + starShift
+                    ((rawX % w) + w) % w
+                } else {
+                    0f
+                }
                 drawCircle(
                     tint.copy(alpha = 0.05f + 0.14f * twinkle),
                     0.8f + s.third * 1.6f,
-                    Offset(s.first * w, s.second * h)
+                    Offset(starX, s.second * h)
                 )
             }
-            val wheel = Offset(w * 0.30f, h * 0.50f)
+            val wheel = Offset(w * 0.30f + worldCameraX, h * 0.50f)
             val radius = minOf(h * 0.62f, w * 0.42f)
             drawCircle(
                 Brush.radialGradient(
@@ -340,12 +427,13 @@ internal fun PosterPendoloScene(
             )
             drawCircle(tint.copy(alpha = 0.75f), 3.2f, Offset(needleTipX, wheel.y))
 
+            val edgeMargin = maxOf(w * 0.03f, 24f).coerceAtMost(w * 0.2f)
             val focusZoneLeft = needleTipX + maxOf(radius * 0.04f, w * 0.015f)
-            val focusZoneRight = w - maxOf(w * 0.03f, 24f)
-            val availableFocusWidth = (focusZoneRight - focusZoneLeft).coerceAtLeast(fontPx * 3f)
+            val focusZoneBaseLeft = w * 0.30f + radius * 0.88f + maxOf(radius * 0.04f, w * 0.015f)
+            val focusZoneBaseRight = (w - edgeMargin).coerceAtLeast(focusZoneBaseLeft + 1f)
+            val availableFocusWidth = (focusZoneBaseRight - focusZoneBaseLeft).coerceAtLeast(fontPx * 3f)
 
             val native = drawContext.canvas.nativeCanvas
-            val active = activeEntry
             if (active == null) {
                 paint.clearShadowLayer()
                 paint.style = Paint.Style.FILL
@@ -358,73 +446,89 @@ internal fun PosterPendoloScene(
             } else {
                 val activeWordLine = active.wordLine
                 val baseline = -(activeWordLine.bodyAscentPx + activeWordLine.bodyDescentPx) / 2f
-                val settle = smooth(((position.value - activeWordLine.prepared.timeMs) / 650f).coerceIn(0f, 1f))
-                val animatedFocusPos = focusSlotIndex - (1f - settle)
-                val hasSecondaryBelow = activeWordLine.separatePronunciation != null || focusTranslation != null
+                val currentFocusPos = animatedFocusPos.value
 
                 window.forEach { entry ->
                     val qPos = entry.slot.slotIndex
                     val lineIndex = entry.slot.displayLineIndex
                     val wordLine = entry.wordLine
-                    val offset = qPos - animatedFocusPos
+                    val offset = qPos - currentFocusPos
+                    val focusBlend = smooth((1f - abs(offset)).coerceIn(0f, 1f))
                     val arc = radius * 0.96f
-                    val belowPushDeg = if (offset > 0f && hasSecondaryBelow) 9f * minOf(offset, 1f) else 0f
+                    val belowPushDeg = if (offset > 0f) 9f * belowPushFactor * minOf(offset, 1f) else 0f
                     val angleDeg = (offset * 24f + belowPushDeg).coerceIn(-120f, 120f)
+                    val rimFade = smooth(((105f - abs(angleDeg)) / 25f).coerceIn(0f, 1f))
+                    if (rimFade <= 0.001f && !entry.slot.isFocus) return@forEach
+
                     val angle = angleDeg * PI.toFloat() / 180f
                     val at = wheel + Offset(cos(angle) * arc, sin(angle) * arc)
                     val depth = (1f - abs(offset) / 6.5f).coerceIn(0.08f, 1f)
                     val rimScale = 0.30f + depth * 0.30f
+                    val drawX = at.x + (focusZoneLeft - at.x) * focusBlend
+                    val drawY = at.y + (wheel.y - at.y) * focusBlend
+                    val rotDeg = angleDeg * 0.85f * (1f - focusBlend)
+                    val targetFocusFit = (availableFocusWidth / wordLine.totalWidthPx.coerceAtLeast(1f))
+                        .coerceIn(0.82f, 1f)
+                    val scale = rimScale + (targetFocusFit - rimScale) * focusBlend
 
                     if (entry.slot.isFocus) {
-                        val k = (1f - offset).coerceIn(0f, 1f)
-                        val fitScale = (availableFocusWidth / wordLine.totalWidthPx.coerceAtLeast(1f))
-                            .coerceIn(0.82f, 1f)
-                        val scale = rimScale + (fitScale - rimScale) * k
-                        val localViewportWidth = (availableFocusWidth / scale.coerceAtLeast(0.1f)).coerceAtLeast(1f)
-                        val cameraX = posterHorizontalCameraOffset(
-                            line = wordLine,
-                            positionMs = position.value,
-                            viewportWidth = localViewportWidth,
-                            anchorAlignment = 0f
-                        )
-                        val overflow = (wordLine.totalWidthPx - localViewportWidth).coerceAtLeast(0f)
+                        val rimBaseAlpha = (0.16f + depth * 0.44f) * (if (offset < 0f) 1f else 0.8f) * rimFade
+                        val targetFocusOpacity = posterEffectiveOpacity(1f, focusIllumination)
+                        val focusOpacity = rimBaseAlpha + (targetFocusOpacity - rimBaseAlpha) * focusBlend
+                        val focusGlow = posterEffectiveGlow(fontPx * 0.06f * focusBlend, focusIllumination)
 
-                        native.save()
-                        native.translate(
-                            at.x + (focusZoneLeft - at.x) * k,
-                            at.y + (wheel.y - at.y) * k
-                        )
-                        native.rotate(angleDeg * 0.85f * offset)
-                        native.scale(scale, scale)
-
-                        val maxFade = minOf(localViewportWidth * 0.10f, fontPx * 1.1f)
-                        val fadeLeft = if (overflow > 0f && cameraX < -1f) minOf(maxFade, -cameraX) else 0f
-                        val fadeRight = if (overflow > 0f && overflow + cameraX > 1f) {
-                            minOf(maxFade, overflow + cameraX)
+                        val clipTop = baseline + wordLine.bodyAscentPx - wordLine.maxTopAnnotationHeightPx - fontPx * 0.25f
+                        val clipBottom = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx + fontPx * 0.25f
+                        val localScreenLeft = (edgeMargin - drawX) / scale.coerceAtLeast(0.1f)
+                        val localScreenRight = (w - edgeMargin - drawX) / scale.coerceAtLeast(0.1f)
+                        val localSpan = (localScreenRight - localScreenLeft).coerceAtLeast(1f)
+                        val maxFade = minOf(localSpan * 0.12f, fontPx * 1.1f)
+                        val fadeLeft = if (localScreenLeft > 1f) minOf(maxFade, localScreenLeft) else 0f
+                        val fadeRight = if (wordLine.totalWidthPx - localScreenRight > 1f) {
+                            minOf(maxFade, wordLine.totalWidthPx - localScreenRight)
                         } else {
                             0f
                         }
-                        val clipTop = baseline + wordLine.bodyAscentPx - wordLine.maxTopAnnotationHeightPx - fontPx * 0.25f
-                        val clipBottom = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx + fontPx * 0.25f
-                        val focusOpacity = posterEffectiveOpacity(1f, focusIllumination)
-                        val focusGlow = posterEffectiveGlow(fontPx * 0.06f, focusIllumination)
 
-                        drawHorizontalViewportWithEdgeFade(
-                            canvas = native,
-                            paint = paint,
-                            viewportLeft = 0f,
-                            viewportRight = localViewportWidth,
-                            viewportTop = clipTop,
-                            viewportBottom = clipBottom,
-                            fadeLeftPx = fadeLeft,
-                            fadeRightPx = fadeRight
-                        ) {
+                        native.save()
+                        native.translate(drawX, drawY)
+                        native.rotate(rotDeg)
+                        native.scale(scale, scale)
+
+                        if (fadeLeft > 0.5f || fadeRight > 0.5f) {
+                            drawHorizontalViewportWithEdgeFade(
+                                canvas = native,
+                                paint = paint,
+                                viewportLeft = localScreenLeft,
+                                viewportRight = localScreenRight,
+                                viewportTop = clipTop,
+                                viewportBottom = clipBottom,
+                                fadeLeftPx = fadeLeft,
+                                fadeRightPx = fadeRight
+                            ) {
+                                wordLine.blocks.forEachIndexed { idx, block ->
+                                    drawPosterWordBlock(
+                                        canvas = native,
+                                        paint = paint,
+                                        block = block,
+                                        x = wordLine.blockOffsetsX[idx],
+                                        baselineY = baseline,
+                                        positionMs = position.value,
+                                        color = Color.White,
+                                        unlit = 0.38f,
+                                        opacity = focusOpacity,
+                                        glow = focusGlow,
+                                        drawAnnotations = true
+                                    )
+                                }
+                            }
+                        } else {
                             wordLine.blocks.forEachIndexed { idx, block ->
                                 drawPosterWordBlock(
                                     canvas = native,
                                     paint = paint,
                                     block = block,
-                                    x = cameraX + wordLine.blockOffsetsX[idx],
+                                    x = wordLine.blockOffsetsX[idx],
                                     baselineY = baseline,
                                     positionMs = position.value,
                                     color = Color.White,
@@ -439,10 +543,11 @@ internal fun PosterPendoloScene(
                         val bodyBottom = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx
                         val sepPron = wordLine.separatePronunciation
                         val sepBaselineY = if (sepPron != null) {
+                            val maxSepLocalW = (availableFocusWidth / scale.coerceAtLeast(0.1f)).coerceAtLeast(1f)
                             val sepCenterX = minOf(
-                                maxOf(minOf(wordLine.totalWidthPx, localViewportWidth) / 2f, minOf(sepPron.totalWidthPx, localViewportWidth) / 2f),
-                                localViewportWidth / 2f
-                            )
+                                maxOf(minOf(wordLine.totalWidthPx, maxSepLocalW), minOf(sepPron.totalWidthPx, maxSepLocalW)),
+                                maxSepLocalW
+                            ) / 2f
                             val sepY = bodyBottom + fontPx * 0.36f - sepPron.ascentPx
                             drawPosterSeparatePronunciation(
                                 canvas = native,
@@ -451,11 +556,11 @@ internal fun PosterPendoloScene(
                                 prepared = wordLine.prepared,
                                 centerX = sepCenterX,
                                 baselineY = sepY,
-                                maxWidthPx = localViewportWidth,
+                                maxWidthPx = maxSepLocalW,
                                 positionMs = position.value,
                                 color = tint,
                                 unlit = 0.42f,
-                                opacity = posterEffectiveOpacity(k, focusIllumination),
+                                opacity = posterEffectiveOpacity(focusBlend, focusIllumination),
                                 litAlpha = 0.88f,
                                 staticAlpha = 0.62f
                             )
@@ -473,7 +578,7 @@ internal fun PosterPendoloScene(
                             } else {
                                 bodyBottom + fontPx * 0.62f
                             }
-                            auxPaint.color = tint.copy(alpha = posterEffectiveOpacity(0.66f * k, focusIllumination)).toArgb()
+                            auxPaint.color = tint.copy(alpha = posterEffectiveOpacity(0.66f * focusBlend, focusIllumination)).toArgb()
                             native.save()
                             native.translate(0f, transY)
                             if (fittedFocusTranslation.scale < 1f) {
@@ -485,71 +590,238 @@ internal fun PosterPendoloScene(
 
                         native.restore()
                     } else {
-                        val kOut = if (offset < 0f) (offset + 1f).coerceIn(0f, 1f) else 0f
-                        val baseAlpha = (0.16f + depth * 0.44f) * if (offset < 0) 1f else 0.8f
+                        val baseAlpha = (0.16f + depth * 0.44f) * (if (offset < 0f) 1f else 0.8f) * rimFade
                         val isOverlappingPrimary = lineIndex in queueState.overlappingPrimaryIndices
                         val alpha = if (isOverlappingPrimary) {
-                            maxOf(baseAlpha, 0.86f)
+                            (maxOf(baseAlpha, 0.86f) * rimFade).coerceIn(0f, 1f)
                         } else {
-                            (baseAlpha + (0.9f - baseAlpha) * kOut).coerceIn(0f, 1f)
+                            (baseAlpha + (0.9f - baseAlpha) * focusBlend).coerceIn(0f, 1f)
                         }
-                        val scale = rimScale + (1f - rimScale) * kOut
-                        val maxRimVisualWidth = (w - at.x - maxOf(w * 0.03f, 24f))
-                            .coerceAtLeast(fontPx * 2.5f)
-                            .coerceAtMost(w * 0.44f)
-                        val maxLocalRimWidth = maxRimVisualWidth / scale.coerceAtLeast(0.1f)
-
-                        native.save()
-                        native.translate(
-                            at.x + (focusZoneLeft - at.x) * kOut,
-                            at.y + (wheel.y - at.y) * kOut
-                        )
-                        native.rotate(angleDeg * 0.85f * (1f - kOut))
-                        native.scale(scale, scale)
 
                         if (isOverlappingPrimary && wordLine.totalWidthPx > 0f) {
-                            val rimFit = (maxLocalRimWidth / wordLine.totalWidthPx).coerceIn(0.65f, 1f)
+                            val vp = computePendoloLineViewport(
+                                wordLine = wordLine,
+                                anchorScreenX = drawX,
+                                baseScale = scale,
+                                canvasWidth = w,
+                                fontPx = fontPx,
+                                positionMs = position.value
+                            )
+                            val effectiveScale = scale * vp.fitScale
+                            val clipTop = baseline + wordLine.bodyAscentPx - fontPx * 0.2f
+                            val clipBottom = baseline + wordLine.bodyDescentPx + fontPx * 0.2f
                             native.save()
-                            if (rimFit < 1f) native.scale(rimFit, rimFit)
-                            val startX = -wordLine.totalWidthPx / 2f
-                            wordLine.blocks.forEachIndexed { idx, block ->
-                                drawPosterWordBlock(
-                                    canvas = native,
-                                    paint = paint,
-                                    block = block,
-                                    x = startX + wordLine.blockOffsetsX[idx],
-                                    baselineY = baseline,
-                                    positionMs = position.value,
-                                    color = Color.White,
-                                    unlit = 0.42f,
-                                    opacity = alpha,
-                                    glow = fontPx * 0.05f,
-                                    drawAnnotations = false
-                                )
+                            native.translate(vp.screenLeft, drawY)
+                            native.rotate(rotDeg)
+                            native.scale(effectiveScale, effectiveScale)
+                            drawHorizontalViewportWithEdgeFade(
+                                canvas = native,
+                                paint = paint,
+                                viewportLeft = 0f,
+                                viewportRight = vp.localViewportWidth,
+                                viewportTop = clipTop,
+                                viewportBottom = clipBottom,
+                                fadeLeftPx = vp.fadeLeftPx,
+                                fadeRightPx = vp.fadeRightPx
+                            ) {
+                                wordLine.blocks.forEachIndexed { idx, block ->
+                                    drawPosterWordBlock(
+                                        canvas = native,
+                                        paint = paint,
+                                        block = block,
+                                        x = vp.cameraOffsetX + wordLine.blockOffsetsX[idx],
+                                        baselineY = baseline,
+                                        positionMs = position.value,
+                                        color = Color.White,
+                                        unlit = 0.42f,
+                                        opacity = alpha,
+                                        glow = fontPx * 0.05f,
+                                        drawAnnotations = false
+                                    )
+                                }
                             }
                             native.restore()
                         } else {
-                            paint.clearShadowLayer()
-                            paint.style = Paint.Style.FILL
-                            paint.color = lerp(tint, Color.White, kOut).copy(alpha = alpha).toArgb()
                             native.save()
-                            if (entry.fittedRimText.scale < 1f) {
-                                native.scale(entry.fittedRimText.scale, entry.fittedRimText.scale)
+                            native.translate(drawX, drawY)
+                            native.rotate(rotDeg)
+                            native.scale(scale, scale)
+
+                            if (focusBlend > 0.02f) {
+                                // Leaving focus line stays left-aligned and fades/clips at screen edges rather than snapping to ellipsized rim text.
+                                val localScreenLeft = (edgeMargin - drawX) / scale.coerceAtLeast(0.1f)
+                                val localScreenRight = (w - edgeMargin - drawX) / scale.coerceAtLeast(0.1f)
+                                val localSpan = (localScreenRight - localScreenLeft).coerceAtLeast(1f)
+                                val maxFade = minOf(localSpan * 0.12f, fontPx * 1.1f)
+                                val fadeLeft = if (localScreenLeft > 1f) minOf(maxFade, localScreenLeft) else 0f
+                                val fadeRight = if (wordLine.totalWidthPx - localScreenRight > 1f) {
+                                    minOf(maxFade, wordLine.totalWidthPx - localScreenRight)
+                                } else {
+                                    0f
+                                }
+                                val clipTop = baseline + wordLine.bodyAscentPx - fontPx * 0.2f
+                                val clipBottom = baseline + wordLine.bodyDescentPx + fontPx * 0.2f
+                                val blockColor = lerp(tint, Color.White, focusBlend)
+                                val renderBlocks = {
+                                    wordLine.blocks.forEachIndexed { idx, block ->
+                                        drawPosterWordBlock(
+                                            canvas = native,
+                                            paint = paint,
+                                            block = block,
+                                            x = wordLine.blockOffsetsX[idx],
+                                            baselineY = baseline,
+                                            positionMs = position.value,
+                                            color = blockColor,
+                                            unlit = 0.42f,
+                                            opacity = alpha,
+                                            glow = 0f,
+                                            drawAnnotations = false
+                                        )
+                                    }
+                                }
+                                if (fadeLeft > 0.5f || fadeRight > 0.5f) {
+                                    drawHorizontalViewportWithEdgeFade(
+                                        canvas = native,
+                                        paint = paint,
+                                        viewportLeft = localScreenLeft,
+                                        viewportRight = localScreenRight,
+                                        viewportTop = clipTop,
+                                        viewportBottom = clipBottom,
+                                        fadeLeftPx = fadeLeft,
+                                        fadeRightPx = fadeRight,
+                                        block = renderBlocks
+                                    )
+                                } else {
+                                    renderBlocks()
+                                }
+                            } else {
+                                paint.clearShadowLayer()
+                                paint.style = Paint.Style.FILL
+                                paint.color = lerp(tint, Color.White, focusBlend).copy(alpha = alpha).toArgb()
+                                native.save()
+                                if (entry.fittedRimText.scale < 1f) {
+                                    native.scale(entry.fittedRimText.scale, entry.fittedRimText.scale)
+                                }
+                                native.drawText(
+                                    entry.fittedRimText.text,
+                                    0f,
+                                    baseline,
+                                    paint
+                                )
+                                native.restore()
                             }
-                            native.drawText(
-                                entry.fittedRimText.text,
-                                -entry.fittedRimText.widthPx / 2f,
-                                baseline,
-                                paint
-                            )
                             native.restore()
                         }
-                        native.restore()
                     }
                 }
             }
         }
     }
+}
+
+internal data class PendoloLineViewport(
+    val screenLeft: Float,
+    val screenRight: Float,
+    val viewportWidth: Float,
+    val fitScale: Float,
+    val localViewportWidth: Float,
+    val cameraOffsetX: Float,
+    val fadeLeftPx: Float,
+    val fadeRightPx: Float
+)
+
+internal fun computePendoloWorldCameraX(
+    wordLine: PosterWordLine,
+    canvasWidth: Float,
+    canvasHeight: Float,
+    fontPx: Float,
+    positionMs: Long
+): Float {
+    if (canvasWidth <= 0f || canvasHeight <= 0f || wordLine.totalWidthPx <= 0f) return 0f
+    val edgeMargin = maxOf(canvasWidth * 0.03f, 24f).coerceAtMost(canvasWidth * 0.2f)
+    val wheelBaseX = canvasWidth * 0.30f
+    val radius = minOf(canvasHeight * 0.62f, canvasWidth * 0.42f)
+    val needleTipBaseX = wheelBaseX + radius * 0.88f
+    val focusZoneBaseLeft = needleTipBaseX + maxOf(radius * 0.04f, canvasWidth * 0.015f)
+    val focusZoneRight = (canvasWidth - edgeMargin).coerceAtLeast(focusZoneBaseLeft + 1f)
+    val availableFocusWidth = (focusZoneRight - focusZoneBaseLeft).coerceAtLeast(fontPx * 3f)
+    val fitScale = (availableFocusWidth / wordLine.totalWidthPx.coerceAtLeast(1f)).coerceIn(0.82f, 1f)
+    val scaledWidth = wordLine.totalWidthPx * fitScale
+    if (scaledWidth <= availableFocusWidth) return 0f
+
+    val followThresholdX = maxOf(
+        canvasWidth * 0.62f,
+        focusZoneBaseLeft + availableFocusWidth * 0.15f
+    ).coerceAtMost(focusZoneRight - availableFocusWidth * 0.10f)
+    val holdFraction = ((followThresholdX - focusZoneBaseLeft) / availableFocusWidth).coerceIn(0f, 0.85f)
+    val focusX = posterLineFocusX(
+        line = wordLine,
+        positionMs = positionMs,
+        viewportWidth = availableFocusWidth / fitScale,
+        holdFraction = holdFraction
+    )
+    val frontierScreenX = focusZoneBaseLeft + focusX * fitScale
+    val maxPan = -((focusZoneBaseLeft + scaledWidth) - (canvasWidth - edgeMargin)).coerceAtLeast(0f)
+    return (followThresholdX - frontierScreenX).coerceIn(maxPan, 0f)
+}
+
+internal fun computePendoloLineViewport(
+    wordLine: PosterWordLine,
+    anchorScreenX: Float,
+    baseScale: Float,
+    canvasWidth: Float,
+    fontPx: Float,
+    positionMs: Long,
+    minFitScale: Float = 0.78f
+): PendoloLineViewport {
+    if (canvasWidth <= 0f) {
+        return PendoloLineViewport(0f, 0f, 0f, 1f, 1f, 0f, 0f, 0f)
+    }
+    val edgeMargin = maxOf(canvasWidth * 0.03f, 24f).coerceAtMost(canvasWidth * 0.2f)
+    val screenRight = (canvasWidth - edgeMargin).coerceAtLeast(edgeMargin + 1f)
+    val minViewportW = minOf(screenRight - edgeMargin, maxOf(fontPx * 4f, canvasWidth * 0.28f))
+    val maxScreenLeft = (screenRight - minViewportW).coerceAtLeast(edgeMargin)
+    val screenLeft = anchorScreenX.coerceIn(edgeMargin, maxScreenLeft)
+    val viewportWidth = (screenRight - screenLeft).coerceAtLeast(1f)
+    val safeBaseScale = baseScale.coerceAtLeast(0.1f)
+    val availableLocalW = viewportWidth / safeBaseScale
+    val fitScale = if (wordLine.totalWidthPx > 0f) {
+        (availableLocalW / wordLine.totalWidthPx).coerceIn(minFitScale.coerceIn(0.1f, 1f), 1f)
+    } else {
+        1f
+    }
+    val localViewportWidth = (availableLocalW / fitScale.coerceAtLeast(0.1f)).coerceAtLeast(1f)
+    val cameraOffsetX = posterHorizontalCameraOffset(
+        line = wordLine,
+        positionMs = positionMs,
+        viewportWidth = localViewportWidth,
+        anchorAlignment = 0f
+    )
+    val overflow = (wordLine.totalWidthPx - localViewportWidth).coerceAtLeast(0f)
+    val maxFade = minOf(localViewportWidth * 0.12f, fontPx * 1.1f)
+    val fadeLeftPx = if (overflow > 0f && cameraOffsetX < -1f) minOf(maxFade, -cameraOffsetX) else 0f
+    val fadeRightPx = if (overflow > 0f && overflow + cameraOffsetX > 1f) {
+        minOf(maxFade, overflow + cameraOffsetX)
+    } else {
+        0f
+    }
+    return PendoloLineViewport(
+        screenLeft = screenLeft,
+        screenRight = screenRight,
+        viewportWidth = viewportWidth,
+        fitScale = fitScale,
+        localViewportWidth = localViewportWidth,
+        cameraOffsetX = cameraOffsetX,
+        fadeLeftPx = fadeLeftPx,
+        fadeRightPx = fadeRightPx
+    )
+}
+
+private class PendoloCameraHolder {
+    var lastSlotIndex: Int = Int.MIN_VALUE
+    var drawnSlotIndex: Int = Int.MIN_VALUE
+    var currentRawCameraX: Float = 0f
+    var currentWorldCameraX: Float = 0f
 }
 
 private data class PendoloWindowEntry(

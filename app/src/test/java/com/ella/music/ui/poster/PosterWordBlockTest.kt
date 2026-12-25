@@ -686,4 +686,59 @@ class PosterWordBlockTest {
             }
         )
     }
+
+    @Test
+    fun equalTimestampTtmlAdvancesPosterLineFocusXAndHorizontalCameraSmoothlyWithoutMutatingWordTiming() {
+        val fiftyChars = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥天地玄黄宇宙洪荒日月盈昃辰宿列张寒来"
+        assertEquals(50, fiftyChars.length)
+        val spans = fiftyChars.map { ch -> """<span begin="1s" end="9s">$ch</span>""" }.joinToString("")
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word" xml:lang="zh">
+            <body><div>
+            <p begin="1s" end="9s" itunes:key="L1">$spans</p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val line = preparePlaybackLyrics(loaded).lines.single()
+        val wordLine = buildPosterWordLine(
+            line = line,
+            paint = testPaint(80f),
+            config = VocalRenderConfig(fauxWordTimingEnabled = false),
+            grouping = PosterWordGrouping.FLOW
+        )
+
+        // Authored word timing stays untouched on every block.
+        assertEquals(50, wordLine.blocks.size)
+        wordLine.blocks.forEach { block ->
+            assertEquals(
+                listOf(SegmentTiming.Timed(1000L, 9000L)),
+                block.bodyRuns.map { it.timing }
+            )
+        }
+
+        val viewportWidth = (wordLine.totalWidthPx * 0.35f).coerceAtLeast(120f)
+        val overflow = wordLine.totalWidthPx - viewportWidth
+        assertTrue("Expected overwide 50-char line (overflow=$overflow)", overflow > 200f)
+
+        val sampleTimes = listOf(1000L, 2000L, 3500L, 5000L, 6500L, 8000L, 9000L)
+        val focusPositions = sampleTimes.map { pos ->
+            posterLineFocusX(wordLine, positionMs = pos, viewportWidth = viewportWidth)
+        }
+        assertEquals(0f, focusPositions.first(), 0.5f)
+        assertEquals(wordLine.totalWidthPx, focusPositions.last(), 0.5f)
+        for (i in 1 until focusPositions.size) {
+            assertTrue(
+                "posterLineFocusX must advance strictly (${focusPositions[i - 1]} -> ${focusPositions[i]})",
+                focusPositions[i] > focusPositions[i - 1]
+            )
+        }
+
+        // Camera must NOT lock at -overflow at 1050ms; it starts at 0f and sweeps smoothly to -overflow.
+        val camEarly = posterHorizontalCameraOffset(wordLine, positionMs = 1050L, viewportWidth = viewportWidth)
+        val camMid = posterHorizontalCameraOffset(wordLine, positionMs = 5000L, viewportWidth = viewportWidth)
+        val camEnd = posterHorizontalCameraOffset(wordLine, positionMs = 9000L, viewportWidth = viewportWidth)
+        assertEquals(0f, camEarly, 0.5f)
+        assertTrue("Camera at mid ($camMid) must be strictly between 0 and -$overflow", camMid < -10f && camMid > -overflow + 10f)
+        assertEquals(-overflow, camEnd, 0.5f)
+    }
 }

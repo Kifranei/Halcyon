@@ -14,13 +14,43 @@ internal object PosterRenderCounters {
     var layoutCalls: Int = 0
     var colorFieldShotBuildCalls: Int = 0
     var fitTextCalls: Int = 0
+    var backdropMeasureCalls: Int = 0
 
     fun reset() {
         wordLineBuildCalls = 0
         layoutCalls = 0
         colorFieldShotBuildCalls = 0
         fitTextCalls = 0
+        backdropMeasureCalls = 0
     }
+}
+
+internal data class SonnetBackdropCache(
+    val initial: String?,
+    val initialWidthPx: Float,
+    val slug: String
+)
+
+internal fun prepareSonnetBackdropCache(
+    text: String,
+    seed: Int,
+    paint: android.graphics.Paint,
+    initialTextSizePx: Float
+): SonnetBackdropCache {
+    PosterRenderCounters.backdropMeasureCalls++
+    val initial = text.firstOrNull { !it.isWhitespace() }?.uppercase()
+    val initialWidthPx = if (initial != null && initialTextSizePx > 0f) {
+        val measurePaint = android.graphics.Paint(paint).apply { textSize = initialTextSizePx }
+        measurePaint.measureText(initial)
+    } else {
+        0f
+    }
+    val slug = "NO.%02d".format(Math.floorMod(seed, 42) + 1)
+    return SonnetBackdropCache(
+        initial = initial,
+        initialWidthPx = initialWidthPx,
+        slug = slug
+    )
 }
 
 internal data class CinematicWord(val line: LyricLine, val glyphs: List<PosterTimedGlyph>,
@@ -312,12 +342,12 @@ internal fun schedulePosterBlockSegments(
         nonEmpty
     }
 
-    // Step 2: Extract monotonic authored anchors and merge zero-budget / overcrowded static groups.
+    // Step 2: Extract strictly advancing authored anchors and merge zero-budget / overcrowded runs.
     var lastAnchorStart = Long.MIN_VALUE
     val groups = step1Groups.mapTo(ArrayList(step1Groups.size)) { group ->
         val rawStart = group.mapNotNull { it.firstStartMs }.minOrNull()
         val rawEnd = group.mapNotNull { it.lastEndMs }.maxOrNull()
-        if (rawStart != null && rawStart >= lastAnchorStart) {
+        if (rawStart != null && rawStart > lastAnchorStart) {
             lastAnchorStart = rawStart
             MutableScheduledGroup(
                 blocks = group.toMutableList(),
@@ -346,20 +376,32 @@ internal fun schedulePosterBlockSegments(
             while (b + 1 < groups.size && groups[b + 1].anchorStart == null) {
                 b++
             }
-            val tLeft = if (a == 0) {
-                lineStartMs
-            } else {
-                val prev = groups[a - 1]
-                prev.authoredEnd?.coerceAtLeast(prev.anchorStart ?: lineStartMs)
-                    ?: (prev.anchorStart ?: lineStartMs)
-            }
             val tRight = if (b + 1 < groups.size) {
                 groups[b + 1].anchorStart ?: safeEndMs
             } else {
                 safeEndMs
             }
             val runCount = b - a + 1
-            if ((tRight - tLeft) < runCount * 120L) {
+            val tLeft: Long
+            val effectiveGroupCount: Int
+            if (a == 0) {
+                tLeft = lineStartMs
+                effectiveGroupCount = runCount
+            } else {
+                val prev = groups[a - 1]
+                val prevAnchor = prev.anchorStart ?: lineStartMs
+                val prevStart = if (a - 1 == 0) minOf(lineStartMs, prevAnchor) else prevAnchor
+                val prevEnd = prev.authoredEnd
+                if (prevEnd != null && prevEnd > prevStart && prevEnd < tRight) {
+                    tLeft = prevEnd
+                    effectiveGroupCount = runCount
+                } else {
+                    // prev spans together with a..b across [prevStart, tRight], so (a - 1)..b share this budget.
+                    tLeft = prevStart
+                    effectiveGroupCount = runCount + 1
+                }
+            }
+            if ((tRight - tLeft) < effectiveGroupCount * 120L) {
                 if (tRight <= tLeft) {
                     if (a > 0) {
                         groups[a - 1].blocks.addAll(groups[a].blocks)

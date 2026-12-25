@@ -3,7 +3,10 @@ package com.ella.music.ui.poster
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -154,6 +158,21 @@ internal fun PosterCinematicScene(
         animationSpec = tween(durationMillis = 220),
         label = "posterCinematicIllumination"
     )
+    val animatedOrbitFocusPos = remember { Animatable(focusSlotIndex.toFloat()) }
+    LaunchedEffect(style, focusSlotIndex) {
+        val target = focusSlotIndex.toFloat()
+        if (style != PosterLyricStyle.Orbit || abs(target - animatedOrbitFocusPos.value) > 4f) {
+            animatedOrbitFocusPos.snapTo(target)
+        } else {
+            animatedOrbitFocusPos.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
 
     val active = lyrics.getOrNull(safeFocusIndex)
     val grouping = if (style == PosterLyricStyle.Orbit) {
@@ -282,13 +301,13 @@ internal fun PosterCinematicScene(
         }
     }
 
-    val previousIndex = if (style != PosterLyricStyle.Orbit) {
-        queueState.previousOverlappingPrimaryIndex ?: queueIndices.getOrNull(focusSlotIndex - 1)
+    val overlappingPrevIndex = if (style != PosterLyricStyle.Orbit) {
+        queueState.previousOverlappingPrimaryIndex
     } else {
         null
     }
-    val previousWordLine = remember(lyrics, previousIndex, prevPaint, fauxWordTimingEnabled) {
-        val idx = previousIndex ?: return@remember null
+    val overlappingPrevWordLine = remember(lyrics, overlappingPrevIndex, prevPaint, fauxWordTimingEnabled) {
+        val idx = overlappingPrevIndex ?: return@remember null
         val line = lyrics.getOrNull(idx) ?: return@remember null
         buildPosterWordLine(
             line = line,
@@ -303,6 +322,21 @@ internal fun PosterCinematicScene(
             grouping = PosterWordGrouping.FLOW
         )
     }
+    val retainedOverlappingPrevHolder = remember(lyrics, style) {
+        object {
+            var value: PosterWordLine? = null
+        }
+    }
+    if (overlappingPrevWordLine != null) {
+        retainedOverlappingPrevHolder.value = overlappingPrevWordLine
+    }
+    val prevOverlapAlpha by animateFloatAsState(
+        targetValue = if (overlappingPrevIndex != null) 1f else 0f,
+        animationSpec = tween(durationMillis = 250),
+        label = "posterPreviousOverlapAlpha"
+    )
+    val previousWordLine = overlappingPrevWordLine
+        ?: if (prevOverlapAlpha > 0.001f) retainedOverlappingPrevHolder.value else null
     val fittedFallbackTitle = remember(fallbackTitle, paint, viewport.width) {
         fitPosterTextMeasured(
             text = fallbackTitle,
@@ -311,14 +345,17 @@ internal fun PosterCinematicScene(
             minFitScale = 0.25f
         )
     }
-    val fittedPreviousText = remember(previousWordLine, prevPaint, viewport.width) {
-        previousWordLine?.let {
-            fitPosterTextMeasured(
-                text = it.source.text,
-                paint = prevPaint,
-                maxWidthPx = viewport.width * 0.74f,
-                minFitScale = 1f
+    val sonnetSeed = active?.text?.hashCode() ?: fallbackTitle.hashCode()
+    val sonnetBackdropCache = remember(style, active?.text, sonnetSeed, paint, viewport.height) {
+        if (style == PosterLyricStyle.Sonnet && active != null && viewport.height > 0) {
+            prepareSonnetBackdropCache(
+                text = active.text,
+                seed = sonnetSeed,
+                paint = paint,
+                initialTextSizePx = viewport.height * 0.62f
             )
+        } else {
+            null
         }
     }
 
@@ -379,14 +416,12 @@ internal fun PosterCinematicScene(
                 native.restore()
             } else when (style) {
                 PosterLyricStyle.Orbit -> {
-                    val settle = smooth(((position.value - primaryWordLine.prepared.timeMs) / 650f).coerceIn(0f, 1f))
                     drawOrbitElliptical(
                         window = window,
                         focusSlotIndex = focusSlotIndex,
-                        active = primaryWordLine,
                         overlappingPrimaryIndices = queueState.overlappingPrimaryIndices,
                         position = position.value,
-                        settle = settle,
+                        animatedFocusOffset = animatedOrbitFocusPos.value,
                         paint = paint,
                         illumination = focusIllumination
                     )
@@ -417,6 +452,7 @@ internal fun PosterCinematicScene(
                     seed = seed,
                     particles = particles,
                     paint = paint,
+                    sonnetCache = sonnetBackdropCache,
                     illumination = focusIllumination
                 )
                 else -> {
@@ -456,75 +492,56 @@ internal fun PosterCinematicScene(
                 }
             }
 
-            if (style != PosterLyricStyle.Orbit && previousIndex != null && previousWordLine != null) {
-                val isOverlapping = previousIndex in queueState.overlappingPrimaryIndices
+            if (style != PosterLyricStyle.Orbit && previousWordLine != null && prevOverlapAlpha > 0.001f && previousWordLine.totalWidthPx > 0f) {
                 val maxPrevWidth = size.width * 0.74f
                 val prevBaselineY = size.height * 0.14f - previousWordLine.bodyAscentPx
-                if (isOverlapping && previousWordLine.totalWidthPx > 0f) {
-                    val prevFit = (maxPrevWidth / previousWordLine.totalWidthPx).coerceIn(0.75f, 1f)
-                    val prevViewport = maxPrevWidth / prevFit
-                    val prevCamX = posterHorizontalCameraOffset(
-                        line = previousWordLine,
-                        positionMs = position.value,
-                        viewportWidth = prevViewport,
-                        anchorAlignment = 0.5f
-                    )
-                    val prevOverflow = (previousWordLine.totalWidthPx - prevViewport).coerceAtLeast(0f)
-                    val prevStartX = -prevViewport / 2f + prevCamX
-                    val fadeCap = minOf(prevViewport * 0.10f, prevFontPx * 1.1f)
-                    val fadeLeft = if (prevOverflow > 0f && prevCamX < -1f) minOf(fadeCap, -prevCamX) else 0f
-                    val fadeRight = if (prevOverflow > 0f && prevOverflow + prevCamX > 1f) {
-                        minOf(fadeCap, prevOverflow + prevCamX)
-                    } else {
-                        0f
-                    }
-                    native.save()
-                    native.translate(size.width / 2f, prevBaselineY)
-                    if (prevFit < 1f) native.scale(prevFit, prevFit)
-                    drawHorizontalViewportWithEdgeFade(
-                        canvas = native,
-                        paint = prevPaint,
-                        viewportLeft = -prevViewport / 2f,
-                        viewportRight = prevViewport / 2f,
-                        viewportTop = previousWordLine.bodyAscentPx - prevFontPx * 0.2f,
-                        viewportBottom = previousWordLine.bodyDescentPx + prevFontPx * 0.2f,
-                        fadeLeftPx = fadeLeft,
-                        fadeRightPx = fadeRight
-                    ) {
-                        previousWordLine.blocks.forEachIndexed { idx, block ->
-                            drawPosterWordBlock(
-                                canvas = native,
-                                paint = prevPaint,
-                                block = block,
-                                x = prevStartX + previousWordLine.blockOffsetsX[idx],
-                                baselineY = 0f,
-                                positionMs = position.value,
-                                color = Color.White,
-                                unlit = 0.45f,
-                                opacity = 0.90f,
-                                glow = prevFontPx * 0.06f,
-                                drawAnnotations = false
-                            )
-                        }
-                    }
-                    native.restore()
-                } else if (fittedPreviousText != null) {
-                    prevPaint.clearShadowLayer()
-                    prevPaint.style = Paint.Style.FILL
-                    prevPaint.color = Color.White.copy(alpha = 0.54f).toArgb()
-                    native.save()
-                    native.translate(size.width / 2f, prevBaselineY)
-                    if (fittedPreviousText.scale < 1f) {
-                        native.scale(fittedPreviousText.scale, fittedPreviousText.scale)
-                    }
-                    native.drawText(
-                        fittedPreviousText.text,
-                        -fittedPreviousText.widthPx / 2f,
-                        0f,
-                        prevPaint
-                    )
-                    native.restore()
+                val prevFit = (maxPrevWidth / previousWordLine.totalWidthPx).coerceIn(0.75f, 1f)
+                val prevViewport = maxPrevWidth / prevFit
+                val prevCamX = posterHorizontalCameraOffset(
+                    line = previousWordLine,
+                    positionMs = position.value,
+                    viewportWidth = prevViewport,
+                    anchorAlignment = 0.5f
+                )
+                val prevOverflow = (previousWordLine.totalWidthPx - prevViewport).coerceAtLeast(0f)
+                val prevStartX = -prevViewport / 2f + prevCamX
+                val fadeCap = minOf(prevViewport * 0.10f, prevFontPx * 1.1f)
+                val fadeLeft = if (prevOverflow > 0f && prevCamX < -1f) minOf(fadeCap, -prevCamX) else 0f
+                val fadeRight = if (prevOverflow > 0f && prevOverflow + prevCamX > 1f) {
+                    minOf(fadeCap, prevOverflow + prevCamX)
+                } else {
+                    0f
                 }
+                native.save()
+                native.translate(size.width / 2f, prevBaselineY)
+                if (prevFit < 1f) native.scale(prevFit, prevFit)
+                drawHorizontalViewportWithEdgeFade(
+                    canvas = native,
+                    paint = prevPaint,
+                    viewportLeft = -prevViewport / 2f,
+                    viewportRight = prevViewport / 2f,
+                    viewportTop = previousWordLine.bodyAscentPx - prevFontPx * 0.2f,
+                    viewportBottom = previousWordLine.bodyDescentPx + prevFontPx * 0.2f,
+                    fadeLeftPx = fadeLeft,
+                    fadeRightPx = fadeRight
+                ) {
+                    previousWordLine.blocks.forEachIndexed { idx, block ->
+                        drawPosterWordBlock(
+                            canvas = native,
+                            paint = prevPaint,
+                            block = block,
+                            x = prevStartX + previousWordLine.blockOffsetsX[idx],
+                            baselineY = 0f,
+                            positionMs = position.value,
+                            color = Color.White,
+                            unlit = 0.45f,
+                            opacity = 0.90f * prevOverlapAlpha,
+                            glow = prevFontPx * 0.06f,
+                            drawAnnotations = false
+                        )
+                    }
+                }
+                native.restore()
             }
         }
 
@@ -693,7 +710,10 @@ internal data class PlacedOrbitSlot(
     val scale: Float,
     val alpha: Float,
     val depth: Float,
-    val rect: RectF
+    val viewportWidthPx: Float,
+    val effectiveScale: Float,
+    val rect: RectF,
+    val focusBlend: Float = 0f
 )
 
 internal fun layoutOrbitSlots(
@@ -704,7 +724,8 @@ internal fun layoutOrbitSlots(
     canvasHeight: Float,
     fontPx: Float,
     positionMs: Long,
-    settle: Float
+    settle: Float = 1f,
+    animatedFocusOffset: Float? = null
 ): List<PlacedOrbitSlot> {
     if (window.isEmpty() || canvasWidth <= 0f || canvasHeight <= 0f) return emptyList()
     val centerX = canvasWidth * 0.5f
@@ -713,11 +734,10 @@ internal fun layoutOrbitSlots(
     val ry = canvasHeight * 0.30f
     val tilt = -6f * PI.toFloat() / 180f
     val slotStep = 0.86f
+    val effectiveFocusSlot = animatedFocusOffset ?: (focusSlotIndex.toFloat() - (1f - settle))
     val activeWindowPos = window.indexOfFirst { it.slot.isFocus }.coerceAtLeast(0)
     val active = window[activeWindowPos].wordLine
-    val focusPos = activeWindowPos - (1f - settle)
     val baseline = -(active.bodyAscentPx + active.bodyDescentPx) / 2f
-    val lineProgress = active.prepared.bodySungFractionAt(positionMs)
 
     data class RawSlot(
         val input: OrbitSlotInput,
@@ -725,42 +745,53 @@ internal fun layoutOrbitSlots(
         val y: Float,
         val scale: Float,
         val alpha: Float,
-        val depth: Float
+        val depth: Float,
+        val focusBlend: Float
     )
 
-    val rawSlots = window.mapIndexedNotNull { winPos, entry ->
-        val theta = (winPos - focusPos) * slotStep - lineProgress * slotStep * 0.24f
+    val rawSlots = window.mapIndexedNotNull { _, entry ->
+        val slotDelta = entry.slot.slotIndex - effectiveFocusSlot
+        val theta = slotDelta * slotStep
         val depth = ((cos(theta) + 1f) * 0.5f).coerceIn(0f, 1f)
         val isCurrent = entry.slot.isFocus
         if (depth <= 0.08f && !isCurrent) return@mapIndexedNotNull null
+        val depthFade = if (isCurrent) 1f else smooth(((depth - 0.08f) / 0.14f).coerceIn(0f, 1f))
         val ex = sin(theta) * rx
         val ey = -cos(theta) * ry
         val x = centerX + ex * cos(tilt) - ey * sin(tilt)
         val y = centerY + ex * sin(tilt) + ey * cos(tilt) + ry * 0.50f
+        val focusBlend = smooth((1f - abs(slotDelta)).coerceIn(0f, 1f))
         val focusFactor = (1f - abs(theta) / (slotStep * 1.4f)).coerceIn(0f, 1f)
-        val scale = (0.42f + depth * 0.40f) * if (isCurrent) 1.22f else 1f
-        val alpha = if (isCurrent) 1f else (0.12f + depth * 0.52f) * (0.5f + focusFactor * 0.5f)
-        RawSlot(entry, x, y, scale, alpha.coerceIn(0f, 1f), depth)
+        val baseScale = 0.42f + depth * 0.40f
+        val scale = baseScale * (1f + 0.22f * focusBlend)
+        val bgAlpha = (0.12f + depth * 0.52f) * (0.5f + focusFactor * 0.5f) * depthFade
+        val alpha = bgAlpha + (1f - bgAlpha) * focusBlend
+        RawSlot(entry, x, y, scale, alpha.coerceIn(0f, 1f), depth, focusBlend)
     }
 
     val occupiedRects = ArrayList<RectF>(rawSlots.size)
     val placed = ArrayList<PlacedOrbitSlot>(rawSlots.size)
     val edgeMargin = canvasWidth * 0.04f
-    val maxFocusWidth = canvasWidth * 0.86f
+    val maxOnScreenW = (canvasWidth - edgeMargin * 2f).coerceAtLeast(1f)
+    val focusViewportW = minOf(canvasWidth * 0.86f, maxOnScreenW)
 
-    // 1. Focus slot: placed unconditionally and reserves its full visual bounds (including annotations & separate pronunciation).
+    // 1. Focus slot: placed unconditionally with its viewport strictly inside [edgeMargin, canvasWidth - edgeMargin].
     val focusRaw = rawSlots.firstOrNull { it.input.slot.isFocus }
     val focusY = focusRaw?.y ?: centerY
     if (focusRaw != null) {
         val wordLine = focusRaw.input.wordLine
-        val fitScale = (maxFocusWidth / (wordLine.totalWidthPx * focusRaw.scale).coerceAtLeast(1f))
+        val fitScale = (focusViewportW / (wordLine.totalWidthPx * focusRaw.scale).coerceAtLeast(1f))
             .coerceIn(0.80f, 1f)
         val effectiveScale = focusRaw.scale * fitScale
-        val visualBodyW = minOf(wordLine.totalWidthPx * effectiveScale, maxFocusWidth)
+        val visualBodyW = minOf(wordLine.totalWidthPx * effectiveScale, focusViewportW)
         val sepVisualW = wordLine.separatePronunciation?.let {
-            minOf(it.totalWidthPx * effectiveScale, maxFocusWidth)
+            minOf(it.totalWidthPx * effectiveScale, focusViewportW)
         } ?: 0f
         val visualW = maxOf(visualBodyW, sepVisualW)
+        val minFocusCenterX = edgeMargin + focusViewportW / 2f
+        val maxFocusCenterX = (canvasWidth - edgeMargin - focusViewportW / 2f).coerceAtLeast(minFocusCenterX)
+        val settledCenterX = focusRaw.x + (centerX - focusRaw.x) * focusRaw.focusBlend
+        val clampedFocusX = settledCenterX.coerceIn(minFocusCenterX, maxFocusCenterX)
         val topLocal = baseline + wordLine.bodyAscentPx - wordLine.maxTopAnnotationHeightPx
         var bottomLocal = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx
         wordLine.separatePronunciation?.let { sepPron ->
@@ -768,9 +799,9 @@ internal fun layoutOrbitSlots(
             bottomLocal = maxOf(bottomLocal, sepBottomLocal)
         }
         val focusRect = RectF(
-            focusRaw.x - visualW / 2f,
+            clampedFocusX - visualW / 2f,
             focusRaw.y + topLocal * effectiveScale,
-            focusRaw.x + visualW / 2f,
+            clampedFocusX + visualW / 2f,
             focusRaw.y + bottomLocal * effectiveScale
         )
         val padX = fontPx * 0.25f
@@ -785,12 +816,15 @@ internal fun layoutOrbitSlots(
             slot = focusRaw.input.slot,
             wordLine = wordLine,
             fittedText = focusRaw.input.fittedText,
-            x = focusRaw.x,
+            x = clampedFocusX,
             y = focusRaw.y,
             scale = focusRaw.scale,
             alpha = focusRaw.alpha,
             depth = focusRaw.depth,
-            rect = focusRect
+            viewportWidthPx = focusViewportW,
+            effectiveScale = effectiveScale,
+            rect = focusRect,
+            focusBlend = focusRaw.focusBlend
         )
     }
 
@@ -799,20 +833,31 @@ internal fun layoutOrbitSlots(
         val wordLine = entry.wordLine
         val isOverlappingPrimary = entry.slot.displayLineIndex in overlappingPrimaryIndices &&
             wordLine.totalWidthPx > 0f
-        val drawScale = if (isOverlappingPrimary) {
-            val availableHalf = minOf(raw.x - edgeMargin, canvasWidth - edgeMargin - raw.x)
-                .coerceAtLeast(fontPx * 1.8f)
-            val maxBgVisualWidth = minOf(canvasWidth * 0.42f, availableHalf * 2f)
-            val maxLocalBgWidth = maxBgVisualWidth / raw.scale.coerceAtLeast(0.1f)
-            val overlapFit = (maxLocalBgWidth / wordLine.totalWidthPx).coerceIn(0.65f, 1f)
-            overlapFit * raw.scale
+        val isLeavingFocus = !isOverlappingPrimary && raw.focusBlend > 0.05f && wordLine.totalWidthPx > 0f
+        val overlapViewportW = minOf(maxOnScreenW, canvasWidth * 0.78f)
+        val drawScale: Float
+        val visualW: Float
+        val slotViewportW: Float
+        val targetX: Float
+        if (isOverlappingPrimary) {
+            val overlapFit = (overlapViewportW / (wordLine.totalWidthPx * raw.scale).coerceAtLeast(1f))
+                .coerceIn(0.75f, 1f)
+            drawScale = overlapFit * raw.scale
+            visualW = minOf(wordLine.totalWidthPx * drawScale, overlapViewportW)
+            slotViewportW = overlapViewportW
+            targetX = raw.x
+        } else if (isLeavingFocus) {
+            val leavingFit = (focusViewportW / (wordLine.totalWidthPx * raw.scale).coerceAtLeast(1f))
+                .coerceIn(0.80f, 1f)
+            drawScale = raw.scale * leavingFit
+            visualW = minOf(wordLine.totalWidthPx * drawScale, focusViewportW)
+            slotViewportW = focusViewportW
+            targetX = raw.x + (centerX - raw.x) * raw.focusBlend
         } else {
-            entry.fittedText.scale * raw.scale
-        }
-        val visualW = if (isOverlappingPrimary) {
-            wordLine.totalWidthPx * drawScale
-        } else {
-            entry.fittedText.widthPx * drawScale
+            drawScale = entry.fittedText.scale * raw.scale
+            visualW = minOf(entry.fittedText.widthPx * drawScale, maxOnScreenW)
+            slotViewportW = visualW
+            targetX = raw.x
         }
         val topOffset = (baseline + wordLine.bodyAscentPx) * drawScale
         val bottomOffset = (baseline + wordLine.bodyDescentPx) * drawScale
@@ -820,7 +865,7 @@ internal fun layoutOrbitSlots(
         val halfH = ((bottomOffset - topOffset) / 2f).coerceAtLeast(1f)
         val minX = edgeMargin + halfW
         val maxX = (canvasWidth - edgeMargin - halfW).coerceAtLeast(minX)
-        val clampedX = raw.x.coerceIn(minX, maxX)
+        val clampedX = targetX.coerceIn(minX, maxX)
         val safeTop = canvasHeight * 0.10f + halfH
         val safeBottom = canvasHeight * 0.84f - halfH
         if (safeTop > safeBottom) return
@@ -885,7 +930,10 @@ internal fun layoutOrbitSlots(
                 scale = raw.scale,
                 alpha = raw.alpha,
                 depth = raw.depth,
-                rect = visualRect
+                viewportWidthPx = slotViewportW,
+                effectiveScale = drawScale,
+                rect = visualRect,
+                focusBlend = raw.focusBlend
             )
         }
     }
@@ -911,17 +959,14 @@ internal fun layoutOrbitSlots(
 private fun DrawScope.drawOrbitElliptical(
     window: List<OrbitSlotInput>,
     focusSlotIndex: Int,
-    active: PosterWordLine,
     overlappingPrimaryIndices: Set<Int>,
     position: Long,
-    settle: Float,
+    animatedFocusOffset: Float,
     paint: Paint,
     illumination: Float = 1f
 ) {
     val canvas = drawContext.canvas.nativeCanvas
     val fontPx = paint.textSize
-    val baseline = -(active.bodyAscentPx + active.bodyDescentPx) / 2f
-    val maxFocusWidth = size.width * 0.86f
     val slots = layoutOrbitSlots(
         window = window,
         focusSlotIndex = focusSlotIndex,
@@ -930,16 +975,15 @@ private fun DrawScope.drawOrbitElliptical(
         canvasHeight = size.height,
         fontPx = fontPx,
         positionMs = position,
-        settle = settle
+        animatedFocusOffset = animatedFocusOffset
     )
 
     slots.forEach { slotEntry ->
         val wordLine = slotEntry.wordLine
+        val baseline = -(wordLine.bodyAscentPx + wordLine.bodyDescentPx) / 2f
         if (slotEntry.slot.isFocus) {
-            val fitScale = (maxFocusWidth / (wordLine.totalWidthPx * slotEntry.scale).coerceAtLeast(1f))
-                .coerceIn(0.80f, 1f)
-            val effectiveScale = slotEntry.scale * fitScale
-            val localViewportWidth = (maxFocusWidth / effectiveScale.coerceAtLeast(0.1f)).coerceAtLeast(1f)
+            val effectiveScale = slotEntry.effectiveScale
+            val localViewportWidth = (slotEntry.viewportWidthPx / effectiveScale.coerceAtLeast(0.1f)).coerceAtLeast(1f)
             val cameraX = posterHorizontalCameraOffset(
                 line = wordLine,
                 positionMs = position,
@@ -957,7 +1001,7 @@ private fun DrawScope.drawOrbitElliptical(
             }
             val clipTop = baseline + wordLine.bodyAscentPx - wordLine.maxTopAnnotationHeightPx - fontPx * 0.25f
             val clipBottom = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx + fontPx * 0.25f
-            val focusOpacity = posterEffectiveOpacity(1f, illumination)
+            val focusOpacity = posterEffectiveOpacity(slotEntry.alpha, illumination)
             val focusGlow = posterEffectiveGlow(fontPx * 0.10f, illumination)
 
             canvas.save()
@@ -1010,40 +1054,65 @@ private fun DrawScope.drawOrbitElliptical(
             }
             canvas.restore()
         } else {
-            val edgeMargin = size.width * 0.04f
-            val availableHalf = minOf(slotEntry.x - edgeMargin, size.width - edgeMargin - slotEntry.x)
-                .coerceAtLeast(fontPx * 1.8f)
-            val maxBgVisualWidth = minOf(size.width * 0.42f, availableHalf * 2f)
-            val maxLocalBgWidth = maxBgVisualWidth / slotEntry.scale.coerceAtLeast(0.1f)
             val isOverlappingPrimary = slotEntry.slot.displayLineIndex in overlappingPrimaryIndices
+            val isLeavingFocus = !isOverlappingPrimary && slotEntry.focusBlend > 0.05f
+            if ((isOverlappingPrimary || isLeavingFocus) && wordLine.totalWidthPx > 0f) {
+                val effectiveAlpha = if (isOverlappingPrimary) maxOf(slotEntry.alpha, 0.86f) else slotEntry.alpha
+                val effectiveScale = slotEntry.effectiveScale
+                val localViewportWidth = (slotEntry.viewportWidthPx / effectiveScale.coerceAtLeast(0.1f)).coerceAtLeast(1f)
+                val cameraX = posterHorizontalCameraOffset(
+                    line = wordLine,
+                    positionMs = position,
+                    viewportWidth = localViewportWidth,
+                    anchorAlignment = 0.5f
+                )
+                val overflow = (wordLine.totalWidthPx - localViewportWidth).coerceAtLeast(0f)
+                val drawStartX = -localViewportWidth / 2f + cameraX
+                val maxFade = minOf(localViewportWidth * 0.12f, fontPx * 1.1f)
+                val fadeLeft = if (overflow > 0f && cameraX < -1f) minOf(maxFade, -cameraX) else 0f
+                val fadeRight = if (overflow > 0f && overflow + cameraX > 1f) {
+                    minOf(maxFade, overflow + cameraX)
+                } else {
+                    0f
+                }
+                val clipTop = baseline + wordLine.bodyAscentPx - fontPx * 0.2f
+                val clipBottom = baseline + wordLine.bodyDescentPx + fontPx * 0.2f
+                val glowPx = if (isOverlappingPrimary) fontPx * 0.06f else fontPx * 0.10f * slotEntry.focusBlend
 
-            canvas.save()
-            canvas.translate(slotEntry.x, slotEntry.y)
-            canvas.scale(slotEntry.scale, slotEntry.scale)
-
-            if (isOverlappingPrimary && wordLine.totalWidthPx > 0f) {
-                val effectiveAlpha = maxOf(slotEntry.alpha, 0.86f)
-                val overlapFit = (maxLocalBgWidth / wordLine.totalWidthPx).coerceIn(0.65f, 1f)
                 canvas.save()
-                if (overlapFit < 1f) canvas.scale(overlapFit, overlapFit)
-                val startX = -wordLine.totalWidthPx / 2f
-                wordLine.blocks.forEachIndexed { idx, block ->
-                    drawPosterWordBlock(
-                        canvas = canvas,
-                        paint = paint,
-                        block = block,
-                        x = startX + wordLine.blockOffsetsX[idx],
-                        baselineY = baseline,
-                        positionMs = position,
-                        color = Color.White,
-                        unlit = 0.42f,
-                        opacity = effectiveAlpha,
-                        glow = fontPx * 0.06f,
-                        drawAnnotations = false
-                    )
+                canvas.translate(slotEntry.x, slotEntry.y)
+                canvas.scale(effectiveScale, effectiveScale)
+                drawHorizontalViewportWithEdgeFade(
+                    canvas = canvas,
+                    paint = paint,
+                    viewportLeft = -localViewportWidth / 2f,
+                    viewportRight = localViewportWidth / 2f,
+                    viewportTop = clipTop,
+                    viewportBottom = clipBottom,
+                    fadeLeftPx = fadeLeft,
+                    fadeRightPx = fadeRight
+                ) {
+                    wordLine.blocks.forEachIndexed { idx, block ->
+                        drawPosterWordBlock(
+                            canvas = canvas,
+                            paint = paint,
+                            block = block,
+                            x = drawStartX + wordLine.blockOffsetsX[idx],
+                            baselineY = baseline,
+                            positionMs = position,
+                            color = Color.White,
+                            unlit = 0.42f,
+                            opacity = effectiveAlpha,
+                            glow = glowPx,
+                            drawAnnotations = false
+                        )
+                    }
                 }
                 canvas.restore()
             } else {
+                canvas.save()
+                canvas.translate(slotEntry.x, slotEntry.y)
+                canvas.scale(slotEntry.scale, slotEntry.scale)
                 paint.clearShadowLayer()
                 paint.style = Paint.Style.FILL
                 paint.color = Color.White.copy(alpha = slotEntry.alpha).toArgb()
@@ -1058,8 +1127,8 @@ private fun DrawScope.drawOrbitElliptical(
                     paint
                 )
                 canvas.restore()
+                canvas.restore()
             }
-            canvas.restore()
         }
     }
 }
@@ -1529,10 +1598,14 @@ internal fun DrawScope.drawSonnetComposition(
     particles: List<Triple<Float, Float, Float>>,
     paint: Paint,
     drawBackdrop: Boolean = true,
+    sonnetCache: SonnetBackdropCache? = null,
     illumination: Float = 1f
 ) {
     val w = size.width; val h = size.height
-    if (drawBackdrop) sonnetBackdrop(seed, seconds, particles, paint, active.source.text)
+    if (drawBackdrop) {
+        val cache = sonnetCache ?: prepareSonnetBackdropCache(active.source.text, seed, paint, h * 0.62f)
+        sonnetBackdrop(seed, seconds, particles, paint, cache)
+    }
     val canvas = drawContext.canvas.nativeCanvas
     val fontPx = paint.textSize
     val lineElapsed = ((position - active.prepared.timeMs) / 1000f).coerceAtLeast(0f)
@@ -1582,7 +1655,7 @@ internal fun DrawScope.sonnetBackdrop(
     seconds: Float,
     particles: List<Triple<Float, Float, Float>>,
     paint: Paint,
-    text: String
+    cache: SonnetBackdropCache
 ) {
     val w = size.width; val h = size.height
     val random = Random(seed)
@@ -1600,7 +1673,7 @@ internal fun DrawScope.sonnetBackdrop(
         drawLine(rule, corner, corner + Offset(sx * h * 0.028f, 0f), 1.2f)
         drawLine(rule, corner, corner + Offset(0f, sy * h * 0.028f), 1.2f)
     }
-    val initial = text.firstOrNull { !it.isWhitespace() }?.uppercase() ?: return
+    val initial = cache.initial ?: return
     val canvas = drawContext.canvas.nativeCanvas
     val original = paint.textSize
     paint.clearShadowLayer(); paint.style = Paint.Style.STROKE
@@ -1609,13 +1682,12 @@ internal fun DrawScope.sonnetBackdrop(
     canvas.save()
     canvas.translate(w * (0.72f + sin(seconds * 0.07f) * 0.015f), h * 0.62f)
     canvas.rotate(-6f + sin(seconds * 0.11f) * 2f)
-    canvas.drawText(initial, -paint.measureText(initial) / 2f, 0f, paint)
+    canvas.drawText(initial, -cache.initialWidthPx / 2f, 0f, paint)
     canvas.restore()
     paint.textSize = original; paint.style = Paint.Style.FILL
     paint.textSize = original * 0.24f; paint.color = Color.White.copy(alpha = 0.5f).toArgb()
-    val slug = "NO.%02d".format(Math.floorMod(seed, 42) + 1)
     canvas.save(); canvas.translate(fx + h * 0.012f, fy + fh * 0.6f); canvas.rotate(-90f)
-    canvas.drawText(slug, 0f, 0f, paint); canvas.restore()
+    canvas.drawText(cache.slug, 0f, 0f, paint); canvas.restore()
     repeat(5) { i ->
         val y = fy + fh * (0.12f + i * 0.19f)
         drawLine(rule.copy(alpha = 0.24f), Offset(fx, y), Offset(fx + h * (0.018f + random.nextFloat() * 0.03f), y), 1f)

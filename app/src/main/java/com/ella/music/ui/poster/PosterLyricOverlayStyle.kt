@@ -171,6 +171,18 @@ internal fun PosterLyricOverlayLine(
         Random(615).let { r -> List(100) { Triple(r.nextFloat(), r.nextFloat(), r.nextFloat()) } }
     }
     val text = line.text
+    val sonnetBackdropCache = remember(style, showBackdrop, text, seed, paint, viewport.height) {
+        if (style == PosterOverlayStyle.Sonnet && showBackdrop && viewport.height > 0) {
+            prepareSonnetBackdropCache(
+                text = text,
+                seed = seed,
+                paint = paint,
+                initialTextSizePx = viewport.height * 0.9f
+            )
+        } else {
+            null
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -210,7 +222,9 @@ internal fun PosterLyricOverlayLine(
                     )
                 }
                 PosterOverlayStyle.Sonnet -> {
-                    if (showBackdrop) overlaySonnetBackdrop(seed, seconds, particles, paint, text)
+                    if (showBackdrop && sonnetBackdropCache != null) {
+                        overlaySonnetBackdrop(seed, seconds, particles, paint, sonnetBackdropCache)
+                    }
                     drawSonnetComposition(
                         active = active,
                         pages = collagePages,
@@ -336,14 +350,14 @@ private fun DrawScope.overlaySonnetBackdrop(
     seconds: Float,
     particles: List<Triple<Float, Float, Float>>,
     paint: Paint,
-    text: String
+    cache: SonnetBackdropCache
 ) {
     val w = size.width; val h = size.height
     val canvas = drawContext.canvas.nativeCanvas
     val rule = Color.White.copy(alpha = 0.22f)
     val fx = w * 0.03f; val fy = h * 0.06f; val fw = w * 0.94f; val fh = h * 0.88f
     drawRect(rule, Offset(fx, fy), Size(fw, fh), style = Stroke(0.9f))
-    val initial = text.firstOrNull { !it.isWhitespace() }?.uppercase()
+    val initial = cache.initial
     if (initial != null) {
         val original = paint.textSize
         paint.clearShadowLayer(); paint.style = Paint.Style.STROKE
@@ -352,7 +366,7 @@ private fun DrawScope.overlaySonnetBackdrop(
         canvas.save()
         canvas.translate(w * (0.78f + sin(seconds * 0.07f) * 0.015f), h * 0.72f)
         canvas.rotate(-6f + sin(seconds * 0.11f) * 2f)
-        canvas.drawText(initial, -paint.measureText(initial) / 2f, 0f, paint)
+        canvas.drawText(initial, -cache.initialWidthPx / 2f, 0f, paint)
         canvas.restore()
         paint.textSize = original; paint.style = Paint.Style.FILL
     }
