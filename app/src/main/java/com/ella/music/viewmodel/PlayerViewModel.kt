@@ -15,6 +15,7 @@ import com.ella.music.data.lastfm.ListeningHistorySource
 import com.ella.music.data.PlaylistStore
 import com.ella.music.data.PlaybackStatsStore
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.isHttpAudioSource
 import com.ella.music.ui.player.interludes
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.PreparedPlaybackLyrics
@@ -1061,6 +1062,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _currentLyricIndex.value = -1
                     lastCompactLyricIndex = -1
                     lastCompactVocalRole = CompactVocalRole.PRIMARY
+                    resetPerSongLyricFormatState()
                     PlaybackWidgetUpdater.clearLyrics(getApplication<Application>())
                     clearExternalLyrics(clearLyricon = true, clearSuperLyricSong = true)
                     return@collectLatest
@@ -1116,6 +1118,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     updateCurrentLyricIndex()
                     return@collectLatest
                 }
+                // The TTML/LRC pin and its format availability describe one song's files only.
+                // Reset them on a song change so the lyric menu cannot keep showing the previous
+                // song's format switch or force its pinned format onto this song; the probe for
+                // the new song runs after its lyrics are committed.
+                if (loadedLyricSongKey != loadedKey) resetPerSongLyricFormatState()
                 val requestVersion = lyricLoadVersion.incrementAndGet()
                 suppressLeadingZeroLyric = true
                 _lyricsLoading.value = true
@@ -1150,6 +1157,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 loadedLyricSongKey = loadedKey
                 setLoadedLyrics(activeSong, loadedLyrics, notifyExternal = false)
                 _lyricsLoading.value = false
+                // Format availability only drives the lyric menu's TTML/LRC switch, so it is
+                // probed after the lyrics are on screen rather than in front of the first load
+                // (#866). This also replaces whatever the previous song left in the menu.
+                if (activeSong.canProbeLyricFormatsInBackground()) {
+                    refreshLyricFormatAvailability(activeSong, requestVersion)
+                }
                 // Artwork is a notification nicety; it must never pin the lyric page in a
                 // loading state, so it gets a bounded fetch after lyrics are committed.
                 val notificationArtwork = try {
@@ -2436,6 +2449,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         refreshLyricFormatAvailability(song, requestVersion)
     }
+
+    /** Drops the per-song TTML/LRC pin and probe result when the lyric owner changes. */
+    private fun resetPerSongLyricFormatState() {
+        lyricFormatAvailabilityJob?.cancel()
+        lyricFormatAvailabilityJob = null
+        _preferTtmlLyrics.value = null
+        _lyricFormatAvailability.value = MusicRepository.LyricFormatAvailability()
+    }
+
+    /**
+     * Only file-backed local songs get the automatic post-change format probe. WebDAV/SMB/FTP
+     * sidecars and HTTP metadata headers are resolved over the network, and probing them on every
+     * track change would issue background requests the lyric menu did not need. Those sources
+     * still refresh availability on an explicit reload (e.g. metadata hydration or a settings
+     * change), which already probed them before #866.
+     */
+    private fun Song.canProbeLyricFormatsInBackground(): Boolean =
+        (onlineSource.isBlank() || onlineSource == SettingsManager.LIBRARY_SOURCE_LOCAL) &&
+            !isFileLibraryRemoteSong() && !path.isHttpAudioSource()
 
     /**
      * The TTML/LRC switch in the lyric menu is the only consumer of format availability, so the

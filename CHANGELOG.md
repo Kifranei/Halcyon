@@ -10,8 +10,8 @@
 - Lyric posters: Clock and cinematic themes center ruby above the corresponding word and scale long readings to fit.
 - 歌词（#863 后续）：主歌词滚动和逐字扫光跟随同一播放时钟，修复快速点按回跳、迷你播放条滚动时渐变消失及重叠伴唱选错行。支持按时间高亮注音和音译。
 - Lyrics (follow-up to #863): Scrolling and word highlighting now share the playback clock. Fixed jumps after rapid seeks, missing gradients in scrolling mini-player lyrics and incorrect selection of overlapping backing vocals. Timed ruby and transliterations now highlight during playback.
-- 歌词加载（#866）：歌词页的整屏加载指示器延迟约 0.25 秒显示，缓存歌词直接呈现、不再闪现转圈；TTML/LRC 格式探测移到歌词上屏之后，不再挡在首次加载前面；首次加载超过 400 毫秒时会在应用日志中记录耗时与歌词来源模式，便于定位冷启动慢加载。
-- Lyrics loading (#866): The lyric page's centered loading indicator now waits about 0.25 s before appearing, so cached lyrics render immediately without a spinner flash. TTML/LRC format availability is probed after the lyrics are on screen instead of in front of the first load, and loads slower than 400 ms record their duration and source mode in the app log to trace cold-start latency.
+- 歌词加载（#866）：歌词页的整屏加载指示器延迟约 0.25 秒显示，缓存歌词直接呈现、不再闪现转圈；TTML/LRC 格式探测移到歌词上屏之后，不再挡在首次加载前面；切歌时重置上一首的 TTML/LRC 格式选择与格式可用性，并在提交歌词后按新歌重新探测本地歌曲，歌词菜单不再残留上一首的格式开关；首次加载超过 400 毫秒时会在应用日志中记录耗时与歌词来源模式，便于定位冷启动慢加载。
+- Lyrics loading (#866): The lyric page's centered loading indicator now waits about 0.25 s before appearing, so cached lyrics render immediately without a spinner flash. TTML/LRC format availability is probed after the lyrics are on screen instead of in front of the first load, and is now refreshed for the new song after its lyrics commit, with the previous song's pinned format and availability reset on every song change so the lyric menu no longer keeps showing a stale format switch. Loads slower than 400 ms record their duration and source mode in the app log to trace cold-start latency.
 
 # 1.3.2-beta1
 
