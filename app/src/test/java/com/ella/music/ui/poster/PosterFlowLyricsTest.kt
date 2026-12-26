@@ -24,7 +24,6 @@ import com.ella.music.ui.poster.lyric.scenes.computePosterFlowLineProgress
 import com.ella.music.ui.poster.lyric.scenes.computePosterFlowRowTops
 import com.ella.music.ui.poster.lyric.scenes.computePosterFlowScrollTargetY
 import com.ella.music.ui.poster.lyric.scenes.computePosterFlowVisibleRowRects
-import com.ella.music.ui.poster.lyric.scenes.resolvePosterFlowStablePrimarySp
 import com.ella.music.ui.poster.lyric.scenes.resolvePosterFlowTextSizes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -127,15 +126,19 @@ class PosterFlowLyricsTest {
             val widthDp = widthPx / density
             val heightDp = heightPx / density
             for (fontScale in fontScales) {
-                val sizes = resolvePosterFlowTextSizes(viewportHeightDp = heightDp, fontScale = fontScale)
-                val stableSp = resolvePosterFlowStablePrimarySp(viewportWidthDp = widthDp, textSizes = sizes)
-                assertTrue(
-                    "$label scale=$fontScale: stablePrimarySp ($stableSp) must never exceed basePrimarySp (${sizes.basePrimarySp})",
-                    stableSp <= sizes.basePrimarySp + 0.001f
+                val sizes = resolvePosterFlowTextSizes(
+                    viewportHeightDp = heightDp,
+                    fontScale = fontScale,
+                    viewportWidthDp = widthDp
                 )
                 assertTrue(
-                    "$label scale=$fontScale: stablePrimarySp ($stableSp) must be >= baseNeighbourSp * 1.15f",
-                    stableSp >= sizes.baseNeighbourSp * 1.15f - 0.001f
+                    "$label scale=$fontScale: baseNeighbourSp (${sizes.baseNeighbourSp}) must be <= basePrimarySp * 0.50f (${sizes.basePrimarySp * 0.50f})",
+                    sizes.baseNeighbourSp <= sizes.basePrimarySp * 0.50f + 0.001f
+                )
+                assertEquals(
+                    sizes.baseNeighbourSp * fontScale,
+                    sizes.backgroundTextSizeSp,
+                    0.001f
                 )
 
                 // Simulate dual overlapping primary rows (tall primary #1 followed by primary #2)

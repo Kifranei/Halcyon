@@ -88,6 +88,16 @@ private val ORBIT_STAGE_INSETS = PosterStageInsets(
 private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
     start + (stop - start) * fraction
 
+/**
+ * Smoothly blends unsung glyph opacity from `1f` at orbit handoff (`focusWeight -> 0f`) down to
+ * upstream's `0.45f` at full focus (`focusWeight == 1f`) so crossing the plain-orbit threshold
+ * never causes an abrupt single-frame brightness drop.
+ */
+internal fun computeOrbitSlotUnlit(focusWeight: Float): Float {
+    val w = focusWeight.coerceIn(0f, 1f)
+    return 1f + (0.45f - 1f) * w
+}
+
 internal fun computeOrbitRadii(canvasWidth: Float, canvasHeight: Float): Pair<Float, Float> {
     val rx = canvasWidth * 0.42f
     val ry = minOf(canvasHeight * 0.30f, rx * 0.42f)
@@ -424,7 +434,7 @@ internal fun OrbitLyricScene(
                         val clipBottom = baseline + wordLine.bodyDescentPx +
                             wordLine.maxBottomAnnotationHeightPx * placement.focusWeight + fontPx * 0.25f
                         val glowPx = posterEffectiveGlow(fontPx * 0.10f * placement.focusWeight, illumination)
-                        val unlit = 0.42f + 0.03f * placement.focusWeight
+                        val unlit = computeOrbitSlotUnlit(placement.focusWeight)
 
                         native.save()
                         native.translate(placement.x, placement.y)

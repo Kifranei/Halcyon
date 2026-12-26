@@ -112,6 +112,15 @@ private class ClockCameraHolder {
     var currentWorldCameraX: Float = 0f
 }
 
+internal data class ClockCompanionDrawState(
+    val outgoingWordLine: PosterWordLine?,
+    val outgoingTranslation: String?,
+    val outgoingAlpha: Float,
+    val incomingWordLine: PosterWordLine?,
+    val incomingTranslation: String?,
+    val incomingAlpha: Float
+)
+
 internal class ClockCompanionRetainedHolder {
     var currentFocusIndex: Int = Int.MIN_VALUE
     var currentWordLine: PosterWordLine? = null
@@ -161,6 +170,55 @@ internal class ClockCompanionRetainedHolder {
         outgoingTranslation = null
         outgoingStartAlpha = 0f
     }
+
+    /**
+     * Resolves what outgoing and incoming companion rows should draw on the current frame.
+     * On the very first draw frame after [safeFocusIndex] changes (before `LaunchedEffect` runs
+     * [onFocusChanged] and snaps crossfade progress back to `0f`), holds incoming alpha at `0f`
+     * and continues showing the previous visible line so the new line never flashes for a frame
+     * before snapping back to the outgoing line.
+     */
+    fun resolveDrawState(
+        safeFocusIndex: Int,
+        focusWordLine: PosterWordLine?,
+        focusTranslation: String?,
+        companionAlpha: Float,
+        crossfadeProgress: Float
+    ): ClockCompanionDrawState {
+        val clampedCompanion = companionAlpha.coerceIn(0f, 1f)
+        if (currentFocusIndex != safeFocusIndex) {
+            val keepOutgoing = currentFocusIndex >= 0 && currentWordLine != null && clampedCompanion > 0.01f
+            return ClockCompanionDrawState(
+                outgoingWordLine = if (keepOutgoing) currentWordLine else null,
+                outgoingTranslation = if (keepOutgoing) currentTranslation else null,
+                outgoingAlpha = if (keepOutgoing) clampedCompanion else 0f,
+                incomingWordLine = null,
+                incomingTranslation = null,
+                incomingAlpha = 0f
+            )
+        }
+        val progress = crossfadeProgress.coerceIn(0f, 1f)
+        val hasOutgoing = outgoingWordLine != null && progress < 0.999f && outgoingStartAlpha > 0.001f
+        val hasIncoming = safeFocusIndex >= 0 && focusWordLine != null && clampedCompanion * progress > 0.001f
+        return ClockCompanionDrawState(
+            outgoingWordLine = if (hasOutgoing) outgoingWordLine else null,
+            outgoingTranslation = if (hasOutgoing) outgoingTranslation else null,
+            outgoingAlpha = if (hasOutgoing) outgoingStartAlpha * (1f - progress) else 0f,
+            incomingWordLine = if (hasIncoming) focusWordLine else null,
+            incomingTranslation = if (hasIncoming) focusTranslation else null,
+            incomingAlpha = if (hasIncoming) clampedCompanion * progress else 0f
+        )
+    }
+}
+
+/**
+ * Smoothly blends unsung glyph opacity from `1f` at rim handoff (`focusWeight -> 0f`) down to
+ * upstream's `0.38f` at full focus (`focusWeight == 1f`) so crossing the plain-rim threshold
+ * never causes an abrupt single-frame brightness drop.
+ */
+internal fun computeClockSlotUnlit(focusWeight: Float): Float {
+    val w = focusWeight.coerceIn(0f, 1f)
+    return 1f + (0.38f - 1f) * w
 }
 
 private fun computeClockFocusMetrics(
@@ -685,7 +743,7 @@ internal fun ClockLyricScene(
                         native.restore()
                     } else if (spec.localViewportRight > spec.localViewportLeft) {
                         val blockColor = lerp(tint, Color.White, spec.focusWeight)
-                        val unlit = if (spec.focusWeight > 0.5f) 0.38f else 0.42f
+                        val unlit = computeClockSlotUnlit(spec.focusWeight)
                         val clipTop = baseline + wordLine.bodyAscentPx -
                             wordLine.maxTopAnnotationHeightPx * spec.focusWeight - fontPx * 0.25f
                         val clipBottom = baseline + wordLine.bodyDescentPx +
@@ -747,9 +805,15 @@ internal fun ClockLyricScene(
                     return centerX to metrics.focusFitScale
                 }
 
-                val progress = companionCrossfade.value.coerceIn(0f, 1f)
-                val outgoingWordLine = companionHolder.outgoingWordLine
-                if (outgoingWordLine != null && progress < 0.999f && companionHolder.outgoingStartAlpha > 0.001f) {
+                val companionDraw = companionHolder.resolveDrawState(
+                    safeFocusIndex = safeFocusIndex,
+                    focusWordLine = focusCompanionWordLine,
+                    focusTranslation = focusTranslation,
+                    companionAlpha = companionAlpha,
+                    crossfadeProgress = companionCrossfade.value
+                )
+                val outgoingWordLine = companionDraw.outgoingWordLine
+                if (outgoingWordLine != null && companionDraw.outgoingAlpha > 0.001f) {
                     val outBaseline = -(outgoingWordLine.bodyAscentPx + outgoingWordLine.bodyDescentPx) * 0.5f
                     val outBottomLocal = outBaseline + outgoingWordLine.bodyDescentPx +
                         outgoingWordLine.maxBottomAnnotationHeightPx
@@ -766,22 +830,23 @@ internal fun ClockLyricScene(
                         paint = paint,
                         auxPaint = auxPaint,
                         wordLine = outgoingWordLine,
-                        translation = companionHolder.outgoingTranslation,
+                        translation = companionDraw.outgoingTranslation,
                         layout = outLayout,
                         positionMs = positionMs,
                         fontPx = fontPx,
                         focusScale = outFit,
                         tint = tint,
-                        companionAlpha = companionHolder.outgoingStartAlpha * (1f - progress),
+                        companionAlpha = companionDraw.outgoingAlpha,
                         translationFitCache = translationFitCache
                     )
                 }
 
-                if (safeFocusIndex >= 0 && focusCompanionWordLine != null) {
-                    val focusBaseline = -(focusCompanionWordLine.bodyAscentPx + focusCompanionWordLine.bodyDescentPx) * 0.5f
-                    val focusBodyBottomLocal = focusBaseline + focusCompanionWordLine.bodyDescentPx +
-                        focusCompanionWordLine.maxBottomAnnotationHeightPx
-                    val (focusCenterScreenX, targetFocusFit) = focusCenterScreenXFor(focusCompanionWordLine)
+                val incomingWordLine = companionDraw.incomingWordLine
+                if (incomingWordLine != null && companionDraw.incomingAlpha > 0.001f) {
+                    val focusBaseline = -(incomingWordLine.bodyAscentPx + incomingWordLine.bodyDescentPx) * 0.5f
+                    val focusBodyBottomLocal = focusBaseline + incomingWordLine.bodyDescentPx +
+                        incomingWordLine.maxBottomAnnotationHeightPx
+                    val (focusCenterScreenX, targetFocusFit) = focusCenterScreenXFor(incomingWordLine)
                     val companionLayout = computeClockCompanionHudLayout(
                         focusCenterScreenX = focusCenterScreenX,
                         wheelCenterY = wheel.y,
@@ -793,14 +858,14 @@ internal fun ClockLyricScene(
                     drawClockScreenCompanionHud(
                         paint = paint,
                         auxPaint = auxPaint,
-                        wordLine = focusCompanionWordLine,
-                        translation = focusTranslation,
+                        wordLine = incomingWordLine,
+                        translation = companionDraw.incomingTranslation,
                         layout = companionLayout,
                         positionMs = positionMs,
                         fontPx = fontPx,
                         focusScale = targetFocusFit,
                         tint = tint,
-                        companionAlpha = companionAlpha * progress,
+                        companionAlpha = companionDraw.incomingAlpha,
                         translationFitCache = translationFitCache
                     )
                 }

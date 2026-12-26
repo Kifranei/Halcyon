@@ -620,4 +620,101 @@ class TrackScenesGeometryTest {
         assertNull(openingHolder.outgoingWordLine)
         assertEquals(0f, openingHolder.outgoingStartAlpha, 1e-4f)
     }
+
+    @Test
+    fun clockCompanionFirstDrawFrameBeforeLaunchedEffectNeverFlashesNewLine() {
+        val paint = testPaint(56f)
+        val lines = makeLines(3)
+        val wl0 = buildPosterWordLine(lines[0], paint = paint, grouping = PosterWordGrouping.FLOW)
+        val wl1 = buildPosterWordLine(lines[1], paint = paint, grouping = PosterWordGrouping.FLOW)
+        val wl2 = buildPosterWordLine(lines[2], paint = paint, grouping = PosterWordGrouping.FLOW)
+
+        val holder = ClockCompanionRetainedHolder()
+        holder.syncInitial(focusIndex = 0, wordLine = wl0, translation = "Trans 0")
+
+        // 1) Normal switch (0 -> 1) BEFORE LaunchedEffect runs onFocusChanged: crossfadeProgress is still 1f.
+        //    First draw frame must keep drawing line 0 as outgoing and MUST NOT flash line 1.
+        val preEffectNormal = holder.resolveDrawState(
+            safeFocusIndex = 1,
+            focusWordLine = wl1,
+            focusTranslation = "Trans 1",
+            companionAlpha = 1f,
+            crossfadeProgress = 1f
+        )
+        assertSame(wl0, preEffectNormal.outgoingWordLine)
+        assertEquals("Trans 0", preEffectNormal.outgoingTranslation)
+        assertEquals(1f, preEffectNormal.outgoingAlpha, 1e-4f)
+        assertNull(preEffectNormal.incomingWordLine)
+        assertEquals(0f, preEffectNormal.incomingAlpha, 1e-4f)
+
+        // After LaunchedEffect commits focus change and snaps crossfade to 0f -> smooth crossfade 0 -> 1.
+        assertTrue(holder.onFocusChanged(newFocusIndex = 1, newWordLine = wl1, newTranslation = "Trans 1", exitAlpha = 1f))
+        val atCrossfadeStart = holder.resolveDrawState(
+            safeFocusIndex = 1,
+            focusWordLine = wl1,
+            focusTranslation = "Trans 1",
+            companionAlpha = 1f,
+            crossfadeProgress = 0f
+        )
+        assertSame(wl0, atCrossfadeStart.outgoingWordLine)
+        assertEquals(1f, atCrossfadeStart.outgoingAlpha, 1e-4f)
+        assertNull(atCrossfadeStart.incomingWordLine)
+
+        val atCrossfadeMid = holder.resolveDrawState(
+            safeFocusIndex = 1,
+            focusWordLine = wl1,
+            focusTranslation = "Trans 1",
+            companionAlpha = 1f,
+            crossfadeProgress = 0.5f
+        )
+        assertSame(wl0, atCrossfadeMid.outgoingWordLine)
+        assertEquals(0.5f, atCrossfadeMid.outgoingAlpha, 1e-4f)
+        assertSame(wl1, atCrossfadeMid.incomingWordLine)
+        assertEquals("Trans 1", atCrossfadeMid.incomingTranslation)
+        assertEquals(0.5f, atCrossfadeMid.incomingAlpha, 1e-4f)
+        holder.clearOutgoing()
+
+        // 2) Post-interlude switch (1 -> 2) BEFORE LaunchedEffect runs while companionAlpha == 0f:
+        //    neither old line 1 nor new line 2 may flash.
+        val preEffectInterlude = holder.resolveDrawState(
+            safeFocusIndex = 2,
+            focusWordLine = wl2,
+            focusTranslation = "Trans 2",
+            companionAlpha = 0f,
+            crossfadeProgress = 1f
+        )
+        assertNull(preEffectInterlude.outgoingWordLine)
+        assertEquals(0f, preEffectInterlude.outgoingAlpha, 1e-4f)
+        assertNull(preEffectInterlude.incomingWordLine)
+        assertEquals(0f, preEffectInterlude.incomingAlpha, 1e-4f)
+    }
+
+    @Test
+    fun clockAndOrbitUnlitStayContinuousAcrossFocusWeightHandoff() {
+        // Plain rim/orbit draw uses full alpha (effective unlit = 1f) for focusWeight <= 0.02f.
+        // Crossing into drawPosterWordBlock at focusWeight = 0.021f must remain continuous (< 2% delta),
+        // then smoothly settle to upstream focus unlit (Clock 0.38f, Orbit 0.45f) at focusWeight = 1f.
+        val clockJustAbove = computeClockSlotUnlit(0.021f)
+        assertTrue("Clock unlit at 0.021f ($clockJustAbove) must stay near 1f", abs(1f - clockJustAbove) < 0.02f)
+        assertEquals(0.38f, computeClockSlotUnlit(1f), 1e-4f)
+        assertEquals(1f, computeClockSlotUnlit(0f), 1e-4f)
+
+        val orbitJustAbove = computeOrbitSlotUnlit(0.021f)
+        assertTrue("Orbit unlit at 0.021f ($orbitJustAbove) must stay near 1f", abs(1f - orbitJustAbove) < 0.02f)
+        assertEquals(0.45f, computeOrbitSlotUnlit(1f), 1e-4f)
+        assertEquals(1f, computeOrbitSlotUnlit(0f), 1e-4f)
+
+        // Monotonically non-increasing as focusWeight increases from 0 -> 1.
+        var prevClock = computeClockSlotUnlit(0f)
+        var prevOrbit = computeOrbitSlotUnlit(0f)
+        for (step in 1..50) {
+            val w = step / 50f
+            val c = computeClockSlotUnlit(w)
+            val o = computeOrbitSlotUnlit(w)
+            assertTrue("Clock unlit must decrease smoothly at w=$w ($prevClock -> $c)", c <= prevClock + 1e-6f)
+            assertTrue("Orbit unlit must decrease smoothly at w=$w ($prevOrbit -> $o)", o <= prevOrbit + 1e-6f)
+            prevClock = c
+            prevOrbit = o
+        }
+    }
 }

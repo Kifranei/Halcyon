@@ -92,18 +92,6 @@ internal fun resolvePosterFlowTextSizes(
     )
 }
 
-/**
- * Single layout text size shared by active and neighbour rows so toggling active state
- * never changes line wrapping or measured row height.
- */
-internal fun resolvePosterFlowStablePrimarySp(
-    viewportWidthDp: Float,
-    textSizes: PosterFlowTextSizes
-): Float = minOf(
-    viewportWidthDp * 0.105f,
-    textSizes.basePrimarySp * 0.72f
-).coerceAtLeast(textSizes.baseNeighbourSp * 1.15f)
-
 internal data class PosterFlowRowRect(
     val index: Int,
     val top: Float,
