@@ -20,7 +20,6 @@ import com.ella.music.R
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import com.ella.music.ui.player.LocalKaraokeRainbowOverride
-import com.ella.music.ui.player.hasMiniLyric
 import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
 import com.ella.music.ui.poster.lyric.core.rememberPosterLyricState
 import com.ella.music.ui.poster.lyric.scenes.ClockLyricScene
@@ -119,11 +118,9 @@ internal fun PosterLyricScene(
     config: PosterLyricConfig,
     modifier: Modifier = Modifier
 ) {
-    val safeIndex = fallbackIndex.takeIf { it in lyrics.indices }
-        ?: lyrics.indexOfFirst { it.hasMiniLyric() }
     val state = rememberPosterLyricState(
         lyrics = lyrics,
-        fallbackIndex = safeIndex,
+        fallbackIndex = fallbackIndex,
         position = position,
         ambientSeconds = time,
         lineEndHoldMs = config.lineEndHoldMs

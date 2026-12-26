@@ -62,6 +62,7 @@ import com.ella.music.ui.player.LocalReferenceLyricMotion
 import com.ella.music.ui.player.PreparedPronunciation
 import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.player.prepareVocalForRender
+import com.ella.music.ui.poster.lyric.core.PosterOutlineMode
 import kotlin.math.roundToInt
 
 /** Compose-backed renderer for the system overlay and status-bar lyric surfaces. */
@@ -418,9 +419,11 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                     } else {
                         null
                     }
-                    val posterOutline = if (outlineEnabled && !statusBarMode) {
-                        desktopLyricOutlineColor(AndroidColor.WHITE, outlineColor)
-                    } else null
+                    val posterOutlineMode = when {
+                        !outlineEnabled || statusBarMode -> PosterOutlineMode.None
+                        outlineColor == DesktopLyricSettings.AUTO_OUTLINE -> PosterOutlineMode.Auto
+                        else -> PosterOutlineMode.Custom(Color(outlineColor).copy(alpha = 1f))
+                    }
                     com.ella.music.ui.poster.PosterLyricOverlayLine(
                         style = overlayStyle,
                         line = line,
@@ -446,7 +449,8 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                         } else {
                             true
                         },
-                        outlineColor = posterOutline,
+                        outlineColor = posterOutlineMode.resolveFor(Color.White),
+                        outlineMode = posterOutlineMode,
                         outlineWidthPx = 1.25f * resources.displayMetrics.density,
                         playing = playbackRunning,
                         horizontalPadding = 6.dp,

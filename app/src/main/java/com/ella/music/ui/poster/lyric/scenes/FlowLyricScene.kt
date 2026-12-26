@@ -42,7 +42,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,10 +75,11 @@ internal data class PosterFlowTextSizes(
 
 internal fun resolvePosterFlowTextSizes(
     viewportHeightDp: Float,
-    fontScale: Float
+    fontScale: Float,
+    viewportWidthDp: Float = Float.POSITIVE_INFINITY
 ): PosterFlowTextSizes {
-    val basePrimarySp = viewportHeightDp * 0.096f
-    val baseNeighbourSp = viewportHeightDp * 0.045f
+    val basePrimarySp = minOf(viewportHeightDp * 0.096f, viewportWidthDp * 0.11f)
+    val baseNeighbourSp = minOf(viewportHeightDp * 0.045f, basePrimarySp * 0.50f)
     val baseSecondarySp = baseNeighbourSp * 0.72f
     val secondaryFontScale = 0.62f
     return PosterFlowTextSizes(
@@ -84,7 +87,8 @@ internal fun resolvePosterFlowTextSizes(
         baseNeighbourSp = baseNeighbourSp,
         baseSecondarySp = baseSecondarySp,
         secondaryFontScale = secondaryFontScale,
-        backgroundTextSizeSp = baseSecondarySp * fontScale * secondaryFontScale
+        // AppleMusicLyricLine applies backgroundSizeSp directly without multiplying by fontScale.
+        backgroundTextSizeSp = baseNeighbourSp * fontScale
     )
 }
 
@@ -256,7 +260,7 @@ internal fun computePosterFlowRowVisualState(
     } else {
         (0.30f - 0.045f * distance).coerceAtLeast(0.06f)
     }
-    val scale = (0.86f - 0.04f * (distance - 1).coerceAtLeast(0)).coerceAtLeast(0.72f)
+    val scale = (1f - 0.05f * distance).coerceAtLeast(0.78f)
     val blurPx = if (blurAvailable && distance > 0) {
         ((distance - 0.35f) * 4.5f).coerceIn(0f, 16f)
     } else {
@@ -315,11 +319,12 @@ internal fun FlowLyricScene(
             val gapPx = with(density) { 30.dp.toPx() }
             val estimatedPx = with(density) { 58.dp.toPx() }
             val blurAvailable = remember { isRenderEffectSupported() }
-            val textSizes = remember(maxHeight.value, config.fontScale) {
-                resolvePosterFlowTextSizes(maxHeight.value, config.fontScale)
-            }
-            val stablePrimarySp = remember(viewportWidth.value, textSizes) {
-                resolvePosterFlowStablePrimarySp(viewportWidth.value, textSizes)
+            val textSizes = remember(maxHeight.value, viewportWidth.value, config.fontScale) {
+                resolvePosterFlowTextSizes(
+                    viewportHeightDp = maxHeight.value,
+                    fontScale = config.fontScale,
+                    viewportWidthDp = viewportWidth.value
+                )
             }
 
             val heights = remember(
@@ -455,8 +460,8 @@ internal fun FlowLyricScene(
             Layout(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = viewportWidth * 0.11f)
-                    .width(columnWidth),
+                    .width(columnWidth)
+                    .padding(start = viewportWidth * 0.11f),
                 content = {
                     indices.forEach { index ->
                         key(index) {
@@ -508,46 +513,59 @@ internal fun FlowLyricScene(
                                     }
                             ) {
                                 Box(Modifier.fillMaxWidth().testTag("poster-flow-row-$index")) {
-                                    AppleMusicLyricLine(
-                                        line = line,
-                                        active = rowActive,
-                                        primaryActive = rowActive && !state.timeline.isBackground(index),
-                                        backgroundActive = rowActive && state.timeline.isBackground(index),
-                                        paused = false,
-                                        distance = 0,
-                                        userScrolling = true,
-                                        nonCurrentLineBlurEnabled = false,
-                                        inactiveOpacityBase = 1f,
-                                        currentPositionMs = Long.MIN_VALUE,
-                                        currentPositionState = state.position.takeIf { rowActive },
-                                        showTranslation = config.showTranslation,
-                                        showPronunciation = config.showPronunciation,
-                                        showRuby = config.showRuby,
-                                        pronunciationBelow = config.pronunciationBelow,
-                                        pronunciationAligned = config.pronunciationAligned,
-                                        fauxWordTimingEnabled = config.fauxWordTimingEnabled,
-                                        fontFamily = config.fontFamily,
-                                        translationFontFamily = config.translationFontFamily,
-                                        fontWeight = config.fontWeight,
-                                        fontScale = config.fontScale,
-                                        secondaryFontScale = textSizes.secondaryFontScale,
-                                        primaryTextSizeSp = stablePrimarySp,
-                                        secondaryTextSizeSp = textSizes.baseSecondarySp,
-                                        defaultTextAlign = TextAlign.Start,
-                                        contentColor = Color.White,
-                                        wordLiftEnabled = config.wordLiftEnabled,
-                                        sustainThresholdMs = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS,
-                                        reserveExtraLyricSpace = false,
-                                        singleLine = false,
-                                        onClick = {},
-                                        onLongClick = {},
-                                        onDoubleClick = null,
-                                        interactive = false,
-                                        primaryGlowColor = Color.White.copy(alpha = 0.22f),
-                                        primaryGlowRadius = 10f,
-                                        backgroundTextSizeSp = textSizes.backgroundTextSizeSp,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                    if (rowActive) {
+                                        AppleMusicLyricLine(
+                                            line = line,
+                                            active = true,
+                                            primaryActive = !state.timeline.isBackground(index),
+                                            backgroundActive = state.timeline.isBackground(index),
+                                            paused = false,
+                                            distance = 0,
+                                            userScrolling = true,
+                                            nonCurrentLineBlurEnabled = false,
+                                            inactiveOpacityBase = 1f,
+                                            currentPositionMs = Long.MIN_VALUE,
+                                            currentPositionState = state.position,
+                                            showTranslation = config.showTranslation,
+                                            showPronunciation = config.showPronunciation,
+                                            showRuby = config.showRuby,
+                                            pronunciationBelow = config.pronunciationBelow,
+                                            pronunciationAligned = config.pronunciationAligned,
+                                            fauxWordTimingEnabled = config.fauxWordTimingEnabled,
+                                            fontFamily = config.fontFamily,
+                                            translationFontFamily = config.translationFontFamily,
+                                            fontWeight = config.fontWeight,
+                                            fontScale = config.fontScale,
+                                            secondaryFontScale = textSizes.secondaryFontScale,
+                                            primaryTextSizeSp = textSizes.basePrimarySp,
+                                            secondaryTextSizeSp = textSizes.baseSecondarySp,
+                                            defaultTextAlign = TextAlign.Start,
+                                            contentColor = Color.White,
+                                            wordLiftEnabled = config.wordLiftEnabled,
+                                            sustainThresholdMs = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS,
+                                            reserveExtraLyricSpace = false,
+                                            singleLine = false,
+                                            onClick = {},
+                                            onLongClick = {},
+                                            onDoubleClick = null,
+                                            interactive = false,
+                                            primaryGlowColor = Color.White.copy(alpha = 0.22f),
+                                            primaryGlowRadius = 10f,
+                                            backgroundTextSizeSp = textSizes.backgroundTextSizeSp,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        Text(
+                                            line.text,
+                                            color = Color.White,
+                                            fontSize = (textSizes.baseNeighbourSp * config.fontScale).sp,
+                                            fontFamily = config.fontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Clip,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
                                 }
                             }
                         }

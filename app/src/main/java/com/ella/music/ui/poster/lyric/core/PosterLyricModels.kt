@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.ella.music.data.SettingsManager
@@ -41,6 +42,21 @@ internal data class PosterStageInsets(
 )
 
 /**
+ * Text stroke outline resolution strategy for desktop overlay poster scenes.
+ */
+internal sealed interface PosterOutlineMode {
+    data object None : PosterOutlineMode
+    data object Auto : PosterOutlineMode
+    data class Custom(val color: Color) : PosterOutlineMode
+
+    fun resolveFor(textColor: Color): Color? = when (this) {
+        None -> null
+        Auto -> (if (textColor.luminance() > 0.18f) Color.Black else Color.White).copy(alpha = 0.9f)
+        is Custom -> color.copy(alpha = 1f)
+    }
+}
+
+/**
  * Surface presentation mode distinguishing full-screen theater scenes from desktop overlays.
  */
 internal sealed interface PosterSurfaceMode {
@@ -48,10 +64,17 @@ internal sealed interface PosterSurfaceMode {
 
     data class DesktopOverlay(
         val showBackdrop: Boolean,
-        val outlineColor: Color?,
+        val outlineColor: Color? = null,
         val outlineWidthPx: Float = 0f,
-        val contentAlpha: Float = 1f
-    ) : PosterSurfaceMode
+        val contentAlpha: Float = 1f,
+        val outlineMode: PosterOutlineMode = if (outlineColor != null) {
+            PosterOutlineMode.Custom(outlineColor)
+        } else {
+            PosterOutlineMode.None
+        }
+    ) : PosterSurfaceMode {
+        fun resolveOutlineColor(textColor: Color): Color? = outlineMode.resolveFor(textColor)
+    }
 }
 
 /**

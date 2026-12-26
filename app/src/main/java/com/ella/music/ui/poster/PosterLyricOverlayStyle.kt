@@ -32,6 +32,7 @@ import com.ella.music.data.DesktopLyricSettings
 import com.ella.music.data.model.LyricLine
 import com.ella.music.ui.player.LocalLyricTextOutline
 import com.ella.music.ui.player.VocalRenderConfig
+import com.ella.music.ui.poster.lyric.core.PosterOutlineMode
 import com.ella.music.ui.poster.lyric.core.PosterSurfaceMode
 import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
@@ -92,6 +93,7 @@ internal fun PosterLyricOverlayLine(
     pronunciationBelow: Boolean = false,
     illuminated: Boolean = true,
     outlineColor: Color? = LocalLyricTextOutline.current,
+    outlineMode: PosterOutlineMode? = null,
     outlineWidthPx: Float = with(LocalDensity.current) { 1.25.dp.toPx() },
     playing: Boolean = true,
     time: State<Float>? = null,
@@ -103,11 +105,22 @@ internal fun PosterLyricOverlayLine(
         label = "posterOverlayIllumination"
     )
     val ambientSeconds = time ?: rememberPosterSceneTime(playing)
+    val effectiveOutlineMode = outlineMode ?: if (outlineColor != null) {
+        PosterOutlineMode.Custom(outlineColor)
+    } else {
+        PosterOutlineMode.None
+    }
+    val resolvedOutlineColor = if (outlineMode != null) {
+        outlineMode.resolveFor(Color.White)
+    } else {
+        outlineColor
+    }
     val surfaceMode = PosterSurfaceMode.DesktopOverlay(
         showBackdrop = showBackdrop,
-        outlineColor = outlineColor,
+        outlineColor = resolvedOutlineColor,
         outlineWidthPx = outlineWidthPx,
-        contentAlpha = contentAlpha
+        contentAlpha = contentAlpha,
+        outlineMode = effectiveOutlineMode
     )
     val resolvedTypeface by LocalFontFamilyResolver.current.resolve(fontFamily, fontWeight)
     val density = LocalDensity.current
@@ -157,16 +170,10 @@ internal fun PosterLyricOverlayLine(
         } else {
             val isSonnet = style == PosterOverlayStyle.Sonnet
             val availableW = (viewport.width - paddingPx).coerceAtLeast(1f)
-            val layoutW = if (isSonnet) availableW * 0.92f else availableW
-            val layoutH = if (isSonnet) {
-                minOf(viewport.height * 0.56f, collageHeight).coerceAtLeast(1f)
-            } else {
-                collageHeight.coerceAtLeast(1f)
-            }
             posterCollagePages(
                 blocks = active.blocks,
-                width = layoutW,
-                height = layoutH,
+                width = availableW,
+                height = collageHeight.coerceAtLeast(1f),
                 seed = seed,
                 sonnet = isSonnet,
                 lineStartMs = active.prepared.timeMs,
@@ -279,7 +286,7 @@ internal fun PosterLyricOverlayLine(
                     opacity = posterEffectiveOpacity(1f, illumination),
                     litAlpha = 0.85f,
                     staticAlpha = 0.56f,
-                    strokeOutlineColor = outlineColor,
+                    strokeOutlineColor = surfaceMode.resolveOutlineColor(Color.White),
                     strokeOutlineWidthPx = outlineWidthPx * 0.75f,
                     readabilityShadowColor = Color.Black.copy(alpha = 0.55f),
                     readabilityShadowRadiusPx = (sepPron.textSizePx * 0.16f).coerceAtLeast(2f)

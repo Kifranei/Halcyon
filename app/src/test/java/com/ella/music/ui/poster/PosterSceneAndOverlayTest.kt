@@ -5,9 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
-import android.graphics.RectF
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import com.ella.music.ui.player.SegmentTiming
 import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.player.interludes
 import com.ella.music.ui.poster.lyric.core.PosterCoreCounters
+import com.ella.music.ui.poster.lyric.core.PosterStageInsets
 import com.ella.music.ui.poster.lyric.core.PosterSurfaceMode
 import com.ella.music.ui.poster.lyric.core.PosterTrackQueue
 import com.ella.music.ui.poster.lyric.core.PosterTrackSlot
@@ -66,6 +68,7 @@ import com.ella.music.ui.poster.lyric.core.prepareColorFieldShots
 import com.ella.music.ui.poster.lyric.core.resolvePosterQueueAndOverlap
 import com.ella.music.ui.poster.lyric.core.selectCollagePage
 import com.ella.music.ui.poster.lyric.core.selectColorFieldShot
+import com.ella.music.ui.poster.lyric.hud.PosterBottomCompanionHud
 import com.ella.music.ui.poster.lyric.scenes.computeClockWorldCameraX
 import com.ella.music.ui.poster.lyric.scenes.computeOrbitLayout
 import com.ella.music.ui.poster.lyric.scenes.drawColorFieldForeground
@@ -766,7 +769,7 @@ class PosterSceneAndOverlayTest {
     }
 
     @Test
-    fun orbitLayoutNeverOverlapsPlacedSlotsInLandscapeAndPortrait() {
+    fun orbitLayoutCentersFocusSlotAndOrdersTiltedEllipseByDepthInLandscapeAndPortrait() {
         val sampleTexts = listOf(
             "あの夏の日に見上げた夜空の花火",
             "消えない記憶の欠片が胸に響く",
@@ -810,25 +813,24 @@ class PosterSceneAndOverlayTest {
                 PosterTrackSlot(idx, idx, isFocus = idx == focusIdx) to wl
             }
 
+            val edgeMargin = w * 0.04f
             val focusLine = lines[focusIdx]
             for (pos in listOf(focusLine.timeMs, (focusLine.timeMs + focusLine.endMs) / 2, focusLine.endMs)) {
+                val progress = ((pos - focusLine.timeMs).toFloat() / (focusLine.endMs - focusLine.timeMs)).coerceIn(0f, 1f)
                 val placed = computeOrbitLayout(
                     slots = slots,
                     animatedFocusPos = focusIdx.toFloat(),
-                    overlappingPrimaryIndices = emptySet(),
-                    overlapPush = 0f,
                     canvasWidth = w,
                     canvasHeight = h,
-                    fontPx = fontPx
+                    fontPx = fontPx,
+                    lineProgress = progress
                 )
-                assertTrue("Focus slot must be placed at ${w}x${h} pos=$pos", placed.any { it.slot.isFocus })
-                for (i in placed.indices) {
-                    for (j in i + 1 until placed.size) {
-                        assertFalse(
-                            "Slots ${placed[i].slot.slotIndex} (${placed[i].rect}) and ${placed[j].slot.slotIndex} (${placed[j].rect}) overlap at ${w}x${h} pos=$pos",
-                            RectF.intersects(placed[i].rect, placed[j].rect)
-                        )
-                    }
+                val focusSlot = placed.single { it.slot.isFocus }
+                assertEquals("Focus slot must be horizontally centered at ${w}x${h}", w * 0.5f, focusSlot.x, 0.5f)
+                assertTrue("Focus slot must stay within horizontal margins at ${w}x${h}", focusSlot.rect.left >= edgeMargin - 0.5f && focusSlot.rect.right <= w - edgeMargin + 0.5f)
+                // Depth sorting: back-to-front monotonic depth order
+                for (i in 1 until placed.size) {
+                    assertTrue("Placed slots must be sorted by depth", placed[i].depth >= placed[i - 1].depth - 1e-5f)
                 }
             }
         }
@@ -1154,76 +1156,38 @@ class PosterSceneAndOverlayTest {
             val orbitWordLines = lines.mapIndexed { i, line ->
                 buildPosterWordLine(line, lines.getOrNull(i + 1), orbitPaint, grouping = PosterWordGrouping.FLOW)
             }
-            // Frame-by-frame across switch (focus 0 -> focus 1 with 0 overlapping) and transition offsets.
+            // Frame-by-frame across switch (focus 0 -> focus 1) and transition offsets.
             val checkCases = listOf(
-                Triple(0, emptySet<Int>(), listOf(1200L, 2500L, 3400L)),
-                Triple(1, setOf(0), listOf(3600L, 4500L, 5500L, 6490L))
+                0 to listOf(1200L, 2500L, 3400L),
+                1 to listOf(3600L, 4500L, 5500L, 6490L)
             )
-            for ((focusIdx, overlapping, times) in checkCases) {
+            for ((focusIdx, times) in checkCases) {
                 val slots = orbitWordLines.mapIndexed { i, wl ->
                     PosterTrackSlot(i, i, isFocus = i == focusIdx) to wl
                 }
                 for (pos in times) {
-                    for (animOffset in listOf(focusIdx - 0.75f, focusIdx - 0.35f, focusIdx.toFloat())) {
-                        val placed = computeOrbitLayout(
-                            slots = slots,
-                            animatedFocusPos = animOffset,
-                            overlappingPrimaryIndices = overlapping,
-                            overlapPush = 1f,
-                            canvasWidth = w,
-                            canvasHeight = h,
-                            fontPx = orbitFontPx
-                        )
-                        val placedFocus = placed.single { it.slot.isFocus }
-                        val focusVpLeft = placedFocus.x - placedFocus.viewportWidthPx / 2f
-                        val focusVpRight = placedFocus.x + placedFocus.viewportWidthPx / 2f
-                        assertTrue("Orbit ${w}x${h} focus vp left ($focusVpLeft) >= 0", focusVpLeft >= -0.5f)
-                        assertTrue("Orbit ${w}x${h} focus vp right ($focusVpRight) <= $w", focusVpRight <= w + 0.5f)
-                        assertTrue("Orbit ${w}x${h} focus rect inside [0,$w]", placedFocus.rect.left >= -0.5f && placedFocus.rect.right <= w + 0.5f)
-
-                        if (0 in overlapping) {
-                            val placedOverlap = placed.firstOrNull { it.slot.displayLineIndex == 0 }
-                            assertNotNull("Orbit ${w}x${h} overlapping slot must be placed at pos=$pos", placedOverlap)
-                            requireNotNull(placedOverlap)
-                            assertFalse(
-                                "Orbit ${w}x${h} overlapping slot must not overlap focus",
-                                RectF.intersects(placedOverlap.rect, placedFocus.rect)
-                            )
-                            val ovVpLeft = placedOverlap.x - placedOverlap.viewportWidthPx / 2f
-                            val ovVpRight = placedOverlap.x + placedOverlap.viewportWidthPx / 2f
-                            assertTrue("Orbit ${w}x${h} overlap vp left ($ovVpLeft) >= 0", ovVpLeft >= -0.5f)
-                            assertTrue("Orbit ${w}x${h} overlap vp right ($ovVpRight) <= $w", ovVpRight <= w + 0.5f)
-
-                            val ovWl = placedOverlap.wordLine
-                            val localVpW = placedOverlap.viewportWidthPx / placedOverlap.effectiveScale
-                            val camX = posterHorizontalCameraOffset(ovWl, pos, localVpW, anchorAlignment = 0.5f)
-                            val focusX = ovWl.readingTimeline.focusXAt(pos, localVpW)
-                            val activeSeg = ovWl.readingTimeline.segments.lastOrNull { pos >= it.startMs }
-                                ?: ovWl.readingTimeline.segments.first()
-                            val segWidth = activeSeg.rightPx - activeSeg.leftPx
-                            val sungLeftScreen = placedOverlap.x + (-localVpW / 2f + camX + activeSeg.leftPx) * placedOverlap.effectiveScale
-                            val sungRightScreen = placedOverlap.x + (-localVpW / 2f + camX + activeSeg.rightPx) * placedOverlap.effectiveScale
-                            val frontierScreen = placedOverlap.x + (-localVpW / 2f + camX + focusX) * placedOverlap.effectiveScale
-                            assertTrue("Orbit ${w}x${h} overlapping frontier ($frontierScreen) inside [0,$w]", frontierScreen >= -0.5f && frontierScreen <= w + 0.5f)
-                            if (segWidth * placedOverlap.effectiveScale <= placedOverlap.viewportWidthPx) {
-                                assertTrue("Orbit ${w}x${h} sung word [$sungLeftScreen,$sungRightScreen] inside [0,$w]", sungLeftScreen >= -0.5f && sungRightScreen <= w + 0.5f)
-                            }
-                            if (pos >= 6490L) {
-                                val last = ovWl.readingTimeline.segments.last()
-                                val lastRightScreen = placedOverlap.x + (-localVpW / 2f + camX + last.rightPx) * placedOverlap.effectiveScale
-                                assertTrue("Orbit ${w}x${h} overlapping last word right ($lastRightScreen) <= $w", lastRightScreen <= w + 0.5f)
-                            }
-                        }
-                    }
+                    val placed = computeOrbitLayout(
+                        slots = slots,
+                        animatedFocusPos = focusIdx.toFloat(),
+                        canvasWidth = w,
+                        canvasHeight = h,
+                        fontPx = orbitFontPx
+                    )
+                    val placedFocus = placed.single { it.slot.isFocus }
+                    val focusVpLeft = placedFocus.x - placedFocus.viewportWidthPx / 2f
+                    val focusVpRight = placedFocus.x + placedFocus.viewportWidthPx / 2f
+                    assertTrue("Orbit ${w}x${h} focus vp left ($focusVpLeft) >= 0", focusVpLeft >= -0.5f)
+                    assertTrue("Orbit ${w}x${h} focus vp right ($focusVpRight) <= $w", focusVpRight <= w + 0.5f)
+                    assertTrue("Orbit ${w}x${h} focus rect inside [0,$w]", placedFocus.rect.left >= -0.5f && placedFocus.rect.right <= w + 0.5f)
                 }
             }
 
-            // --- 2. Clock ---
+            // --- 2. Clock (Scheme A) ---
             val clockFontPx = minOf(w * 0.052f, h * 0.115f) * 1.4f
             val clockPaint = testPaint(clockFontPx)
             val clockLong = buildPosterWordLine(lines[0], lines[1], clockPaint, grouping = PosterWordGrouping.FLOW)
             val clockShort = buildPosterWordLine(lines[2], null, clockPaint, grouping = PosterWordGrouping.FLOW)
-            val edgeMargin = maxOf(w * 0.03f, 24f)
+            val edgeMargin = maxOf(w * 0.03f, 24f).coerceAtMost(w * 0.2f)
 
             // Short focus line keeps worldCameraX == 0f across all timestamps.
             for (pos in listOf(10000L, 11000L, 12000L)) {
@@ -1235,23 +1199,30 @@ class PosterSceneAndOverlayTest {
             assertEquals(0f, camAtStart, 0.01f)
             val wheelBaseX = w * 0.30f
             val radius = minOf(h * 0.62f, w * 0.42f)
-            val focusZoneBaseLeft = wheelBaseX + radius * 0.88f + maxOf(radius * 0.04f, w * 0.015f)
-            val availableFocusWidth = (w - edgeMargin - focusZoneBaseLeft).coerceAtLeast(clockFontPx * 3f)
-            val focusFit = (availableFocusWidth / clockLong.totalWidthPx).coerceIn(0.82f, 1f)
+            val focusBaseAnchorX = wheelBaseX + radius * 1.04f
+            val availableScreenWidth = (w - edgeMargin * 2f).coerceAtLeast(clockFontPx * 3f)
+            val focusFit = (availableScreenWidth / clockLong.totalWidthPx).coerceIn(0.82f, 1f)
+            val scaledWidth = clockLong.totalWidthPx * focusFit
+            val lineBaseLeft = maxOf(focusBaseAnchorX - scaledWidth * 0.5f, edgeMargin)
+            val visibleSpan = (w - edgeMargin - lineBaseLeft).coerceAtLeast(1f)
+            val followThresholdX = maxOf(w * 0.62f, lineBaseLeft + visibleSpan * 0.25f)
+                .coerceAtMost(w - edgeMargin - visibleSpan * 0.15f)
+            val holdFraction = ((followThresholdX - lineBaseLeft) / visibleSpan).coerceIn(0f, 0.85f)
+
             var prevCam = camAtStart
             for (pos in 1500L..6500L step 500L) {
                 val cam = computeClockWorldCameraX(clockLong, w, h, clockFontPx, pos)
                 assertTrue("Clock ${w}x${h} cam ($cam) must stay <= prevCam ($prevCam)", cam <= prevCam + 0.01f)
                 prevCam = cam
-                val fx = clockLong.readingTimeline.focusXAt(pos, availableFocusWidth / focusFit)
-                val frontierScreen = focusZoneBaseLeft + cam + fx * focusFit
+                val fx = clockLong.readingTimeline.focusXAt(pos, visibleSpan / focusFit, holdFraction = holdFraction)
+                val frontierScreen = lineBaseLeft + cam + fx * focusFit
                 assertTrue(
                     "Clock ${w}x${h} focus frontier ($frontierScreen) inside [$edgeMargin, ${w - edgeMargin}] at pos=$pos",
                     frontierScreen >= edgeMargin - 0.5f && frontierScreen <= w - edgeMargin + 0.5f
                 )
             }
             val camAtEnd = computeClockWorldCameraX(clockLong, w, h, clockFontPx, 6500L)
-            val endRightScreen = focusZoneBaseLeft + camAtEnd + clockLong.totalWidthPx * focusFit
+            val endRightScreen = lineBaseLeft + camAtEnd + scaledWidth
             assertTrue("Clock ${w}x${h} long line end ($endRightScreen) inside [$edgeMargin, ${w - edgeMargin}]", endRightScreen <= w - edgeMargin + 0.5f)
             assertTrue("Clock ${w}x${h} long line must actually pan (camAtEnd=$camAtEnd)", camAtEnd < -50f)
 
@@ -1502,5 +1473,66 @@ class PosterSceneAndOverlayTest {
         assertTrue("Expected shadow pixels with glow > 0f and full progress, got $glowFull", glowFull > 40)
         assertTrue("Expected shadow pixels with outline = true and partial progress, got $outlineMid", outlineMid > 40)
         assertTrue("Expected shadow pixels with outline = true and static progress, got $outlineStatic", outlineStatic > 40)
+    }
+
+    @Test
+    fun bottomCompanionHudHidesWhenInvisibleAndDoesNotResurrectPreviousLineAfterInterlude() {
+        val paint = testPaint(56f)
+        val line0 = LyricLine(1_000L, "First verse", endMs = 4_000L)
+        val line1 = LyricLine(15_000L, "After interlude", endMs = 19_000L)
+        val wl0 = buildPosterWordLine(line0, paint = paint, grouping = PosterWordGrouping.FLOW)
+        val wl1 = buildPosterWordLine(line1, paint = paint, grouping = PosterWordGrouping.FLOW)
+
+        val focusIndexState = mutableIntStateOf(0)
+        val wordLineState = mutableStateOf(wl0)
+        val translationState = mutableStateOf("Line zero translation")
+        val isVisibleState = mutableStateOf(true)
+        val posState = mutableLongStateOf(2_000L)
+        val alphaState = mutableFloatStateOf(1f)
+
+        compose.setContent {
+            Box(Modifier.size(600.dp, 360.dp)) {
+                PosterBottomCompanionHud(
+                    focusIndex = focusIndexState.intValue,
+                    wordLine = wordLineState.value,
+                    translation = translationState.value,
+                    showTranslation = true,
+                    stageInsets = PosterStageInsets(0.08f, 0.11f, 0.10f),
+                    position = posState,
+                    companionAlpha = alphaState,
+                    fontFamily = null,
+                    translationFontFamily = null,
+                    fontScale = 1f,
+                    isVisible = isVisibleState.value
+                )
+            }
+        }
+
+        // 1) Visible on line 0
+        compose.waitForIdle()
+        compose.onNodeWithText("Line zero translation").assertIsDisplayed()
+
+        // 2) Enter interlude (isVisible = false) -> fades out and removes line 0 completely
+        isVisibleState.value = false
+        alphaState.floatValue = 0f
+        compose.waitForIdle()
+        compose.onNodeWithText("Line zero translation").assertDoesNotExist()
+
+        // 3) Exit interlude onto line 1: step through crossfade frames and confirm line 0 NEVER resurrects
+        compose.mainClock.autoAdvance = false
+        focusIndexState.intValue = 1
+        wordLineState.value = wl1
+        translationState.value = "Line one translation"
+        isVisibleState.value = true
+        alphaState.floatValue = 1f
+        for (stepMs in listOf(16L, 50L, 110L, 250L)) {
+            compose.mainClock.advanceTimeBy(stepMs)
+            compose.waitForIdle()
+            compose.onNodeWithText("Line zero translation").assertDoesNotExist()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Line one translation").assertIsDisplayed()
+        compose.onNodeWithText("Line zero translation").assertDoesNotExist()
     }
 }

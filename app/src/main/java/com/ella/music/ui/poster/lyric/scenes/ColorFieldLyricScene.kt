@@ -55,7 +55,7 @@ import kotlin.math.sin
 
 private val COLOR_FIELD_STAGE_INSETS = PosterStageInsets(
     topFraction = 0.08f,
-    bottomFraction = 0.10f,
+    bottomFraction = 0.11f,
     horizontalFraction = 0.10f
 )
 
@@ -405,17 +405,26 @@ internal fun DrawScope.drawColorFieldForeground(
 
         val isDarkInkPass = pass == 1
         val inkColor = if (isDarkInkPass) Color(0xFF090909) else Color.White
-        val strokeOutlineColor = if (!isDarkInkPass) overlayMode?.outlineColor else null
-        val strokeOutlineWidthPx = if (!isDarkInkPass) overlayMode?.outlineWidthPx ?: 0f else 0f
-        val shadowColor = if (!isDarkInkPass && overlayMode != null) {
-            Color.Black.copy(alpha = 0.55f)
+        val strokeOutlineColor: Color?
+        val strokeOutlineWidthPx: Float
+        if (overlayMode != null) {
+            strokeOutlineColor = overlayMode.resolveOutlineColor(inkColor)
+            strokeOutlineWidthPx = if (strokeOutlineColor != null) overlayMode.outlineWidthPx else 0f
         } else {
-            null
+            strokeOutlineColor = null
+            strokeOutlineWidthPx = 0f
         }
-        val shadowRadiusPx = if (!isDarkInkPass && overlayMode != null) {
-            (fontPx * 0.14f).coerceAtLeast(2f)
-        } else {
-            0f
+        val shadowColor = when {
+            overlayMode == null -> null
+            !isDarkInkPass -> Color.Black.copy(alpha = 0.55f)
+            strokeOutlineColor == null -> Color.White.copy(alpha = 0.42f)
+            else -> null
+        }
+        val shadowRadiusPx = when {
+            overlayMode == null -> 0f
+            !isDarkInkPass -> (fontPx * 0.14f).coerceAtLeast(2f)
+            strokeOutlineColor == null -> (fontPx * 0.12f).coerceAtLeast(1.8f)
+            else -> 0f
         }
 
         shot.blocks.forEachIndexed { i, block ->
@@ -423,7 +432,7 @@ internal fun DrawScope.drawColorFieldForeground(
             val blockStartMs = block.firstStartMs ?: shot.displayStartMs
             val entrance = smoothStep(((positionMs - blockStartMs + 450f) / 450f).coerceIn(0f, 1f))
             val opacity = posterEffectiveOpacity(entrance, illumination)
-            val motion = (1f - entrance) * fontPx * 0.65f
+            val motion = (1f - entrance) * fontPx * 0.9f
             val direction = i % 4
             val dx = when (direction) {
                 0 -> -motion
@@ -554,36 +563,47 @@ internal fun ColorFieldLyricScene(
         Canvas(Modifier.fillMaxSize().testTag("theater-current-lyric")) {
             val ambientSec = state.ambientSeconds.value
             val illumination = state.focusIllumination.value
-            if (activeWordLine == null || colorFieldShots.isEmpty() || state.lyrics.isEmpty()) {
-                drawColorFieldBackdrop(
-                    seed = resolvedFallback.hashCode(),
-                    accent = accent,
-                    ambientSeconds = ambientSec,
-                    surfaceMode = PosterSurfaceMode.FullScreen
-                )
-                val native = drawContext.canvas.nativeCanvas
-                paint.clearShadowLayer()
-                paint.style = Paint.Style.FILL
-                paint.color = Color.White.copy(alpha = posterEffectiveOpacity(0.8f, illumination)).toArgb()
-                native.save()
-                native.translate(size.width / 2f, size.height / 2f)
-                native.scale(fittedFallbackTitle.scale, fittedFallbackTitle.scale)
-                native.drawText(fittedFallbackTitle.text, -fittedFallbackTitle.widthPx / 2f, 0f, paint)
-                native.restore()
-            } else {
-                drawColorFieldForeground(
-                    shots = colorFieldShots,
-                    positionMs = state.position.value,
-                    ambientSeconds = ambientSec,
-                    paint = paint,
-                    accent = accent,
-                    surfaceMode = PosterSurfaceMode.FullScreen,
-                    illumination = illumination
-                )
+            when {
+                state.lyrics.isEmpty() -> {
+                    drawColorFieldBackdrop(
+                        seed = resolvedFallback.hashCode(),
+                        accent = accent,
+                        ambientSeconds = ambientSec,
+                        surfaceMode = PosterSurfaceMode.FullScreen
+                    )
+                    val native = drawContext.canvas.nativeCanvas
+                    paint.clearShadowLayer()
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.White.copy(alpha = posterEffectiveOpacity(0.8f, illumination)).toArgb()
+                    native.save()
+                    native.translate(size.width / 2f, size.height / 2f)
+                    native.scale(fittedFallbackTitle.scale, fittedFallbackTitle.scale)
+                    native.drawText(fittedFallbackTitle.text, -fittedFallbackTitle.widthPx / 2f, 0f, paint)
+                    native.restore()
+                }
+                activeWordLine == null || colorFieldShots.isEmpty() -> {
+                    drawColorFieldBackdrop(
+                        seed = activeLine?.text?.hashCode() ?: resolvedFallback.hashCode(),
+                        accent = accent,
+                        ambientSeconds = ambientSec,
+                        surfaceMode = PosterSurfaceMode.FullScreen
+                    )
+                }
+                else -> {
+                    drawColorFieldForeground(
+                        shots = colorFieldShots,
+                        positionMs = state.position.value,
+                        ambientSeconds = ambientSec,
+                        paint = paint,
+                        accent = accent,
+                        surfaceMode = PosterSurfaceMode.FullScreen,
+                        illumination = illumination
+                    )
+                }
             }
         }
 
-        if (state.lyrics.isNotEmpty() && activeWordLine != null) {
+        if (state.lyrics.isNotEmpty()) {
             PosterTopOverlapHud(
                 lyrics = state.lyrics,
                 secondaryIndex = queueState.secondaryTopIndex,
@@ -603,7 +623,8 @@ internal fun ColorFieldLyricScene(
                 companionAlpha = state.companionAlpha,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
-                fontScale = config.fontScale
+                fontScale = config.fontScale,
+                isVisible = state.isCompanionVisible && state.safeFocusIndex >= 0
             )
         }
     }

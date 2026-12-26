@@ -58,7 +58,7 @@ import kotlin.random.Random
 
 private val GLOW_STAGE_INSETS = PosterStageInsets(
     topFraction = 0.08f,
-    bottomFraction = 0.10f,
+    bottomFraction = 0.11f,
     horizontalFraction = 0.10f
 )
 
@@ -226,6 +226,29 @@ internal fun DrawScope.drawGlowForeground(
     val fontPx = paint.textSize.coerceAtLeast(1f)
     val echoBaseline = -(active.bodyAscentPx + active.bodyDescentPx) / 2f
 
+    if (surfaceMode is PosterSurfaceMode.FullScreen) {
+        val savedStyle = paint.style
+        val savedStrokeWidth = paint.strokeWidth
+        paint.clearShadowLayer()
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = fontPx * 0.009f / 2.5f
+        paint.color = Color.White.copy(alpha = 0.09f).toArgb()
+        var bgWordIdx = 0
+        for (block in active.blocks) {
+            if (block.isWhitespace || block.text.isBlank()) continue
+            canvas.save()
+            canvas.translate(w * (0.25f + bgWordIdx * 0.2f), h * (0.3f + bgWordIdx * 0.22f))
+            canvas.rotate(-18f + bgWordIdx * 12f)
+            canvas.scale(2.5f, 2.5f)
+            canvas.drawText(block.text, -block.bodyWidthPx / 2f, 0f, paint)
+            canvas.restore()
+            bgWordIdx++
+            if (bgWordIdx >= 3) break
+        }
+        paint.style = savedStyle
+        paint.strokeWidth = savedStrokeWidth
+    }
+
     echoWindow.forEach { wordLine ->
         wordLine.blocks.forEachIndexed { index, block ->
             if (block.isWhitespace) return@forEachIndexed
@@ -259,8 +282,15 @@ internal fun DrawScope.drawGlowForeground(
     }
 
     val overlayMode = surfaceMode as? PosterSurfaceMode.DesktopOverlay
-    val outlineColor = overlayMode?.outlineColor
-    val outlineWidth = overlayMode?.outlineWidthPx ?: 0f
+    val outlineColor: Color?
+    val outlineWidth: Float
+    if (overlayMode != null) {
+        outlineColor = overlayMode.resolveOutlineColor(warm)
+        outlineWidth = if (outlineColor != null) overlayMode.outlineWidthPx else 0f
+    } else {
+        outlineColor = null
+        outlineWidth = 0f
+    }
     val shadowColor = if (overlayMode != null) Color.Black.copy(alpha = 0.60f) else null
     val shadowRadius = if (overlayMode != null) (fontPx * 0.16f).coerceAtLeast(2.5f) else 0f
 
@@ -275,12 +305,12 @@ internal fun DrawScope.drawGlowForeground(
         val y0 = h * 0.51f + box.y + bias.y
         val seed = (block.text.hashCode() xor blockStartMs.hashCode()).toFloat()
         val entrance = smoothStep(((positionMs - blockStartMs + 650f) / 650f).coerceIn(0f, 1f))
-        val opacity = posterEffectiveOpacity(entrance, illumination)
+        val opacity = posterEffectiveOpacity(1f, illumination)
         val glow = posterEffectiveGlow(fontPx * 0.22f, illumination)
         val incoming = 1f - entrance
-        val drift = incoming * 0.55f
-        val dx = sin(seed) * w * 0.08f * drift
-        val dy = -h * (0.04f + abs(cos(seed)) * 0.12f) * drift
+        val drift = incoming * 0.7f
+        val dx = sin(seed) * w * 0.10f * drift
+        val dy = -h * (0.06f + abs(cos(seed)) * 0.16f) * drift
         val x = x0 + dx + sin(ambientSeconds * 0.7f + i) * fontPx * 0.018f
         val y = y0 + dy + cos(ambientSeconds * 0.6f + i) * fontPx * 0.014f
         val blockProgress = when {
@@ -453,31 +483,34 @@ internal fun GlowLyricScene(
                 particles = particles,
                 surfaceMode = PosterSurfaceMode.FullScreen
             )
-            if (activeWordLine == null || state.lyrics.isEmpty()) {
-                val native = drawContext.canvas.nativeCanvas
-                paint.clearShadowLayer()
-                paint.style = Paint.Style.FILL
-                paint.color = Color.White.copy(alpha = posterEffectiveOpacity(0.8f, illumination)).toArgb()
-                native.save()
-                native.translate(size.width / 2f, size.height / 2f)
-                native.scale(fittedFallbackTitle.scale, fittedFallbackTitle.scale)
-                native.drawText(fittedFallbackTitle.text, -fittedFallbackTitle.widthPx / 2f, 0f, paint)
-                native.restore()
-            } else {
-                drawGlowForeground(
-                    echoWindow = echoWordLines,
-                    active = activeWordLine,
-                    pages = collagePages,
-                    positionMs = state.position.value,
-                    ambientSeconds = ambientSec,
-                    paint = paint,
-                    surfaceMode = PosterSurfaceMode.FullScreen,
-                    illumination = illumination
-                )
+            when {
+                state.lyrics.isEmpty() -> {
+                    val native = drawContext.canvas.nativeCanvas
+                    paint.clearShadowLayer()
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.White.copy(alpha = posterEffectiveOpacity(0.8f, illumination)).toArgb()
+                    native.save()
+                    native.translate(size.width / 2f, size.height / 2f)
+                    native.scale(fittedFallbackTitle.scale, fittedFallbackTitle.scale)
+                    native.drawText(fittedFallbackTitle.text, -fittedFallbackTitle.widthPx / 2f, 0f, paint)
+                    native.restore()
+                }
+                activeWordLine != null -> {
+                    drawGlowForeground(
+                        echoWindow = echoWordLines,
+                        active = activeWordLine,
+                        pages = collagePages,
+                        positionMs = state.position.value,
+                        ambientSeconds = ambientSec,
+                        paint = paint,
+                        surfaceMode = PosterSurfaceMode.FullScreen,
+                        illumination = illumination
+                    )
+                }
             }
         }
 
-        if (state.lyrics.isNotEmpty() && activeWordLine != null) {
+        if (state.lyrics.isNotEmpty()) {
             val activeLine = state.lyrics.getOrNull(safeFocusIndex)
             PosterTopOverlapHud(
                 lyrics = state.lyrics,
@@ -498,7 +531,8 @@ internal fun GlowLyricScene(
                 companionAlpha = state.companionAlpha,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
-                fontScale = config.fontScale
+                fontScale = config.fontScale,
+                isVisible = state.isCompanionVisible && state.safeFocusIndex >= 0
             )
         }
     }

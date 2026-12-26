@@ -603,4 +603,130 @@ class PosterCoreEngineTest {
             }
         }
     }
+
+    @Test
+    fun resolvePosterSceneTargetsOpeningBgOnlyNeverDuplicatesToMainTrackAcrossSeeks() {
+        val lines = listOf(
+            LyricLine(1_000L, "(Opening bg only)", endMs = 9_000L, id = "b0", groupId = "g0", role = VocalRole.BACKGROUND),
+            LyricLine(10_000L, "First primary", endMs = 15_000L, id = "p1", groupId = "g1", role = VocalRole.PRIMARY),
+            LyricLine(16_000L, "Second primary", endMs = 20_000L, id = "p2", groupId = "g2", role = VocalRole.PRIMARY)
+        )
+
+        // At 1.5s during opening bg-only segment (both with fallbackIndex = -1 and fallbackIndex = 0)
+        for (fallback in listOf(-1, 0)) {
+            val atOpening = resolvePosterSceneTargets(lines, positionMs = 1_500L, fallbackIndex = fallback)
+            assertEquals(-1, atOpening.safeFocusIndex)
+            assertEquals(0, atOpening.secondaryTopIndex)
+            assertEquals(1, atOpening.trackPreviewFocusIndex)
+            assertEquals(0, atOpening.trackPreviewSlotIndex)
+            assertFalse(atOpening.isFocusIlluminated)
+            assertFalse(atOpening.isCompanionVisible)
+        }
+
+        // Advance into primary 1 then seek back to 1.5s -> identical state
+        val atPrimary = resolvePosterSceneTargets(lines, positionMs = 12_000L)
+        assertEquals(1, atPrimary.safeFocusIndex)
+        assertNull(atPrimary.secondaryTopIndex)
+        assertEquals(1, atPrimary.trackPreviewFocusIndex)
+        assertEquals(0, atPrimary.trackPreviewSlotIndex)
+
+        val seekBack = resolvePosterSceneTargets(lines, positionMs = 1_500L)
+        assertEquals(-1, seekBack.safeFocusIndex)
+        assertEquals(0, seekBack.secondaryTopIndex)
+        assertEquals(1, seekBack.trackPreviewFocusIndex)
+        assertEquals(0, seekBack.trackPreviewSlotIndex)
+
+        // Invariant across all timestamps: secondaryTopIndex never equals safeFocusIndex or trackPreviewFocusIndex
+        for (pos in 0L..22_000L step 250L) {
+            val targets = resolvePosterSceneTargets(lines, positionMs = pos)
+            val sec = targets.secondaryTopIndex
+            if (sec != null) {
+                assertTrue(
+                    "safeFocusIndex (${targets.safeFocusIndex}) must never equal secondaryTopIndex ($sec) at $pos",
+                    targets.safeFocusIndex != sec
+                )
+                assertTrue(
+                    "trackPreviewFocusIndex (${targets.trackPreviewFocusIndex}) must never equal secondaryTopIndex ($sec) at $pos",
+                    targets.trackPreviewFocusIndex != sec
+                )
+            }
+        }
+    }
+
+    @Test
+    fun resolvePosterSceneTargetsPureBgPlainTextAndOpeningMetadata() {
+        // 1) Pure-bg-only song (zero primary lines)
+        val pureBg = listOf(
+            LyricLine(1_000L, "(Solo bg one)", endMs = 4_000L, id = "b0", groupId = "g0", role = VocalRole.BACKGROUND),
+            LyricLine(5_000L, "(Solo bg two)", endMs = 8_000L, id = "b1", groupId = "g1", role = VocalRole.BACKGROUND)
+        )
+        val bgAt2s = resolvePosterSceneTargets(pureBg, positionMs = 2_000L)
+        assertEquals(0, bgAt2s.safeFocusIndex)
+        assertNull(bgAt2s.secondaryTopIndex)
+        assertEquals(0, bgAt2s.trackPreviewFocusIndex)
+        assertEquals(0, bgAt2s.trackPreviewSlotIndex)
+
+        // 2) Plain text fallback (untimed lines)
+        val plain = listOf(
+            LyricLine(timeMs = 0L, text = "Plain one", hasTiming = false),
+            LyricLine(timeMs = 0L, text = "Plain two", hasTiming = false)
+        )
+        val plainTargets = resolvePosterSceneTargets(plain, positionMs = 0L)
+        assertTrue(plainTargets.safeFocusIndex >= 0)
+        assertNull(plainTargets.secondaryTopIndex)
+        assertTrue(plainTargets.isCompanionVisible)
+
+        // 3) Opening metadata before first primary
+        val withOpeningMeta = listOf(
+            LyricLine(0L, "Song Title - Artist", endMs = 4_000L, role = VocalRole.OPENING_METADATA),
+            LyricLine(5_000L, "First verse", endMs = 9_000L, id = "p1", groupId = "g1", role = VocalRole.PRIMARY)
+        )
+        val metaTargets = resolvePosterSceneTargets(withOpeningMeta, positionMs = 2_000L)
+        assertTrue(metaTargets.safeFocusIndex >= 0)
+        assertEquals(0, metaTargets.safeFocusIndex)
+        assertNull(metaTargets.secondaryTopIndex)
+    }
+
+    @Test
+    fun resolvePosterSceneTargetsThreePartOverlapPrioritizesPrimaryOverBgStatelessly() {
+        val lines = listOf(
+            LyricLine(10_000L, "Primary 1 long", endMs = 25_000L, id = "p1", groupId = "g1", role = VocalRole.PRIMARY),
+            LyricLine(12_000L, "Primary 2 mid", endMs = 18_000L, id = "p2", groupId = "g2", role = VocalRole.PRIMARY),
+            LyricLine(13_000L, "(Background short)", endMs = 17_000L, id = "b1", groupId = "g2", role = VocalRole.BACKGROUND)
+        )
+
+        // At 15s: Primary 2 is focus, overlapping Primary 1 beats Bg in secondaryTopIndex
+        val at15s = resolvePosterSceneTargets(lines, positionMs = 15_000L)
+        assertEquals(1, at15s.safeFocusIndex)
+        assertEquals(0, at15s.secondaryTopIndex)
+        assertTrue(at15s.safeFocusIndex != at15s.secondaryTopIndex)
+
+        // Stateless under direct seek from 22s back to 15s
+        val at22s = resolvePosterSceneTargets(lines, positionMs = 22_000L)
+        assertEquals(1, at22s.safeFocusIndex)
+        assertEquals(0, at22s.secondaryTopIndex)
+        val seekTo15s = resolvePosterSceneTargets(lines, positionMs = 15_000L)
+        assertEquals(at15s, seekTo15s)
+    }
+
+    @Test
+    fun posterOutlineModeResolvesPerInkColorForAutoCustomAndNone() {
+        val darkInk = Color(0xFF090909)
+        assertEquals(Color.Black.copy(alpha = 0.9f), PosterOutlineMode.Auto.resolveFor(Color.White))
+        assertEquals(Color.White.copy(alpha = 0.9f), PosterOutlineMode.Auto.resolveFor(darkInk))
+
+        assertEquals(Color.Red.copy(alpha = 1f), PosterOutlineMode.Custom(Color.Red).resolveFor(Color.White))
+        assertEquals(Color.Red.copy(alpha = 1f), PosterOutlineMode.Custom(Color.Red).resolveFor(darkInk))
+
+        assertNull(PosterOutlineMode.None.resolveFor(Color.White))
+        assertNull(PosterOutlineMode.None.resolveFor(darkInk))
+
+        val autoOverlay = PosterSurfaceMode.DesktopOverlay(
+            showBackdrop = true,
+            outlineWidthPx = 3f,
+            outlineMode = PosterOutlineMode.Auto
+        )
+        assertEquals(Color.Black.copy(alpha = 0.9f), autoOverlay.resolveOutlineColor(Color.White))
+        assertEquals(Color.White.copy(alpha = 0.9f), autoOverlay.resolveOutlineColor(darkInk))
+    }
 }

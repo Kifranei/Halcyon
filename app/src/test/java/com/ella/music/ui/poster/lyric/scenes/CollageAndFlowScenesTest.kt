@@ -3,6 +3,7 @@ package com.ella.music.ui.poster.lyric.scenes
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
@@ -16,12 +17,16 @@ import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.poster.lyric.core.POSTER_DIMMED_OPACITY_MULTIPLIER
+import com.ella.music.ui.poster.lyric.core.PosterCollagePage
 import com.ella.music.ui.poster.lyric.core.PosterCoreCounters
+import com.ella.music.ui.poster.lyric.core.PosterOutlineMode
 import com.ella.music.ui.poster.lyric.core.PosterSurfaceMode
 import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
+import com.ella.music.ui.poster.lyric.core.PreparedColorFieldShot
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
 import com.ella.music.ui.poster.lyric.core.posterCollagePages
+import com.ella.music.ui.poster.lyric.core.posterTypeLayout
 import com.ella.music.ui.poster.lyric.core.prepareSonnetBackdropCache
 import com.ella.music.ui.poster.lyric.hud.ClockCompanionHudLayout
 import com.ella.music.ui.poster.lyric.hud.ClockTranslationFitCache
@@ -389,6 +394,231 @@ class CollageAndFlowScenesTest {
             assertTrue("Landscape top at $idx ($currTop) must be strictly less than portrait (${portraitTops.getValue(idx)})", currTop < portraitTops.getValue(idx))
             assertTrue("Landscape top at $idx must strictly increase ($prevTop -> $currTop)", currTop > prevTop)
             assertEquals(prevTop + landscapeHeights.getValue(idx - 1) + gapPx, currTop, 0.01f)
+        }
+    }
+
+    @Test
+    fun colorFieldDarkInkPassReceivesLightAutoOutlineCustomOutlineAndLightShadow() {
+        val paint = testPaint(80f)
+        val line = LyricLine(
+            timeMs = 1_000L,
+            endMs = 4_000L,
+            text = "Left Right",
+            parts = listOf(
+                TimedTextPart(0, 5, "Left ", startMs = 1_000L, endMs = 2_000L),
+                TimedTextPart(5, 10, "Right", startMs = 2_000L, endMs = 4_000L)
+            )
+        )
+        val wordLine = buildPosterWordLine(line, paint = paint, grouping = PosterWordGrouping.COLLAGE)
+        val w = 600
+        val h = 360
+        // Seed = 3 puts the dark-ink region (pass == 1) on the right half: x >= 0.58 * w (348).
+        val shots = listOf(
+            PreparedColorFieldShot(
+                blocks = wordLine.blocks,
+                boxes = posterTypeLayout(wordLine.blocks, w.toFloat(), h * 0.65f, seed = 3, sonnet = false),
+                seed = 3,
+                displayStartMs = 1_000L,
+                displayEndMs = 4_000L
+            )
+        )
+
+        fun renderOverlay(outlineMode: PosterOutlineMode, outlineWidthPx: Float, withText: Boolean = true): Bitmap {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = AndroidCanvas(bmp)
+            canvas.drawColor(AndroidColor.BLACK)
+            val mode = PosterSurfaceMode.DesktopOverlay(
+                showBackdrop = true,
+                outlineWidthPx = outlineWidthPx,
+                outlineMode = outlineMode
+            )
+            CanvasDrawScope().draw(
+                density = Density(1f, 1f),
+                layoutDirection = LayoutDirection.Ltr,
+                canvas = ComposeCanvas(canvas),
+                size = Size(w.toFloat(), h.toFloat())
+            ) {
+                if (withText) {
+                    drawColorFieldForeground(
+                        shots = shots,
+                        positionMs = 4_000L,
+                        ambientSeconds = 0f,
+                        paint = paint,
+                        accent = Color(0xFF4285F4),
+                        surfaceMode = mode,
+                        illumination = 1f
+                    )
+                } else {
+                    drawColorFieldBackdrop(
+                        seed = 3,
+                        accent = Color(0xFF4285F4),
+                        ambientSeconds = 0f,
+                        surfaceMode = mode
+                    )
+                }
+            }
+            return bmp
+        }
+
+        val autoBmp = renderOverlay(PosterOutlineMode.Auto, outlineWidthPx = 4f)
+        val customRedBmp = renderOverlay(PosterOutlineMode.Custom(Color.Red), outlineWidthPx = 4f)
+        val noneBmp = renderOverlay(PosterOutlineMode.None, outlineWidthPx = 0f)
+        val bareBackdropBmp = renderOverlay(PosterOutlineMode.None, outlineWidthPx = 0f, withText = false)
+
+        var brightAutoOutlinePixels = 0
+        var redCustomOutlinePixels = 0
+        var lightShadowLiftPixels = 0
+        for (y in 20 until h - 20) {
+            for (x in 356 until w - 20) {
+                val pAuto = autoBmp.getPixel(x, y)
+                if (AndroidColor.red(pAuto) > 150 && AndroidColor.green(pAuto) > 150 && AndroidColor.blue(pAuto) > 150) {
+                    brightAutoOutlinePixels++
+                }
+                val pRed = customRedBmp.getPixel(x, y)
+                if (AndroidColor.red(pRed) > 150 && AndroidColor.red(pRed) - AndroidColor.green(pRed) > 80) {
+                    redCustomOutlinePixels++
+                }
+                val pNone = noneBmp.getPixel(x, y)
+                val pBare = bareBackdropBmp.getPixel(x, y)
+                val noneLuma = (AndroidColor.red(pNone) + AndroidColor.green(pNone) + AndroidColor.blue(pNone)) / 3
+                val bareLuma = (AndroidColor.red(pBare) + AndroidColor.green(pBare) + AndroidColor.blue(pBare)) / 3
+                if (noneLuma - bareLuma > 12) {
+                    lightShadowLiftPixels++
+                }
+            }
+        }
+        autoBmp.recycle()
+        customRedBmp.recycle()
+        noneBmp.recycle()
+        bareBackdropBmp.recycle()
+
+        assertTrue("Expected bright white auto-outline on ColorField dark-ink pass, got $brightAutoOutlinePixels", brightAutoOutlinePixels > 30)
+        assertTrue("Expected red custom outline on ColorField dark-ink pass, got $redCustomOutlinePixels", redCustomOutlinePixels > 30)
+        assertTrue("Expected soft white shadow lift on ColorField dark-ink pass when outline=None, got $lightShadowLiftPixels", lightShadowLiftPixels > 30)
+    }
+
+    @Test
+    fun glowFullScreenDrawsLargeHollowBackgroundWordsWithZeroMeasureTextAndOverlaySkipsThem() {
+        var measureTextCalls = 0
+        val countingPaint = object : Paint(ANTI_ALIAS_FLAG) {
+            init {
+                textSize = 64f
+                textAlign = Align.LEFT
+            }
+
+            override fun measureText(text: String?): Float {
+                measureTextCalls++
+                return super.measureText(text)
+            }
+
+            override fun measureText(text: String?, start: Int, end: Int): Float {
+                measureTextCalls++
+                return super.measureText(text, start, end)
+            }
+
+            override fun measureText(text: CharArray?, index: Int, count: Int): Float {
+                measureTextCalls++
+                return super.measureText(text, index, count)
+            }
+
+            override fun measureText(text: CharSequence?, start: Int, end: Int): Float {
+                measureTextCalls++
+                return super.measureText(text, start, end)
+            }
+        }
+
+        val line = LyricLine(
+            timeMs = 1_000L,
+            endMs = 5_000L,
+            text = "Shining Starlight Horizon Forever",
+            parts = listOf(
+                TimedTextPart(0, 7, "Shining", startMs = 1_000L, endMs = 2_000L),
+                TimedTextPart(8, 17, "Starlight", startMs = 2_000L, endMs = 3_000L),
+                TimedTextPart(18, 25, "Horizon", startMs = 3_000L, endMs = 4_000L),
+                TimedTextPart(26, 33, "Forever", startMs = 4_000L, endMs = 5_000L)
+            )
+        )
+        val wordLine = buildPosterWordLine(line, paint = countingPaint, grouping = PosterWordGrouping.COLLAGE)
+        val emptyPages = listOf(PosterCollagePage(emptyList(), emptyList(), seed = 0, displayStartMs = 1_000L, displayEndMs = 5_000L))
+
+        fun countLitPixels(mode: PosterSurfaceMode): Int {
+            val bmp = Bitmap.createBitmap(640, 400, Bitmap.Config.ARGB_8888)
+            val canvas = AndroidCanvas(bmp)
+            canvas.drawColor(AndroidColor.BLACK)
+            CanvasDrawScope().draw(
+                density = Density(1f, 1f),
+                layoutDirection = LayoutDirection.Ltr,
+                canvas = ComposeCanvas(canvas),
+                size = Size(640f, 400f)
+            ) {
+                drawGlowForeground(
+                    echoWindow = emptyList(),
+                    active = wordLine,
+                    pages = emptyPages,
+                    positionMs = 2_500L,
+                    ambientSeconds = 1.0f,
+                    paint = countingPaint,
+                    surfaceMode = mode,
+                    illumination = 1f
+                )
+            }
+            var lit = 0
+            for (y in 0 until bmp.height step 2) {
+                for (x in 0 until bmp.width step 2) {
+                    val p = bmp.getPixel(x, y)
+                    if (AndroidColor.red(p) > 4 || AndroidColor.green(p) > 4 || AndroidColor.blue(p) > 4) {
+                        lit++
+                    }
+                }
+            }
+            bmp.recycle()
+            return lit
+        }
+
+        // Reset counters after wordLine build; drawing background words must perform zero measurements.
+        PosterCoreCounters.reset()
+        measureTextCalls = 0
+        val fullScreenBgPixels = countLitPixels(PosterSurfaceMode.FullScreen)
+        assertTrue("Glow FullScreen must draw large hollow background words (lit=$fullScreenBgPixels)", fullScreenBgPixels > 80)
+        assertEquals("Glow FullScreen background words must make zero measureText calls", 0, measureTextCalls)
+        assertEquals(0, PosterCoreCounters.wordLineBuildCalls)
+        assertEquals(0, PosterCoreCounters.layoutCalls)
+        assertEquals(0, PosterCoreCounters.fitTextCalls)
+        assertEquals(0, PosterCoreCounters.backdropMeasureCalls)
+
+        val overlayBgPixels = countLitPixels(PosterSurfaceMode.DesktopOverlay(showBackdrop = false))
+        assertEquals("Glow DesktopOverlay must NOT draw full-screen background words", 0, overlayBgPixels)
+        assertEquals(0, measureTextCalls)
+    }
+
+    @Test
+    fun sonnetFullScreenUsesFullWidthAnd65PercentHeightBounds() {
+        val paint = testPaint(64f)
+        val line = LyricLine(
+            timeMs = 1_000L,
+            endMs = 6_000L,
+            text = "Evening light across the quiet harbor stones"
+        )
+        val wordLine = buildPosterWordLine(line, paint = paint, grouping = PosterWordGrouping.COLLAGE)
+        val w = 840f
+        val h = 480f
+
+        val fullScreenPages = posterCollagePages(
+            blocks = wordLine.blocks,
+            width = w,
+            height = h * 0.65f,
+            seed = line.text.hashCode(),
+            sonnet = true,
+            lineStartMs = 1_000L,
+            lineEndMs = 6_000L
+        )
+        assertEquals("Ordinary 7-word line must fit on a single Sonnet page at 100% x 65% bounds", 1, fullScreenPages.size)
+        assertEquals(wordLine.blocks.size, fullScreenPages.single().blocks.size)
+        val halfHLimit = (h * 0.65f) * 0.5f + 2f
+        val halfWLimit = w * 0.5f + 2f
+        fullScreenPages.single().boxes.forEach { box ->
+            assertTrue("Box center x=${box.x} within ±$halfWLimit", kotlin.math.abs(box.x) <= halfWLimit)
+            assertTrue("Box center y=${box.y} within ±$halfHLimit", kotlin.math.abs(box.y) <= halfHLimit)
         }
     }
 }

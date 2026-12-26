@@ -464,13 +464,13 @@ class PosterWordBlockTest {
         assertEquals(1, at1500.secondaryTopIndex)
 
         // Primary Two overlaps Primary One during [2500, 4000): latest primary takes focus, One stays in overlappingPrimaryIndices,
-        // while Attached Bg (1200..3500) started later than Primary One (1000..4000) so secondaryTopIndex selects 1 until 3500ms.
+        // and overlapping Primary One (1000..4000) beats Attached Bg (1200..3500) in secondaryTopIndex.
         val at3000 = resolvePosterQueueAndOverlap(lines, positionMs = 3000L)
         assertEquals(2, at3000.focusIndex)
         assertEquals(1, at3000.focusQueuePosition)
         assertEquals(setOf(0), at3000.overlappingPrimaryIndices)
-        assertEquals(1, at3000.previousOverlappingPrimaryIndex)
-        assertEquals(1, at3000.secondaryTopIndex)
+        assertEquals(0, at3000.previousOverlappingPrimaryIndex)
+        assertEquals(0, at3000.secondaryTopIndex)
 
         // After Attached Bg ends at 3500ms while Primary One is still singing until 4000ms, secondaryTopIndex falls back to Primary One (0).
         val at3700 = resolvePosterQueueAndOverlap(lines, positionMs = 3700L)

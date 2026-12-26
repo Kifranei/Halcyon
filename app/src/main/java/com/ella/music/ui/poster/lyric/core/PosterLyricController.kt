@@ -278,10 +278,10 @@ internal fun resolvePosterQueueAndOverlap(
             val startMs = line.earliestStartMs()
             val isBg = line.isBackground
             val better = bestSecondary < 0 ||
-                startMs > bestStart ||
-                (startMs == bestStart && (
-                    (isBg && !bestIsBg) ||
-                        (isBg == bestIsBg && idx > bestSecondary)
+                (!isBg && bestIsBg) ||
+                (isBg == bestIsBg && (
+                    startMs > bestStart ||
+                        (startMs == bestStart && idx > bestSecondary)
                     ))
             if (better) {
                 bestSecondary = idx
@@ -362,6 +362,95 @@ internal fun resolvePosterQueueAndOverlap(
 }
 
 /**
+ * Pure scene target indices and visibility flags derived from the lyric timeline and queue.
+ * Enforces that [secondaryTopIndex] is never simultaneously chosen as [safeFocusIndex] or
+ * [trackPreviewFocusIndex].
+ */
+internal data class PosterSceneTargets(
+    val safeFocusIndex: Int,
+    val focusSlotIndex: Int,
+    val trackPreviewFocusIndex: Int,
+    val trackPreviewSlotIndex: Int,
+    val flowFocusIndex: Int,
+    val secondaryTopIndex: Int?,
+    val isFocusIlluminated: Boolean,
+    val isCompanionVisible: Boolean
+)
+
+internal fun resolvePosterSceneTargets(
+    lyrics: List<LyricLine>,
+    trackQueue: PosterTrackQueue,
+    queueState: PosterQueueAndOverlap,
+    fallbackIndex: Int = -1
+): PosterSceneTargets {
+    val secondaryTopIndex = queueState.secondaryTopIndex
+    val fallbackValidIndex = fallbackIndex.takeIf { it in lyrics.indices }
+    val safeFallbackIndex = fallbackValidIndex?.takeIf { it != secondaryTopIndex }
+    val safeFocusIndex = queueState.focusIndex.takeIf { it in lyrics.indices }
+        ?: safeFallbackIndex
+        ?: -1
+    val focusSlotIndex = when {
+        safeFocusIndex < 0 -> -1
+        safeFocusIndex == queueState.focusIndex -> queueState.focusQueuePosition
+        else -> trackQueue.slotFor(safeFocusIndex)
+    }
+    val trackPreviewFocusIndex: Int
+    val trackPreviewSlotIndex: Int
+    if (safeFocusIndex >= 0) {
+        trackPreviewFocusIndex = safeFocusIndex
+        trackPreviewSlotIndex = focusSlotIndex
+    } else {
+        val previewIdx = trackQueue.queueIndices.firstOrNull { it != secondaryTopIndex } ?: -1
+        trackPreviewFocusIndex = previewIdx
+        trackPreviewSlotIndex = if (previewIdx >= 0) trackQueue.slotFor(previewIdx) else -1
+    }
+    val firstMiniIndex = lyrics.indexOfFirst { it.hasMiniLyric() }
+    val flowFocusIndex = queueState.displayState.displayFocusIndex.takeIf { it in lyrics.indices }
+        ?: fallbackValidIndex
+        ?: firstMiniIndex
+    val isFocusIlluminated = safeFocusIndex >= 0 && queueState.isFocusIlluminated
+    val isCompanionVisible = safeFocusIndex >= 0 && queueState.isCompanionVisible
+    return PosterSceneTargets(
+        safeFocusIndex = safeFocusIndex,
+        focusSlotIndex = focusSlotIndex,
+        trackPreviewFocusIndex = trackPreviewFocusIndex,
+        trackPreviewSlotIndex = trackPreviewSlotIndex,
+        flowFocusIndex = flowFocusIndex,
+        secondaryTopIndex = secondaryTopIndex,
+        isFocusIlluminated = isFocusIlluminated,
+        isCompanionVisible = isCompanionVisible
+    )
+}
+
+internal fun resolvePosterSceneTargets(
+    lyrics: List<LyricLine>,
+    positionMs: Long,
+    holdMs: Int = DEFAULT_LINE_END_HOLD_MS,
+    fallbackIndex: Int = -1
+): PosterSceneTargets {
+    val interludes = lyrics.interludes()
+    val policy = resolveLineHoldPolicy(holdMs = holdMs, interludes = interludes)
+    val timeline = LyricTimelines.get(lyrics, holdPolicy = policy)
+    val displayIndex = LyricDisplayIndex.from(lyrics, interludes = interludes)
+    val trackQueue = PosterTrackQueue.from(lyrics, displayIndex)
+    val singleTrackTimeline = PosterSingleTrackTimeline(lyrics, displayIndex, timeline)
+    val queueState = resolvePosterQueueAndOverlap(
+        lines = lyrics,
+        trackQueue = trackQueue,
+        singleTrackTimeline = singleTrackTimeline,
+        displayIndex = displayIndex,
+        timeline = timeline,
+        positionMs = positionMs
+    )
+    return resolvePosterSceneTargets(
+        lyrics = lyrics,
+        trackQueue = trackQueue,
+        queueState = queueState,
+        fallbackIndex = fallbackIndex
+    )
+}
+
+/**
  * Shared state holder driving timeline indexing, focus illumination, and queue windowing
  * across all poster lyric scenes.
  */
@@ -380,7 +469,10 @@ internal class PosterLyricState(
     val focusIllumination: State<Float>,
     val companionAlpha: State<Float>,
     val position: State<Long>,
-    val ambientSeconds: State<Float>
+    val ambientSeconds: State<Float>,
+    val trackPreviewFocusIndex: Int = safeFocusIndex,
+    val trackPreviewSlotIndex: Int = focusSlotIndex,
+    val isCompanionVisible: Boolean = isFocusIlluminated
 )
 
 @Composable
@@ -420,28 +512,19 @@ internal fun rememberPosterLyricState(
         }
     }
     val currentQueue by queueState
-    val fallbackValidIndex = fallbackIndex.takeIf { it in lyrics.indices }
-    val firstMiniIndex = lyrics.indexOfFirst { it.hasMiniLyric() }
-    val safeFocusIndex = currentQueue.focusIndex.takeIf { it in lyrics.indices }
-        ?: fallbackValidIndex
-        ?: trackQueue.queueIndices.firstOrNull()
-        ?: firstMiniIndex
-    val flowFocusIndex = currentQueue.displayState.displayFocusIndex.takeIf { it in lyrics.indices }
-        ?: fallbackValidIndex
-        ?: firstMiniIndex
-    val focusSlotIndex = if (safeFocusIndex == currentQueue.focusIndex) {
-        currentQueue.focusQueuePosition
-    } else {
-        trackQueue.slotFor(safeFocusIndex)
-    }
-    val isFocusIlluminated = currentQueue.isFocusIlluminated
+    val targets = resolvePosterSceneTargets(
+        lyrics = lyrics,
+        trackQueue = trackQueue,
+        queueState = currentQueue,
+        fallbackIndex = fallbackIndex
+    )
     val focusIllumination = animateFloatAsState(
-        targetValue = if (isFocusIlluminated) 1f else 0f,
+        targetValue = if (targets.isFocusIlluminated) 1f else 0f,
         animationSpec = tween(durationMillis = 220),
         label = "posterLyricIllumination"
     )
     val companionAlpha = animateFloatAsState(
-        targetValue = if (currentQueue.isCompanionVisible) 1f else 0f,
+        targetValue = if (targets.isCompanionVisible) 1f else 0f,
         animationSpec = tween(durationMillis = 220),
         label = "posterCompanionAlpha"
     )
@@ -453,10 +536,7 @@ internal fun rememberPosterLyricState(
         displayIndex,
         trackQueue,
         queueState,
-        safeFocusIndex,
-        flowFocusIndex,
-        focusSlotIndex,
-        isFocusIlluminated,
+        targets,
         focusIllumination,
         companionAlpha,
         position,
@@ -470,14 +550,17 @@ internal fun rememberPosterLyricState(
             displayIndex = displayIndex,
             trackQueue = trackQueue,
             queueState = queueState,
-            safeFocusIndex = safeFocusIndex,
-            flowFocusIndex = flowFocusIndex,
-            focusSlotIndex = focusSlotIndex,
-            isFocusIlluminated = isFocusIlluminated,
+            safeFocusIndex = targets.safeFocusIndex,
+            flowFocusIndex = targets.flowFocusIndex,
+            focusSlotIndex = targets.focusSlotIndex,
+            isFocusIlluminated = targets.isFocusIlluminated,
             focusIllumination = focusIllumination,
             companionAlpha = companionAlpha,
             position = position,
-            ambientSeconds = ambientSeconds
+            ambientSeconds = ambientSeconds,
+            trackPreviewFocusIndex = targets.trackPreviewFocusIndex,
+            trackPreviewSlotIndex = targets.trackPreviewSlotIndex,
+            isCompanionVisible = targets.isCompanionVisible
         )
     }
 }

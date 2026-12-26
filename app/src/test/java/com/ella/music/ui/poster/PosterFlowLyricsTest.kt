@@ -461,4 +461,32 @@ class PosterFlowLyricsTest {
             endBottomPx < nextTopPx
         )
     }
+
+    @Test
+    fun flowTextSizesMatchPhase5LandscapeAndPortraitSpec() {
+        // Landscape (H=400, W=880): F=1 -> primary 38.4, neighbour 18.0, bg 18.0; F=1.5 -> bg 27.0; F=2.0 -> bg 36.0
+        val land1 = resolvePosterFlowTextSizes(viewportHeightDp = 400f, fontScale = 1.0f, viewportWidthDp = 880f)
+        assertEquals(38.4f, land1.basePrimarySp, 0.01f)
+        assertEquals(18.0f, land1.baseNeighbourSp, 0.01f)
+        assertEquals(18.0f, land1.backgroundTextSizeSp, 0.01f)
+
+        val land15 = resolvePosterFlowTextSizes(viewportHeightDp = 400f, fontScale = 1.5f, viewportWidthDp = 880f)
+        assertEquals(38.4f, land15.basePrimarySp, 0.01f)
+        assertEquals(18.0f, land15.baseNeighbourSp, 0.01f)
+        assertEquals(27.0f, land15.backgroundTextSizeSp, 0.01f)
+
+        val land2 = resolvePosterFlowTextSizes(viewportHeightDp = 400f, fontScale = 2.0f, viewportWidthDp = 880f)
+        assertEquals(36.0f, land2.backgroundTextSizeSp, 0.01f)
+
+        // Portrait (H=880, W=412): primary capped at 45.32 (W * 0.11), neighbour & bg capped at 22.66 (primary * 0.50)
+        val port1 = resolvePosterFlowTextSizes(viewportHeightDp = 880f, fontScale = 1.0f, viewportWidthDp = 412f)
+        assertEquals(45.32f, port1.basePrimarySp, 0.01f)
+        assertEquals(22.66f, port1.baseNeighbourSp, 0.01f)
+        assertEquals(22.66f, port1.backgroundTextSizeSp, 0.01f)
+
+        val port15 = resolvePosterFlowTextSizes(viewportHeightDp = 880f, fontScale = 1.5f, viewportWidthDp = 412f)
+        assertEquals(45.32f, port15.basePrimarySp, 0.01f)
+        assertEquals(22.66f, port15.baseNeighbourSp, 0.01f)
+        assertEquals(33.99f, port15.backgroundTextSizeSp, 0.01f)
+    }
 }

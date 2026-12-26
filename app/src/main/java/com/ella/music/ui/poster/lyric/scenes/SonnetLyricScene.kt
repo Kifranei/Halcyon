@@ -56,12 +56,12 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Keeps the top overlapping line above the `0.13h` editorial frame and the bottom companion
- * row below the `0.85h` editorial frame.
+ * Keeps the top overlapping line above the `0.13h` editorial frame and restores upstream's
+ * `0.11h` bottom clearance for companion rows.
  */
 internal val SONNET_STAGE_INSETS = PosterStageInsets(
     topFraction = 0.045f,
-    bottomFraction = 0.045f,
+    bottomFraction = 0.11f,
     horizontalFraction = 0.10f
 )
 
@@ -369,8 +369,15 @@ internal fun DrawScope.drawSonnetForeground(
     val glow = posterEffectiveGlow(fontPx * 0.12f, illumination)
 
     val overlayMode = surfaceMode as? PosterSurfaceMode.DesktopOverlay
-    val outlineColor = overlayMode?.outlineColor
-    val outlineWidth = overlayMode?.outlineWidthPx ?: 0f
+    val outlineColor: Color?
+    val outlineWidth: Float
+    if (overlayMode != null) {
+        outlineColor = overlayMode.resolveOutlineColor(Color.White)
+        outlineWidth = if (outlineColor != null) overlayMode.outlineWidthPx else 0f
+    } else {
+        outlineColor = null
+        outlineWidth = 0f
+    }
     val shadowColor = if (overlayMode != null) Color.Black.copy(alpha = 0.60f) else null
     val shadowRadius = if (overlayMode != null) (fontPx * 0.16f).coerceAtLeast(2.5f) else 0f
 
@@ -382,7 +389,7 @@ internal fun DrawScope.drawSonnetForeground(
         val blockStartMs = block.firstStartMs ?: page.displayStartMs
         val entrance = smoothStep(((positionMs - blockStartMs + 450f) / 450f).coerceIn(0f, 1f)) * sceneIn
         val opacity = posterEffectiveOpacity(entrance, illumination)
-        val motion = (1f - entrance) * fontPx * 0.55f
+        val motion = (1f - entrance) * fontPx * 0.9f
         val direction = i % 4
         val dx = when (direction) {
             0 -> -motion
@@ -396,7 +403,7 @@ internal fun DrawScope.drawSonnetForeground(
         }
         canvas.save()
         canvas.translate(box.x + dx, box.y + dy)
-        canvas.rotate(box.rotation + (1f - entrance) * if (i % 2 == 0) 12f else -12f)
+        canvas.rotate(box.rotation + (1f - entrance) * if (i % 2 == 0) 14f else -14f)
         canvas.scale(box.scale, box.scale)
         drawPosterWordBlock(
             canvas = canvas,
@@ -492,8 +499,8 @@ internal fun SonnetLyricScene(
         } else {
             posterCollagePages(
                 blocks = activeWordLine.blocks,
-                width = viewport.width * 0.81f,
-                height = viewport.height * 0.36f,
+                width = viewport.width.toFloat(),
+                height = viewport.height * 0.65f,
                 seed = activeWordLine.source.text.hashCode(),
                 sonnet = true,
                 lineStartMs = activeWordLine.prepared.timeMs,
@@ -513,7 +520,7 @@ internal fun SonnetLyricScene(
     }
 
     val sonnetSeed = activeLine?.text?.hashCode() ?: resolvedFallback.hashCode()
-    val backdropText = activeLine?.text ?: resolvedFallback
+    val backdropText = activeLine?.text ?: if (state.lyrics.isEmpty()) resolvedFallback else ""
     val sonnetBackdropCache = remember(backdropText, sonnetSeed, paint, viewport.height) {
         if (viewport.height > 0) {
             prepareSonnetBackdropCache(
@@ -533,47 +540,66 @@ internal fun SonnetLyricScene(
         Canvas(Modifier.fillMaxSize().testTag("theater-current-lyric")) {
             val ambientSec = state.ambientSeconds.value
             val illumination = state.focusIllumination.value
-            if (activeWordLine == null || state.lyrics.isEmpty()) {
-                val resolvedCache = sonnetBackdropCache ?: prepareSonnetBackdropCache(
-                    text = resolvedFallback,
-                    seed = sonnetSeed,
-                    paint = paint,
-                    initialTextSizePx = size.height * 0.62f
-                )
-                drawSonnetBackdrop(
-                    seed = sonnetSeed,
-                    ambientSeconds = ambientSec,
-                    particles = particles,
-                    paint = paint,
-                    cache = resolvedCache,
-                    surfaceMode = PosterSurfaceMode.FullScreen
-                )
-                val native = drawContext.canvas.nativeCanvas
-                paint.clearShadowLayer()
-                paint.style = Paint.Style.FILL
-                paint.color = Color.White.copy(alpha = posterEffectiveOpacity(0.8f, illumination)).toArgb()
-                native.save()
-                native.translate(size.width / 2f, size.height / 2f)
-                native.scale(fittedFallbackTitle.scale, fittedFallbackTitle.scale)
-                native.drawText(fittedFallbackTitle.text, -fittedFallbackTitle.widthPx / 2f, 0f, paint)
-                native.restore()
-            } else {
-                drawSonnetForeground(
-                    active = activeWordLine,
-                    pages = collagePages,
-                    positionMs = state.position.value,
-                    ambientSeconds = ambientSec,
-                    seed = sonnetSeed,
-                    particles = particles,
-                    paint = paint,
-                    sonnetCache = sonnetBackdropCache,
-                    surfaceMode = PosterSurfaceMode.FullScreen,
-                    illumination = illumination
-                )
+            when {
+                state.lyrics.isEmpty() -> {
+                    val resolvedCache = sonnetBackdropCache ?: prepareSonnetBackdropCache(
+                        text = resolvedFallback,
+                        seed = sonnetSeed,
+                        paint = paint,
+                        initialTextSizePx = size.height * 0.62f
+                    )
+                    drawSonnetBackdrop(
+                        seed = sonnetSeed,
+                        ambientSeconds = ambientSec,
+                        particles = particles,
+                        paint = paint,
+                        cache = resolvedCache,
+                        surfaceMode = PosterSurfaceMode.FullScreen
+                    )
+                    val native = drawContext.canvas.nativeCanvas
+                    paint.clearShadowLayer()
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.White.copy(alpha = posterEffectiveOpacity(0.8f, illumination)).toArgb()
+                    native.save()
+                    native.translate(size.width / 2f, size.height / 2f)
+                    native.scale(fittedFallbackTitle.scale, fittedFallbackTitle.scale)
+                    native.drawText(fittedFallbackTitle.text, -fittedFallbackTitle.widthPx / 2f, 0f, paint)
+                    native.restore()
+                }
+                activeWordLine == null -> {
+                    val resolvedCache = sonnetBackdropCache ?: prepareSonnetBackdropCache(
+                        text = "",
+                        seed = sonnetSeed,
+                        paint = paint,
+                        initialTextSizePx = size.height * 0.62f
+                    )
+                    drawSonnetBackdrop(
+                        seed = sonnetSeed,
+                        ambientSeconds = ambientSec,
+                        particles = particles,
+                        paint = paint,
+                        cache = resolvedCache,
+                        surfaceMode = PosterSurfaceMode.FullScreen
+                    )
+                }
+                else -> {
+                    drawSonnetForeground(
+                        active = activeWordLine,
+                        pages = collagePages,
+                        positionMs = state.position.value,
+                        ambientSeconds = ambientSec,
+                        seed = sonnetSeed,
+                        particles = particles,
+                        paint = paint,
+                        sonnetCache = sonnetBackdropCache,
+                        surfaceMode = PosterSurfaceMode.FullScreen,
+                        illumination = illumination
+                    )
+                }
             }
         }
 
-        if (state.lyrics.isNotEmpty() && activeWordLine != null) {
+        if (state.lyrics.isNotEmpty()) {
             PosterTopOverlapHud(
                 lyrics = state.lyrics,
                 secondaryIndex = queueState.secondaryTopIndex,
@@ -593,7 +619,8 @@ internal fun SonnetLyricScene(
                 companionAlpha = state.companionAlpha,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
-                fontScale = config.fontScale
+                fontScale = config.fontScale,
+                isVisible = state.isCompanionVisible && state.safeFocusIndex >= 0
             )
         }
     }
