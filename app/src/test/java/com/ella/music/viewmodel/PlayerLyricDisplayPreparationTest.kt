@@ -1,7 +1,7 @@
 package com.ella.music.viewmodel
 
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.TimedTextPart
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -46,9 +46,9 @@ class PlayerLyricDisplayPreparationTest {
             LyricLine(
                 timeMs = 698L,
                 text = "揺籃のうたをカナリヤが歌うよ",
-                words = listOf(
-                    LyricWord("揺", 698L, 1_546L),
-                    LyricWord("籃", 1_546L, 2_762L)
+                parts = listOf(
+                    TimedTextPart(0, 1, "揺", 698L, 1_546L, 698L, 1_546L),
+                    TimedTextPart(1, 2, "籃", 1_546L, 2_762L, 1_546L, 2_762L)
                 ),
                 endMs = 11_677L
             ),
@@ -64,7 +64,7 @@ class PlayerLyricDisplayPreparationTest {
         assertEquals(1, prepared.size)
         assertEquals("揺籃のうたをカナリヤが歌うよ", prepared.single().text)
         assertEquals("树上的金丝雀 轻唱着摇篮曲", prepared.single().translation)
-        assertEquals(listOf("揺", "籃"), prepared.single().words.map { it.text })
+        assertEquals(listOf("揺", "籃"), prepared.single().parts.map { it.text })
         assertEquals(12_508L, prepared.single().endMs)
     }
 }

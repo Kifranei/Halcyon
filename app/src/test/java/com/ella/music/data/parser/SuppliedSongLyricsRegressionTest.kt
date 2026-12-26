@@ -1,14 +1,19 @@
 package com.ella.music.data.parser
-import com.ella.music.data.lyrics.loadAndProjectLyrics
 
-import com.ella.music.data.model.primaryEndMs
+import androidx.compose.ui.geometry.Rect
+import com.ella.music.data.lyrics.loadAndProjectLyrics
+import com.ella.music.data.model.VocalRole
 import com.ella.music.data.model.isSingingAt
-import com.ella.music.ui.player.backingVocalSpans
+import com.ella.music.data.model.primaryEndMs
+import com.ella.music.ui.player.SegmentTiming
+import com.ella.music.ui.player.SweepSegment
+import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.player.activeBackingVocalIndex
-import com.ella.music.ui.player.toAppleMusicRenderWords
-import com.ella.music.ui.player.moveLeadingSpacesToPreviousWord
-import com.ella.music.ui.player.karaokeProgress
-import org.junit.Assert.*
+import com.ella.music.ui.player.backingVocalSpans
+import com.ella.music.ui.player.prepareVocalForRender
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SuppliedSongLyricsRegressionTest {
@@ -16,24 +21,32 @@ class SuppliedSongLyricsRegressionTest {
         javaClass.getResource("/lyrics/kiss-overlapping-bg.ttml")!!.readText()
     ).lyrics
 
-    @Test fun backingVocalContinuesAfterTheNextLeadStarts() {
+    @Test
+    fun backingVocalContinuesAfterTheNextLeadStarts() {
         val lyrics = kissLines()
-        val previous = lyrics[1]
-        assertEquals(170889L, previous.backgroundEndMs)
-        assertEquals(170889L, previous.primaryEndMs(nextLine = lyrics[2]))
-        assertTrue(previous.isSingingAt(170500L, lyrics[2]))
-        assertEquals("你吻得太逼真", previous.backgroundText)
-        assertEquals(170889L, previous.backgroundWords.last().endMs)
+        val bg = lyrics.first { it.role == VocalRole.BACKGROUND && it.text == "你吻得太逼真" }
+        val bgIndex = lyrics.indexOf(bg)
+        val nextLine = lyrics.getOrNull(bgIndex + 1)
+        assertEquals(170889L, bg.endMs)
+        assertEquals(170889L, bg.primaryEndMs(nextLine = nextLine))
+        assertTrue(bg.isSingingAt(170500L, nextLine))
+        assertEquals(170889L, bg.parts.last().endMs)
     }
 
-    @Test fun focusWaitsForTheActualBackingEndAndReleasesExactlyOnTime() {
-        val spans = backingVocalSpans(kissLines())
-        assertEquals(0, activeBackingVocalIndex(spans, 1, 169000L))
-        assertEquals(1, activeBackingVocalIndex(spans, 2, 170500L))
-        assertNull(activeBackingVocalIndex(spans, 2, 170889L))
+    @Test
+    fun focusWaitsForTheActualBackingEndAndReleasesExactlyOnTime() {
+        val lyrics = kissLines()
+        val spans = backingVocalSpans(lyrics)
+        val bgIndices = lyrics.indices.filter { lyrics[it].role == VocalRole.BACKGROUND }
+        assertTrue(bgIndices.size >= 2)
+        val bg0 = bgIndices[0]
+        val bg1 = bgIndices[1]
+        assertEquals(bg0, activeBackingVocalIndex(spans, bg0 + 1, 169000L))
+        assertEquals(bg1, activeBackingVocalIndex(spans, bg1 + 1, 170500L))
+        assertNull(activeBackingVocalIndex(spans, bg1 + 1, 170889L))
         assertNull(activeBackingVocalIndex(spans, 0, 166000L))
         // Seeking straight into this overlap behaves like continuous playback.
-        assertEquals(1, activeBackingVocalIndex(spans, 2, 170000L))
+        assertEquals(bg1, activeBackingVocalIndex(spans, bg1 + 1, 170000L))
     }
 
     private fun syllableTtml(background: Boolean): String {
@@ -42,27 +55,36 @@ class SuppliedSongLyricsRegressionTest {
         return "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\"><body><div><p begin=\"1s\" end=\"4s\">$text</p></div></body></tt>"
     }
 
-    @Test fun ttmlHyphensJoinSyllablesWithoutChangingTheirTimings() {
-        for(background in listOf(false, true)) {
-            val line = loadAndProjectLyrics(syllableTtml(background)).lyrics.single()
-            val text = if(background) line.backgroundText else line.text
-            val words = if(background) line.backgroundWords else line.words
-            assertEquals("Me-e-e", text)
-            assertEquals(listOf(1000L,2000L,3000L), words.map {it.startMs})
-            assertEquals(listOf(2000L,3000L,4000L), words.map {it.endMs})
+    @Test
+    fun ttmlHyphensJoinSyllablesWithoutChangingTheirTimings() {
+        for (background in listOf(false, true)) {
+            val lines = loadAndProjectLyrics(syllableTtml(background)).lyrics
+            val line = if (background) {
+                lines.single { it.role == VocalRole.BACKGROUND }
+            } else {
+                lines.single()
+            }
+            assertEquals("Me-e-e", line.text)
+            assertEquals(listOf(1000L, 2000L, 3000L), line.parts.map { it.startMs })
+            assertEquals(listOf(2000L, 3000L, 4000L), line.parts.map { it.endMs })
         }
-        assertEquals("Eeh-eeh-eeh", loadAndProjectLyrics(syllableTtml(true).replace("Me-","Eeh-").replace(">e-<",">eeh-<").replace(">e<",">eeh<")).lyrics.single().backgroundText)
+        val bgLine = loadAndProjectLyrics(
+            syllableTtml(true).replace("Me-", "Eeh-").replace(">e-<", ">eeh-<").replace(">e<", ">eeh<")
+        ).lyrics.single { it.role == VocalRole.BACKGROUND }
+        assertEquals("Eeh-eeh-eeh", bgLine.text)
     }
 
-    @Test fun elrcSyllablesStayJoinedWhileIndependentWordsStaySeparated() {
+    @Test
+    fun elrcSyllablesStayJoinedWhileIndependentWordsStaySeparated() {
         val line = loadAndProjectLyrics("[00:01.000]<00:01.000>Me-<00:02.000>e-<00:03.000>e<00:04.000>").lyrics.single()
         assertEquals("Me-e-e", line.text)
-        assertEquals(listOf(1000L,2000L,3000L), line.words.map {it.startMs})
+        assertEquals(listOf(1000L, 2000L, 3000L), line.parts.map { it.startMs })
         val separate = loadAndProjectLyrics("[00:01.000]<00:01.000>Hello <00:02.000>world<00:03.000>").lyrics.single()
         assertEquals("Hello world", separate.text)
     }
 
-    @Test fun zeroDurationCreditPunctuationFromRamWireStaysVisibleInKaraoke() {
+    @Test
+    fun zeroDurationCreditPunctuationFromRamWireStaysVisibleInKaraoke() {
         val lines = loadAndProjectLyrics("""
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
               <body><div>
@@ -73,12 +95,14 @@ class SuppliedSongLyricsRegressionTest {
         """.trimIndent()).lyrics
         assertEquals(listOf("词：ユーズ", "曲：ユーズ Monch/RYLL"), lines.map { it.text })
         for (line in lines) {
-            val render = line.words.moveLeadingSpacesToPreviousWord().toAppleMusicRenderWords(line.text, 1200)
-            assertEquals(line.text, render.joinToString("") { it.word.text })
-            val colon = render.single { it.word.text == "：" }
-            assertEquals(colon.word.startMs, colon.word.endMs)
-            assertEquals(0f, colon.karaokeProgress(colon.word.startMs - 1L, active = true), 0f)
-            assertEquals(1f, colon.karaokeProgress(colon.word.startMs, active = true), 0f)
+            val prepared = prepareVocalForRender(line, VocalRenderConfig())
+            assertEquals(line.text, prepared.segments.joinToString("") { it.text })
+            val colon = prepared.segments.single { it.text == "：" }
+            val timing = colon.timing as SegmentTiming.Timed
+            assertEquals(timing.startMs, timing.endMs)
+            val sweepSeg = SweepSegment(Rect.Zero, false, timing.startMs.toDouble(), timing.endMs.toDouble())
+            assertEquals(0f, sweepSeg.fraction(timing.startMs - 1L), 0f)
+            assertEquals(1f, sweepSeg.fraction(timing.startMs), 0f)
         }
     }
 }

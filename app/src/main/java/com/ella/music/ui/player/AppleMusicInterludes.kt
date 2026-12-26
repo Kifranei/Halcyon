@@ -1,19 +1,23 @@
 package com.ella.music.ui.player
 
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -21,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.model.primaryEndMs
 import kotlin.math.PI
 
@@ -66,13 +71,6 @@ internal fun AppleMusicInterlude(
                 else -> Alignment.CenterStart
             }
         ) {
-            // Apple's Android renderer animates the three-dot root as one group: a four-second
-            // 1.0 -> 1.2 -> 1.0 breath, followed by a 750 ms swell and a 250 ms shrink/fade.
-            // Drive it from playback time so pausing and seeking cannot leave a half-finished
-            // animation running independently of the lyric clock.
-            // Keep real layout space around the scaled child. A graphics-layer scale does not
-            // enlarge measurement bounds, so without this inset LazyColumn clips the breathing
-            // dots at their top/side edges.
             Box(modifier = Modifier.padding(INTERLUDE_BREATH_INSET_DP.dp)) {
                 Row(
                     modifier = Modifier.graphicsLayer {
@@ -83,13 +81,13 @@ internal fun AppleMusicInterlude(
                     }
                 ) {
                     repeat(INTERLUDE_DOT_COUNT) { visualIndex ->
-                        // The rightmost dot retires first. Keep this tied to the visual order so
-                        // alignment changes cannot accidentally turn the animation back into a
-                        // left-to-right disappearance.
                         val timelineIndex = resolveAppleMusicInterludeDotTimelineIndex(visualIndex)
                         Canvas(modifier = Modifier.size(if (compact) 8.dp else INTERLUDE_DOT_CELL_DP.dp)) {
-                            val timelineAlpha = resolveAppleMusicInterludeDotAlpha(interlude,
-                                positionState?.value ?: positionMs, timelineIndex)
+                            val timelineAlpha = resolveAppleMusicInterludeDotAlpha(
+                                interlude,
+                                positionState?.value ?: positionMs,
+                                timelineIndex
+                            )
                             drawCircle(
                                 color = contentColor.copy(
                                     alpha = INTERLUDE_DOT_ALPHA * timelineAlpha
@@ -149,11 +147,6 @@ internal fun resolveAppleMusicInterludeGroupState(
     )
 }
 
-/**
- * Apple divides the instrumental duration (plus its final 750 ms colour fade) into three
- * consecutive dot windows. Model that from playback time so seeking/pausing remains exact while
- * the dots retire one by one instead of all disappearing together at the next lyric.
- */
 internal fun resolveAppleMusicInterludeDotAlpha(
     interlude: AppleMusicInterlude,
     positionMs: Long,
@@ -187,21 +180,24 @@ internal data class AppleMusicInterlude(
 
 internal fun List<LyricLine>.interludes(): List<AppleMusicInterlude> {
     if (isEmpty()) return emptyList()
-    val lines = this
-    return buildList {
-        lines.first().takeIf { it.timeMs >= INTERLUDE_MIN_GAP_MS }?.let { firstLine ->
-            add(AppleMusicInterlude(startMs = 0L, endMs = firstLine.timeMs, nextLineIndex = 0))
+    val intervals = mapIndexedNotNull { index, line ->
+        if (!line.hasTiming) return@mapIndexedNotNull null
+        if (!line.isOpeningMetadata && line.text.isBlank()) return@mapIndexedNotNull null
+        val start = line.earliestStartMs()
+        val end = if (line.id.isNotBlank() || line.sourceEndMs != null || line.inferredEnd) {
+            line.endMs.coerceAtLeast(start + 1L)
+        } else {
+            line.primaryEndMs(nextLine = getOrNull(index + 1))
         }
+        Triple(start, end, index)
+    }.sortedWith(compareBy<Triple<Long, Long, Int>> { it.first }.thenBy { it.third })
+    return buildList {
         var coveredUntil = 0L
-        for (index in 1..lines.lastIndex) {
-            val previous = lines[index - 1]
-            val next = lines[index]
-            // A shorter overlapping vocal cannot start an interlude while another is singing.
-            coveredUntil = maxOf(coveredUntil, previous.primaryEndMs(nextLine = next))
-            val gapStart = coveredUntil
-            if (next.timeMs - gapStart >= INTERLUDE_MIN_GAP_MS) {
-                add(AppleMusicInterlude(startMs = gapStart, endMs = next.timeMs, nextLineIndex = index))
+        for ((start, end, index) in intervals) {
+            if (start - coveredUntil >= INTERLUDE_MIN_GAP_MS) {
+                add(AppleMusicInterlude(coveredUntil, start, index))
             }
+            coveredUntil = maxOf(coveredUntil, end)
         }
     }
 }

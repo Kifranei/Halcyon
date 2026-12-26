@@ -1,5 +1,8 @@
 package com.ella.music.data.lyrics.ttml
 
+import com.ella.music.data.lyrics.document.expandedTimingBounds
+import com.ella.music.data.lyrics.document.containerEndMs
+
 import java.util.Locale
 
 import com.ella.music.data.lyrics.document.CompanionOrigin
@@ -30,7 +33,8 @@ internal object TtmlWriter {
         val headerTracks: List<CompanionTrack>
     )
 
-    fun write(document: LyricDocument): String {
+    fun write(sourceDocument: LyricDocument): String {
+        val document = sourceDocument.expandedTimingBounds()
         val usedKeys = document.lines.mapNotNull { it.sourceKey }.toMutableSet()
         val usedBgIds = document.lines.flatMap { line -> line.backgrounds.mapNotNull { it.sourceXmlId } }.toMutableSet()
 
@@ -95,7 +99,7 @@ internal object TtmlWriter {
             LyricTimingKind.NONE -> "Line"
         }
 
-        val totalEndMs = document.lines.mapNotNull { it.effectiveEndMs() ?: it.effectiveStartMs() }.maxOrNull()
+        val totalEndMs = document.lines.mapNotNull { it.containerEndMs() ?: it.effectiveStartMs() }.maxOrNull()
 
         return buildString {
             appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")

@@ -991,7 +991,7 @@
     <string name="settings_lock_desktop_lyric">Desktop-Lyrics sperren</string>
     <string name="settings_lock_desktop_lyric_summary">Verhindern, dass das schwebende Liedtextfenster gezogen wird; hier oder über die Sperrbenachrichtigung entsperren</string>
     <string name="settings_desktop_lyric_font_scale">Größe der Desktop-Lyrics %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">Anzeigegröße des Hauptliedtexts und der Aussprache erhöhen</string>
+    <string name="settings_desktop_lyric_font_scale_summary">Anzeigegröße von Hauptliedtext, Aussprache und Ruby erhöhen</string>
     <string name="settings_desktop_lyric_translation_scale">Übersetzungsgröße %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">Übersetzungszeile für Desktop-Lyrics separat skalieren</string>
     <string name="settings_desktop_lyric_opacity">Deckkraft der Desktop-Lyrics %1$d%%</string>
@@ -1804,7 +1804,7 @@
     <string name="library_search_match_year">Jahr</string>
     <string name="player_disable_playback_keep_screen_on">Bildschirm im Player nicht eingeschaltet lassen</string>
     <string name="player_enable_playback_keep_screen_on">Bildschirm im Player eingeschaltet lassen</string>
-    <string name="player_lyric_secondary_font_size">Schriftgröße für Übersetzung/Romaji</string>
+    <string name="player_lyric_secondary_font_size">Schriftgröße für Übersetzung und Aussprache</string>
     <string name="player_visualizer_opacity">Visualizer-Deckkraft</string>
     <string name="player_visualizer_opacity_summary">Deckkraft der Visualizer-Wellenform und des fließenden Hintergrunds anpassen</string>
     <string name="playlist_name_exists">Dieser Wiedergabelistenname ist bereits vergeben</string>
@@ -1940,7 +1940,7 @@
     <string name="player_enable_perspective_effect">3D-Songtext-Effekt einschalten</string>
     <string name="player_perspective_y_angle">Drehwinkel der Y-Achse</string>
     <string name="player_lyric_font_scale">Songtext-Skalierung</string>
-    <string name="player_lyric_secondary_font_scale">Skalierung von Übersetzung/Romaji</string>
+    <string name="player_lyric_secondary_font_scale">Skalierung von Übersetzung und Aussprache</string>
     <string name="settings_lyric_scale_summary">Einstellbarer Bereich auf diesem Gerät: %1$d%% - %2$d%%</string>
     <string name="settings_lyric_font_size_summary">Einstellbarer Bereich auf diesem Gerät: %1$dsp - %2$dsp</string>
     <string name="playlist_detail_summary_basic">%1$d Titel · %2$s</string>
@@ -2781,7 +2781,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Liedtext-Glühstärke %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Liedtext, Übersetzung und Aussprache in einer eigenen Farbe oder automatisch in Schwarz oder Weiß umranden.</string>
+    <string name="settings_desktop_lyric_outline_summary">Liedtext, Übersetzung, Aussprache und Ruby in einer eigenen Farbe oder automatisch in Schwarz oder Weiß umranden.</string>
     <string name="settings_desktop_lyric_outline_color">Konturfarbe</string>
     <string name="settings_desktop_lyric_outline_auto">Automatisch</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
@@ -3300,4 +3300,11 @@
     <string name="lyric_match_discard_edits_title">Nicht angewendete Änderungen</string>
     <string name="lyric_match_discard_edits_summary">Beim Schließen gehen deine noch nicht gespeicherten Songtext-Änderungen verloren. Fortfahren?</string>
     <string name="lyric_match_discard_edits_confirm">Verwerfen &amp; schließen</string>
+    <string name="settings_lyric_background_font_size">Schriftgröße des Hintergrundgesangs</string>
+    <string name="settings_lyric_pronunciation_word_aligned">Umschrift an Wörtern ausrichten</string>
+    <string name="settings_lyric_line_end_hold">Hervorhebungsdauer nach Zeilenende</string>
+    <string name="settings_lyric_line_end_hold_summary">Wie lange eine beendete Zeile hervorgehoben bleibt. Endet automatisch bei Beginn der nächsten Zeile oder eines längeren Zwischenspiels.</string>
+    <string name="settings_lyric_line_end_hold_off">Aus</string>
+    <string name="settings_lyric_line_end_hold_until_next">Bis zur nächsten Zeile</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

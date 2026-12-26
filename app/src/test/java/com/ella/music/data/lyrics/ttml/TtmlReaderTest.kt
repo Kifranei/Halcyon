@@ -261,4 +261,53 @@ class TtmlReaderTest {
         val multiLoaded = TtmlReader.read(multiMixedXml)!!
         assertTrue(multiLoaded.findings.any { it.code == ReadFindingCode.UNREPRESENTED_STRUCTURE && it.blocksInPlaceOverwrite })
     }
+
+    @Test
+    fun backgroundEndpointResolutionFollowsPureVsMixedParagraphRules() {
+        fun readBg(lead: String, bgInner: String) = TtmlReader.read(
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="1s" end="4s">$lead<span ttm:role="x-bg">$bgInner</span></p>
+                <p begin="7s">Next</p>
+              </div></body>
+            </tt>
+            """.trimIndent()
+        )!!.document.lines.first().backgrounds.single()
+
+        // Pure background, untimed text -> inherits paragraph 1s..4s
+        val pureUntimed = readBg("", "(ah)")
+        assertEquals(1_000L, pureUntimed.startMs)
+        assertEquals(4_000L, pureUntimed.endMs)
+
+        // Pure background, timed words 2s..3s -> keeps paragraph 1s..4s while preserving word times
+        val pureTimed = readBg("", "<span begin=\"2s\" end=\"3s\">ah</span>")
+        assertEquals(1_000L, pureTimed.startMs)
+        assertEquals(4_000L, pureTimed.endMs)
+        assertEquals(2_000L, pureTimed.units.single().startMs)
+        assertEquals(3_000L, pureTimed.units.single().endMs)
+
+        // Mixed paragraph, untimed background -> keeps null/null
+        val mixedUntimed = readBg("Lead", "(ah)")
+        assertNull(mixedUntimed.startMs)
+        assertNull(mixedUntimed.endMs)
+
+        // Mixed paragraph, timed background words 2s..3s -> uses word times 2s..3s (does not inherit <p>)
+        val mixedTimed = readBg("Lead", "<span begin=\"2s\" end=\"3s\">ah</span>")
+        assertEquals(2_000L, mixedTimed.startMs)
+        assertEquals(3_000L, mixedTimed.endMs)
+
+        // Pure background with explicit begin on x-bg keeps own begin and inherits missing end
+        val purePartial = TtmlReader.read(
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="1s" end="4s"><span ttm:role="x-bg" begin="1.5s"><span begin="2s" end="3s">ah</span></span></p>
+              </div></body>
+            </tt>
+            """.trimIndent()
+        )!!.document.lines.single().backgrounds.single()
+        assertEquals(1_500L, purePartial.startMs)
+        assertEquals(4_000L, purePartial.endMs)
+    }
 }

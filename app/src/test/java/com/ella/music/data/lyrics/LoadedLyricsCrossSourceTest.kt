@@ -119,10 +119,10 @@ class LoadedLyricsCrossSourceTest {
         val projectedLines = projectedResult!!.lyrics
         assertEquals(3, projectedLines.size)
         val primaryLine = projectedLines.first { it.text.isNotBlank() }
-        val firstBgLine = projectedLines.first { it.backgroundText == "la la" }
+        val firstBgLine = projectedLines.first { it.isBackground && it.text == "la la" }
         assertEquals(800L, primaryLine.timeMs) // 1000ms - 200ms offset
         assertEquals("在夏日夜空绽放的花火", primaryLine.translation)
-        assertEquals("（第一和声译文）", firstBgLine.backgroundTranslation)
+        assertEquals("（第一和声译文）", firstBgLine.translation)
         assertTrue(primaryLine.isTtml)
 
         // Document remains completely unmutated on file timeline with both backgrounds preserved
@@ -146,7 +146,7 @@ class LoadedLyricsCrossSourceTest {
         assertTrue(TtmlContentValidator.isValidTtmlLyrics(standaloneBgTtml))
         val parsed = loadAndProjectTtml(standaloneBgTtml)
         assertNotNull(parsed)
-        assertEquals("ooh", parsed!!.lyrics.single().backgroundText)
+        assertTrue(parsed!!.lyrics.single().isBackground); assertEquals("ooh", parsed.lyrics.single().text)
 
         val brokenXml = "<tt><body><div><p begin=\"00:01.000\">unclosed"
         assertFalse(TtmlContentValidator.isValidTtmlLyrics(brokenXml))

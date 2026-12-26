@@ -103,10 +103,11 @@ class OnlineLyricsLoadingTest {
         val line = projected!!.lyrics.single()
         assertEquals("烟花", line.translation)
         assertNotNull(line.pronunciation)
-        assertTrue("Expected timed pronunciationWords in legacy projection", line.pronunciationWords.size >= 3)
-        assertEquals(1000L, line.pronunciationWords[0].startMs)
-        assertEquals(2000L, line.pronunciationWords[1].startMs)
-        assertEquals(2500L, line.pronunciationWords[2].startMs)
+        val pronParts = line.pronunciationTrack?.parts.orEmpty()
+        assertTrue("Expected timed pronunciation parts in projection", pronParts.size >= 3)
+        assertEquals(1000L, pronParts[0].startMs)
+        assertEquals(2000L, pronParts[1].startMs)
+        assertEquals(2500L, pronParts[2].startMs)
     }
 
     @Test
@@ -131,7 +132,7 @@ class OnlineLyricsLoadingTest {
         val loadedLrc = LyricDocumentLoader.load(lrcWithSecondValidBg, LyricSource.InMemory)!!
         assertTrue(loadedLrc.document.isPlayable())
         val projectedLrc = projectDocumentForTest(loadedLrc.document)!!
-        assertEquals("Echo", projectedLrc.lyrics.single().backgroundText)
+        assertTrue(projectedLrc.lyrics.single().isBackground); assertEquals("Echo", projectedLrc.lyrics.single().text)
 
         val ttmlWithSecondValidBg = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
@@ -142,7 +143,7 @@ class OnlineLyricsLoadingTest {
         """.trimIndent()
         val loadedTtml = TtmlReader.read(ttmlWithSecondValidBg, LyricSource.InMemory)!!
         assertTrue(loadedTtml.document.isPlayable())
-        assertEquals("Echo", projectDocumentForTest(loadedTtml.document)!!.lyrics.single().backgroundText)
+        assertEquals("Echo", projectDocumentForTest(loadedTtml.document)!!.lyrics.single().also { assertTrue(it.isBackground) }.text)
 
         val allUnplayableLrc = """
             [00:01.00]♪

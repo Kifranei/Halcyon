@@ -1,6 +1,6 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
@@ -64,7 +64,7 @@ class NativeLyricFormatsReaderTest {
         assertTrue(loaded.findings.any { it.code == ReadFindingCode.UNREPRESENTED_STRUCTURE })
 
         // Display projection subtracts fileOffsetMs once
-        val projected = projectDocumentToLines(doc)
+        val projected = projectDocumentToVocals(doc).lines
         assertEquals(800L, projected[0].timeMs)
         assertEquals(3_800L, projected[0].endMs)
     }
@@ -159,11 +159,11 @@ class NativeLyricFormatsReaderTest {
         assertEquals(LyricFormat.LYRICIFY, doc.sourceFormat)
         assertEquals(3, doc.lines.size)
 
-        val projected = projectDocumentToLines(doc)
+        val projected = projectDocumentToVocals(doc).lines
         assertEquals(3, projected.size)
         assertEquals("Main line", projected[0].text)
-        assertEquals("First bg", projected[1].backgroundText)
-        assertEquals("Second bg", projected[2].backgroundText)
+        assertTrue(projected[1].isBackground); assertEquals("First bg", projected[1].text)
+        assertTrue(projected[2].isBackground); assertEquals("Second bg", projected[2].text)
         assertEquals("v2", projected[2].agent)
     }
 

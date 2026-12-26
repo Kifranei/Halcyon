@@ -415,7 +415,7 @@
     <string name="lyric_share_saved">تم حفظ صورة كلمات الأغاني</string>
     <string name="lyric_share_original">الأصل</string>
     <string name="lyric_share_translation">الترجمة</string>
-    <string name="lyric_share_pronunciation">النطق الصوتي</string>
+    <string name="lyric_share_pronunciation">النطق</string>
     <string name="lyric_share_style">النمط</string>
     <string name="lyric_share_style_current">البيانات الوصفية أدناه</string>
     <string name="lyric_share_style_legacy">البيانات الوصفية أعلاه</string>
@@ -1617,7 +1617,7 @@
     <string name="settings_lock_desktop_lyric">قفل كلمات سطح المكتب</string>
     <string name="settings_lock_desktop_lyric_summary">منع سحب نافذة الكلمات العائمة؛ قم بإلغاء القفل من هنا أو من إشعار القفل</string>
     <string name="settings_desktop_lyric_font_scale">حجم كلمات سطح المكتب %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">زيادة حجم عرض الكلمات الرئيسية والنطق</string>
+    <string name="settings_desktop_lyric_font_scale_summary">زيادة حجم عرض الكلمات الرئيسية والنطق والروبي</string>
     <string name="settings_desktop_lyric_translation_scale">حجم الترجمة %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">تغيير مقياس سطر الترجمة بشكل مستقل لكلمات سطح المكتب</string>
     <string name="settings_desktop_lyric_opacity">عتامة كلمات سطح المكتب %1$d%%</string>
@@ -1753,8 +1753,8 @@
     <string name="player_lyric_font_scale">مقياس كلمات الأغاني</string>
     <string name="player_lyric_style_settings">نمط كلمات الأغاني</string>
     <string name="settings_player_lyric_style_summary">يتحكم في عرض كلمات الأغاني في صفحتي التشغيل وكلمات الأغاني</string>
-    <string name="player_lyric_secondary_font_size">حجم خط الترجمة/الكتابة بالحروف اللاتينية</string>
-    <string name="player_lyric_secondary_font_scale">مقياس الترجمة/الروماجي</string>
+    <string name="player_lyric_secondary_font_size">حجم خط الترجمة والنطق</string>
+    <string name="player_lyric_secondary_font_scale">مقياس الترجمة والنطق</string>
     <string name="player_lyric_source">مصدر كلمات الأغاني</string>
     <string name="player_lyric_format">تنسيق كلمات الأغاني</string>
     <string name="settings_lyric_scale_summary">النطاق القابل للضبط على هذا الجهاز: %1$d%% - %2$d%%</string>
@@ -2741,7 +2741,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">شدة توهج الكلمات %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">اختر لونًا لحدود الكلمات والترجمة والنطق أو استخدم التباين التلقائي بين الأسود والأبيض.</string>
+    <string name="settings_desktop_lyric_outline_summary">اختر لونًا لحدود الكلمات والترجمة والنطق والروبي أو استخدم التباين التلقائي بين الأسود والأبيض.</string>
     <string name="settings_desktop_lyric_outline_color">لون الحدود</string>
     <string name="settings_desktop_lyric_outline_auto">تباين تلقائي</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
@@ -3260,4 +3260,11 @@
     <string name="lyric_match_discard_edits_title">تعديلات غير مطبّقة</string>
     <string name="lyric_match_discard_edits_summary">سيؤدي الإغلاق الآن إلى تجاهل تعديلات الكلمات غير المحفوظة. هل تريد المتابعة؟</string>
     <string name="lyric_match_discard_edits_confirm">تجاهل وإغلاق</string>
+    <string name="settings_lyric_background_font_size">حجم نص الغناء الخلفي</string>
+    <string name="settings_lyric_pronunciation_word_aligned">محاذاة النقل الحرفي مع الكلمات</string>
+    <string name="settings_lyric_line_end_hold">مدة التمييز بعد نهاية السطر</string>
+    <string name="settings_lyric_line_end_hold_summary">مدة بقاء السطر المنتهي مميزاً قبل خفوته. يتوقف تلقائياً عند بدء السطر التالي أو الفاصل الموسيقي الطويل.</string>
+    <string name="settings_lyric_line_end_hold_off">إيقاف</string>
+    <string name="settings_lyric_line_end_hold_until_next">حتى السطر التالي</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d مللي ثانية</string>
 </resources>

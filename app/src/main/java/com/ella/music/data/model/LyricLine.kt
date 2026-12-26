@@ -6,55 +6,93 @@ data class LyricRubyPart(
     val endMs: Long? = null
 )
 
-data class LyricRubySegment(
-    val baseText: String,
-    val ruby: List<LyricRubyPart> = emptyList(),
-    val startMs: Long? = null,
-    val endMs: Long? = null
-) {
-    val rubyText: String
-        get() = ruby.joinToString("") { it.text }
+enum class VocalRole {
+    PRIMARY,
+    BACKGROUND,
+    OPENING_METADATA
 }
 
-data class LyricBackgroundVocal(
+/**
+ * Primary text word or companion track segment.
+ * Retains source ranges and nullable source timestamps alongside shifted playback timestamps.
+ */
+data class TimedTextPart(
+    val from: Int,
+    val until: Int,
     val text: String,
-    val words: List<LyricWord> = emptyList(),
-    val rubySegments: List<LyricRubySegment> = emptyList(),
-    val hasExplicitRuby: Boolean = false,
-    val pronunciation: String? = null,
-    val pronunciationWords: List<LyricWord> = emptyList(),
-    val translation: String? = null,
+    val sourceStartMs: Long? = null,
+    val sourceEndMs: Long? = null,
     val startMs: Long? = null,
     val endMs: Long? = null,
-    val vocalId: String? = null
+    val ruby: List<LyricRubyPart> = emptyList()
 )
 
+/** Selected translation or transliteration track carrying its source/timed segments directly. */
+data class SelectedCompanionTrack(
+    val text: String,
+    val language: String? = null,
+    val parts: List<TimedTextPart> = emptyList()
+) {
+    val hasAuthoredTiming: Boolean
+        get() = parts.any { it.sourceStartMs != null || it.sourceEndMs != null }
+
+    val hasTimedParts: Boolean
+        get() = parts.any { it.startMs != null && it.endMs != null }
+}
+
+enum class GroupBackgroundMode {
+    NONE,
+    EXPANDABLE_SINGLE,
+    INDEPENDENT_MULTI,
+    STANDALONE_BACKGROUND
+}
+
+/** Group relationship referencing indices in the vocal list without duplicating lyric text. */
+data class LyricGroup(
+    val groupId: String,
+    val primaryIndex: Int?,
+    val backgroundIndices: List<Int>,
+    val backgroundMode: GroupBackgroundMode
+)
+
+/**
+ * Unified single-vocal display model (primary, background, or opening metadata).
+ * Lead and background vocals share the same primary fields; group relationships live in [LyricGroup].
+ */
 data class LyricLine(
     val timeMs: Long,
     val text: String,
-    val words: List<LyricWord> = emptyList(),
-    val translation: String? = null,
-    val pronunciation: String? = null,
-    val pronunciationWords: List<LyricWord> = emptyList(),
+    val endMs: Long = (timeMs + 4_000L).coerceAtLeast(timeMs + 1L),
+    val id: String = "",
+    val groupId: String = "",
+    val role: VocalRole = VocalRole.PRIMARY,
+    val paragraphIndex: Int = -1,
+    val vocalIndex: Int = 0,
+    val originalLineId: String? = null,
+    val originalVocalId: String? = null,
+    val agentIds: List<String> = emptyList(),
     val agent: String? = null,
     val agentName: String? = null,
-    val backgroundText: String? = null,
-    val backgroundWords: List<LyricWord> = emptyList(),
-    val backgroundTranslation: String? = null,
-    val backgroundStartMs: Long? = null,
-    val backgroundEndMs: Long? = null,
+    val sourceStartMs: Long? = null,
+    val sourceEndMs: Long? = null,
+    val hasTiming: Boolean = true,
+    val inferredEnd: Boolean = false,
     val isTtml: Boolean = false,
-    val endMs: Long? = null,
-    val isOpeningMetadata: Boolean = false,
-    /** A terminal line-end marker alone does not make a translation an independent vocal. */
-    val hasExplicitWordTiming: Boolean = words.size > 1,
-    val sourceLineId: String? = null,
-    val vocalId: String? = null,
-    val hasExplicitRuby: Boolean = false,
-    val rubySegments: List<LyricRubySegment> = emptyList(),
-    val backgroundBeforePrimary: Boolean = false,
-    val backgroundVocal: LyricBackgroundVocal? = null
-)
+    val parts: List<TimedTextPart> = emptyList(),
+    val pronunciationTrack: SelectedCompanionTrack? = null,
+    val translationTrack: SelectedCompanionTrack? = null
+) {
+    val isBackground: Boolean get() = role == VocalRole.BACKGROUND
+    val isOpeningMetadata: Boolean get() = role == VocalRole.OPENING_METADATA
+    val hasAuthoredBodyTiming: Boolean
+        get() = parts.any { it.sourceStartMs != null || it.sourceEndMs != null }
+    val hasTimedBodyParts: Boolean
+        get() = parts.any { it.startMs != null && it.endMs != null }
+    val hasExplicitRuby: Boolean
+        get() = parts.any { it.ruby.isNotEmpty() }
+    val pronunciation: String? get() = pronunciationTrack?.text
+    val translation: String? get() = translationTrack?.text
+}
 
 data class LyricWord(
     val text: String,
@@ -66,156 +104,44 @@ data class LyricWord(
         get() = ruby.joinToString("") { it.text }
 }
 
-fun LyricLine.earliestStartMs(): Long {
-    val bgStart = backgroundStartMs ?: backgroundVocal?.startMs
-    return when {
-        text.isBlank() && bgStart != null -> bgStart
-        bgStart != null && backgroundBeforePrimary -> minOf(timeMs, bgStart)
-        else -> timeMs
-    }
-}
+fun LyricLine.earliestStartMs(): Long = timeMs
 
 fun LyricLine.primaryVocalEndMs(
     nextLine: LyricLine? = null,
     nextLineStartMs: Long? = null,
     fallbackDurationMs: Long = 4_000L
 ): Long {
-    val resolvedNextLineStartMs = (nextLineStartMs ?: nextLine?.earliestStartMs())?.takeIf { it > timeMs }
-    val mainWordEndMs = words.maxOfOrNull { it.endMs }
-    val mainEnd = mainWordEndMs ?: endMs
-    val cappedEnd = when {
-        resolvedNextLineStartMs == null -> mainEnd
-        mainEnd == null -> resolvedNextLineStartMs
-        mainEnd > resolvedNextLineStartMs &&
-            !preservesPrimaryOverlapWith(
-                nextLine = nextLine,
-                sungEndMs = mainEnd
-            ) -> resolvedNextLineStartMs
-        else -> mainEnd
+    // Projected lines already carry their unified effective playback interval; never re-guess or truncate.
+    if (id.isNotBlank() || sourceEndMs != null || inferredEnd) {
+        return endMs.coerceAtLeast(timeMs + 1L)
     }
-    return (cappedEnd ?: timeMs + fallbackDurationMs).coerceAtLeast(timeMs + 1L)
-}
-
-fun LyricLine.backgroundVocalStartMs(): Long? {
-    if (backgroundText.isNullOrBlank() && backgroundVocal == null) return null
-    return backgroundStartMs
-        ?: backgroundVocal?.startMs
-        ?: backgroundWords.minOfOrNull { it.startMs }
-        ?: backgroundVocal?.words?.minOfOrNull { it.startMs }
-        ?: timeMs
-}
-
-fun LyricLine.backgroundVocalEndMs(
-    nextLine: LyricLine? = null,
-    nextLineStartMs: Long? = null,
-    fallbackDurationMs: Long = 4_000L
-): Long? {
-    val startMs = backgroundVocalStartMs() ?: return null
-    val resolvedNextLineStartMs = (nextLineStartMs ?: nextLine?.earliestStartMs())?.takeIf { it > startMs }
-    val explicitEnd = backgroundEndMs
-        ?: backgroundVocal?.endMs
-        ?: backgroundWords.maxOfOrNull { it.endMs }
-        ?: backgroundVocal?.words?.maxOfOrNull { it.endMs }
-        ?: endMs.takeIf { text.isBlank() }
-    val resolvedEnd = when {
-        explicitEnd != null && (isTtml || backgroundWords.isNotEmpty() || backgroundVocal?.words?.isNotEmpty() == true) ->
-            explicitEnd
-        explicitEnd != null && resolvedNextLineStartMs != null ->
-            minOf(explicitEnd, resolvedNextLineStartMs)
-        explicitEnd != null -> explicitEnd
-        else -> resolvedNextLineStartMs ?: (startMs + fallbackDurationMs)
+    val defaultEnd = (timeMs + 4_000L).coerceAtLeast(timeMs + 1L)
+    if (endMs != defaultEnd && endMs > timeMs) {
+        return endMs
     }
-    return resolvedEnd.coerceAtLeast(startMs + 1L)
+    val lastContentPart = parts.lastOrNull { it.text.isNotBlank() }
+    val wordEnd = if ((hasAuthoredBodyTiming || hasTimedBodyParts) && lastContentPart != null && (lastContentPart.sourceEndMs != null || lastContentPart.endMs != null)) {
+        parts.mapNotNull { it.endMs }.maxOrNull()?.takeIf { it > timeMs }
+    } else {
+        null
+    }
+    val resolvedNext = (nextLineStartMs ?: nextLine?.timeMs)?.takeIf { it > timeMs }
+    val baseEnd = wordEnd ?: resolvedNext ?: (timeMs + fallbackDurationMs)
+    return baseEnd.coerceAtLeast(timeMs + 1L)
 }
 
 fun LyricLine.primaryEndMs(
     nextLine: LyricLine? = null,
     nextLineStartMs: Long? = null,
     fallbackDurationMs: Long = 4_000L
-): Long {
-    val resolvedNextLineStartMs = (nextLineStartMs ?: nextLine?.earliestStartMs())?.takeIf { it > timeMs }
-    if (text.isBlank() && !backgroundText.isNullOrBlank()) {
-        val explicitBackgroundEnd = backgroundEndMs
-            ?: backgroundVocal?.endMs
-            ?: backgroundWords.maxOfOrNull { it.endMs }
-            ?: backgroundVocal?.words?.maxOfOrNull { it.endMs }
-            ?: endMs
-        val backgroundOnlyEnd = when {
-            explicitBackgroundEnd != null &&
-                (isTtml || backgroundWords.isNotEmpty() || backgroundVocal?.words?.isNotEmpty() == true) ->
-                explicitBackgroundEnd
-            explicitBackgroundEnd != null && resolvedNextLineStartMs != null ->
-                minOf(explicitBackgroundEnd, resolvedNextLineStartMs)
-            explicitBackgroundEnd != null -> explicitBackgroundEnd
-            else -> resolvedNextLineStartMs ?: (timeMs + fallbackDurationMs)
-        }
-        return backgroundOnlyEnd.coerceAtLeast(timeMs + 1L)
-    }
-
-    val mainWordEndMs = words.maxOfOrNull { it.endMs }
-    val backgroundWordEndMs = backgroundWords.maxOfOrNull { it.endMs }
-        ?: backgroundVocal?.words?.maxOfOrNull { it.endMs }
-    val backgroundTimedEndMs = listOfNotNull(
-        backgroundEndMs ?: backgroundVocal?.endMs,
-        backgroundWordEndMs
-    ).maxOrNull()
-    val mainEnd = when {
-        mainWordEndMs != null && backgroundTimedEndMs != null -> maxOf(mainWordEndMs, backgroundTimedEndMs)
-        mainWordEndMs != null -> mainWordEndMs
-        backgroundTimedEndMs != null -> backgroundTimedEndMs
-        else -> endMs
-    }
-    val cappedEnd = when {
-        resolvedNextLineStartMs == null -> mainEnd
-        mainEnd == null -> resolvedNextLineStartMs
-        mainEnd > resolvedNextLineStartMs &&
-            !preservesPrimaryOverlapWith(
-                nextLine = nextLine,
-                sungEndMs = mainEnd
-            ) -> resolvedNextLineStartMs
-        else -> mainEnd
-    }
-    return (cappedEnd ?: timeMs + fallbackDurationMs).coerceAtLeast(timeMs + 1L)
-}
-
-private fun LyricLine.preservesPrimaryOverlapWith(
-    nextLine: LyricLine?,
-    sungEndMs: Long
-): Boolean {
-    val nextLineStartMs = nextLine?.earliestStartMs() ?: return false
-    if (sungEndMs <= nextLineStartMs) return false
-    // TTML explicitly times each vocal; different text and a missing/same agent are valid overlaps.
-    if (isTtml) return true
-    // Independent background lines overlapping a primary vocal never truncate the primary end time.
-    if (nextLine.text.isBlank() && (!nextLine.backgroundText.isNullOrBlank() || nextLine.backgroundVocal != null)) {
-        return true
-    }
-    // Word timings carry their own end, including overlapping ELRC vocals.
-    if (!isTtml && words.isNotEmpty() && nextLine.words.isNotEmpty()) return true
-    if (!isTtml && !nextLine.isTtml && timeMs == nextLineStartMs) return true
-    val currentAgent = agent?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
-    val nextAgent = nextLine.agent?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
-    if (currentAgent == nextAgent) return false
-    if (!((currentAgent == "v1" && nextAgent == "v2") ||
-            (currentAgent == "v2" && nextAgent == "v1"))
-    ) {
-        return false
-    }
-
-    val currentText = normalizedDuetText()
-    val nextText = nextLine.normalizedDuetText()
-    return currentText.isNotBlank() && currentText == nextText
-}
-
-private fun LyricLine.normalizedDuetText(): String =
-    buildString {
-        append(text)
-        if (!backgroundText.isNullOrBlank()) append(backgroundText)
-    }.lowercase()
-        .replace(Regex("""\s+"""), "")
+): Long = primaryVocalEndMs(
+    nextLine = nextLine,
+    nextLineStartMs = nextLineStartMs,
+    fallbackDurationMs = fallbackDurationMs
+)
 
 fun LyricLine.isSingingAt(positionMs: Long, nextLine: LyricLine? = null): Boolean =
-    positionMs >= earliestStartMs() && positionMs < primaryEndMs(nextLine = nextLine)
+    hasTiming && positionMs >= timeMs && positionMs < primaryEndMs(nextLine = nextLine)
 
 fun List<LyricLine>.shiftedBy(offsetMs: Long): List<LyricLine> {
     if (offsetMs == 0L || isEmpty()) return this
@@ -225,35 +151,28 @@ fun List<LyricLine>.shiftedBy(offsetMs: Long): List<LyricLine> {
         startMs = startMs.shiftNullable(),
         endMs = endMs.shiftNullable()
     )
-    fun LyricRubySegment.shifted() = copy(
-        ruby = ruby.map { it.shifted() },
+    fun TimedTextPart.shifted() = copy(
         startMs = startMs.shiftNullable(),
-        endMs = endMs.shiftNullable()
-    )
-    fun LyricWord.shifted() = copy(
-        startMs = startMs.shift(),
-        endMs = endMs.shift(),
+        endMs = endMs.shiftNullable(),
         ruby = ruby.map { it.shifted() }
     )
-    fun LyricBackgroundVocal.shifted() = copy(
-        words = words.map { it.shifted() },
-        rubySegments = rubySegments.map { it.shifted() },
-        pronunciationWords = pronunciationWords.map { it.shifted() },
-        startMs = startMs.shiftNullable(),
-        endMs = endMs.shiftNullable()
+    fun SelectedCompanionTrack.shifted() = copy(
+        parts = parts.map { it.shifted() }
     )
 
     return map { line ->
-        line.copy(
-            timeMs = line.timeMs.shift(),
-            words = line.words.map { it.shifted() },
-            pronunciationWords = line.pronunciationWords.map { it.shifted() },
-            backgroundWords = line.backgroundWords.map { it.shifted() },
-            backgroundStartMs = line.backgroundStartMs.shiftNullable(),
-            backgroundEndMs = line.backgroundEndMs.shiftNullable(),
-            endMs = line.endMs.shiftNullable(),
-            rubySegments = line.rubySegments.map { it.shifted() },
-            backgroundVocal = line.backgroundVocal?.shifted()
-        )
+        if (!line.hasTiming) {
+            line
+        } else {
+            val newTime = line.timeMs.shift()
+            val newEnd = line.endMs.shift().coerceAtLeast(newTime + 1L)
+            line.copy(
+                timeMs = newTime,
+                endMs = newEnd,
+                parts = line.parts.map { it.shifted() },
+                pronunciationTrack = line.pronunciationTrack?.shifted(),
+                translationTrack = line.translationTrack?.shifted()
+            )
+        }
     }
 }

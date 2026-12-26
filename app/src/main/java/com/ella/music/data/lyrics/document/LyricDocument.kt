@@ -47,7 +47,7 @@ internal data class TextUnit(
     val startMs: Long? = null,
     val endMs: Long? = null,
     val rubies: List<RubyPart> = emptyList(),
-    val hasExplicitTiming: Boolean = startMs != null,
+    val hasExplicitTiming: Boolean = startMs != null || endMs != null,
     val isLineBreak: Boolean = false
 )
 
@@ -82,7 +82,7 @@ internal data class CompanionTrack(
         rawText ?: parts.joinToString("") { it.text }
 
     fun hasTimedParts(): Boolean =
-        parts.any { it.startMs != null }
+        parts.any { it.startMs != null || it.endMs != null }
 }
 
 internal data class Vocal(
@@ -103,7 +103,7 @@ internal data class Vocal(
     }
 
     fun hasExplicitWordTiming(): Boolean =
-        units.any { it.hasExplicitTiming && it.text.isNotBlank() }
+        units.any { (it.hasExplicitTiming || it.startMs != null || it.endMs != null) && it.text.isNotBlank() }
 
     fun hasRuby(): Boolean =
         units.any { it.rubies.isNotEmpty() }
@@ -145,15 +145,14 @@ internal data class DocumentLine(
                 bg.startMs ?: bg.units.mapNotNull { it.startMs }.minOrNull()
             }.minOrNull()
 
-    fun effectiveEndMs(): Long? =
-        endMs
-            ?: listOfNotNull(
-                primary?.endMs,
-                primary?.units?.mapNotNull { it.endMs }?.maxOrNull(),
-                backgrounds.mapNotNull { bg ->
-                    bg.endMs ?: bg.units.mapNotNull { it.endMs }.maxOrNull()
-                }.maxOrNull()
-            ).maxOrNull()
+    /** Editor range belongs to this primary vocal. Whole-song containers use containerEndMs. */
+    fun effectiveEndMs(): Long? = endMs ?: primary?.let { vocal ->
+        vocal.endMs ?: vocal.units.lastOrNull { !it.isLineBreak && it.text.isNotBlank() }
+            ?.endMs?.let { vocal.units.mapNotNull { it.endMs }.maxOrNull() }
+    } ?: if (primary == null) backgrounds.mapNotNull { vocal ->
+        vocal.endMs ?: vocal.units.lastOrNull { !it.isLineBreak && it.text.isNotBlank() }
+            ?.endMs?.let { vocal.units.mapNotNull { it.endMs }.maxOrNull() }
+    }.maxOrNull() else null
 
     fun hasSingableContent(): Boolean {
         val hasPrimary = primary != null && primary.fullText().isNotBlank()

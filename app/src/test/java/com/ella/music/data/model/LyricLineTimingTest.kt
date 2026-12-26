@@ -5,49 +5,58 @@ import org.junit.Test
 
 class LyricLineTimingTest {
     @Test
-    fun primaryEndIgnoresTrailingTtmlContainerSilenceAfterMainWords() {
+    fun primaryEndPreservesExplicitVocalEndWhenWordsFinishEarlier() {
         val line = LyricLine(
             timeMs = 0L,
             text = "main",
-            words = listOf(LyricWord("main", 0L, 2_000L)),
+            parts = listOf(TimedTextPart(0, 4, "main", 0L, 2_000L, 0L, 2_000L)),
             endMs = 3_000L,
+            sourceStartMs = 0L,
+            sourceEndMs = 3_000L,
             isTtml = true
         )
 
-        assertEquals(2_000L, line.primaryEndMs(nextLineStartMs = 3_000L))
+        assertEquals(3_000L, line.primaryEndMs(nextLineStartMs = 3_000L))
+        assertEquals(2_000L, line.parts.single().endMs)
     }
 
     @Test
-    fun primaryEndKeepsBackgroundVocalsVisibleUntilBackgroundEnds() {
-        val line = LyricLine(
+    fun independentBackgroundLineUsesItsOwnWordEndMs() {
+        val primary = LyricLine(
             timeMs = 0L,
             text = "main",
-            words = listOf(LyricWord("main", 0L, 2_000L)),
-            backgroundText = "ah",
-            backgroundWords = listOf(LyricWord("ah", 1_500L, 2_800L)),
-            backgroundStartMs = 1_500L,
-            backgroundEndMs = 2_800L,
-            endMs = 5_000L,
+            parts = listOf(TimedTextPart(0, 4, "main", 0L, 2_000L, 0L, 2_000L)),
+            endMs = 2_000L,
+            role = VocalRole.PRIMARY,
+            groupId = "g0",
+            isTtml = true
+        )
+        val background = LyricLine(
+            timeMs = 1_500L,
+            text = "ah",
+            parts = listOf(TimedTextPart(0, 2, "ah", 1_500L, 2_800L, 1_500L, 2_800L)),
+            endMs = 2_800L,
+            role = VocalRole.BACKGROUND,
+            groupId = "g0",
             isTtml = true
         )
 
-        assertEquals(2_800L, line.primaryEndMs(nextLineStartMs = 3_000L))
+        assertEquals(2_000L, primary.primaryEndMs(nextLine = background))
+        assertEquals(2_800L, background.primaryEndMs(nextLineStartMs = 3_000L))
     }
 
     /**
-     * explicit-end TTML background-only lines (e.g. split multi-background vocals
+     * Explicit-end TTML background lines (e.g. split multi-background vocals
      * that span across the start of the next line) must retain their explicit end timestamp rather
      * than being truncated at `nextLineStartMs`.
      */
     @Test
-    fun primaryEndPreservesExplicitEndForBackgroundOnlyTtmlLineWhenItOverlapsNextLine() {
+    fun primaryEndPreservesExplicitEndForBackgroundTtmlLineWhenItOverlapsNextLine() {
         val line = LyricLine(
             timeMs = 0L,
-            text = "",
-            backgroundText = "ah",
-            backgroundStartMs = 0L,
-            backgroundEndMs = 5_000L,
+            text = "ah",
             endMs = 5_000L,
+            role = VocalRole.BACKGROUND,
             isTtml = true
         )
 
@@ -59,14 +68,16 @@ class LyricLineTimingTest {
         val current = LyricLine(
             timeMs = 1_000L,
             text = "hello there",
-            words = listOf(LyricWord("hello there", 1_000L, 2_400L)),
-            agent = "v1", isTtml = true
+            parts = listOf(TimedTextPart(0, 11, "hello there", 1_000L, 2_400L, 1_000L, 2_400L)),
+            agent = "v1",
+            isTtml = true
         )
         val next = LyricLine(
             timeMs = 2_000L,
             text = "answer back",
-            words = listOf(LyricWord("answer back", 2_000L, 2_900L)),
-            agent = "v2", isTtml = true
+            parts = listOf(TimedTextPart(0, 11, "answer back", 2_000L, 2_900L, 2_000L, 2_900L)),
+            agent = "v2",
+            isTtml = true
         )
 
         assertEquals(2_400L, current.primaryEndMs(nextLine = next))
@@ -77,13 +88,13 @@ class LyricLineTimingTest {
         val current = LyricLine(
             timeMs = 1_000L,
             text = "same line",
-            words = listOf(LyricWord("same line", 1_000L, 2_400L)),
+            parts = listOf(TimedTextPart(0, 9, "same line", 1_000L, 2_400L, 1_000L, 2_400L)),
             agent = "v1"
         )
         val next = LyricLine(
             timeMs = 2_000L,
             text = "same line",
-            words = listOf(LyricWord("same line", 2_000L, 2_900L)),
+            parts = listOf(TimedTextPart(0, 9, "same line", 2_000L, 2_900L, 2_000L, 2_900L)),
             agent = "v2"
         )
 

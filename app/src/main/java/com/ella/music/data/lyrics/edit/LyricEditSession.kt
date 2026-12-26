@@ -1,5 +1,7 @@
 package com.ella.music.data.lyrics.edit
 
+import com.ella.music.data.lyrics.document.expandedTimingBounds
+
 import com.ella.music.data.lyrics.document.CompanionKind
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.CompanionTrack
@@ -1354,7 +1356,7 @@ internal class LyricEditSession(
             else -> state.isBlankDraftMode
         }
         state = state.copy(
-            loaded = state.loaded.copy(document = newDocument),
+            loaded = state.loaded.copy(document = newDocument.expandedTimingBounds()),
             revision = state.revision + 1L,
             selectedLineId = newSelectedLineId,
             selectedWordIndex = newSelectedWordIndex,

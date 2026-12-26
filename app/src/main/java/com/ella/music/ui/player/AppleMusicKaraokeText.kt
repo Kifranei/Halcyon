@@ -1,6 +1,7 @@
 package com.ella.music.ui.player
 
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -17,8 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -45,9 +46,10 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntSize
@@ -66,11 +69,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.SettingsManager
-import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.LyricRubySegment
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.parser.isKanjiOrHangul
-import com.ella.music.data.parser.isRtlText
 import kotlin.math.cos
 import kotlin.math.PI
 import kotlin.math.sin
@@ -104,8 +103,7 @@ internal fun appleMusicKaraokeLiftPx(
 
 @Composable
 internal fun TimedLyricText(
-    text: String,
-    words: List<LyricWord>,
+    prepared: PreparedVocalRenderModel,
     positionMs: Long,
     active: Boolean,
     style: TextStyle,
@@ -130,124 +128,56 @@ internal fun TimedLyricText(
      * stops once the line's right end is in view. Takes precedence over [lineProgressScroll].
      */
     wordFocusScroll: Boolean = false,
-    lineStartMs: Long = 0L,
-    lineEndMs: Long = 0L,
-    pronunciation: String = "",
-    pronunciationWords: List<LyricWord> = emptyList(),
     rubyBelow: Boolean = false,
-    splitRubyByCharacter: Boolean = false,
     rubyStyle: TextStyle? = null,
     showRuby: Boolean = true,
-    explicitRubySegments: List<LyricRubySegment> = emptyList(),
     outlineColor: Color? = null,
     outlineWidth: Float = 0f,
     glowColor: Color? = null,
     glowRadius: Float = 0f,
-    onWordClick: ((Long) -> Unit)? = null,
-    onLongPress: (() -> Unit)? = null,
     positionClock: State<Long>? = null,
+    onLayoutPlan: ((VocalLayoutPlan) -> Unit)? = null,
+    onCanvasPositioned: ((androidx.compose.ui.layout.LayoutCoordinates) -> Unit)? = null,
+    renderStyle: LyricRenderStyle? = null,
     modifier: Modifier = Modifier
 ) {
-    // TTML may encode the blank before a word as part of that word. Move it to the prior
-    // karaoke unit before wrapping so every v1 line, including wrapped continuations, starts
-    // at the same left edge. Right-aligned v2 rows are visually tolerant of this, but v1 is not.
-    // wordLiftEnabled controls per-word vertical lift only; timed karaoke fill still renders.
-    val sourceWords = remember(text, words, splitRubyByCharacter, pronunciationWords) {
-        words.moveLeadingSpacesToPreviousWord().let { source ->
-            // Timed readings that already line up with whole words (Apple Music TTML
-            // transliterations: "nan" spans exactly "なん") stay on those words, so the reading is
-            // centred over the whole word instead of landing on one split character.
-            if (splitRubyByCharacter && !rubySpansAlignWithWords(source, pronunciationWords)) {
-                source.splitForAppleMusicRuby()
-            } else source
-        }
+    val text = prepared.text
+    val textMeasurer = rememberTextMeasurer()
+    val measureStyle = style.copy(color = Color.Unspecified, shadow = null)
+    val density = LocalDensity.current
+    val fontFamilyResolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
+    val resolvedTypeface = remember(
+        fontFamilyResolver,
+        measureStyle.fontFamily,
+        measureStyle.fontWeight,
+        measureStyle.fontStyle,
+        measureStyle.fontSynthesis
+    ) {
+        fontFamilyResolver.resolve(
+            measureStyle.fontFamily,
+            measureStyle.fontWeight ?: androidx.compose.ui.text.font.FontWeight.Normal,
+            measureStyle.fontStyle ?: androidx.compose.ui.text.font.FontStyle.Normal,
+            measureStyle.fontSynthesis ?: androidx.compose.ui.text.font.FontSynthesis.All
+        )
+    }.value
+    val lyricMeasurer = remember(textMeasurer, measureStyle, rubyStyle, density, resolvedTypeface) {
+        ComposeLyricTextMeasurer(textMeasurer, measureStyle, rubyStyle)
     }
-    val timedWords = remember(text, sourceWords, sustainThresholdMs) {
-        sourceWords.toAppleMusicRenderWords(text, sustainThresholdMs)
-    }
-    val hasExplicitRuby = remember(words, explicitRubySegments) {
-        words.any { it.ruby.isNotEmpty() } || explicitRubySegments.any { it.ruby.isNotEmpty() }
-    }
-    val effectiveRubyBelow = if (hasExplicitRuby) false else rubyBelow
-    val rubies = remember(timedWords, pronunciation, pronunciationWords, hasExplicitRuby, showRuby) {
-        if (hasExplicitRuby) {
-            timedWords.map { rw ->
-                if (showRuby && rw.word.ruby.isNotEmpty()) {
-                    rw.word.ruby.joinToString(separator = "") { it.text }
-                } else {
-                    ""
-                }
-            }
-        } else {
-            rubiesForTimedWords(
-                words = timedWords.map { it.word },
-                pronunciationWords = pronunciationWords,
-                pronunciation = pronunciation
-            )
-        }
-    }
-    // The clock ticks every frame. Hand the words a State they read in the draw/layer phase
-    // instead of a value they take as a parameter, so a frame no longer recomposes the whole
-    // line's worth of word subtrees just to move one feathered edge.
+
+    val useUnifiedPlan = prepared.isBodyKaraoke ||
+        prepared.hasExplicitRuby ||
+        prepared.pronunciation is PreparedPronunciation.Inline ||
+        prepared.segments.any { it.rubyRuns.isNotEmpty() || it.inlinePronRuns.isNotEmpty() }
     val positionState = positionClock ?: rememberUpdatedState(positionMs)
-    if (timedWords.isEmpty()) {
-        if (showRuby && rubyStyle != null && explicitRubySegments.any { it.ruby.isNotEmpty() } &&
-            !(singleLine && (wordFocusScroll || lineProgressScroll))
-        ) {
-            val horizontalArrangement = when (style.textAlign) {
-                TextAlign.End -> Arrangement.End
-                TextAlign.Center -> Arrangement.Center
-                else -> Arrangement.Start
-            }
-            val staticRubyContent: @Composable () -> Unit = {
-                explicitRubySegments.forEach { segment ->
-                    val segRuby = segment.ruby.joinToString(separator = "") { it.text }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (segRuby.isNotBlank()) {
-                            TimedReadingText(
-                                text = segRuby,
-                                words = remember(segment) { segment.ruby.timedReadingWords() },
-                                position = positionState,
-                                active = active,
-                                style = rubyStyle,
-                                unsungAlpha = unsungAlpha ?: DefaultKaraokeDimAlphaFactor
-                            )
-                        }
-                        LyricAuxiliaryText(
-                            text = segment.baseText,
-                            style = style,
-                            maxLines = 1,
-                            overflow = TextOverflow.Clip
-                        )
-                    }
-                }
-            }
-            if (singleLine) {
-                Row(
-                    modifier = modifier.then(if (statusBarMarquee) Modifier.basicMarquee() else Modifier),
-                    horizontalArrangement = horizontalArrangement,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    staticRubyContent()
-                }
-            } else {
-                AppleMusicTimedWordRows(
-                    textAlign = style.textAlign,
-                    rubyBelow = false,
-                    breakBefore = lyricUnitBreakAllowedBefore(explicitRubySegments.map { it.baseText }),
-                    modifier = modifier
-                ) {
-                    staticRubyContent()
-                }
-            }
-            return
-        }
+
+    // Pure untimed text with no explicit Ruby: render shaped whole-row static text via LyricLayoutEngine.layoutStaticRows.
+    if (!useUnifiedPlan) {
         if (singleLine && wordFocusScroll) {
             WordFocusScrollViewport(
                 positionMs = positionState,
-                lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs,
-                words = emptyList(),
+                lineStartMs = prepared.timeMs,
+                lineEndMs = prepared.endMs,
+                spans = emptyList(),
                 modifier = modifier
             ) {
                 UntimedScrollableText(
@@ -264,8 +194,8 @@ internal fun TimedLyricText(
         if (singleLine && lineProgressScroll) {
             LineProgressScrollViewport(
                 positionMs = positionState,
-                lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs,
+                lineStartMs = prepared.timeMs,
+                lineEndMs = prepared.endMs,
                 textAlign = style.textAlign,
                 modifier = modifier
             ) {
@@ -290,21 +220,97 @@ internal fun TimedLyricText(
                 blurRadius = glowRadius
             )
         } else null
+        if (!singleLine) {
+            val rowAlign = when (style.textAlign) {
+                TextAlign.End -> Alignment.End
+                TextAlign.Center -> Alignment.CenterHorizontally
+                else -> Alignment.Start
+            }
+            val measuredStyle = remember(style.fontSize, style.lineHeight) {
+                MeasuredTextStyle(
+                    fontSizeSp = style.fontSize.value,
+                    lineHeightSp = style.lineHeight.value
+                )
+            }
+            val staticTextDirection = remember(text) {
+                if (resolveParagraphIsRtl(text)) TextDirection.Rtl else TextDirection.Ltr
+            }
+            BoxWithConstraints(modifier = modifier) {
+                val maxWidthPx = with(density) { maxWidth.toPx() }
+                val staticRows = remember(text, maxWidthPx, measuredStyle, lyricMeasurer) {
+                    LyricLayoutEngine.layoutStaticRows(
+                        text = text,
+                        maxWidthPx = maxWidthPx,
+                        style = measuredStyle,
+                        measurer = lyricMeasurer
+                    )
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = rowAlign
+                ) {
+                    staticRows.forEach { rowText ->
+                        val childModifier = Modifier.fillMaxWidth()
+                        if (outlineColor != null && outlineWidth > 0f) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                BasicText(
+                                    text = rowText,
+                                    style = style.copy(
+                                        color = outlineColor,
+                                        drawStyle = Stroke(width = outlineWidth),
+                                        shadow = null,
+                                        textDirection = staticTextDirection
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                    modifier = Modifier.fillMaxWidth().clearAndSetSemantics {}
+                                )
+                                BasicText(
+                                    text = rowText,
+                                    style = style.copy(
+                                        shadow = textGlow,
+                                        textDirection = staticTextDirection
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                    modifier = childModifier
+                                )
+                            }
+                        } else {
+                            BasicText(
+                                text = rowText,
+                                style = style.copy(
+                                    shadow = textGlow,
+                                    textDirection = staticTextDirection
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                modifier = childModifier
+                            )
+                        }
+                    }
+                }
+            }
+            return
+        }
         if (outlineColor != null && outlineWidth > 0f) {
             Box(modifier = modifier) {
                 BasicText(
                     text = text,
                     style = style.copy(color = outlineColor, drawStyle = Stroke(width = outlineWidth), shadow = null),
-                    maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                    softWrap = !singleLine,
+                    maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Clip,
                     modifier = textModifier
                 )
                 BasicText(
                     text = text,
                     style = style.copy(shadow = textGlow),
-                    maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                    softWrap = !singleLine,
+                    maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Clip,
                     modifier = textModifier
                 )
@@ -313,53 +319,126 @@ internal fun TimedLyricText(
             BasicText(
                 text = text,
                 style = style.copy(shadow = textGlow),
-                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                softWrap = !singleLine,
+                maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Clip,
                 modifier = modifier.then(if (singleLine && statusBarMarquee) Modifier.basicMarquee() else Modifier)
             )
         }
         return
     }
-    // Keep the timed units as individual layout children. This is the same important distinction
-    // as the smooth renderer: a long timed line breaks between singable units, not at arbitrary
-    // glyphs, so highlighted and dim lines retain identical visual rows.
+
+    // Unified timed / explicit-Ruby rendering path driven directly by LyricLayoutEngine.layoutVocal
+    // + VocalSweepPlan + LyricRenderStyle (zero per-word composable subtrees).
+    val rainbowEnabled: Boolean
+    val hdrHighlightEnabled: Boolean
+    val sharedUnsungOpacity: Int
+    if (renderStyle != null) {
+        rainbowEnabled = LocalKaraokeRainbowOverride.current ?: renderStyle.rainbowEnabled
+        hdrHighlightEnabled = renderStyle.hdrHighlightEnabled
+        sharedUnsungOpacity = renderStyle.sharedUnsungOpacity
+    } else {
+        val visualStyle = rememberLyricVisualStylePreferences()
+        rainbowEnabled = LocalKaraokeRainbowOverride.current ?: visualStyle.rainbowEnabled
+        hdrHighlightEnabled = visualStyle.hdrHighlightEnabled
+        sharedUnsungOpacity = visualStyle.sharedUnsungOpacity
+    }
+    val unsungDimAlpha = unsungAlpha?.coerceIn(0f, 1f) ?: (sharedUnsungOpacity / 100f)
+
+    val effectiveInlinePron = prepared.pronunciation is PreparedPronunciation.Inline
+    val effectiveRenderStyle = remember(
+        renderStyle, style.fontSize, rubyStyle?.fontSize, showRuby,
+        effectiveInlinePron, rubyBelow, sustainThresholdMs, wordLiftEnabled
+    ) {
+        val primarySp = style.fontSize.value.coerceAtLeast(1f)
+        val rubyRatio = rubyStyle?.fontSize?.value?.let { (it / primarySp).coerceIn(0.25f, 0.8f) } ?: 0.40f
+        (renderStyle ?: LyricRenderStyle()).copy(
+            primarySizeSp = primarySp,
+            fontScale = 1f,
+            rubyScale = rubyRatio,
+            showRuby = showRuby && rubyStyle != null,
+            showPronunciation = effectiveInlinePron && rubyStyle != null,
+            pronunciationAligned = effectiveInlinePron && rubyStyle != null,
+            pronunciationBelow = rubyBelow,
+            sustainThresholdMs = sustainThresholdMs,
+            wordLiftEnabled = wordLiftEnabled
+        )
+    }
     val horizontalArrangement = when (style.textAlign) {
         TextAlign.End -> Arrangement.End
         TextAlign.Center -> Arrangement.Center
         else -> Arrangement.Start
     }
-    // The clock ticks every frame. Hand the words a State they read in the draw/layer phase
-    // instead of a value they take as a parameter, so a frame no longer recomposes the whole
-    // line's worth of word subtrees just to move one feathered edge.
-    val context = LocalContext.current
-    val savedRainbowEnabled by remember(context) {
-        SettingsManager.getInstance(context).lyricRainbowEnabled
-    }.collectAsState(initial = false)
-    val rainbowEnabled = LocalKaraokeRainbowOverride.current ?: savedRainbowEnabled
-    val hdrHighlightEnabled by remember(context) {
-        SettingsManager.getInstance(context).lyricHdrHighlightEnabled
-    }.collectAsState(initial = false)
-    val sharedUnsungOpacity by remember(context) {
-        SettingsManager.getInstance(context).lyricUnsungOpacity
-    }.collectAsState(initial = 36)
-    // A desktop lyric overlay supplies its own unsung-word opacity; every other surface falls
-    // back to the shared lyric setting.
-    val unsungDimAlpha = unsungAlpha?.coerceIn(0f, 1f) ?: (sharedUnsungOpacity / 100f)
-    // #815 ⑥-②: the word-focus viewport needs each unit's x/width inside the line. The units
-    // already report them from onGloballyPositioned (layout phase only, never per frame).
-    val focusGeometry = if (singleLine && wordFocusScroll) remember(timedWords) { WordFocusGeometry(timedWords.size) } else null
-    val alignedReadings = remember(timedWords, pronunciationWords, hasExplicitRuby) {
-        if (hasExplicitRuby || pronunciationWords.isEmpty()) null
-        else alignedRubyWords(timedWords.map { it.word }, pronunciationWords, 25L)
+    val focusEntries = remember(prepared.segments, singleLine, wordFocusScroll) {
+        if (singleLine && wordFocusScroll) {
+            prepared.segments.mapIndexedNotNull { index, seg ->
+                val timed = seg.timing as? SegmentTiming.Timed ?: return@mapIndexedNotNull null
+                index to WordFocusSpan(timed.startMs, timed.endMs)
+            }
+        } else {
+            emptyList()
+        }
     }
-    val content: @Composable () -> Unit = {
-        timedWords.forEachIndexed { index, renderWord ->
-            AppleMusicKaraokeWord(
-                renderWord = renderWord,
-                positionMs = positionState,
+    val focusSpans = remember(focusEntries) { focusEntries.map { it.second } }
+    val focusSegmentToSlot = remember(focusEntries, prepared.segments.size) {
+        IntArray(prepared.segments.size) { -1 }.also { arr ->
+            focusEntries.forEachIndexed { slot, (segIdx, _) -> arr[segIdx] = slot }
+        }
+    }
+    val focusGeometry = if (singleLine && wordFocusScroll) {
+        remember(focusSpans.size) { WordFocusGeometry(focusSpans.size) }
+    } else null
+    val latestOnLayoutPlan = rememberUpdatedState(onLayoutPlan)
+    val hdrTypeface = resolvedTypeface as? android.graphics.Typeface
+    val layoutDirection = LocalLayoutDirection.current
+
+    if (singleLine) {
+        val singlePlan = remember(prepared, effectiveRenderStyle, lyricMeasurer, style.textAlign, layoutDirection) {
+            LyricLayoutEngine.layoutVocal(
+                prepared = prepared,
+                maxWidthPx = 0f,
+                style = effectiveRenderStyle,
+                measurer = lyricMeasurer,
+                singleLine = true,
+                textAlign = style.textAlign,
+                layoutDirection = layoutDirection
+            )
+        }
+        val singleSweep = remember(singlePlan) {
+            LyricLayoutEngine.buildSweepPlan(singlePlan)
+        }
+        SideEffect {
+            focusGeometry?.let { geo ->
+                val slotCount = geo.lefts.size
+                val minLeft = FloatArray(slotCount) { Float.POSITIVE_INFINITY }
+                val maxRight = FloatArray(slotCount) { Float.NEGATIVE_INFINITY }
+                singlePlan.blocks.forEach { block ->
+                    val slot = if (block.partIndex in focusSegmentToSlot.indices) {
+                        focusSegmentToSlot[block.partIndex]
+                    } else -1
+                    if (slot in 0 until slotCount) {
+                        minLeft[slot] = minOf(minLeft[slot], block.bounds.left)
+                        maxRight[slot] = maxOf(maxRight[slot], block.bounds.right)
+                    }
+                }
+                for (slot in 0 until slotCount) {
+                    if (minLeft[slot].isFinite() && maxRight[slot].isFinite()) {
+                        geo.set(slot, minLeft[slot], (maxRight[slot] - minLeft[slot]).coerceAtLeast(0f))
+                    } else {
+                        geo.set(slot, 0f, 0f)
+                    }
+                }
+            }
+            latestOnLayoutPlan.value?.invoke(singlePlan)
+        }
+        val canvasContent: @Composable () -> Unit = {
+            VocalPlanCanvas(
+                layoutPlan = singlePlan,
+                sweepPlan = singleSweep,
+                positionState = positionState,
                 active = active,
                 baseStyle = style,
+                rubyStyle = rubyStyle,
                 contentColor = contentColor,
                 wordLiftEnabled = wordLiftEnabled,
                 wordLiftScale = wordLiftScale,
@@ -371,92 +450,642 @@ internal fun TimedLyricText(
                 glowRadius = glowRadius,
                 rainbowEnabled = rainbowEnabled,
                 hdrHighlightEnabled = hdrHighlightEnabled,
-                ruby = rubies.getOrNull(index).orEmpty(),
-                rubyWords = alignedReadings?.getOrNull(index).orEmpty(),
-                rubyStyle = rubyStyle,
-                rubyBelow = effectiveRubyBelow,
-                onWordClick = onWordClick,
-                onLongPress = onLongPress,
-                focusGeometry = focusGeometry,
-                focusIndex = index
+                hdrTypeface = hdrTypeface,
+                rubyBelow = rubyBelow,
+                onCanvasPositioned = onCanvasPositioned,
+                modifier = Modifier
             )
         }
-    }
-    if (singleLine) {
         if (followWordFocus) {
             AppleMusicFocusedTimedRow(
-                timedWords = timedWords,
+                blocks = singlePlan.blocks,
                 positionMs = positionState.value,
                 active = active,
                 horizontalArrangement = horizontalArrangement,
-                rubyBelow = effectiveRubyBelow,
+                rubyBelow = rubyBelow,
                 modifier = modifier,
-                content = content
+                content = canvasContent
             )
         } else if (wordFocusScroll) {
             WordFocusScrollViewport(
                 positionMs = positionState,
-                lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs,
-                words = timedWords.map { it.word },
+                lineStartMs = prepared.timeMs,
+                lineEndMs = prepared.endMs,
+                spans = focusSpans,
                 geometry = focusGeometry,
-                modifier = modifier
-            ) {
-                Row(
-                    horizontalArrangement = horizontalArrangement,
-                    verticalAlignment = if (effectiveRubyBelow) Alignment.Top else Alignment.Bottom
-                ) {
-                    content()
-                }
-            }
+                modifier = modifier,
+                content = canvasContent
+            )
         } else if (lineProgressScroll) {
             LineProgressScrollViewport(
                 positionMs = positionState,
-                lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs,
+                lineStartMs = prepared.timeMs,
+                lineEndMs = prepared.endMs,
                 textAlign = style.textAlign,
-                modifier = modifier
-            ) {
-                Row(
-                    horizontalArrangement = horizontalArrangement,
-                    verticalAlignment = if (effectiveRubyBelow) Alignment.Top else Alignment.Bottom
-                ) {
-                    content()
-                }
-            }
+                modifier = modifier,
+                content = canvasContent
+            )
         } else {
             Row(
                 modifier = modifier.then(if (statusBarMarquee) Modifier.basicMarquee() else Modifier),
                 horizontalArrangement = horizontalArrangement,
-                verticalAlignment = if (effectiveRubyBelow) Alignment.Top else Alignment.Bottom
+                verticalAlignment = if (rubyBelow) Alignment.Top else Alignment.Bottom
             ) {
-                content()
+                canvasContent()
             }
         }
     } else {
-        // FlowRow measures each visual row independently. With centered/right-aligned lyrics it
-        // therefore lets wrapped rows acquire a different origin than the first row (especially
-        // visible for a translation below a long English line). Lay rows out ourselves against
-        // the full line width so every row shares the exact same alignment anchor.
-        AppleMusicTimedWordRows(
-            textAlign = style.textAlign,
-            rubyBelow = effectiveRubyBelow,
-            breakBefore = lyricUnitBreakAllowedBefore(timedWords.map { it.word.text }),
-            modifier = modifier
-        ) {
-            content()
+        BoxWithConstraints(modifier = modifier) {
+            val maxWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val multiPlan = remember(prepared, maxWidthPx, effectiveRenderStyle, lyricMeasurer, style.textAlign, layoutDirection) {
+                LyricLayoutEngine.layoutVocal(
+                    prepared = prepared,
+                    maxWidthPx = maxWidthPx,
+                    style = effectiveRenderStyle,
+                    measurer = lyricMeasurer,
+                    singleLine = false,
+                    textAlign = style.textAlign,
+                    layoutDirection = layoutDirection
+                )
+            }
+            val multiSweep = remember(multiPlan) {
+                LyricLayoutEngine.buildSweepPlan(multiPlan)
+            }
+            SideEffect {
+                latestOnLayoutPlan.value?.invoke(multiPlan)
+            }
+            VocalPlanCanvas(
+                layoutPlan = multiPlan,
+                sweepPlan = multiSweep,
+                positionState = positionState,
+                active = active,
+                baseStyle = style,
+                rubyStyle = rubyStyle,
+                contentColor = contentColor,
+                wordLiftEnabled = wordLiftEnabled,
+                wordLiftScale = wordLiftScale,
+                sustainGlowScale = sustainGlowScale,
+                unsungAlpha = unsungDimAlpha,
+                outlineColor = outlineColor,
+                outlineWidth = outlineWidth,
+                glowColor = glowColor,
+                glowRadius = glowRadius,
+                rainbowEnabled = rainbowEnabled,
+                hdrHighlightEnabled = hdrHighlightEnabled,
+                hdrTypeface = hdrTypeface,
+                rubyBelow = rubyBelow,
+                onCanvasPositioned = onCanvasPositioned,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
 
 /**
- * Scroll a long single-line lyric to the currently sung word. Unlike basicMarquee this has a
- * stable end position: the first word stays at the leading edge until focus reaches it, and the
- * last word stays visible after the line finishes instead of restarting from the beginning.
+ * Single unified draw-phase renderer driven directly by [VocalLayoutPlan] and [VocalSweepPlan].
+ * Draws body glyphs, explicit Ruby, and inline aligned transliteration in one pass with per-block
+ * lift, long-note glow/Flamingo wave, feathering, stroke, rainbow/HDR highlight, and [WordHitTarget]
+ * tap hit-testing—without creating per-word composable subtrees.
  */
 @Composable
+private fun VocalPlanCanvas(
+    layoutPlan: VocalLayoutPlan,
+    sweepPlan: VocalSweepPlan,
+    positionState: State<Long>,
+    active: Boolean,
+    baseStyle: TextStyle,
+    rubyStyle: TextStyle?,
+    contentColor: Color,
+    wordLiftEnabled: Boolean,
+    wordLiftScale: Float,
+    sustainGlowScale: Float,
+    unsungAlpha: Float,
+    outlineColor: Color?,
+    outlineWidth: Float,
+    glowColor: Color?,
+    glowRadius: Float,
+    rainbowEnabled: Boolean,
+    hdrHighlightEnabled: Boolean,
+    hdrTypeface: android.graphics.Typeface?,
+    rubyBelow: Boolean,
+    onCanvasPositioned: ((androidx.compose.ui.layout.LayoutCoordinates) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val referenceMotion = LocalReferenceLyricMotion.current
+    val sustainTailExtended = LocalLyricSustainTailExtended.current
+    val baseAlpha = baseStyle.color.alpha
+    val bright = contentColor.copy(alpha = baseAlpha)
+    val dimFactor = unsungAlpha.coerceIn(0f, 1f)
+    val dim = contentColor.copy(alpha = baseAlpha * dimFactor)
+    val rubyBaseColor = rubyStyle?.color ?: contentColor.copy(alpha = baseAlpha * 0.74f)
+    val rubyDimColor = rubyBaseColor.copy(alpha = rubyBaseColor.alpha * dimFactor)
+    val useRainbow = rainbowEnabled && active
+    val maskedGlow = if (glowColor != null && glowRadius > 0f) rememberGraphicsLayer() else null
+    val effectiveSustainGlowScale = if (hdrHighlightEnabled) {
+        (sustainGlowScale * LyricHdrBrightnessRatio).coerceAtMost(2.2f)
+    } else {
+        sustainGlowScale
+    }
+    val glowCap = if (hdrHighlightEnabled) 2.2f else 1.5f
+    val hdrHalo = remember { HdrGlyphHalo() }
+
+    val blockCount = layoutPlan.blocks.size
+    val bodySegByBlock = remember(sweepPlan, blockCount) {
+        Array<SweepSegment?>(blockCount) { null }.also { arr ->
+            sweepPlan.body.segments.forEach { seg ->
+                if (seg.blockIndex in 0 until blockCount) arr[seg.blockIndex] = seg
+            }
+        }
+    }
+    val rubySegsByBlock = remember(sweepPlan, blockCount) {
+        Array<HashMap<Int, SweepSegment>>(blockCount) { HashMap() }.also { arr ->
+            sweepPlan.ruby?.segments?.forEachIndexed { fallbackIdx, seg ->
+                if (seg.blockIndex in 0 until blockCount) {
+                    val key = if (seg.runIndex >= 0) seg.runIndex else fallbackIdx
+                    arr[seg.blockIndex][key] = seg
+                }
+            }
+        }
+    }
+    val pronSegsByBlock = remember(sweepPlan, blockCount) {
+        Array<HashMap<Int, SweepSegment>>(blockCount) { HashMap() }.also { arr ->
+            sweepPlan.pronunciation?.segments?.forEachIndexed { fallbackIdx, seg ->
+                if (seg.blockIndex in 0 until blockCount) {
+                    val key = if (seg.runIndex >= 0) seg.runIndex else fallbackIdx
+                    arr[seg.blockIndex][key] = seg
+                }
+            }
+        }
+    }
+    Layout(
+        modifier = modifier
+            .then(
+                if (onCanvasPositioned != null) {
+                    Modifier.onGloballyPositioned(onCanvasPositioned)
+                } else {
+                    Modifier
+                }
+            )
+            .drawBehind {
+                val clock = if (active) positionState.value else Long.MIN_VALUE
+                val fontSizePx = baseStyle.fontSize.toPx().coerceAtLeast(1f)
+                val rainbowAlpha = if (hdrHighlightEnabled) {
+                    (baseAlpha * LyricHdrBrightnessRatio).coerceAtMost(1f)
+                } else {
+                    baseAlpha
+                }
+                val fillColor = if (useRainbow) {
+                    karaokeRainbowColor(0.5f, baseAlpha).withHdrHighlightBoost(hdrHighlightEnabled)
+                } else {
+                    bright.withHdrHighlightBoost(hdrHighlightEnabled && active)
+                }
+
+                layoutPlan.blocks.forEachIndexed { blockIndex, block ->
+                    val bodyLayout = block.layoutResult ?: return@forEachIndexed
+                    val bodySeg = bodySegByBlock[blockIndex]
+                    val startMs = block.startMs
+                    val endMs = block.endMs
+                    val isUntimedBlock = bodySeg == null
+                    val progress = when {
+                        isUntimedBlock -> 1f
+                        !active || clock == Long.MIN_VALUE -> 0f
+                        else -> bodySeg.fraction(clock)
+                    }
+
+                    val (sustainStartMs, sustainEndMs) = if (
+                        block.rubyRuns.count { it.sustainEligible } > 1 &&
+                        clock != Long.MIN_VALUE
+                    ) {
+                        val activeRuby = block.rubyRuns.firstOrNull { run ->
+                            run.sustainEligible &&
+                                run.startMs != null &&
+                                run.endMs != null &&
+                                clock in run.startMs until run.endMs
+                        } ?: block.rubyRuns.lastOrNull { run ->
+                            run.sustainEligible &&
+                                run.startMs != null &&
+                                run.endMs != null &&
+                                run.startMs <= clock
+                        }
+                        if (activeRuby != null) {
+                            activeRuby.startMs to activeRuby.endMs
+                        } else {
+                            block.sustainStartMs to block.sustainEndMs
+                        }
+                    } else {
+                        block.sustainStartMs to block.sustainEndMs
+                    }
+                    val sustainDurationMs = if (sustainStartMs != null && sustainEndMs != null) {
+                        (sustainEndMs - sustainStartMs).coerceAtLeast(0L)
+                    } else 0L
+                    val letterCount = bodyLayout.layoutInput.text.length
+                    val waveEligible = referenceMotion && sustainStartMs != null && sustainEndMs != null &&
+                        sustainDurationMs >= 1000L && letterCount in 2..10
+                    val waveActive = active && clock != Long.MIN_VALUE && waveEligible &&
+                        clock > sustainStartMs && clock < sustainEndMs
+
+                    val liftY = if (isUntimedBlock) {
+                        0f
+                    } else if (referenceMotion && wordLiftEnabled && active && clock != Long.MIN_VALUE && startMs != null) {
+                        -2.dp.toPx() * appleReferenceWordLift((clock - startMs).coerceAtLeast(0L)) * wordLiftScale.coerceIn(0f, 1f)
+                    } else {
+                        -appleMusicKaraokeLiftPx(
+                            wordLiftEnabled = wordLiftEnabled,
+                            textSizePx = fontSizePx,
+                            progress = progress,
+                            wordLiftScale = wordLiftScale
+                        )
+                    }
+
+                    var blockScale = 1f
+                    if (referenceMotion && sustainStartMs != null && sustainEndMs != null && active && clock != Long.MIN_VALUE && !waveEligible) {
+                        val amount = ((sustainDurationMs / 1000f).coerceIn(1f, 2f) - 1f) * 0.03f
+                        val emphasis = appleReferenceEmphasis(clock - sustainStartMs, sustainDurationMs, sustainTailExtended)
+                        blockScale = 1f + amount * emphasis * sustainGlowScale.coerceIn(0f, 1f)
+                    }
+                    val blockWidth = block.bounds.width.coerceAtLeast(1f)
+                    val leftRoom = block.bounds.left.coerceAtLeast(0f)
+                    val rightRoom = (layoutPlan.totalWidthPx - block.bounds.right).coerceAtLeast(0f)
+                    if (blockWidth > 0f) {
+                        blockScale = blockScale.coerceAtMost(1f + (leftRoom + rightRoom) / blockWidth)
+                    }
+                    val overflow = blockWidth * (blockScale - 1f) / 2f
+                    val nudgeX = (overflow - leftRoom).coerceAtLeast(0f) - (overflow - rightRoom).coerceAtLeast(0f)
+                    val pivotX = (block.bounds.left + block.bounds.right) / 2f
+                    val pivotY = if (rubyBelow) block.bounds.top else block.bounds.bottom
+                    val rowWidth = layoutPlan.rows.getOrNull(block.rowIndex)?.widthPx ?: layoutPlan.totalWidthPx
+
+                    val drawSingleBlockBody: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
+                        val wordWidth = bodyLayout.size.width.toFloat().coerceAtLeast(1f)
+                        val wordHeight = bodyLayout.size.height.toFloat().coerceAtLeast(1f)
+                        val isRtl = block.isRtl
+
+                        if (outlineColor != null && outlineWidth > 0f) {
+                            drawText(
+                                textLayoutResult = bodyLayout,
+                                color = outlineColor,
+                                drawStyle = Stroke(width = outlineWidth)
+                            )
+                        }
+
+                        val envelope = if (sustainStartMs != null && sustainEndMs != null && active && clock != Long.MIN_VALUE) {
+                            computeSustainEnvelope(
+                                clock = clock,
+                                sustainStartMs = sustainStartMs,
+                                sustainEndMs = sustainEndMs,
+                                sustainDurationMs = sustainDurationMs,
+                                referenceMotion = referenceMotion,
+                                sustainTailExtended = sustainTailExtended
+                            )
+                        } else 0f
+                        val glow = envelope.coerceIn(0f, 1f) * effectiveSustainGlowScale.coerceIn(0f, glowCap)
+                        val feather = if (referenceMotion) {
+                            (30.dp.toPx() / wordWidth).coerceIn(0.15f, 1f)
+                        } else DefaultKaraokeFeather
+                        val revealStops = karaokeHaloMaskStops(progress, isRtl, feather)
+
+                        if (maskedGlow != null && glowColor != null && progress > 0f && !isUntimedBlock) {
+                            val padding = kotlin.math.ceil(glowRadius * 3f).toInt()
+                            maskedGlow.compositingStrategy = CompositingStrategy.Offscreen
+                            maskedGlow.renderEffect = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                                BlurEffect(glowRadius, glowRadius, TileMode.Decal)
+                            } else null
+                            maskedGlow.record(size = IntSize(bodyLayout.size.width + padding * 2, bodyLayout.size.height * 3)) {
+                                drawText(
+                                    textLayoutResult = bodyLayout,
+                                    color = glowColor.copy(alpha = glowColor.alpha * baseAlpha),
+                                    topLeft = Offset(padding.toFloat(), wordHeight)
+                                )
+                                drawRect(
+                                    Brush.horizontalGradient(
+                                        colorStops = revealStops.map { (x, c) -> x to c.copy(alpha = c.alpha * c.alpha) }.toTypedArray(),
+                                        startX = padding.toFloat(),
+                                        endX = padding + wordWidth
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                            withTransform({ translate(-padding.toFloat(), -wordHeight) }) { drawLayer(maskedGlow) }
+                        }
+
+                        if (glow > 0f && progress > 0f && !isUntimedBlock) {
+                            val haloBounds = androidx.compose.ui.geometry.Rect(
+                                -24.dp.toPx(), -wordHeight,
+                                wordWidth + 24.dp.toPx(), wordHeight * 2f
+                            )
+                            val haloCanvas = drawContext.canvas
+                            haloCanvas.saveLayer(haloBounds, androidx.compose.ui.graphics.Paint())
+                            try {
+                                val durationScale = ((sustainDurationMs - 600L).coerceAtLeast(0L) / 2_400f).coerceIn(0f, 1f)
+                                val hdrGain = if (hdrHighlightEnabled && active) LyricHdrWindow.gain.floatValue else 1f
+                                if (hdrGain > 1.01f) {
+                                    hdrHalo.draw(
+                                        scope = this,
+                                        layout = bodyLayout,
+                                        typeface = hdrTypeface,
+                                        fontSizePx = fontSizePx,
+                                        letterSpacingEm = if (baseStyle.letterSpacing.isEm) baseStyle.letterSpacing.value
+                                        else if (baseStyle.letterSpacing.isSp && baseStyle.fontSize.isSp && baseStyle.fontSize.value > 0f)
+                                            baseStyle.letterSpacing.value / baseStyle.fontSize.value
+                                        else 0f,
+                                        color = contentColor,
+                                        alpha = ((0.32f + durationScale * 0.14f) * glow * baseAlpha).coerceIn(0f, 1f),
+                                        blurRadius = (8f + durationScale * 6f) * glow,
+                                        gain = hdrGain
+                                    )
+                                } else {
+                                    val haloColor = contentColor.withHdrHighlightBoost(hdrHighlightEnabled && active)
+                                    drawText(
+                                        textLayoutResult = bodyLayout,
+                                        color = haloColor.copy(
+                                            alpha = ((0.05f + durationScale * 0.08f) * glow * baseAlpha).coerceIn(0f, 1f)
+                                        ),
+                                        shadow = Shadow(
+                                            color = haloColor.copy(
+                                                alpha = ((0.32f + durationScale * 0.14f) * glow * baseAlpha).coerceIn(0f, 1f)
+                                            ),
+                                            offset = Offset.Zero,
+                                            blurRadius = (8f + durationScale * 6f) * glow
+                                        )
+                                    )
+                                }
+                                if (progress < 1f) {
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colorStops = revealStops,
+                                            startX = 0f,
+                                            endX = wordWidth
+                                        ),
+                                        topLeft = haloBounds.topLeft,
+                                        size = haloBounds.size,
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                            } finally {
+                                haloCanvas.restore()
+                            }
+                        }
+
+                        val glowShadow = glow.takeIf { it > 0.05f }?.let { glowAlpha ->
+                            val shadowBase = contentColor.withHdrHighlightBoost(hdrHighlightEnabled && active)
+                            Shadow(
+                                color = shadowBase.copy(alpha = 0.24f * baseAlpha * glowAlpha),
+                                offset = Offset.Zero,
+                                blurRadius = 6f * glowAlpha
+                            )
+                        }
+
+                        // The gradient stops already carry opacity. Both brush draws must reset
+                        // the cached TextPaint alpha left by the halo or the dim base.
+                        val lineRainbow = useRainbow && rowWidth > wordWidth + 0.5f
+                        val lineOffsetX = if (lineRainbow) block.bounds.left else 0f
+
+                        when {
+                            isUntimedBlock -> drawText(textLayoutResult = bodyLayout, color = bright)
+                            progress <= 0f -> drawText(textLayoutResult = bodyLayout, color = dim)
+                            progress >= 1f -> {
+                                if (useRainbow) {
+                                    drawText(
+                                        textLayoutResult = bodyLayout,
+                                        brush = if (lineRainbow) {
+                                            karaokeRainbowLineBrush(rainbowAlpha, rowWidth, lineOffsetX, isRtl)
+                                        } else {
+                                            karaokeRainbowBrush(rainbowAlpha, wordWidth, isRtl)
+                                        },
+                                        alpha = 1f,
+                                        shadow = glowShadow
+                                    )
+                                } else {
+                                    drawText(textLayoutResult = bodyLayout, color = fillColor, shadow = glowShadow)
+                                }
+                            }
+                            else -> {
+                                drawText(textLayoutResult = bodyLayout, color = dim)
+                                val fillCanvas = drawContext.canvas
+                                fillCanvas.saveLayer(
+                                    androidx.compose.ui.geometry.Rect(0f, -wordHeight, wordWidth, wordHeight * 2f),
+                                    androidx.compose.ui.graphics.Paint()
+                                )
+                                try {
+                                    if (useRainbow) {
+                                        drawText(
+                                            textLayoutResult = bodyLayout,
+                                            brush = if (lineRainbow) {
+                                                karaokeRainbowLineBrush(rainbowAlpha, rowWidth, lineOffsetX, isRtl)
+                                            } else {
+                                                karaokeRainbowBrush(rainbowAlpha, wordWidth, isRtl)
+                                            },
+                                            alpha = 1f
+                                        )
+                                    } else {
+                                        drawText(textLayoutResult = bodyLayout, color = fillColor)
+                                    }
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(colorStops = revealStops, startX = 0f, endX = wordWidth),
+                                        topLeft = Offset(0f, -wordHeight),
+                                        size = androidx.compose.ui.geometry.Size(wordWidth, wordHeight * 3f),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                } finally {
+                                    fillCanvas.restore()
+                                }
+                            }
+                        }
+                    }
+
+                    withTransform({
+                        translate(left = nudgeX, top = liftY)
+                        if (blockScale != 1f) {
+                            scale(blockScale, blockScale, pivot = Offset(pivotX, pivotY))
+                        }
+                    }) {
+                        // Draw primary word glyphs translated to block.bounds.topLeft
+                        withTransform({ translate(left = block.bounds.left, top = block.bounds.top) }) {
+                            val wordHeight = bodyLayout.size.height.toFloat().coerceAtLeast(1f)
+                            val wordWidth = bodyLayout.size.width.toFloat().coerceAtLeast(1f)
+                            if (waveActive) {
+                                val elapsed = clock - sustainStartMs
+                                val strength = flamingoWaveStrength(sustainDurationMs) * sustainGlowScale.coerceIn(0f, 1f)
+                                val waveLiftPx = 1.dp.toPx()
+                                for (idx in 0 until letterCount) {
+                                    val box = bodyLayout.getBoundingBox(idx)
+                                    val left = if (idx == 0) 0f else box.left
+                                    val right = if (idx == letterCount - 1) wordWidth else box.right
+                                    if (right <= left) continue
+                                    val bell = flamingoLetterEmphasis(elapsed, sustainDurationMs, idx, letterCount)
+                                    val letterScale = 1f + (0.06f + 0.06f * strength) * bell * strength.coerceAtLeast(0.35f)
+                                    clipRect(left = left, top = -wordHeight, right = right, bottom = wordHeight * 2f) {
+                                        withTransform({
+                                            translate(top = -waveLiftPx * bell * strength)
+                                            scale(letterScale, letterScale, pivot = Offset((box.left + box.right) / 2f, box.bottom))
+                                        }) {
+                                            drawSingleBlockBody()
+                                        }
+                                    }
+                                }
+                            } else if (glowColor != null && glowRadius > 0f) {
+                                // Keep completed word's golden bloom confined to its own horizontal bounds.
+                                clipRect(left = 0f, top = -wordHeight, right = wordWidth, bottom = wordHeight * 2f) {
+                                    drawSingleBlockBody()
+                                }
+                            } else {
+                                drawSingleBlockBody()
+                            }
+                        }
+
+                        // Draw explicit Ruby runs & inline pronunciation runs (lifting together with owning word)
+                        val rubyRainbowAlpha = if (hdrHighlightEnabled) {
+                            (rubyBaseColor.alpha * LyricHdrBrightnessRatio).coerceAtMost(1f)
+                        } else {
+                            rubyBaseColor.alpha
+                        }
+                        fun drawAnnotationRuns(
+                            runs: List<PlacedAnnotationRun>,
+                            segsByRun: Map<Int, SweepSegment>,
+                            rowWidth: Float
+                        ) {
+                            runs.forEachIndexed { runIdx, run ->
+                                val runLayout = run.layoutResult ?: return@forEachIndexed
+                                val seg = segsByRun[runIdx]
+                                val frac = when {
+                                    seg == null -> 1f
+                                    !active || clock == Long.MIN_VALUE -> 0f
+                                    else -> seg.fraction(clock)
+                                }
+                                val runStartMs = run.startMs
+                                val runEndMs = run.endMs
+                                val runEnvelope = if (
+                                    run.sustainEligible &&
+                                    active &&
+                                    clock != Long.MIN_VALUE &&
+                                    runStartMs != null &&
+                                    runEndMs != null
+                                ) {
+                                    computeSustainEnvelope(
+                                        clock = clock,
+                                        sustainStartMs = runStartMs,
+                                        sustainEndMs = runEndMs,
+                                        sustainDurationMs = (runEndMs - runStartMs).coerceAtLeast(0L),
+                                        referenceMotion = referenceMotion,
+                                        sustainTailExtended = sustainTailExtended
+                                    )
+                                } else 0f
+                                val runGlow = runEnvelope.coerceIn(0f, 1f) * effectiveSustainGlowScale.coerceIn(0f, glowCap)
+                                val rubyGlowShadow = if (runGlow > 0.05f && frac > 0f) {
+                                    val shadowBase = contentColor.withHdrHighlightBoost(hdrHighlightEnabled && active)
+                                    Shadow(
+                                        color = shadowBase.copy(alpha = (0.24f * rubyBaseColor.alpha * runGlow).coerceIn(0f, 1f)),
+                                        offset = Offset.Zero,
+                                        blurRadius = 6f * runGlow
+                                    )
+                                } else null
+
+                                withTransform({ translate(left = run.bounds.left, top = run.bounds.top) }) {
+                                    val rw = runLayout.size.width.toFloat()
+                                    val rh = runLayout.size.height.toFloat()
+                                    when {
+                                        frac <= 0f -> drawText(textLayoutResult = runLayout, color = rubyDimColor)
+                                        frac >= 1f -> drawAnnotationRunSung(
+                                            runLayout = runLayout,
+                                            run = run,
+                                            useRainbow = useRainbow,
+                                            rubyBaseColor = rubyBaseColor,
+                                            rubyRainbowAlpha = rubyRainbowAlpha,
+                                            rowWidth = rowWidth,
+                                            rubyGlowShadow = rubyGlowShadow
+                                        )
+                                        else -> {
+                                            drawText(textLayoutResult = runLayout, color = rubyDimColor)
+                                            val edge = if (run.isRtl) rw * (1f - frac) else rw * frac
+                                            clipRect(
+                                                left = if (run.isRtl) edge else 0f,
+                                                top = if (rubyGlowShadow != null) -rh else 0f,
+                                                right = if (run.isRtl) rw else edge,
+                                                bottom = if (rubyGlowShadow != null) rh * 2f else rh
+                                            ) {
+                                                drawAnnotationRunSung(
+                                                    runLayout = runLayout,
+                                                    run = run,
+                                                    useRainbow = useRainbow,
+                                                    rubyBaseColor = rubyBaseColor,
+                                                    rubyRainbowAlpha = rubyRainbowAlpha,
+                                                    rowWidth = rowWidth,
+                                                    rubyGlowShadow = rubyGlowShadow
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (block.rubyRuns.isNotEmpty()) {
+                            drawAnnotationRuns(block.rubyRuns, rubySegsByBlock[blockIndex], rowWidth)
+                        }
+                        if (block.inlinePronunciationRuns.isNotEmpty()) {
+                            drawAnnotationRuns(block.inlinePronunciationRuns, pronSegsByBlock[blockIndex], rowWidth)
+                        }
+                    }
+                }
+            },
+        content = {}
+    ) { _, constraints ->
+        val w = layoutPlan.totalWidthPx.roundToInt().coerceIn(constraints.minWidth, constraints.maxWidth)
+        val h = layoutPlan.totalHeightPx.roundToInt().coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(w, h) {}
+    }
+}
+
+private fun computeSustainEnvelope(
+    clock: Long,
+    sustainStartMs: Long,
+    sustainEndMs: Long,
+    sustainDurationMs: Long,
+    referenceMotion: Boolean,
+    sustainTailExtended: Boolean
+): Float = when {
+    referenceMotion -> appleReferenceEmphasis(clock - sustainStartMs, sustainDurationMs, sustainTailExtended)
+    clock in sustainStartMs until sustainEndMs -> {
+        val p = ((clock - sustainStartMs).toFloat() / sustainDurationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        if (p < 0.7f) sin((p / 0.7f) * (PI.toFloat() / 2f))
+        else cos(((p - 0.7f) / 0.3f) * (PI.toFloat() / 2f))
+    }
+    else -> 0f
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAnnotationRunSung(
+    runLayout: TextLayoutResult,
+    run: PlacedAnnotationRun,
+    useRainbow: Boolean,
+    rubyBaseColor: Color,
+    rubyRainbowAlpha: Float,
+    rowWidth: Float,
+    rubyGlowShadow: Shadow?
+) {
+    if (useRainbow) {
+        val rw = runLayout.size.width.toFloat()
+        drawText(
+            textLayoutResult = runLayout,
+            brush = if (rowWidth > rw + 0.5f) {
+                karaokeRainbowLineBrush(rubyRainbowAlpha, rowWidth, run.bounds.left, run.isRtl)
+            } else {
+                karaokeRainbowBrush(rubyRainbowAlpha, rw, run.isRtl)
+            },
+            alpha = 1f,
+            shadow = rubyGlowShadow
+        )
+    } else {
+        drawText(
+            textLayoutResult = runLayout,
+            color = rubyBaseColor,
+            shadow = rubyGlowShadow
+        )
+    }
+}
+
+@Composable
 private fun AppleMusicFocusedTimedRow(
-    timedWords: List<AppleMusicRenderWord>,
+    blocks: List<PlacedWordBlock>,
     positionMs: Long,
     active: Boolean,
     horizontalArrangement: Arrangement.Horizontal,
@@ -466,17 +1095,17 @@ private fun AppleMusicFocusedTimedRow(
 ) {
     BoxWithConstraints(modifier = modifier.clipToBounds()) {
         val viewportWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
-        var contentWidthPx by remember(timedWords) { mutableIntStateOf(0) }
-        val focusIndex = if (!active || timedWords.isEmpty()) {
+        var contentWidthPx by remember(blocks) { mutableIntStateOf(0) }
+        val focusIndex = if (!active || blocks.isEmpty()) {
             0
         } else {
-            timedWords.indexOfLast { positionMs >= it.word.startMs }
-                .coerceIn(0, timedWords.lastIndex)
+            blocks.indexOfLast { (it.startMs ?: Long.MAX_VALUE) <= positionMs }
+                .coerceIn(0, blocks.lastIndex)
         }
-        val focusFraction = if (timedWords.size <= 1) {
+        val focusFraction = if (blocks.size <= 1) {
             0f
         } else {
-            focusIndex.toFloat() / (timedWords.lastIndex).coerceAtLeast(1)
+            focusIndex.toFloat() / (blocks.lastIndex).coerceAtLeast(1)
         }
         val targetOffset = ((contentWidthPx - viewportWidthPx).coerceAtLeast(0f) * focusFraction)
         val animatedOffset = remember { Animatable(0f) }
@@ -530,7 +1159,7 @@ private fun WordFocusScrollViewport(
     positionMs: State<Long>,
     lineStartMs: Long,
     lineEndMs: Long,
-    words: List<LyricWord>,
+    spans: List<WordFocusSpan>,
     geometry: WordFocusGeometry? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
@@ -540,16 +1169,17 @@ private fun WordFocusScrollViewport(
         var contentWidthPx by remember(lineStartMs, lineEndMs) { mutableIntStateOf(0) }
         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         // The geometry arrays are live references mutated by the units' layout pass, so this
-        // spec only needs rebuilding when the words, line or viewport change.
-        val spec = remember(words, lineStartMs, lineEndMs, viewportWidthPx, contentWidthPx) {
+        // spec only needs rebuilding when the spans, line or viewport change.
+        val spec = remember(spans, lineStartMs, lineEndMs, viewportWidthPx, contentWidthPx, isRtl) {
             LyricWordFocusScrollSpec(
                 viewportWidthPx = viewportWidthPx,
                 contentWidthPx = contentWidthPx.toFloat(),
                 wordLeftsPx = geometry?.lefts ?: FloatArray(0),
                 wordWidthsPx = geometry?.widths ?: FloatArray(0),
-                words = words,
+                spans = spans,
                 lineStartMs = lineStartMs,
-                lineEndMs = lineEndMs
+                lineEndMs = lineEndMs,
+                isRtl = isRtl
             )
         }
         // Smooth follower: tracks the per-frame target with a short critically-damped lag so
@@ -721,225 +1351,8 @@ private fun UntimedScrollableText(
     }
 }
 
-@Composable
-private fun AppleMusicTimedWordRows(
-    textAlign: TextAlign,
-    rubyBelow: Boolean = false,
-    breakBefore: BooleanArray = BooleanArray(0),
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    Layout(
-        content = content,
-        modifier = modifier
-    ) { measurables, constraints ->
-        val availableWidth = constraints.maxWidth
-            .takeUnless { it == androidx.compose.ui.unit.Constraints.Infinity }
-            ?: measurables.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }
-        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0, maxWidth = availableWidth)
-        val placeables = measurables.map { it.measure(childConstraints) }
-        val breaks = if (breakBefore.size == placeables.size) {
-            breakBefore
-        } else {
-            BooleanArray(placeables.size) { true }
-        }
-        val rowRanges = wrapLyricUnitRows(
-            widths = placeables.map { it.width }.toIntArray(),
-            breakBefore = breaks,
-            availableWidth = availableWidth
-        )
-        val rows = rowRanges.map { range -> placeables.slice(range) }
-        val rowWidths = rows.map { row -> row.sumOf { it.width } }
-        val rowHeights = rows.map { row -> row.maxOf { it.height } }
 
-        val layoutWidth = availableWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
-        val layoutHeight = rowHeights.sum().coerceIn(constraints.minHeight, constraints.maxHeight)
-        layout(layoutWidth, layoutHeight) {
-            var y = 0
-            rows.indices.forEach { rowIndex ->
-                val rowWidth = rowWidths[rowIndex]
-                var x = when (textAlign) {
-                    TextAlign.End -> (layoutWidth - rowWidth).coerceAtLeast(0)
-                    TextAlign.Center -> ((layoutWidth - rowWidth) / 2).coerceAtLeast(0)
-                    else -> 0
-                }
-                rows[rowIndex].forEach { placeable ->
-                    // Bottom-align when ruby is above so furigana grows upward without dropping the kanji.
-                    // Top-align when ruby is below so furigana grows downward without raising the kanji.
-                    val placeableY = if (rubyBelow) y else y + rowHeights[rowIndex] - placeable.height
-                    placeable.placeRelative(x, placeableY)
-                    x += placeable.width
-                }
-                y += rowHeights[rowIndex]
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppleMusicKaraokeWord(
-    renderWord: AppleMusicRenderWord,
-    positionMs: State<Long>,
-    active: Boolean,
-    baseStyle: TextStyle,
-    contentColor: Color,
-    wordLiftEnabled: Boolean,
-    wordLiftScale: Float = 1f,
-    sustainGlowScale: Float = 1f,
-    unsungAlpha: Float = DefaultKaraokeDimAlphaFactor,
-    outlineColor: Color? = null,
-    outlineWidth: Float = 0f,
-    glowColor: Color? = null,
-    glowRadius: Float = 0f,
-    rainbowEnabled: Boolean = false,
-    hdrHighlightEnabled: Boolean = false,
-    ruby: String = "",
-    rubyWords: List<LyricWord> = emptyList(),
-    rubyStyle: TextStyle? = null,
-    rubyBelow: Boolean = false,
-    onWordClick: ((Long) -> Unit)? = null,
-    onLongPress: (() -> Unit)? = null,
-    /** Shared per-line geometry for the word-focus scrolling viewport (#815 ⑥-②). */
-    focusGeometry: WordFocusGeometry? = null,
-    focusIndex: Int = 0
-) {
-    val referenceMotion = LocalReferenceLyricMotion.current
-    val sustainTailExtended = LocalLyricSustainTailExtended.current
-    val word = renderWord.word
-    var leftRoom by remember { mutableFloatStateOf(0f) }
-    var rightRoom by remember { mutableFloatStateOf(0f) }
-    // 整句彩虹 is painted from the lyric line's own width, so each unit needs to know where its
-    // box sits inside that line. Only the active rainbow line subscribes: dim lines keep their
-    // cheap layer-only motion.
-    val lineGeometry = remember { KaraokeLineGeometry() }
-    val glyphLayout = remember { KaraokeGlyphLayout() }
-    val rubyContent: @Composable () -> Unit = {
-        if (ruby.isNotBlank() && rubyStyle != null) {
-            val tracking = when {
-                ruby.length >= 5 -> (-0.55).sp
-                ruby.length >= 4 -> (-0.30).sp
-                else -> (-0.10).sp
-            }
-            val scaledRubyStyle = if (ruby.length >= 5) {
-                rubyStyle.copy(
-                    fontSize = rubyStyle.fontSize * 0.88f,
-                    letterSpacing = tracking
-                )
-            } else {
-                rubyStyle.copy(letterSpacing = tracking)
-            }
-            TimedReadingText(
-                text = ruby,
-                words = if (word.ruby.isEmpty()) rubyWords else remember(word) { word.ruby.timedReadingWords() },
-                position = positionMs,
-                active = active,
-                style = scaledRubyStyle,
-                unsungAlpha = unsungAlpha
-            )
-        }
-    }
-    Layout(
-        modifier = Modifier
-            .onGloballyPositioned { coordinates ->
-                val parent = coordinates.parentLayoutCoordinates
-                if (parent != null) {
-                    val x = parent.localPositionOf(coordinates, Offset.Zero).x
-                    leftRoom = x.coerceAtLeast(0f)
-                    rightRoom = (parent.size.width - x - coordinates.size.width).coerceAtLeast(0f)
-                    if (rainbowEnabled) {
-                        lineGeometry.offsetX = x
-                        lineGeometry.boxWidth = coordinates.size.width.toFloat()
-                        lineGeometry.width = parent.size.width.toFloat()
-                    }
-                    // Plain (non-snapshot) write: only the layout phase lands here; the
-                    // word-focus layer reads the live arrays on every frame.
-                    focusGeometry?.set(focusIndex, x, coordinates.size.width.toFloat())
-                }
-            }
-            .then(
-                if (onWordClick != null) {
-                    Modifier.pointerInput(word.startMs, onWordClick, onLongPress) {
-                        detectTapGestures(
-                            onTap = { onWordClick(word.startMs) },
-                            onLongPress = onLongPress?.let { press -> { press() } }
-                        )
-                    }
-                } else Modifier
-            )
-            // The reference renderer moves each word independently by 6% of the text size (at
-            // least 5 px), then adds only a 3% bottom-anchored scale during the held-note phase.
-            // Keeping the transform on the word rather than the whole line is what creates the
-            // floating vocal feel. Reading the clock inside the layer block keeps the lift on the
-            // layer phase, so a 20-word line no longer recomposes 20 subtrees per frame.
-            .graphicsLayer {
-                translationY = if (referenceMotion && wordLiftEnabled && active) {
-                    -2.dp.toPx() * appleReferenceWordLift((positionMs.value - word.startMs).coerceAtLeast(0L)) * wordLiftScale.coerceIn(0f, 1f)
-                } else -appleMusicKaraokeLiftPx(
-                    wordLiftEnabled = wordLiftEnabled,
-                    textSizePx = baseStyle.fontSize.toPx(),
-                    progress = renderWord.karaokeProgress(if (active) positionMs.value else 0L, active),
-                    wordLiftScale = wordLiftScale
-                )
-                scaleX = 1f
-                scaleY = 1f
-                if (referenceMotion && renderWord.sustainEndMs != null && active &&
-                    !flamingoWaveEligible(referenceMotion, renderWord, word.text.length)) {
-                    val duration = renderWord.sustainDurationMs
-                    val amount = ((duration / 1000f).coerceIn(1f, 2f) - 1f) * .03f
-                    val emphasis = appleReferenceEmphasis(positionMs.value - word.startMs, duration, sustainTailExtended)
-                    scaleX = 1f + amount * emphasis * sustainGlowScale.coerceIn(0f, 1f)
-                    scaleY = scaleX
-                }
-                // Preserve line wrapping and spacing. Only nudge an enlarged edge word inward.
-                if (size.width > 0f) {
-                    scaleX = scaleX.coerceAtMost(1f + (leftRoom + rightRoom) / size.width)
-                }
-                val overflow = size.width * (scaleX - 1f) / 2f
-                translationX = (overflow - leftRoom).coerceAtLeast(0f) -
-                    (overflow - rightRoom).coerceAtLeast(0f)
-                transformOrigin = TransformOrigin(0.5f, if (rubyBelow) 0f else 1f)
-            },
-        content = {
-            AppleMusicKaraokeGlyphs(
-                renderWord = renderWord,
-                positionMs = positionMs,
-                active = active,
-                baseStyle = baseStyle,
-                contentColor = contentColor,
-                sustainGlowScale = sustainGlowScale,
-                unsungAlpha = unsungAlpha,
-                layoutCache = glyphLayout,
-                outlineColor = outlineColor,
-                outlineWidth = outlineWidth,
-                glowColor = glowColor,
-                glowRadius = glowRadius,
-                rainbowEnabled = rainbowEnabled,
-                hdrHighlightEnabled = hdrHighlightEnabled,
-                lineGeometry = lineGeometry
-            )
-            rubyContent()
-        }
-    ) { measurables, constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val glyphs = measurables.first().measure(loose)
-        val reading = measurables.getOrNull(1)?.measure(loose)
-        val width = constraints.constrainWidth(maxOf(glyphs.width, reading?.width ?: 0))
-        val readingHeight = reading?.height ?: 0
-        val height = constraints.constrainHeight(glyphs.height + readingHeight)
-        val glyphX = (width - glyphs.width) / 2
-        // Inter-word spaces and edge punctuation stay in the karaoke unit, but must not
-        // shift the reading away from the visible "So"/kanji glyphs.
-        val center = glyphLayout.value?.visibleTextCenterX() ?: (glyphs.width / 2f)
-        val readingX = (glyphX + center - (reading?.width ?: 0) / 2f).roundToInt()
-            .coerceIn(0, (width - (reading?.width ?: 0)).coerceAtLeast(0))
-        layout(width, height) {
-            glyphs.place(glyphX, if (rubyBelow) 0 else readingHeight)
-            reading?.place(readingX, if (rubyBelow) glyphs.height else 0)
-        }
-    }
-}
-
-private fun TextLayoutResult.visibleTextCenterX(): Float {
+internal fun TextLayoutResult.visibleTextCenterX(): Float {
     var left = Float.POSITIVE_INFINITY
     var right = Float.NEGATIVE_INFINITY
     val text = layoutInput.text.text
@@ -965,360 +1378,6 @@ private fun Char.isLyricPunctuation(): Boolean = when (Character.getType(this)) 
     else -> false
 }
 
-/**
- * Where one karaoke unit sits inside its lyric line.
- *
- * The whole-line 七彩 gradient needs the line's pixel width and the unit's left edge, both of
- * which the line's layout already knows. They stay snapshot state rather than plain fields so a
- * unit that moves (a re-wrap, a scroll) still repaints its slice of the spectrum. Only the active
- * rainbow line reads them, so the extra invalidation stays inside drawing.
- */
-internal class KaraokeLineGeometry {
-    var offsetX by mutableFloatStateOf(0f)
-    var width by mutableFloatStateOf(0f)
-    var boxWidth by mutableFloatStateOf(0f)
-}
-
-/** Holds the last measured paragraph so the draw phase can reuse it without re-laying out text. */
-private class KaraokeGlyphLayout {
-    var value: TextLayoutResult? = null
-}
-
-/**
- * One karaoke unit, measured once and repainted from the playback clock.
- *
- * The previous renderer stacked up to four [BasicText] children per word and rebuilt their
- * [TextStyle]s from `positionMs` on every frame, so an active line re-entered composition — and
- * the sweeping word re-entered text layout — 120 times a second. Every visual pass is kept here
- * (dim base, feathered sweep, sustain halo and its travelling sheen, held-note glow); they are
- * simply issued as `drawText` calls against one cached [TextLayoutResult], which is the one thing
- * that must not be recomputed per frame.
- */
-@Composable
-private fun AppleMusicKaraokeGlyphs(
-    renderWord: AppleMusicRenderWord,
-    positionMs: State<Long>,
-    active: Boolean,
-    baseStyle: TextStyle,
-    contentColor: Color,
-    sustainGlowScale: Float,
-    unsungAlpha: Float,
-    layoutCache: KaraokeGlyphLayout,
-    outlineColor: Color? = null,
-    outlineWidth: Float = 0f,
-    glowColor: Color? = null,
-    glowRadius: Float = 0f,
-    rainbowEnabled: Boolean = false,
-    hdrHighlightEnabled: Boolean = false,
-    lineGeometry: KaraokeLineGeometry? = null
-) {
-    val referenceMotion = LocalReferenceLyricMotion.current
-    val sustainTailExtended = LocalLyricSustainTailExtended.current
-    val word = renderWord.word
-    val measurer = rememberTextMeasurer()
-    val cache = layoutCache
-    val baseAlpha = baseStyle.color.alpha
-    val bright = contentColor.copy(alpha = baseAlpha)
-    val dimFactor = unsungAlpha.coerceIn(0f, 1f)
-    val dim = contentColor.copy(alpha = baseAlpha * dimFactor)
-    val sustainDurationMs = renderWord.sustainDurationMs
-    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl || word.text.isRtlText()
-    val useRainbow = rainbowEnabled && active
-    val maskedGlow = if (glowColor != null && glowRadius > 0f) rememberGraphicsLayer() else null
-    val trailSustainGlowScale = sustainGlowScale
-    // lyric_hdr_highlight_enabled: ~1.5× sustain glow / bright highlight (settings summary).
-    val effectiveSustainGlowScale = if (hdrHighlightEnabled) {
-        (trailSustainGlowScale * LyricHdrBrightnessRatio).coerceAtMost(2.2f)
-    } else {
-        trailSustainGlowScale
-    }
-    val glowCap = if (hdrHighlightEnabled) 2.2f else 1.5f
-    val hdrHalo = remember { HdrGlyphHalo() }
-    val fontFamilyResolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
-    // The HDR halo draws the real glyphs natively, so it needs the same typeface as the text.
-    val hdrTypeface = remember(fontFamilyResolver, baseStyle.fontFamily, baseStyle.fontWeight, baseStyle.fontStyle, baseStyle.fontSynthesis) {
-        runCatching {
-            fontFamilyResolver.resolve(
-                baseStyle.fontFamily,
-                baseStyle.fontWeight ?: androidx.compose.ui.text.font.FontWeight.Normal,
-                baseStyle.fontStyle ?: androidx.compose.ui.text.font.FontStyle.Normal,
-                baseStyle.fontSynthesis ?: androidx.compose.ui.text.font.FontSynthesis.All
-            ).value as? android.graphics.Typeface
-        }.getOrNull()
-    }
-
-    // Body of one full-word karaoke draw; reused per letter by the Flamingo sustain wave below.
-    val drawKaraokeWord: androidx.compose.ui.graphics.drawscope.DrawScope.(androidx.compose.ui.text.TextLayoutResult) -> Unit = { layout ->
-            // Inactive words have static fill/lift. Do not subscribe every off-focus glyph
-            // layer to the 60 Hz playback clock; active rainbow/glow/lift keep their cadence.
-            val clock = if (active) positionMs.value else 0L
-            val progress = renderWord.karaokeProgress(clock, active)
-            if (outlineColor != null && outlineWidth > 0f) {
-                drawText(
-                    textLayoutResult = layout,
-                    color = outlineColor,
-                    drawStyle = Stroke(width = outlineWidth)
-                )
-            }
-            val envelope = if (referenceMotion && active && renderWord.sustainEndMs != null) {
-                appleReferenceEmphasis(clock - word.startMs, renderWord.sustainDurationMs, sustainTailExtended)
-            } else renderWord.sustainGlowAlpha(clock, active)
-            val glow = envelope * effectiveSustainGlowScale.coerceIn(0f, glowCap)
-            val fontSizePx = baseStyle.fontSize.toPx().coerceAtLeast(1f)
-            val wordWidth = layout.size.width.toFloat().coerceAtLeast(1f)
-            val feather = if (referenceMotion) {
-                (30.dp.toPx() / wordWidth).coerceIn(0.15f, 1f)
-            } else DefaultKaraokeFeather
-            val revealStops = karaokeHaloMaskStops(progress, isRtl, feather)
-
-            // Blur the already-revealed glyph, never a shadow of the complete word. Blurring
-            // first exposed golden contours ahead of the pale fill, especially on CJK units.
-            if (maskedGlow != null && glowColor != null && progress > 0f) {
-                val padding = kotlin.math.ceil(glowRadius * 3f).toInt()
-                val glyphY = layout.size.height.toFloat()
-                maskedGlow.compositingStrategy = CompositingStrategy.Offscreen
-                maskedGlow.renderEffect = if (android.os.Build.VERSION.SDK_INT >= 31)
-                    BlurEffect(glowRadius, glowRadius, TileMode.Decal) else null
-                maskedGlow.record(size = IntSize(layout.size.width + padding * 2, layout.size.height * 3)) {
-                    drawText(textLayoutResult = layout, color = glowColor.copy(alpha = glowColor.alpha * baseAlpha),
-                        topLeft = Offset(padding.toFloat(), glyphY))
-                    drawRect(Brush.horizontalGradient(
-                        colorStops = revealStops.map { (x, color) -> x to color.copy(alpha = color.alpha * color.alpha) }.toTypedArray(),
-                        startX = padding.toFloat(), endX = padding + wordWidth), blendMode = BlendMode.DstIn)
-                }
-                withTransform({ translate(-padding.toFloat(), -glyphY) }) { drawLayer(maskedGlow) }
-            }
-            if (glow > 0f && progress > 0f) {
-                val haloWidth = layout.size.width.toFloat().coerceAtLeast(1f)
-                val haloBounds = androidx.compose.ui.geometry.Rect(
-                    -24.dp.toPx(), -layout.size.height.toFloat(),
-                    haloWidth + 24.dp.toPx(), layout.size.height * 2f
-                )
-                val haloCanvas = drawContext.canvas
-                haloCanvas.saveLayer(haloBounds, androidx.compose.ui.graphics.Paint())
-                try {
-                    // Only the sung letters contribute to a held-note halo.
-                    val durationScale = ((sustainDurationMs - 600L).coerceAtLeast(0L) / 2_400f)
-                        .coerceIn(0f, 1f)
-                    val hdrGain = if (hdrHighlightEnabled && active) LyricHdrWindow.gain.floatValue else 1f
-                    if (hdrGain > 1.01f) {
-                        // Real HDR: Compose text shadows are clamped to 8-bit sRGB, so draw the halo from the
-                        // glyph outlines with an extended-range colour that exceeds SDR white.
-                        hdrHalo.draw(
-                            scope = this,
-                            layout = layout,
-                            typeface = hdrTypeface,
-                            fontSizePx = baseStyle.fontSize.toPx(),
-                            letterSpacingEm = if (baseStyle.letterSpacing.isEm) baseStyle.letterSpacing.value
-                                else if (baseStyle.letterSpacing.isSp && baseStyle.fontSize.isSp && baseStyle.fontSize.value > 0f)
-                                    baseStyle.letterSpacing.value / baseStyle.fontSize.value
-                                else 0f,
-                            color = contentColor,
-                            alpha = ((0.32f + durationScale * 0.14f) * glow * baseAlpha).coerceIn(0f, 1f),
-                            blurRadius = (8f + durationScale * 6f) * glow,
-                            gain = hdrGain
-                        )
-                    } else {
-                        val haloColor = contentColor.withHdrHighlightBoost(hdrHighlightEnabled && active)
-                        drawText(
-                            textLayoutResult = layout,
-                            color = haloColor.copy(
-                                alpha = ((0.05f + durationScale * 0.08f) * glow * baseAlpha).coerceIn(0f, 1f)
-                            ),
-                            shadow = Shadow(
-                                color = haloColor.copy(
-                                    alpha = ((0.32f + durationScale * 0.14f) * glow * baseAlpha).coerceIn(0f, 1f)
-                                ),
-                                offset = Offset.Zero,
-                                blurRadius = (8f + durationScale * 6f) * glow
-                            )
-                        )
-                    }
-                    if (progress < 1f) {
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colorStops = revealStops,
-                                startX = 0f, endX = haloWidth
-                            ),
-                            topLeft = haloBounds.topLeft, size = haloBounds.size,
-                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
-                        )
-                    }
-                } finally {
-                    haloCanvas.restore()
-                }
-            }
-            val glowShadow = glow.takeIf { it > 0.05f }?.let { glowAlpha ->
-                val shadowBase = contentColor.withHdrHighlightBoost(hdrHighlightEnabled && active)
-                Shadow(
-                    color = shadowBase.copy(alpha = 0.24f * baseAlpha * glowAlpha),
-                    offset = Offset.Zero,
-                    blurRadius = 6f * glowAlpha
-                )
-            }
-            // 整句彩虹: one 七彩 sweep belongs to the whole lyric line, so a unit paints the slice of
-            // that spectrum its own box covers instead of restarting ROYGBIV on every character.
-            // These are draw-phase reads of layout facts, so a scrolling line never recomposes.
-            // Read the geometry only for a rainbow line: writes would otherwise invalidate the
-            // drawing of dim lines that never look at it.
-            val lineWidth = if (useRainbow) lineGeometry?.width ?: 0f else 0f
-            val lineRainbow = useRainbow && lineWidth > wordWidth + 0.5f
-            val lineOffsetX = if (lineRainbow) {
-                // Ruby can make the word box wider than its glyph run; keep the spectrum aligned
-                // with the glyphs that are actually painted.
-                (lineGeometry?.offsetX ?: 0f) +
-                    ((lineGeometry?.boxWidth ?: wordWidth) - wordWidth).coerceAtLeast(0f) / 2f
-            } else {
-                0f
-            }
-            val fillColor = if (useRainbow) {
-                karaokeRainbowColor(0.5f, baseAlpha).withHdrHighlightBoost(hdrHighlightEnabled)
-            } else {
-                bright.withHdrHighlightBoost(hdrHighlightEnabled && active)
-            }
-            val rainbowAlpha = if (hdrHighlightEnabled) {
-                (baseAlpha * LyricHdrBrightnessRatio).coerceAtMost(1f)
-            } else {
-                baseAlpha
-            }
-            when {
-                progress <= 0f -> drawText(textLayoutResult = layout, color = dim)
-                progress >= 1f -> {
-                    if (useRainbow) {
-                        drawText(
-                            textLayoutResult = layout,
-                            brush = if (lineRainbow) {
-                                karaokeRainbowLineBrush(
-                                    alpha = rainbowAlpha,
-                                    lineWidth = lineWidth,
-                                    lineOffsetX = lineOffsetX,
-                                    isRtl = isRtl
-                                )
-                            } else {
-                                karaokeRainbowBrush(
-                                    alpha = rainbowAlpha,
-                                    wordWidth = wordWidth,
-                                    isRtl = isRtl
-                                )
-                            },
-                            shadow = glowShadow
-                        )
-                    } else {
-                        drawText(
-                            textLayoutResult = layout,
-                            color = fillColor,
-                            shadow = glowShadow
-                        )
-                    }
-                }
-                else -> {
-                    drawText(textLayoutResult = layout, color = dim)
-                    // Paint the bright glyph through exactly the same reveal mask as its halo.
-                    // Reference motion still controls lift/breathe; it cannot advance the fill edge.
-                    val fillCanvas = drawContext.canvas
-                    fillCanvas.saveLayer(
-                        androidx.compose.ui.geometry.Rect(0f, -layout.size.height.toFloat(), wordWidth, layout.size.height * 2f),
-                        androidx.compose.ui.graphics.Paint()
-                    )
-                    try {
-                        if (useRainbow) {
-                            drawText(
-                                textLayoutResult = layout,
-                                brush = if (lineRainbow) karaokeRainbowLineBrush(
-                                    rainbowAlpha, lineWidth, lineOffsetX, isRtl
-                                ) else karaokeRainbowBrush(rainbowAlpha, wordWidth, isRtl)
-                            )
-                        } else {
-                            drawText(textLayoutResult = layout, color = fillColor)
-                        }
-                        drawRect(
-                            brush = Brush.horizontalGradient(colorStops = revealStops, startX = 0f, endX = wordWidth),
-                            topLeft = Offset(0f, -layout.size.height.toFloat()),
-                            size = androidx.compose.ui.geometry.Size(wordWidth, layout.size.height * 3f),
-                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
-                        )
-                    } finally {
-                        fillCanvas.restore()
-                    }
-                }
-            }
-    }
-    Layout(
-        modifier = Modifier.drawBehind {
-            val layout = cache.value ?: return@drawBehind
-            val waveClock = if (active) positionMs.value else 0L
-            val letterCount = layout.layoutInput.text.length
-            if (!(active && flamingoWaveActiveAt(referenceMotion, renderWord, letterCount, waveClock))) {
-                if (glowColor != null && glowRadius > 0f) {
-                    // A completed word's wide golden shadow must not tint the next unsung
-                    // word. Keep the vertical bloom while confining it to this timed unit.
-                    clipRect(left = 0f, top = -size.height, right = size.width, bottom = size.height * 2f) {
-                        drawKaraokeWord(layout)
-                    }
-                } else drawKaraokeWord(layout)
-                return@drawBehind
-            }
-            // Flamingo sustain wave: each letter swells in turn (sin² bell over 68% of the word,
-            // starts spread over the other 32%), so the swell sweeps across and the last letter
-            // settles exactly at the word end — the "甩尾" after the breathe.
-            val durationMs = renderWord.sustainDurationMs
-            val elapsed = waveClock - word.startMs
-            val strength = flamingoWaveStrength(durationMs) * sustainGlowScale.coerceIn(0f, 1f)
-            val liftPx = 1.dp.toPx()
-            for (index in 0 until letterCount) {
-                val box = layout.getBoundingBox(index)
-                val left = if (index == 0) 0f else box.left
-                val right = if (index == letterCount - 1) size.width else box.right
-                if (right <= left) continue
-                val bell = flamingoLetterEmphasis(elapsed, durationMs, index, letterCount)
-                val scale = 1f + (0.06f + 0.06f * strength) * bell * strength.coerceAtLeast(0.35f)
-                clipRect(left = left, top = -size.height, right = right, bottom = size.height * 2f) {
-                    withTransform({
-                        translate(top = -liftPx * bell * strength)
-                        scale(scale, scale, pivot = Offset((box.left + box.right) / 2f, box.bottom))
-                    }) {
-                        drawKaraokeWord(layout)
-                    }
-                }
-            }
-        }
-    ) { _, constraints ->
-        val cached = cache.value
-        val layout = if (
-            cached != null &&
-            cached.layoutInput.text.text == word.text &&
-            cached.layoutInput.style == baseStyle &&
-            cached.layoutInput.constraints == constraints &&
-            cached.layoutInput.layoutDirection == layoutDirection &&
-            cached.layoutInput.density.density == density &&
-            cached.layoutInput.density.fontScale == fontScale
-        ) {
-            cached
-        } else {
-            measurer.measure(
-                text = word.text,
-                style = baseStyle,
-                overflow = TextOverflow.Clip,
-                constraints = constraints,
-                layoutDirection = layoutDirection,
-                density = this
-            ).also { cache.value = it }
-        }
-        layout(layout.size.width, layout.size.height) {}
-    }
-}
-
-internal fun AppleMusicRenderWord.karaokeProgress(positionMs: Long, active: Boolean): Float =
-    if (active) {
-        if (word.endMs == word.startMs) {
-            if (positionMs >= word.startMs) 1f else 0f
-        } else {
-            ((positionMs - word.startMs).toFloat() / (word.endMs - word.startMs).coerceAtLeast(1L))
-                .coerceIn(0f, 1f)
-        }
-    } else {
-        0f
-    }
 
 internal const val DefaultKaraokeDimAlphaFactor = 0.36f
 internal const val DefaultKaraokeFeather = 0.15f
@@ -1473,471 +1532,6 @@ internal fun karaokeFillStops(
     }
 }
 
-internal fun rubiesForTimedWords(
-    words: List<LyricWord>,
-    pronunciationWords: List<LyricWord>,
-    pronunciation: String
-): List<String> {
-    if (words.isEmpty()) return emptyList()
-    val blanks = List(words.size) { "" }
-    val rubyWords = pronunciationWords
-        .map { it.copy(text = it.text.trim()) }
-        .filter { it.text.isNotBlank() && it.endMs > it.startMs }
-    val rubyText = pronunciation.trim()
-    if (rubyWords.isEmpty() && rubyText.isBlank()) return blanks
-
-    if (rubyWords.isNotEmpty()) {
-        groupRubySpansByWord(words, rubyWords)?.let { return it }
-        val spansAllWords = rubyWords.size == 1 &&
-            words.size > 1 &&
-            words.all { word -> timedRangesOverlap(word, rubyWords.first()) }
-        if (spansAllWords) {
-            return attachRubyByCorrespondence(words, rubyWords.first().text)
-        }
-        val assigned = assignRubySpansToWords(words, rubyWords)
-        if (assigned.any { it.isNotBlank() }) return assigned
-        return attachRubyByCorrespondence(words, rubyWords.joinToString("") { it.text })
-    }
-    return attachRubyByCorrespondence(words, rubyText)
-}
-
-/**
- * Groups timed readings under whole words when they line up with them: every reading lies inside
- * one word, and each word's readings together start and end with that word (within [toleranceMs]).
- * A Latin word's trailing punctuation may extend its display timing beyond its reading.
- * A word may carry several readings ("ima" + "mo" over "今も"); they are joined with a space.
- * Returns null when the readings do not follow word boundaries.
- */
-internal fun groupRubySpansByWord(
-    words: List<LyricWord>,
-    pronunciationWords: List<LyricWord>,
-    toleranceMs: Long = 25L
-): List<String>? = alignedRubyWords(words, pronunciationWords, toleranceMs)
-    ?.map { group -> group.joinToString(" ") { it.text } }
-
-internal fun List<LyricRubyPart>.timedReadingWords(): List<LyricWord> = map { part ->
-    LyricWord(part.text, part.startMs ?: return emptyList(), part.endMs ?: return emptyList())
-}
-
-private fun alignedRubyWords(
-    words: List<LyricWord>,
-    pronunciationWords: List<LyricWord>,
-    toleranceMs: Long
-): List<List<LyricWord>>? {
-    val rubies = pronunciationWords
-        .map { it.copy(text = it.text.trim()) }
-        .filter { it.text.isNotBlank() && it.endMs > it.startMs }
-    if (rubies.isEmpty() || words.isEmpty()) return null
-    val grouped = List(words.size) { mutableListOf<LyricWord>() }
-    for (ruby in rubies) {
-        val owner = words.indices.firstOrNull { i ->
-            ruby.startMs >= words[i].startMs - toleranceMs && ruby.endMs <= words[i].endMs + toleranceMs
-        } ?: return null
-        grouped[owner] += ruby
-    }
-    grouped.forEachIndexed { i, group ->
-        if (group.isEmpty()) return@forEachIndexed
-        if (kotlin.math.abs(group.first().startMs - words[i].startMs) > toleranceMs) return null
-        if (kotlin.math.abs(group.last().endMs - words[i].endMs) > toleranceMs) {
-            val text = words[i].text.trim()
-            val stem = text.dropLastWhile { it.isLyricPunctuation() }
-            val punctuatedLatinWord = stem.length < text.length &&
-                stem.any { it.isAppleMusicLatinLetter() } &&
-                stem.all { it.isLetterOrDigit() || it in "'’-" }
-            if (!punctuatedLatinWord) return null
-        }
-    }
-    return grouped
-}
-
-/** True when timed readings follow whole-word boundaries and must not be redistributed per character. */
-internal fun rubySpansAlignWithWords(
-    words: List<LyricWord>,
-    pronunciationWords: List<LyricWord>,
-    toleranceMs: Long = 25L
-): Boolean = groupRubySpansByWord(words, pronunciationWords, toleranceMs) != null
-
-internal fun assignRubySpansToWords(
-    words: List<LyricWord>,
-    rubyWords: List<LyricWord>
-): List<String> {
-    if (rubyWords.size == words.size) return rubyWords.map { it.text }
-    val result = MutableList(words.size) { "" }
-    val usedWords = BooleanArray(words.size)
-    rubyWords.forEach { ruby ->
-        val match = words.indices
-            .filter { index -> !usedWords[index] }
-            .maxWithOrNull(
-                compareBy<Int> { overlapMs(words[it], ruby) }
-                    .thenBy { -kotlin.math.abs(words[it].startMs - ruby.startMs) }
-            )
-            ?.takeIf { index ->
-                overlapMs(words[index], ruby) > 0L ||
-                    kotlin.math.abs(words[index].startMs - ruby.startMs) <= 25L
-            }
-        if (match != null) {
-            usedWords[match] = true
-            result[match] = ruby.text
-        }
-    }
-    return result
-}
-
-private fun attachRubyBySyllables(words: List<LyricWord>, reading: String): List<String> {
-    val tokens = reading.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
-    if (tokens.isEmpty()) return List(words.size) { "" }
-
-    val charToWord = mutableListOf<Int>()
-    val surface = buildString {
-        words.forEachIndexed { index, word ->
-            word.text.forEach { character ->
-                append(character)
-                charToWord += index
-            }
-        }
-    }
-    val rubyByWord = MutableList(words.size) { mutableListOf<String>() }
-    var sIdx = 0
-    var tIdx = 0
-
-    while (sIdx < surface.length) {
-        val character = surface[sIdx]
-        if (character.isWhitespace()) {
-            sIdx++
-            continue
-        }
-
-        if (character.isKanjiOrHangul()) {
-            var runEnd = sIdx + 1
-            while (runEnd < surface.length && surface[runEnd].isKanjiOrHangul()) {
-                runEnd++
-            }
-            val runLength = runEnd - sIdx
-
-            // Look ahead for the next Latin anchor in surface
-            var nextLatinMatch: Int? = null
-            var restIdx = runEnd
-            while (restIdx < surface.length) {
-                val restChar = surface[restIdx]
-                if (restChar.isAppleMusicLatinLetter()) {
-                    var wordEnd = restIdx + 1
-                    while (wordEnd < surface.length && (surface[wordEnd].isAppleMusicLatinLetter() || surface[wordEnd] in "'’-")) {
-                        wordEnd++
-                    }
-                    val latinWord = surface.substring(restIdx, wordEnd).filter { it.isAppleMusicLatinLetter() }.lowercase()
-                    if (latinWord.isNotEmpty()) {
-                        for (tokI in tIdx until tokens.size) {
-                            val normTok = tokens[tokI].filter { it.isAppleMusicLatinLetter() }.lowercase()
-                            if (normTok == latinWord) {
-                                nextLatinMatch = tokI
-                                break
-                            }
-                        }
-                    }
-                    break
-                }
-                restIdx++
-            }
-
-            val consumed = if (nextLatinMatch != null) {
-                maxOf(1, nextLatinMatch - tIdx)
-            } else {
-                val remTokens = tokens.size - tIdx
-                val remKanji = (runEnd until surface.length).count { surface[it].isKanjiOrHangul() }
-                if (remKanji > 0) {
-                    maxOf(1, minOf(runLength, remTokens - remKanji))
-                } else {
-                    remTokens
-                }
-            }
-
-            val tokEnd = minOf(tokens.size, tIdx + consumed)
-            val assignedTokens = tokens.subList(tIdx, tokEnd)
-            tIdx = tokEnd
-
-            if (assignedTokens.size == runLength) {
-                assignedTokens.forEachIndexed { i, tok ->
-                    rubyByWord[charToWord[sIdx + i]].add(tok)
-                }
-            } else if (assignedTokens.size == 1) {
-                rubyByWord[charToWord[sIdx]].add(assignedTokens[0])
-            } else {
-                for (i in 0 until minOf(runLength, assignedTokens.size)) {
-                    val tok = if (i == runLength - 1 && assignedTokens.size > runLength) {
-                        assignedTokens.subList(i, assignedTokens.size).joinToString(" ")
-                    } else {
-                        assignedTokens[i]
-                    }
-                    rubyByWord[charToWord[sIdx + i]].add(tok)
-                }
-            }
-            sIdx = runEnd
-        } else if (character.isAppleMusicLatinLetter()) {
-            var wordEnd = sIdx + 1
-            while (wordEnd < surface.length && (surface[wordEnd].isAppleMusicLatinLetter() || surface[wordEnd] in "'’-")) {
-                wordEnd++
-            }
-            val latinWord = surface.substring(sIdx, wordEnd).filter { it.isAppleMusicLatinLetter() }.lowercase()
-            if (tIdx < tokens.size) {
-                val normTok = tokens[tIdx].filter { it.isAppleMusicLatinLetter() }.lowercase()
-                if (normTok == latinWord) {
-                    tIdx++
-                }
-            }
-            sIdx = wordEnd
-        } else {
-            if (tIdx < tokens.size && tokens[tIdx] == character.toString()) {
-                tIdx++
-            }
-            sIdx++
-        }
-    }
-
-    return rubyByWord.map { it.joinToString(" ") }
-}
-
-internal fun attachRubyByCorrespondence(words: List<LyricWord>, reading: String): List<String> {
-    if (words.isEmpty()) return emptyList()
-    val cleanReading = reading.trim()
-    if (cleanReading.isBlank()) return List(words.size) { "" }
-
-    if (cleanReading.contains(' ') || cleanReading.any { it.isAppleMusicLatinLetter() }) {
-        val syllableAligned = attachRubyBySyllables(words, cleanReading)
-        if (syllableAligned.any { it.isNotBlank() }) {
-            return syllableAligned
-        }
-    }
-
-    val readingChars = cleanReading.filterNot { it.isWhitespace() }.toList()
-    if (readingChars.isEmpty()) return List(words.size) { "" }
-
-    val charToWord = mutableListOf<Int>()
-    val surface = buildString {
-        words.forEachIndexed { index, word ->
-            word.text.forEach { character ->
-                append(character)
-                charToWord += index
-            }
-        }
-    }
-    val rubyByWord = MutableList(words.size) { StringBuilder() }
-    var surfaceIndex = 0
-    var readingIndex = 0
-    while (surfaceIndex < surface.length) {
-        val character = surface[surfaceIndex]
-        when {
-            character.isWhitespace() -> surfaceIndex++
-            character.isAppleMusicCjkIdeograph() -> {
-                var runEnd = surfaceIndex + 1
-                while (runEnd < surface.length && surface[runEnd].isAppleMusicCjkIdeograph()) {
-                    runEnd++
-                }
-                val consumed = readingConsumedForKanjiRun(
-                    rest = surface.substring(runEnd),
-                    reading = readingChars,
-                    readingIndex = readingIndex
-                )
-                val rubyEnd = (readingIndex + consumed).coerceAtMost(readingChars.size)
-                val runLength = runEnd - surfaceIndex
-                val pieces = splitReadingAcrossKanji(
-                    reading = readingChars.subList(readingIndex, rubyEnd),
-                    kanjiCount = runLength
-                )
-                pieces.forEachIndexed { offset, piece ->
-                    if (piece.isNotEmpty()) {
-                        rubyByWord[charToWord[surfaceIndex + offset]].append(piece)
-                    }
-                }
-                readingIndex = rubyEnd
-                surfaceIndex = runEnd
-            }
-            character.isAppleMusicKana() || character.isAppleMusicLatinLetter() || character.isDigit() -> {
-                if (readingIndex < readingChars.size && kanaEquals(character, readingChars[readingIndex])) {
-                    readingIndex++
-                }
-                surfaceIndex++
-            }
-            else -> {
-                if (readingIndex < readingChars.size && character == readingChars[readingIndex]) {
-                    readingIndex++
-                }
-                surfaceIndex++
-            }
-        }
-    }
-    if (readingIndex < readingChars.size) {
-        val leftover = readingChars.subList(readingIndex, readingChars.size).joinToString("")
-        val target = rubyByWord.indices.lastOrNull { rubyByWord[it].isNotEmpty() }
-            ?: words.indexOfLast { word -> word.text.any { it.isAppleMusicCjkIdeograph() } }
-                .takeIf { it >= 0 }
-            ?: 0
-        rubyByWord[target].append(leftover)
-    }
-    return rubyByWord.map { it.toString() }
-}
-
-private fun readingConsumedForKanjiRun(
-    rest: String,
-    reading: List<Char>,
-    readingIndex: Int
-): Int {
-    val remaining = reading.size - readingIndex
-    if (remaining <= 0) return 0
-    val laterKanjiRuns = countIdeographRuns(rest)
-    val nextAnchor = rest.firstOrNull { character ->
-        character.isAppleMusicKana() || character.isAppleMusicLatinLetter() || character.isDigit()
-    }
-    if (nextAnchor == null) {
-        return if (laterKanjiRuns > 0) {
-            (remaining - laterKanjiRuns).coerceAtLeast(1).coerceAtMost(remaining)
-        } else {
-            remaining
-        }
-    }
-    val anchorAt = reading.subList(readingIndex, reading.size).indexOfFirst { kanaEquals(it, nextAnchor) }
-    if (anchorAt >= 0) return anchorAt
-    if (laterKanjiRuns <= 0) return remaining
-    val keep = laterKanjiRuns.coerceAtMost(remaining - 1)
-    return (remaining - keep).coerceAtLeast(1)
-}
-
-private fun countIdeographRuns(text: String): Int {
-    var count = 0
-    var inRun = false
-    text.forEach { character ->
-        val ideograph = character.isAppleMusicCjkIdeograph()
-        if (ideograph && !inRun) count++
-        inRun = ideograph
-    }
-    return count
-}
-
-private fun splitReadingAcrossKanji(reading: List<Char>, kanjiCount: Int): List<String> {
-    if (kanjiCount <= 0) return emptyList()
-    if (kanjiCount == 1) return listOf(reading.joinToString(""))
-    if (reading.isEmpty()) return List(kanjiCount) { "" }
-    val pieces = MutableList(kanjiCount) { StringBuilder() }
-    val guaranteed = minOf(kanjiCount, reading.size)
-    repeat(guaranteed) { index -> pieces[index].append(reading[index]) }
-    if (reading.size > guaranteed) {
-        pieces[kanjiCount - 1].append(reading.subList(guaranteed, reading.size).joinToString(""))
-    }
-    return pieces.map { it.toString() }
-}
-
-private fun kanaEquals(first: Char, second: Char): Boolean {
-    fun fold(character: Char): Char {
-        if (character in '\u30A1'..'\u30F6') return (character.code - 0x60).toChar()
-        return character
-    }
-    return fold(first) == fold(second)
-}
-
-private fun timedRangesOverlap(first: LyricWord, second: LyricWord): Boolean =
-    minOf(first.endMs, second.endMs) > maxOf(first.startMs, second.startMs)
-
-private fun overlapMs(first: LyricWord, second: LyricWord): Long =
-    (minOf(first.endMs, second.endMs) - maxOf(first.startMs, second.startMs)).coerceAtLeast(0L)
-
-private fun Char.isAppleMusicCjkIdeograph(): Boolean = isKanjiOrHangul()
-
-private fun AppleMusicRenderWord.sustainGlowAlpha(positionMs: Long, active: Boolean): Float {
-    val sustainEndMs = sustainEndMs ?: return 0f
-    if (!active || positionMs !in word.startMs until sustainEndMs) return 0f
-    val duration = sustainEndMs - word.startMs
-    val elapsed = positionMs - word.startMs
-    // ConePlayer starts the held-note envelope at the beginning of the marked word; it does not
-    // wait for a separate attack delay. This is why its halo is already visible around the first
-    // sung glyph in a long "Oh" rather than appearing halfway through the word.
-    val progress = (elapsed.toFloat() / duration.coerceAtLeast(1L))
-        .coerceIn(0f, 1f)
-    return if (progress < 0.7f) {
-        sin((progress / 0.7f) * (PI.toFloat() / 2f))
-    } else {
-        cos(((progress - 0.7f) / 0.3f) * (PI.toFloat() / 2f))
-    }.coerceIn(0f, 1f)
-}
-
-internal data class AppleMusicRenderWord(
-    val word: LyricWord,
-    val sustainEndMs: Long? = null
-) {
-    val sustainDurationMs: Long get() = (sustainEndMs ?: word.endMs) - word.startMs
-}
-
-internal fun List<LyricWord>.toAppleMusicRenderWords(
-    lineText: String,
-    sustainThresholdMs: Int
-): List<AppleMusicRenderWord> {
-    if (isEmpty() || lineText.isBlank()) return emptyList()
-    val result = mutableListOf<AppleMusicRenderWord>()
-    var cursor = 0
-    forEachIndexed { index, word ->
-        // TTML credit punctuation often has begin == end. Keep it visible and reveal it
-        // at that timestamp instead of silently dropping the colon/slash from the line.
-        if (word.text.isBlank() || word.endMs < word.startMs) return@forEachIndexed
-        val start = lineText.indexOf(word.text, cursor)
-        if (start < 0) return emptyList()
-        val end = start + word.text.length
-        val nextStart = getOrNull(index + 1)?.text?.let { next -> lineText.indexOf(next, end) } ?: -1
-        val suffix = when {
-            nextStart > end -> lineText.substring(end, nextStart)
-            index == lastIndex && end < lineText.length -> lineText.substring(end)
-            else -> ""
-        }
-        val duration = word.endMs - word.startMs
-        val splitForCharacters = word.shouldSplitForAppleMusicCharacters(sustainThresholdMs)
-        if (splitForCharacters) {
-            val chars = word.text.toCharArray()
-            val segmentDuration = duration / chars.size
-            chars.forEachIndexed { charIndex, char ->
-                val segmentStart = word.startMs + segmentDuration * charIndex
-                val segmentEnd = if (charIndex == chars.lastIndex) {
-                    word.endMs
-                } else {
-                    segmentStart + segmentDuration
-                }
-                result += AppleMusicRenderWord(
-                    word = LyricWord(
-                        text = char.toString() + if (charIndex == chars.lastIndex) suffix else "",
-                        startMs = segmentStart,
-                        endMs = segmentEnd
-                    ),
-                    sustainEndMs = word.endMs
-                )
-            }
-        } else {
-            // TTML providers sometimes put a short English phrase in a single timed span.
-            // Split it at word boundaries so each word gets its own progressive feather.
-            result += AppleMusicRenderWord(
-                word = word.copy(text = word.text + suffix),
-                sustainEndMs = word.endMs.takeIf { duration >= sustainThresholdMs.coerceAtLeast(0) }
-            )
-                .splitEnglishPhraseForAppleMusic()
-        }
-        cursor = end + suffix.length
-    }
-    return result
-}
-
-/**
- * A TTML/LRC provider may put a whole long CJK phrase in one timed span. If that span wraps in
- * the player, a single BasicText child gives every visual row the same progress. Split long
- * timed phrases into character-sized children so wrapped rows can complete from top to bottom.
- */
-internal fun LyricWord.shouldSplitForAppleMusicCharacters(
-    sustainThresholdMs: Int = SettingsManager.DEFAULT_APPLE_MUSIC_LYRICS_SUSTAIN_THRESHOLD_MS
-): Boolean {
-    if (ruby.isNotEmpty()) return false
-    if (endMs - startMs < sustainThresholdMs.coerceAtLeast(0).toLong() || text.length <= 1) return false
-    // Latin words should never be split into characters across line wraps.
-    // Whole words are kept intact so that "stranger" never breaks into "stra" and "nger".
-    if (text.any { it.isAppleMusicLatinLetter() }) return false
-    return text.any { it.isAppleMusicCjkCharacter() }
-}
-
-private fun Char.isAppleMusicLatinLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
-
 /**
  * Apple word-timed lyrics split English into sung syllables (`heart` / `brea` / `ker`).
  * Those pieces must wrap as one word. A break is allowed only at whitespace or where a
@@ -1945,7 +1539,9 @@ private fun Char.isAppleMusicLatinLetter(): Boolean = this in 'a'..'z' || this i
  */
 internal fun lyricUnitBreakAllowedBefore(texts: List<String>): BooleanArray =
     BooleanArray(texts.size) { index ->
-        index == 0 || !continuesLatinWord(texts[index - 1], texts[index])
+        index == 0 || (texts[index].isNotBlank() && (!continuesLatinWord(texts[index - 1], texts[index])) &&
+            (texts[index].firstOrNull() ?: ' ' ) !in "，。！？、；：,.!?;:)]}）】」』》〉…—”" &&
+            (texts[index - 1].lastOrNull() ?: ' ' ) !in "([{（【「『《〈“")
     }
 
 private fun continuesLatinWord(previous: String, current: String): Boolean {
@@ -1969,141 +1565,10 @@ internal fun wrapLyricUnitRows(
     breakBefore: BooleanArray,
     availableWidth: Int
 ): List<IntRange> {
-    if (widths.isEmpty()) return emptyList()
-    val rows = mutableListOf<IntRange>()
-    var rowStart = 0
-    var rowWidth = 0
-    var index = 0
-    while (index < widths.size) {
-        val width = widths[index]
-        if (rowWidth == 0 || rowWidth + width <= availableWidth) {
-            rowWidth += width
-            index++
-            continue
-        }
-        if (index > rowStart && index < breakBefore.size && !breakBefore[index]) {
-            var runStart = index
-            while (runStart > rowStart && !breakBefore[runStart]) runStart--
-            var runWidth = width
-            for (cursor in runStart until index) runWidth += widths[cursor]
-            if (runStart > rowStart && runWidth <= availableWidth) {
-                rows += rowStart until runStart
-                rowStart = runStart
-                rowWidth = runWidth - width
-                continue
-            }
-        }
-        if (index > rowStart) {
-            rows += rowStart until index
-            rowStart = index
-            rowWidth = 0
-            continue
-        }
-        rows += index..index
-        index++
-        rowStart = index
-        rowWidth = 0
-    }
-    if (rowStart < widths.size) rows += rowStart until widths.size
-    return rows
+    return balancedLyricRows(widths, breakBefore, availableWidth)
 }
 
-private fun Char.isAppleMusicCjkCharacter(): Boolean {
-    val block = Character.UnicodeBlock.of(this)
-    return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
-        block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
-        block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B ||
-        block == Character.UnicodeBlock.HIRAGANA ||
-        block == Character.UnicodeBlock.KATAKANA ||
-        block == Character.UnicodeBlock.HANGUL_SYLLABLES
-}
-
-private fun AppleMusicRenderWord.splitEnglishPhraseForAppleMusic(): List<AppleMusicRenderWord> {
-    if (word.ruby.isNotEmpty()) return listOf(this)
-    val sourceText = word.text
-    if (!sourceText.any { it in 'a'..'z' || it in 'A'..'Z' } || !sourceText.any(Char::isWhitespace)) {
-        return listOf(this)
-    }
-    val segments = Regex("\\S+\\s*").findAll(sourceText).map { it.value }.toList()
-    if (segments.size < 2) return listOf(this)
-
-    val totalWeight = segments.sumOf { segment ->
-        segment.count { it.isLetterOrDigit() }.coerceAtLeast(1)
-    }.coerceAtLeast(1)
-    val duration = (word.endMs - word.startMs).coerceAtLeast(1L)
-    var elapsed = 0L
-    return segments.mapIndexed { index, segment ->
-        val weight = segment.count { it.isLetterOrDigit() }.coerceAtLeast(1)
-        val startMs = word.startMs + elapsed
-        val endMs = if (index == segments.lastIndex) {
-            word.endMs
-        } else {
-            (word.startMs + (duration * (elapsed + weight) / totalWeight)).coerceAtLeast(startMs + 1L)
-        }
-        elapsed += weight
-        AppleMusicRenderWord(
-            word = LyricWord(text = segment, startMs = startMs, endMs = endMs),
-            // A sustained source span is represented by a glow on the final sung word; this
-            // avoids every word in a phrase receiving the same permanent halo.
-            sustainEndMs = sustainEndMs?.takeIf { index == segments.lastIndex }
-        )
-    }
-}
-
-/** Keep inter-word whitespace on the previous unit so a wrapped row starts at the shared edge. */
-internal fun List<LyricWord>.moveLeadingSpacesToPreviousWord(): List<LyricWord> {
-    val result = mutableListOf<LyricWord>()
-    forEach { word ->
-        val leadingWhitespace = word.text.takeWhile(Char::isWhitespace)
-        if (leadingWhitespace.isNotEmpty() && result.isNotEmpty()) {
-            val previous = result.removeAt(result.lastIndex)
-            result += previous.copy(text = previous.text + leadingWhitespace)
-        }
-        val visibleText = word.text.drop(leadingWhitespace.length)
-        if (visibleText.isNotEmpty()) result += word.copy(text = visibleText)
-    }
-    return result
-}
-
-/**
- * TTML ruby often arrives as one timed span for a whole Japanese phrase. Split that span into
- * character-sized timed units before attaching ruby text so the reading can sit below its own
- * character instead of becoming one second line under the whole phrase.
- */
-internal fun List<LyricWord>.splitForAppleMusicRuby(): List<LyricWord> {
-    if (isEmpty()) return this
-    return flatMap { word ->
-        if (word.ruby.isNotEmpty()) return@flatMap listOf(word)
-        val pieces = mutableListOf<StringBuilder>()
-        word.text.forEach { character ->
-            if (character.isWhitespace() && pieces.isNotEmpty()) {
-                pieces.last().append(character)
-            } else {
-                pieces += StringBuilder().append(character)
-            }
-        }
-        val hasMultipleCjkCharacters = pieces.size > 1 &&
-            pieces.any { piece -> piece.any { it.isAppleMusicCjkCharacter() } }
-        val duration = word.endMs - word.startMs
-        if (!hasMultipleCjkCharacters || duration < pieces.size.toLong()) {
-            listOf(word)
-        } else {
-            pieces.mapIndexed { index, piece ->
-                val start = word.startMs + duration * index / pieces.size
-                val end = if (index == pieces.lastIndex) {
-                    word.endMs
-                } else {
-                    word.startMs + duration * (index + 1) / pieces.size
-                }
-                LyricWord(
-                    text = piece.toString(),
-                    startMs = start,
-                    endMs = end.coerceAtLeast(start + 1L)
-                )
-            }
-        }
-    }
-}
+private fun Char.isAppleMusicLatinLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 
 /**
  * Extended-range sustain halo. Draws the word's real glyphs (same typeface, size and line layout
@@ -2151,18 +1616,8 @@ internal class HdrGlyphHalo {
     }
 }
 
-/** Flamingo applies the letter wave to held words of 2–10 characters lasting at least one second. */
-private fun flamingoWaveEligible(referenceMotion: Boolean, renderWord: AppleMusicRenderWord, letterCount: Int): Boolean =
-    referenceMotion && renderWord.sustainEndMs != null &&
-        renderWord.sustainDurationMs >= 1000L && letterCount in 2..10
-
 /** smoothstep((duration - 1000) / 2000): longer notes get the fuller 1.12× swell. */
 internal fun flamingoWaveStrength(durationMs: Long): Float {
     val t = ((durationMs - 1000L) / 2000f).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
-
-/** Unsung and completed units need one text pass, rather than one full pass per letter. */
-internal fun flamingoWaveActiveAt(referenceMotion: Boolean, renderWord: AppleMusicRenderWord, letterCount: Int, positionMs: Long): Boolean =
-    flamingoWaveEligible(referenceMotion, renderWord, letterCount) &&
-        positionMs > renderWord.word.startMs && positionMs < (renderWord.sustainEndMs ?: renderWord.word.endMs)

@@ -415,7 +415,7 @@
     <string name="lyric_share_saved">Şarkı sözü görseli kaydedildi</string>
     <string name="lyric_share_original">Orijinal</string>
     <string name="lyric_share_translation">Çeviri</string>
-    <string name="lyric_share_pronunciation">Okunuş</string>
+    <string name="lyric_share_pronunciation">Telaffuz</string>
     <string name="lyric_share_style">Stil</string>
     <string name="lyric_share_style_current">Üst veri altta</string>
     <string name="lyric_share_style_legacy">Üst veri üstte</string>
@@ -1617,7 +1617,7 @@
     <string name="settings_lock_desktop_lyric">Masaüstü şarkı sözlerini kilitle</string>
     <string name="settings_lock_desktop_lyric_summary">Kayan şarkı sözü penceresinin sürüklenmesini önleyin; buradan veya kilit bildiriminden kilidini açın</string>
     <string name="settings_desktop_lyric_font_scale">Masaüstü şarkı sözü boyutu %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">Ana şarkı sözünün ve telaffuzun görüntüleme boyutunu artırın</string>
+    <string name="settings_desktop_lyric_font_scale_summary">Ana şarkı sözünün, telaffuzun ve Ruby\'nin görüntüleme boyutunu artırın</string>
     <string name="settings_desktop_lyric_translation_scale">Çeviri boyutu %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">Masaüstü şarkı sözleri için çeviri satırını bağımsız olarak ölçeklendirin</string>
     <string name="settings_desktop_lyric_opacity">Masaüstü söz opaklığı %1$d%%</string>
@@ -1753,8 +1753,8 @@
     <string name="player_lyric_font_scale">Şarkı sözü ölçeği</string>
     <string name="player_lyric_style_settings">Şarkı sözü stili</string>
     <string name="settings_player_lyric_style_summary">Oynatıcı ve şarkı sözü sayfalarındaki şarkı sözü görünümünü denetler</string>
-    <string name="player_lyric_secondary_font_size">Çeviri/Romanizasyon yazı boyutu</string>
-    <string name="player_lyric_secondary_font_scale">Çeviri/Romaji ölçeği</string>
+    <string name="player_lyric_secondary_font_size">Çeviri ve telaffuz yazı boyutu</string>
+    <string name="player_lyric_secondary_font_scale">Çeviri ve telaffuz ölçeği</string>
     <string name="player_lyric_source">Şarkı sözü kaynağı</string>
     <string name="player_lyric_format">Şarkı sözü biçimi</string>
     <string name="settings_lyric_scale_summary">Bu cihazda ayarlanabilir aralık: %1$d%% - %2$d%%</string>
@@ -2741,7 +2741,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Söz parlaklık yoğunluğu %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Sözler, çeviriler ve okunuşlar için özel bir kenarlık rengi seçin veya otomatik siyah ve beyaz kontrastı kullanın.</string>
+    <string name="settings_desktop_lyric_outline_summary">Sözler, çeviriler, telaffuz ve Ruby için özel bir kenarlık rengi seçin veya otomatik siyah ve beyaz kontrastı kullanın.</string>
     <string name="settings_desktop_lyric_outline_color">Kenarlık rengi</string>
     <string name="settings_desktop_lyric_outline_auto">Otomatik kontrast</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
@@ -3260,4 +3260,11 @@
     <string name="lyric_match_discard_edits_title">Uygulanmamış düzenlemeler var</string>
     <string name="lyric_match_discard_edits_summary">Şimdi kapatırsanız henüz kaydedilmemiş şarkı sözü düzenlemeleri silinecek. Devam edilsin mi?</string>
     <string name="lyric_match_discard_edits_confirm">Vazgeç ve kapat</string>
+    <string name="settings_lyric_background_font_size">Geri vokal yazı boyutu</string>
+    <string name="settings_lyric_pronunciation_word_aligned">Çevriyazıyı sözcüklerle hizala</string>
+    <string name="settings_lyric_line_end_hold">Satır sonu vurgulama süresi</string>
+    <string name="settings_lyric_line_end_hold_summary">Biten satırın ne kadar süre vurgulu kalacağını belirler. Sonraki satır veya uzun bir ara müzik başladığında otomatik olarak biter.</string>
+    <string name="settings_lyric_line_end_hold_off">Kapalı</string>
+    <string name="settings_lyric_line_end_hold_until_next">Sonraki satıra kadar</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

@@ -1,5 +1,7 @@
 package com.ella.music.data.lyrics
 
+import com.ella.music.data.lyrics.document.expandedTimingBounds
+
 import com.ella.music.data.lyrics.document.CompanionKind
 import com.ella.music.data.lyrics.document.CompanionOrigin
 import com.ella.music.data.lyrics.document.CompanionTrack
@@ -205,7 +207,7 @@ internal object OnlineCompanionMatcher {
             }
         }
 
-        return if (changed) document.copy(lines = updatedLines) else document
+        return if (changed) document.copy(lines = updatedLines).expandedTimingBounds() else document
     }
 
     private fun hasExplicitBoundTracks(document: LyricDocument, kind: CompanionKind): Boolean {

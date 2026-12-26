@@ -613,7 +613,7 @@
     <string name="settings_status_position_right">右側</string>
     <string name="settings_status_secondary_off">オフ</string>
     <string name="settings_status_secondary_translation">翻訳</string>
-    <string name="settings_status_secondary_pronunciation">読み仮名</string>
+    <string name="settings_status_secondary_pronunciation">音訳</string>
     <string name="settings_home_display_items">ホーム表示項目</string>
     <string name="settings_home_display_items_summary">表示項目、ホームセクションの順序、ライブラリグリッドの順序</string>
     <string name="settings_home_sections_title">ホームセクション</string>
@@ -977,7 +977,7 @@
     <string name="settings_mini_player_secondary">ミニプレーヤーサブ行の内容</string>
     <string name="settings_mini_player_secondary_summary">ミニプレーヤー歌詞の副行内容を選びます</string>
     <string name="settings_secondary_delivery_content">サブ行の送信内容</string>
-    <string name="settings_secondary_delivery_content_summary">翻訳または読み仮名も一緒に送るかを選びます</string>
+    <string name="settings_secondary_delivery_content_summary">翻訳または音訳も一緒に送るかを選びます</string>
     <string name="settings_mini_player_cover_rotation">ミニプレーヤーカバーの回転</string>
     <string name="settings_mini_player_cover_rotation_summary">再生時にミニプレーヤーカバーを回転。オフでは静止カバーを維持</string>
     <string name="settings_enable_lyricon">Lyricon を有効化</string>
@@ -991,7 +991,7 @@
     <string name="settings_lock_desktop_lyric">デスクトップ歌詞をロック</string>
     <string name="settings_lock_desktop_lyric_summary">ロック後はフローティング歌詞がドラッグ不可。ここでロック通知から解除可能</string>
     <string name="settings_desktop_lyric_font_scale">デスクトップ歌詞サイズ %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">メイン歌詞と読み仮名の表示サイズを大きく</string>
+    <string name="settings_desktop_lyric_font_scale_summary">メイン歌詞・音訳・ルビの表示サイズを大きく</string>
     <string name="settings_desktop_lyric_translation_scale">翻訳サイズ %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">デスクトップ歌詞の翻訳行のみ拡大</string>
     <string name="settings_desktop_lyric_opacity">デスクトップ歌詞の透明度 %1$d%%</string>
@@ -1016,7 +1016,7 @@
     <string name="settings_status_lyric_font_scale">ステータスバー歌詞サイズ %1$d%%</string>
     <string name="settings_status_lyric_font_scale_summary">フローティングステータスバー歌詞のメイン行サイズを個別に調整します</string>
     <string name="settings_status_lyric_translation_scale">ステータスバー副行サイズ %1$d%%</string>
-    <string name="settings_status_lyric_translation_scale_summary">翻訳または発音行のサイズを個別に調整します</string>
+    <string name="settings_status_lyric_translation_scale_summary">翻訳または音訳行のサイズを個別に調整します</string>
     <string name="settings_status_lyric_opacity">ステータスバー歌詞の不透明度 %1$d%%</string>
     <string name="settings_status_lyric_opacity_summary">フローティングステータスバー歌詞全体の不透明度のみを調整します</string>
     <string name="settings_enable_super_lyric">SuperLyric を有効化</string>
@@ -1804,7 +1804,7 @@
     <string name="library_search_match_year">年</string>
     <string name="player_disable_playback_keep_screen_on">再生画面の常時点灯を無効にする</string>
     <string name="player_enable_playback_keep_screen_on">再生画面を常時点灯する</string>
-    <string name="player_lyric_secondary_font_size">翻訳/ローマ字の文字サイズ</string>
+    <string name="player_lyric_secondary_font_size">翻訳と音訳の文字サイズ</string>
     <string name="player_visualizer_opacity">ビジュアライザーの不透明度</string>
     <string name="player_visualizer_opacity_summary">プレーヤーの波形と流れる背景の不透明度を調整します</string>
     <string name="playlist_name_exists">同じ名前のプレイリストがあります</string>
@@ -1844,8 +1844,8 @@
     <string name="settings_status_bar_lyric_vertical_align">ステータスバー歌詞の縦位置</string>
     <string name="settings_status_bar_lyric_vertical_align_summary">ステータスバー歌詞の垂直方向の揃えを選びます</string>
     <string name="settings_status_lyric_merge_secondary">副行を主行に結合</string>
-    <string name="settings_status_lyric_merge_secondary_summary">同じ時間軸の原文と翻訳/読みを 1 行で表示します</string>
-    <string name="settings_status_lyric_secondary_opacity_summary">ステータスバー歌詞の翻訳または読みの不透明度を調整します</string>
+    <string name="settings_status_lyric_merge_secondary_summary">同じ時間軸の原文と翻訳/音訳を 1 行で表示します</string>
+    <string name="settings_status_lyric_secondary_opacity_summary">ステータスバー歌詞の翻訳または音訳の不透明度を調整します</string>
     <string name="settings_status_lyric_secondary_opacity_value">副行の不透明度 %1$d%%</string>
     <string name="settings_status_lyric_width_summary">ステータスバーモードで使用できる幅を調整し、長い歌詞は自動で折り返します</string>
     <string name="settings_status_lyric_width_value">ステータスバー歌詞の幅 %1$d%%</string>
@@ -1940,7 +1940,7 @@
     <string name="player_enable_perspective_effect">立体歌詞エフェクトをオン</string>
     <string name="player_perspective_y_angle">Y軸の回転角度</string>
     <string name="player_lyric_font_scale">歌詞の拡大縮小</string>
-    <string name="player_lyric_secondary_font_scale">翻訳/ローマ字の拡大縮小</string>
+    <string name="player_lyric_secondary_font_scale">翻訳と音訳の拡大縮小</string>
     <string name="settings_lyric_scale_summary">このデバイスの調整範囲：%1$d%% - %2$d%%</string>
     <string name="settings_lyric_font_size_summary">このデバイスの調整範囲：%1$dsp - %2$dsp</string>
     <string name="playlist_detail_summary_basic">%1$d 曲 · %2$s</string>
@@ -2295,7 +2295,7 @@
     <string name="settings_live_update_lyric_content_summary">リアルタイム通知に表示する主歌詞を選びます</string>
     <string name="settings_live_update_lyric_original">原文</string>
     <string name="settings_live_update_lyric_translation">翻訳</string>
-    <string name="settings_live_update_lyric_pronunciation">発音</string>
+    <string name="settings_live_update_lyric_pronunciation">音訳</string>
     <string name="settings_live_update_lyric_display">Live 歌詞の表示</string>
     <string name="settings_live_update_lyric_display_summary">リアルタイム通知で近傍行か全文かを選びます</string>
     <string name="settings_live_update_lyric_display_compact">現在の単語周辺</string>
@@ -2304,7 +2304,7 @@
     <string name="settings_live_update_lyric_secondary_summary">リアルタイム通知のサブタイトルを選びます</string>
     <string name="settings_live_update_lyric_secondary_song">曲名</string>
     <string name="settings_live_update_lyric_secondary_translation">翻訳</string>
-    <string name="settings_live_update_lyric_secondary_pronunciation">発音</string>
+    <string name="settings_live_update_lyric_secondary_pronunciation">音訳</string>
     <string name="settings_media_notification_buttons">メディア通知ボタン</string>
     <string name="settings_media_notification_buttons_summary">メディア通知に表示する2つの追加ボタンを選びます</string>
     <string name="settings_notification_left">左側のボタン</string>
@@ -2638,7 +2638,7 @@
     <string name="lyric_share_saved">歌詞画像を保存しました</string>
     <string name="lyric_share_original">原文</string>
     <string name="lyric_share_translation">翻訳</string>
-    <string name="lyric_share_pronunciation">ローマ字</string>
+    <string name="lyric_share_pronunciation">音訳</string>
     <string name="lyric_share_style">スタイル</string>
     <string name="lyric_share_style_current">情報を下に表示</string>
     <string name="lyric_share_style_legacy">情報を上に表示</string>
@@ -2781,7 +2781,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">歌詞グロー強度 %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">歌詞、翻訳、読み仮名の縁取りに、指定した色または自動で選ばれる白・黒を使います。</string>
+    <string name="settings_desktop_lyric_outline_summary">歌詞、翻訳、音訳、ルビの縁取りに、指定した色または自動で選ばれる白・黒を使います。</string>
     <string name="settings_desktop_lyric_outline_color">縁取りの色</string>
     <string name="settings_desktop_lyric_outline_auto">自動調整</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
@@ -3300,4 +3300,11 @@
     <string name="lyric_match_discard_edits_title">未適用の編集があります</string>
     <string name="lyric_match_discard_edits_summary">閉じると未保存の歌詞編集が破棄されます。続行しますか？</string>
     <string name="lyric_match_discard_edits_confirm">破棄して閉じる</string>
+    <string name="settings_lyric_background_font_size">コーラスの文字サイズ</string>
+    <string name="settings_lyric_pronunciation_word_aligned">音訳を単語に揃える</string>
+    <string name="settings_lyric_line_end_hold">行終了後のハイライト時間</string>
+    <string name="settings_lyric_line_end_hold_summary">歌い終わった歌詞のハイライトを維持する時間です。次の行や長い間奏が始まると自動的に終了します</string>
+    <string name="settings_lyric_line_end_hold_off">オフ</string>
+    <string name="settings_lyric_line_end_hold_until_next">次の行が始まるまで</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

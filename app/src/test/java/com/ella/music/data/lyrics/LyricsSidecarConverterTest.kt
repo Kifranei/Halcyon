@@ -1,7 +1,9 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.projectDocumentToLines
+
+import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
+import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.lyrics.edit.TargetInspectionResult
 import com.ella.music.data.lyrics.edit.WriteIntent
@@ -79,8 +81,8 @@ class LyricsSidecarConverterTest {
         assertFalse(lines.any { it.isTtml })
         assertEquals("Hello world", lines[0].text)
         assertEquals("你好世界", lines[0].translation)
-        assertTrue(lines[0].words.size >= 2)
-        assertTrue(lines[0].words.any { it.startMs == 1_500L })
+        assertTrue(lines[0].parts.size >= 2)
+        assertTrue(lines[0].parts.any { it.startMs == 1_500L })
         assertEquals(3_000L, lines[1].timeMs)
         assertEquals("Walk with me", lines[1].text)
         assertEquals("和我一起走", lines[1].translation)
@@ -143,7 +145,7 @@ class LyricsSidecarConverterTest {
         val line = parseProjected(ttmlPlan.content).single()
         assertTrue(line.isTtml)
         assertEquals("Hello world", line.text)
-        assertTrue(line.words.size >= 2)
+        assertTrue(line.parts.size >= 2)
         assertEquals("你好世界", line.translation)
 
         val lrcPlan = (PluginLyricsWriteGuard.prepareWritePlan(
@@ -198,7 +200,7 @@ class LyricsSidecarConverterTest {
         ) as PluginWritePrepareOutcome.Planned).plan
         val lines = parseProjected(lrcPlan.content)
         assertFalse(LyricsSidecarConverter.looksLikeTtml(lrcPlan.content))
-        assertTrue(lines[0].words.size >= 2)
+        assertTrue(lines[0].parts.size >= 2)
         assertEquals("你好世界", lines[0].translation)
     }
 

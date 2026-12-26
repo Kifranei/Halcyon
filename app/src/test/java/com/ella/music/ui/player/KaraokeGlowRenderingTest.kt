@@ -1,9 +1,13 @@
 package com.ella.music.ui.player
 
+import com.ella.music.data.model.TimedTextPart
+
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +27,6 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.playlistIdentityKey
-import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.SettingsManager
 import com.ella.music.R
@@ -95,12 +98,45 @@ class KaraokeGlowRenderingTest {
         withTimeout(5_000L) { block() }
     }
 
+    @Test fun stableClockFramesDoNotRecomposeOrRemeasureTheWholeLine() {
+        val clock = mutableLongStateOf(1_100L)
+        val line = LyricLine(
+            timeMs = 1_000L,
+            text = "stable sweep",
+            parts = listOf(
+                TimedTextPart(0, 7, "stable ", 1_000L, 2_000L, 1_000L, 2_000L),
+                TimedTextPart(7, 12, "sweep", 2_000L, 3_000L, 2_000L, 3_000L)
+            ),
+            endMs = 3_000L
+        )
+        compose.setContent {
+            AppleMusicSingleLyricLine(line, Long.MIN_VALUE, false, false,
+                fontFamily=FontFamily.SansSerif, fontWeight=FontWeight.Bold,
+                fontScale=1f, secondaryFontScale=1f, primaryTextSizeSp=32f,
+                secondaryTextSizeSp=SettingsManager.LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP.toFloat(),
+                lyricTextAlign=SettingsManager.PLAYER_LYRIC_ALIGN_LEFT,contentColor=Color.White,
+                wordLiftEnabled=false,singleLine=false,currentPositionState=clock,
+                modifier=Modifier.testTag("stable-line"))
+        }
+        compose.onNodeWithTag("stable-line").captureToImage()
+        val metrics=com.ella.music.player.LyricRenderMetrics
+        val before=Triple(metrics.compositions,metrics.measurements,metrics.trajectories)
+        for(ms in listOf(1_200L,1_400L,1_600L,1_800L)) {
+            compose.runOnIdle { clock.longValue=ms }
+            compose.onNodeWithTag("stable-line").captureToImage()
+        }
+        assertEquals(before,Triple(metrics.compositions,metrics.measurements,metrics.trajectories))
+    }
+
     @Test fun timedReadingHoldsItsFillInGapsAndRewindsWithTheClock() {
         val clock = mutableLongStateOf(0L)
         compose.setContent {
             TimedReadingText(
                 text = "na na",
-                words = listOf(LyricWord("na", 100, 200), LyricWord("na", 400, 500)),
+                segments = listOf(
+                    PreparedPronSegment(0, 2, "na", SegmentTiming.Timed(100, 200)),
+                    PreparedPronSegment(3, 5, "na", SegmentTiming.Timed(400, 500))
+                ),
                 position = clock,
                 active = true,
                 style = TextStyle(color = Color.White, fontSize = 30.sp),
@@ -116,11 +152,15 @@ class KaraokeGlowRenderingTest {
             }
         }
         val before = brightness(0L)
+        val measures = com.ella.music.player.LyricRenderMetrics.measurements
+        val trajectories = com.ella.music.player.LyricRenderMetrics.trajectories
         val gap = brightness(210L)
         assertTrue(gap > before)
         assertEquals(gap, brightness(390L))
         assertTrue(brightness(500L) > gap)
         assertEquals(before, brightness(0L))
+        assertEquals(measures, com.ella.music.player.LyricRenderMetrics.measurements)
+        assertEquals(trajectories, com.ella.music.player.LyricRenderMetrics.trajectories)
     }
 
     @Test fun appBackgroundReadsOnlineArtworkAndChangesColorWithTheCover() {
@@ -354,10 +394,29 @@ class KaraokeGlowRenderingTest {
         assertEquals(Color(0xFFD3D3D3), landscapeClockTint(accent, 2))
     }
 
-    @Test fun latinWordsWithPunctuationRenderSeparateKanaInTheSharedLyricLine() {
+    @Test fun wordAlignedLatinWordsWithPunctuationRenderSeparateKanaInTheSharedLyricLine() {
+        boundedSettings {
+            SettingsManager.getInstance(RuntimeEnvironment.getApplication()).setLyricPronunciationWordAligned(true)
+        }
         val lines = punctuatedLatinRubyLines()
         val line = mutableStateOf(lines.first())
+        val base = TextStyle(fontSize = 32.sp, fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Start)
+        val rubyStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.SansSerif, color = Color.White)
+        val renderStyle = LyricRenderStyle(
+            primarySizeSp = 32f,
+            fontScale = 1f,
+            rubyScale = 12f / 32f,
+            showRuby = true,
+            showPronunciation = true,
+            pronunciationAligned = true,
+            pronunciationBelow = false
+        )
+        lateinit var textMeasurer: androidx.compose.ui.text.TextMeasurer
+        lateinit var density: androidx.compose.ui.unit.Density
         compose.setContent {
+            textMeasurer = rememberTextMeasurer()
+            density = androidx.compose.ui.platform.LocalDensity.current
             Box(Modifier.size(640.dp, 180.dp).background(Color.Black).testTag("punctuation-ruby")) {
                 AppleMusicSingleLyricLine(line = line.value, currentPositionMs = line.value.timeMs,
                     showTranslation = false, showPronunciation = true,
@@ -370,81 +429,192 @@ class KaraokeGlowRenderingTest {
         }
         for ((index, kana) in listOf("ライ", "ワイ").withIndex()) {
             compose.runOnIdle { line.value = lines[index] }
-            compose.onAllNodesWithText(kana).assertCountEquals(4)
-            compose.onAllNodesWithText(kana.repeat(4)).assertCountEquals(0)
-            val bounds = compose.onAllNodesWithText(kana).fetchSemanticsNodes().map { it.boundsInRoot }
-            assertTrue("Each reading must be positioned separately above its own word",
-                bounds.zipWithNext().all { (first, next) -> first.right < next.left })
+            compose.waitForIdle()
+            val layoutMeasurer = ComposeLyricTextMeasurer(textMeasurer, base, rubyStyle)
+            val maxWidthPx = with(density) { 640.dp.toPx() }
+            val prepared = prepareVocalForRender(
+                lines[index],
+                VocalRenderConfig(
+                    showRuby = true,
+                    showPronunciation = true,
+                    alignPronunciation = true
+                )
+            )
+            val plan = LyricLayoutEngine.layoutVocal(
+                prepared = prepared,
+                maxWidthPx = maxWidthPx,
+                style = renderStyle,
+                measurer = layoutMeasurer,
+                singleLine = false,
+                textAlign = TextAlign.Start
+            )
+            assertTrue("Expected aligned inline pronunciation layout", plan.pronunciationInlineAligned)
+            val annotationRuns = plan.blocks.flatMap { it.inlinePronunciationRuns }
+            assertEquals("Expected 4 separate reading runs", 4, annotationRuns.size)
+            assertTrue(annotationRuns.all { it.text == kana })
+            assertTrue(annotationRuns.none { it.text == kana.repeat(4) })
+            assertTrue(
+                "Each reading must be positioned separately above its own word",
+                annotationRuns.zipWithNext().all { (first, next) -> first.bounds.right < next.bounds.left }
+            )
             val image = compose.onNodeWithTag("punctuation-ruby").captureToImage().asAndroidBitmap()
             val output = File("build/outputs/latin-ruby-punctuation/${if (index == 0) "lie" else "why"}-ruby.png")
             output.parentFile?.mkdirs()
             output.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
         // A timed Latin reading of a Latin lyric still uses a normal, separate secondary row.
-        val latinReading = lines.first().copy(pronunciation = "lie lie lie lie",
-            pronunciationWords = lines.first().pronunciationWords.map { it.copy(text = "lie") })
+        val latinReading = lines.first().copy(
+            pronunciationTrack = com.ella.music.data.model.SelectedCompanionTrack(
+                text = "lie lie lie lie",
+                parts = lines.first().pronunciationTrack!!.parts.map { it.copy(text = "lie") }
+            )
+        )
         compose.runOnIdle { line.value = latinReading }
         compose.onNodeWithText("lie lie lie lie").assertExists()
         compose.onAllNodesWithText("lie").assertCountEquals(0)
     }
 
     @Test fun kanaCentersOnTheWordExcludingItsCommaOrQuestionMark() {
-        val below = mutableStateOf(false)
-        val punctuation = mutableStateOf(",")
-        var expectedHalfWidth = 0f
         val base = TextStyle(fontSize = 32.sp, fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Start)
+        val rubyStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.SansSerif, color = Color.White)
+        lateinit var textMeasurer: androidx.compose.ui.text.TextMeasurer
+        lateinit var density: androidx.compose.ui.unit.Density
+        var expectedHalfWidth = 0f
         compose.setContent {
-            expectedHalfWidth = rememberTextMeasurer().measure("Lie", base).size.width / 2f
-            Box(Modifier.size(640.dp, 180.dp).background(Color.Black)) {
-                TimedLyricText("Lie${punctuation.value} ",
-                    listOf(LyricWord("Lie${punctuation.value} ", 16147, 16340)),
-                    positionMs = 16147, active = false, style = base, contentColor = Color.White,
-                    wordLiftEnabled = false, singleLine = true, pronunciation = "ライ",
-                    pronunciationWords = listOf(LyricWord("ライ", 16147, 16291)),
-                    rubyStyle = TextStyle(fontSize = 12.sp, color = Color.White), rubyBelow = below.value,
-                    modifier = Modifier.testTag("punctuated-word"))
-            }
+            textMeasurer = rememberTextMeasurer()
+            density = androidx.compose.ui.platform.LocalDensity.current
+            expectedHalfWidth = textMeasurer.measure("Lie", base).size.width / 2f
+            Box(Modifier.size(640.dp, 180.dp))
         }
+        compose.waitForIdle()
+        val layoutMeasurer = ComposeLyricTextMeasurer(textMeasurer, base, rubyStyle)
+        val maxWidthPx = with(density) { 640.dp.toPx() }
         for (mark in listOf(",", "?", "，", "？")) for (rubyBelow in listOf(false, true)) {
-            compose.runOnIdle { punctuation.value = mark; below.value = rubyBelow }
-            val origin = compose.onNodeWithTag("punctuated-word").fetchSemanticsNode().boundsInRoot.left
-            val reading = compose.onNodeWithText("ライ").fetchSemanticsNode().boundsInRoot
-            assertEquals("Edge punctuation must not move the kana away from Lie", origin + expectedHalfWidth,
-                reading.center.x, 1.5f)
+            val fullText = "Lie$mark "
+            val line = LyricLine(
+                timeMs = 16147,
+                endMs = 16340,
+                text = fullText,
+                parts = listOf(TimedTextPart(0, fullText.length, fullText, 16147, 16340, 16147, 16340)),
+                pronunciationTrack = com.ella.music.data.model.SelectedCompanionTrack(
+                    text = "ライ",
+                    parts = listOf(TimedTextPart(0, 2, "ライ", 16147, 16291, 16147, 16291))
+                )
+            )
+            val renderStyle = LyricRenderStyle(
+                primarySizeSp = 32f,
+                fontScale = 1f,
+                rubyScale = 12f / 32f,
+                showRuby = false,
+                showPronunciation = true,
+                pronunciationAligned = true,
+                pronunciationBelow = rubyBelow
+            )
+            val prepared = prepareVocalForRender(
+                line,
+                VocalRenderConfig(showRuby = false, showPronunciation = true, alignPronunciation = true)
+            )
+            val plan = LyricLayoutEngine.layoutVocal(
+                prepared = prepared,
+                maxWidthPx = maxWidthPx,
+                style = renderStyle,
+                measurer = layoutMeasurer,
+                singleLine = true,
+                textAlign = TextAlign.Start
+            )
+            val block = plan.blocks.single()
+            val reading = block.inlinePronunciationRuns.single()
+            assertEquals("Edge punctuation must not move the kana away from Lie",
+                block.bounds.left + expectedHalfWidth, reading.bounds.center.x, 1.5f)
+            if (rubyBelow) {
+                assertTrue("Reading should be below body when rubyBelow=true", reading.bounds.top >= block.bounds.bottom - 0.5f)
+            } else {
+                assertTrue("Reading should be above body when rubyBelow=false", reading.bounds.bottom <= block.bounds.top + 0.5f)
+            }
         }
     }
 
     @Test fun kanaCentersOnVisibleSoRatherThanItsTrailingSeparator() {
-        var expectedHalfWidth = 0f
-        val below = mutableStateOf(false)
         val base = TextStyle(fontSize = 32.sp, fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Start)
+        val rubyStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.SansSerif, color = Color.White)
+        val below = mutableStateOf(false)
+        lateinit var textMeasurer: androidx.compose.ui.text.TextMeasurer
+        lateinit var density: androidx.compose.ui.unit.Density
+        var expectedHalfWidth = 0f
+        val line = LyricLine(
+            timeMs = 77130,
+            endMs = 79880,
+            text = "So 桜",
+            parts = listOf(
+                TimedTextPart(0, 2, "So", 77130, 77320, 77130, 77320),
+                TimedTextPart(2, 4, " 桜", 78970, 79880, 78970, 79880)
+            ),
+            pronunciationTrack = com.ella.music.data.model.SelectedCompanionTrack(
+                text = "ソー さくら",
+                parts = listOf(
+                    TimedTextPart(0, 2, "ソー", 77130, 77320, 77130, 77320),
+                    TimedTextPart(3, 6, "さくら", 78970, 79880, 78970, 79880)
+                )
+            )
+        )
+        val prepared = prepareVocalForRender(
+            line,
+            VocalRenderConfig(showRuby = false, showPronunciation = true, alignPronunciation = true)
+        )
         compose.setContent {
-            expectedHalfWidth = rememberTextMeasurer().measure("So", base).size.width / 2f
+            textMeasurer = rememberTextMeasurer()
+            density = androidx.compose.ui.platform.LocalDensity.current
+            expectedHalfWidth = textMeasurer.measure("So", base).size.width / 2f
             Box(Modifier.size(640.dp, 180.dp).background(Color.Black)) {
-                TimedLyricText("So 桜", listOf(LyricWord("So", 77130, 77320), LyricWord(" 桜", 78970, 79880)),
+                TimedLyricText(
+                    prepared = prepared,
                     positionMs = 78000, active = false, style = base, contentColor = Color.White,
-                    wordLiftEnabled = false, singleLine = true, pronunciation = "ソー さくら",
-                    pronunciationWords = listOf(LyricWord("ソー", 77130, 77320), LyricWord("さくら", 78970, 79880)),
-                    rubyStyle = TextStyle(fontSize = 12.sp, color = Color.White), rubyBelow = below.value,
-                    modifier = Modifier.testTag("ruby-line"))
+                    wordLiftEnabled = false, singleLine = true,
+                    rubyStyle = rubyStyle, rubyBelow = below.value,
+                    modifier = Modifier.testTag("ruby-line")
+                )
             }
         }
-        fun checkAlignment() {
+        fun checkAlignment(rubyBelow: Boolean) {
             compose.waitForIdle()
-            val origin = compose.onNodeWithTag("ruby-line").fetchSemanticsNode().boundsInRoot.left
-            val reading = compose.onNodeWithText("ソー").fetchSemanticsNode().boundsInRoot
-            assertEquals("Ruby belongs over So, excluding the trailing space", origin + expectedHalfWidth,
-                reading.center.x, 1.5f)
+            val layoutMeasurer = ComposeLyricTextMeasurer(textMeasurer, base, rubyStyle)
+            val maxWidthPx = with(density) { 640.dp.toPx() }
+            val renderStyle = LyricRenderStyle(
+                primarySizeSp = 32f,
+                fontScale = 1f,
+                rubyScale = 12f / 32f,
+                showRuby = false,
+                showPronunciation = true,
+                pronunciationAligned = true,
+                pronunciationBelow = rubyBelow
+            )
+            val plan = LyricLayoutEngine.layoutVocal(
+                prepared = prepared,
+                maxWidthPx = maxWidthPx,
+                style = renderStyle,
+                measurer = layoutMeasurer,
+                singleLine = true,
+                textAlign = TextAlign.Start
+            )
+            val soBlock = plan.blocks.first()
+            val reading = soBlock.inlinePronunciationRuns.single()
+            assertEquals("Ruby belongs over So, excluding the trailing space",
+                soBlock.bounds.left + expectedHalfWidth, reading.bounds.center.x, 1.5f)
+            if (rubyBelow) {
+                assertTrue("Reading should be below body when rubyBelow=true", reading.bounds.top >= soBlock.bounds.bottom - 0.5f)
+            } else {
+                assertTrue("Reading should be above body when rubyBelow=false", reading.bounds.bottom <= soBlock.bounds.top + 0.5f)
+            }
         }
-        checkAlignment()
+        checkAlignment(false)
         val image = compose.onNodeWithTag("ruby-line").captureToImage().asAndroidBitmap()
         val output = File("build/outputs/ruby-alignment/so-ruby.png")
         output.parentFile?.mkdirs()
         output.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         compose.runOnIdle { below.value = true }
-        checkAlignment()
+        checkAlignment(true)
     }
 
     @Test fun theaterPalettesIgnoreTheNormalPlayersRainbowSetting() {
@@ -452,9 +622,17 @@ class KaraokeGlowRenderingTest {
         val style = mutableStateOf(PosterLyricStyle.Glow)
         val position = mutableLongStateOf(1000L)
         val time = mutableFloatStateOf(0f)
-        val line = LyricLine(0, "Weave that prosaic poem", words = listOf(
-            LyricWord("Weave ", 0, 800), LyricWord("that ", 800, 1500),
-            LyricWord("prosaic ", 1500, 2500), LyricWord("poem", 2500, 3500)), endMs = 3500)
+        val line = LyricLine(
+            timeMs = 0L,
+            text = "Weave that prosaic poem",
+            parts = listOf(
+                TimedTextPart(0, 6, "Weave ", 0, 800, 0, 800),
+                TimedTextPart(6, 11, "that ", 800, 1500, 800, 1500),
+                TimedTextPart(11, 19, "prosaic ", 1500, 2500, 1500, 2500),
+                TimedTextPart(19, 23, "poem", 2500, 3500, 2500, 3500)
+            ),
+            endMs = 3500
+        )
         fun rainbow(enabled: Boolean) {
             boundedSettings {
                 settings.setLyricRainbowEnabled(enabled)
@@ -484,9 +662,11 @@ class KaraokeGlowRenderingTest {
     @Test fun goldenGlowWaitsUntilTheRevealActuallyReachesAGlyphStroke() {
         val glow = mutableStateOf(false)
         val position = mutableLongStateOf(40L)
+        val glowLine = LyricLine(0, "M", parts = listOf(TimedTextPart(0, 1, "M", 0, 4000, 0, 4000)), endMs = 4000)
+        val glowPrepared = prepareVocalForRender(glowLine, VocalRenderConfig())
         compose.setContent {
             Box(Modifier.size(240.dp, 100.dp).background(Color.Black).testTag("glow-onset")) {
-                TimedLyricText("M", listOf(LyricWord("M", 0, 4000)), 40, true,
+                TimedLyricText(glowPrepared, 40, true,
                     TextStyle(color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold),
                     Color.White, false, positionClock = position,
                     glowColor = if (glow.value) Color(0xFFFFDF92) else null, glowRadius = 36f)
@@ -511,12 +691,22 @@ class KaraokeGlowRenderingTest {
         val glow = mutableStateOf(false)
         val position = mutableLongStateOf(1000)
         var wordWidth = 0
+        val haloLine = LyricLine(
+            timeMs = 0L,
+            endMs = 3500L,
+            text = "错错",
+            parts = listOf(
+                TimedTextPart(0, 1, "错", 0, 100, 0, 100),
+                TimedTextPart(1, 2, "错", 2000, 3500, 2000, 3500)
+            )
+        )
+        val haloPrepared = prepareVocalForRender(haloLine, VocalRenderConfig())
         compose.setContent {
             val style = TextStyle(color = Color.White, fontSize = 42.sp,
                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
             wordWidth = rememberTextMeasurer().measure("错", style).size.width
             Box(Modifier.size(240.dp, 100.dp).background(Color.Black).testTag("glow-render")) {
-                TimedLyricText("错错", listOf(LyricWord("错", 0, 100), LyricWord("错", 2000, 3500)),
+                TimedLyricText(haloPrepared,
                     1000, true, style, Color.White, false, positionClock = position,
                     glowColor = if (glow.value) Color(0xFFFFDF92) else null, glowRadius = 36f)
             }
@@ -543,5 +733,61 @@ class KaraokeGlowRenderingTest {
             if (singing.getPixel(x, y) != golden.getPixel(x, y)) newlyLit++
         }
         assertTrue("The next glyph should light up only after its onset", newlyLit > 50)
+    }
+
+    private fun renderRainbowWord(sustainGlow: Float): (Long) -> Bitmap {
+        val clock = mutableLongStateOf(1_000L)
+        val rainbowLine = LyricLine(
+            timeMs = 1_000L,
+            endMs = 2_400L,
+            text = "生命",
+            parts = listOf(TimedTextPart(0, 2, "生命", 1_000L, 2_400L, 1_000L, 2_400L))
+        )
+        val rainbowPrepared = prepareVocalForRender(rainbowLine, VocalRenderConfig())
+        compose.setContent {
+            CompositionLocalProvider(LocalReferenceLyricMotion provides true) {
+                Box(Modifier.size(150.dp, 80.dp).background(Color.Black).testTag("rainbow")) {
+                    TimedLyricText(
+                        rainbowPrepared, 1_000L, true,
+                        TextStyle(color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.Bold),
+                        Color.White, false, sustainThresholdMs = 1200, sustainGlowScale = sustainGlow,
+                        unsungAlpha = 0.36f, positionClock = clock,
+                        renderStyle = LyricRenderStyle(rainbowEnabled = true)
+                    )
+                }
+            }
+        }
+        return { ms ->
+            compose.runOnIdle { clock.longValue = ms }
+            compose.onNodeWithTag("rainbow").captureToImage().asAndroidBitmap()
+        }
+    }
+
+    private fun Bitmap.rainbowPixels(): Int {
+        val pixels = IntArray(width * height)
+        getPixels(pixels, 0, width, 0, 0, width, height)
+        // Separate saturated rainbow strokes from the gray base and white halo.
+        return pixels.count { pixel ->
+            val r = android.graphics.Color.red(pixel)
+            val g = android.graphics.Color.green(pixel)
+            val b = android.graphics.Color.blue(pixel)
+            maxOf(r, g, b) - minOf(r, g, b) > 150
+        }
+    }
+
+    @Test fun rainbowLongNoteStaysOpaqueThroughItsGlowAndAfterItEnds() {
+        val frame = renderRainbowWord(1f)
+        // Keep the same layout through the halo release. A fresh layout hides paint leakage.
+        for (ms in listOf(2_500L, 2_800L, 3_000L, 3_600L)) {
+            val colored = frame(ms).rainbowPixels()
+            assertTrue("Expected visible rainbow text at $ms ms, got $colored colored pixels", colored > 100)
+        }
+    }
+
+    @Test fun rainbowPartialSweepPaintsItsRevealedHalfAtFullOpacity() {
+        val frame = renderRainbowWord(0f)
+        val partial = frame(1_700L).rainbowPixels()
+        val completed = frame(3_600L).rainbowPixels()
+        assertTrue("Expected some but not all glyphs to be bright: $partial of $completed", partial in 100 until completed)
     }
 }

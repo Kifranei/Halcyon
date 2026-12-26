@@ -4,7 +4,6 @@ import com.ella.music.data.SettingsManager
 import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
-import com.ella.music.viewmodel.CompactVocalRole
 
 internal const val LIVE_UPDATE_COMPACT_MAX_CODE_POINTS = 7
 private const val LIVE_UPDATE_TITLE_MAX_CODE_POINTS = 40
@@ -29,7 +28,7 @@ internal fun buildLiveLyricNotificationText(
     mode: Int,
     positionMs: Long
 ): LiveLyricNotificationText? {
-    val track = line.toExternalVocalTrack(CompactVocalRole.PRIMARY) ?: return null
+    val track = line.toExternalVocalTrack() ?: return null
     val originalText = firstLiveLyricText(track.text) ?: return null
     val original = LiveLyricSource(originalText, track.words)
     val selected = when (mode) {
@@ -96,7 +95,7 @@ internal fun buildLiveLyricNotificationText(
 }
 
 internal fun buildLiveLyricSecondaryText(line: LyricLine, mode: Int): String? {
-    val track = line.toExternalVocalTrack(CompactVocalRole.PRIMARY) ?: return null
+    val track = line.toExternalVocalTrack() ?: return null
     return when (mode) {
         SettingsManager.LIVE_UPDATE_LYRIC_SECONDARY_MODE_TRANSLATION ->
             firstLiveLyricText(track.translation)

@@ -1,7 +1,7 @@
 package com.ella.music.player
 
+import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,8 +12,9 @@ class CrossfadeTransitionMathTest {
     fun `outro waits for later vocals even if fade would start in a silent gap`() {
         val lines = listOf(
             LyricLine(1_000L, "first", endMs = 3_000L),
-            LyricLine(8_000L, "last", endMs = 8_500L, backgroundText = "echo",
-                backgroundWords = listOf(LyricWord("echo", 8_500L, 9_100L)))
+            LyricLine(8_000L, "last", endMs = 8_500L),
+            LyricLine(8_500L, "echo", endMs = 9_100L, role = com.ella.music.data.model.VocalRole.BACKGROUND,
+                parts = listOf(TimedTextPart(0, 4, "echo", 8_500L, 9_100L, 8_500L, 9_100L)))
         )
         assertEquals(TransitionHints(fadeStartMs = 9_100L), outroTransitionHints(lines, 10_000L, 3_000L))
         assertEquals(TransitionHints(keepSeamless = true), outroTransitionHints(lines, 9_500L, 3_000L))
@@ -22,7 +23,7 @@ class CrossfadeTransitionMathTest {
 
     @Test
     fun `outro skips overlap when the final word runs to the end`() {
-        val line = LyricLine(8_000L, "last", words = listOf(LyricWord("last", 8_000L, 10_000L)))
+        val line = LyricLine(8_000L, "last", parts = listOf(TimedTextPart(0, 4, "last", 8_000L, 10_000L, 8_000L, 10_000L)))
         assertTrue(outroTransitionHints(listOf(line), 10_000L, 4_000L).keepSeamless)
     }
 

@@ -562,7 +562,7 @@ internal object LrcDocumentReader {
                         text = segment,
                         startMs = unitStart,
                         endMs = unitEnd,
-                        hasExplicitTiming = unitStart != null
+                        hasExplicitTiming = true
                     )
                 }
                 lastExplicitEnd = maxOf(lastExplicitEnd ?: unitEnd, unitEnd)

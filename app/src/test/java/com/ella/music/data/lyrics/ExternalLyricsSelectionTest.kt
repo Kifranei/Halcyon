@@ -51,7 +51,7 @@ class ExternalLyricsSelectionTest {
             assertTrue(loaded.document.isPlayable())
             val legacy = projectDocumentForTest(loaded.document)
             assertNotNull(legacy)
-            assertEquals("Echo", legacy!!.lyrics.single().backgroundText)
+            assertTrue(legacy!!.lyrics.single().isBackground); assertEquals("Echo", legacy.lyrics.single().text)
         }
 
         // All-unplayable candidates reject / fall back without producing empty playable success

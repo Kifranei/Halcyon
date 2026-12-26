@@ -54,6 +54,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -168,6 +169,12 @@ class WebMusicService : Service() {
                         val page = assets.open(WEB_ASSET).use { it.readBytes() }
                         call.respondBytes(page, ContentType.Text.Html)
                     }
+                    listOf("player.css" to ContentType.Text.CSS, "player.mjs" to ContentType.parse("text/javascript"),
+                        "lyric-timeline.mjs" to ContentType.parse("text/javascript")).forEach { (name, type) ->
+                        get("/$name") {
+                            call.respondBytes(assets.open("web_player/$name").use { it.readBytes() }, type)
+                        }
+                    }
                     get("/api/songs") {
                         val query = call.request.queryParameters["q"].orEmpty().trim()
                         val songs = repository.songs.value
@@ -217,13 +224,17 @@ class WebMusicService : Service() {
                         val song = repository.findSong(call.parameters["id"])
                             ?: return@get call.respondText("Not found", status = HttpStatusCode.NotFound)
                         val loaded = repository.getLoadedLyrics(song)
-                        val lyrics = loaded?.let {
-                            projectDocumentToLines(it.document)
-                        }.orEmpty()
-                        call.respondText(
-                            buildWebLyricsJson(lyrics),
-                            ContentType.Application.Json
-                        )
+                        val durationMs = song.duration.takeIf { it > 0L }
+                        val payload = if (call.request.queryParameters["v"] == "2") {
+                            val holdMs = SettingsManager.getInstance(this@WebMusicService).lyricLineEndHoldMs.first()
+                            buildWebLyricsV2Json(loaded?.document, songDurationMs = durationMs, holdMs = holdMs)
+                        } else {
+                            val lyrics = loaded?.let {
+                                projectDocumentToLines(it.document, songDurationMs = durationMs)
+                            }.orEmpty()
+                            buildWebLyricsJson(lyrics)
+                        }
+                        call.respondText(payload, ContentType.Application.Json)
                     }
                     get("/api/stream/{id}") {
                         val song = repository.findSong(call.parameters["id"])
@@ -432,23 +443,38 @@ class WebMusicService : Service() {
     }
 }
 
-internal fun buildWebLyricsJson(lines: List<com.ella.music.data.model.LyricLine>): String =
-    buildJsonArray {
+internal fun buildWebLyricsJson(lines: List<com.ella.music.data.model.LyricLine>): String {
+    val groups = com.ella.music.data.lyrics.display.buildLyricGroups(lines)
+    val expandableBgByPrimaryIndex = groups
+        .filter {
+            it.backgroundMode == com.ella.music.data.model.GroupBackgroundMode.EXPANDABLE_SINGLE &&
+                it.primaryIndex != null && it.backgroundIndices.isNotEmpty()
+        }
+        .associate { it.primaryIndex!! to lines[it.backgroundIndices.first()] }
+    val foldedBgIndices = groups
+        .filter {
+            it.backgroundMode == com.ella.music.data.model.GroupBackgroundMode.EXPANDABLE_SINGLE &&
+                it.primaryIndex != null && it.backgroundIndices.isNotEmpty()
+        }
+        .map { it.backgroundIndices.first() }
+        .toSet()
+    return buildJsonArray {
         lines.forEachIndexed { index, line ->
+            if (index in foldedBgIndices) return@forEachIndexed
             val nextLine = lines.getOrNull(index + 1)
             val external = line.toExternalLyricLine(nextLine = nextLine) ?: return@forEachIndexed
-            val isStandaloneBackground = line.text.isBlank()
+            val foldedBg = expandableBgByPrimaryIndex[index]
+            val isStandaloneBackground = line.isBackground || line.text.isBlank()
             add(buildJsonObject {
                 put("timeMs", external.primary.startMs)
-                put("endMs", line.endMs ?: external.primary.endMs)
+                put("endMs", line.endMs)
                 if (isStandaloneBackground) {
                     put("text", "")
                     put("backgroundText", external.primary.text)
                 } else {
                     put("text", external.primary.text)
-                    external.secondary?.text?.takeIf { it.isNotBlank() }?.let { put("backgroundText", it) }
-                    external.secondary?.translation?.takeIf { it.isNotBlank() }
-                        ?.let { put("backgroundTranslation", it) }
+                    foldedBg?.text?.takeIf { it.isNotBlank() }?.let { put("backgroundText", it) }
+                    foldedBg?.translation?.takeIf { it.isNotBlank() }?.let { put("backgroundTranslation", it) }
                 }
                 external.primary.translation?.takeIf { it.isNotBlank() }?.let { put("translation", it) }
                 external.primary.pronunciation?.takeIf { it.isNotBlank() }?.let { put("pronunciation", it) }
@@ -468,3 +494,4 @@ internal fun buildWebLyricsJson(lines: List<com.ella.music.data.model.LyricLine>
             })
         }
     }.toString()
+}

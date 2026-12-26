@@ -42,10 +42,74 @@ class TtmlBaselineCompatibilityTest {
         val parsed = loadAndProjectTtml(xml)
         assertNotNull(parsed)
         val line = parsed!!.lyrics.single()
-        assertEquals("", line.text)
-        assertEquals("ah", line.backgroundText)
+        assertTrue(line.isBackground)
+        assertEquals("ah", line.text)
         assertEquals(1_000L, line.timeMs)
         assertEquals(4_000L, line.endMs)
+        assertEquals(4_000L, line.sourceEndMs)
+
+        // With explicit 250s song duration, pure background paragraph still ends at 4000ms.
+        val withDuration = com.ella.music.data.lyrics.display.preparePlaybackLyrics(
+            com.ella.music.data.lyrics.LyricDocumentLoader.load(xml, com.ella.music.data.lyrics.document.LyricSource.InMemory)!!,
+            song = com.ella.music.data.model.Song(
+                id = 1L,
+                title = "Pure Bg",
+                artist = "Artist",
+                album = "Album",
+                duration = 250_000L,
+                path = "/music/bg.flac",
+                fileName = "bg.flac",
+                albumId = 1L
+            )
+        ).lines.single()
+        assertEquals(4_000L, withDuration.endMs)
+        assertEquals(4_000L, withDuration.sourceEndMs)
+
+        // When followed by another lyric, pure background paragraph still ends at 4000ms.
+        val withNextXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <body>
+                <div>
+                  <p itunes:key="bg-2" begin="1s" end="4s"><span ttm:role="x-bg">(ah)</span></p>
+                  <p itunes:key="L2" begin="10s" end="14s">Next line</p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+        val withNext = com.ella.music.data.lyrics.display.preparePlaybackLyrics(
+            com.ella.music.data.lyrics.LyricDocumentLoader.load(withNextXml, com.ella.music.data.lyrics.document.LyricSource.InMemory)!!,
+            song = com.ella.music.data.model.Song(
+                id = 2L,
+                title = "Pure Bg Next",
+                artist = "Artist",
+                album = "Album",
+                duration = 250_000L,
+                path = "/music/bg2.flac",
+                fileName = "bg2.flac",
+                albumId = 1L
+            )
+        ).lines
+        assertEquals(4_000L, withNext.first().endMs)
+        assertEquals(4_000L, withNext.first().sourceEndMs)
+
+        // Pure background with timed words (2s..3s) still preserves paragraph bounds 1s..4s.
+        val pureTimedXml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <body>
+                <div>
+                  <p itunes:key="bg-3" begin="1s" end="4s"><span ttm:role="x-bg"><span begin="2s" end="3s">ah</span></span></p>
+                  <p itunes:key="L2" begin="7s">Next</p>
+                </div>
+              </body>
+            </tt>
+        """.trimIndent()
+        val pureTimed = loadAndProjectTtml(pureTimedXml)!!.lyrics.first()
+        assertEquals(1_000L, pureTimed.sourceStartMs)
+        assertEquals(4_000L, pureTimed.sourceEndMs)
+        assertEquals(1_000L, pureTimed.timeMs)
+        assertEquals(4_000L, pureTimed.endMs)
+        assertEquals(2_000L, pureTimed.parts.single().startMs)
+        assertEquals(3_000L, pureTimed.parts.single().endMs)
     }
 
     @Test
@@ -55,7 +119,7 @@ class TtmlBaselineCompatibilityTest {
         val line = parsed!!.lyrics.single()
         assertTrue(line.text.replace(" ", "") == "運命なら")
         assertEquals("终归是消散的命运的话", line.translation)
-        assertTrue(line.pronunciationWords.isNotEmpty())
+        assertTrue(line.pronunciationTrack?.parts.orEmpty().isNotEmpty())
     }
 
     @Test

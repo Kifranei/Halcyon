@@ -1,11 +1,10 @@
 package com.ella.music.data.lyrics.display
 
+import com.ella.music.data.model.GroupBackgroundMode
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricWord
-import com.ella.music.data.model.backgroundVocalEndMs
-import com.ella.music.data.model.backgroundVocalStartMs
-import com.ella.music.data.model.primaryVocalEndMs
-import com.ella.music.viewmodel.CompactVocalRole
+import com.ella.music.data.model.TimedTextPart
+import com.ella.music.data.model.primaryEndMs
 
 internal data class ExternalVocalTrack(
     val text: String,
@@ -30,77 +29,152 @@ internal data class ExternalLyricLine(
     val isOpeningMetadata: Boolean
 )
 
-/**
- * Projects a display [LyricLine] into independent primary and secondary vocal tracks for external
- * lyric outlets. Standalone background lines promote their background vocal to [ExternalLyricLine.primary]
- * with [ExternalLyricLine.secondary] set to `null`; combined lines keep lead and background metadata
- * strictly separated so background translations or timings never leak onto the primary track.
- */
-internal fun LyricLine.toExternalLyricLine(
+internal fun LyricLine.toExternalVocalTrack(
     nextLine: LyricLine? = null,
     fallbackDurationMs: Long = 3_000L
-): ExternalLyricLine? {
-    val bgText = firstNonBlank(backgroundVocal?.text, backgroundText)
-    val bgWords = backgroundVocal?.words?.ifEmpty { backgroundWords } ?: backgroundWords
-
-    if (text.isBlank()) {
-        val promotedText = bgText ?: return null
-        val startMs = backgroundVocalStartMs() ?: timeMs
-        val endMs = backgroundVocalEndMs(
-            nextLine = nextLine,
-            fallbackDurationMs = fallbackDurationMs
-        ) ?: (startMs + fallbackDurationMs)
-        return ExternalLyricLine(
-            primary = ExternalVocalTrack(
-                text = promotedText,
-                words = bgWords,
-                startMs = startMs,
-                endMs = endMs,
-                translation = firstNonBlank(backgroundVocal?.translation, backgroundTranslation, translation),
-                pronunciation = firstNonBlank(backgroundVocal?.pronunciation, pronunciation),
-                pronunciationWords = backgroundVocal?.pronunciationWords?.takeIf { it.isNotEmpty() }
-                    ?: pronunciationWords
-            ),
-            secondary = null,
-            agent = agent,
-            isTtml = isTtml,
-            isOpeningMetadata = isOpeningMetadata
-        )
+): ExternalVocalTrack? {
+    if (text.isBlank()) return null
+    val end = primaryEndMs(nextLine = nextLine, fallbackDurationMs = fallbackDurationMs)
+    val words = if (hasAuthoredBodyTiming || hasTimedBodyParts || isOpeningMetadata) {
+        extractExternalWords(parts, text, end)
+    } else {
+        emptyList()
     }
-
-    val primary = ExternalVocalTrack(
+    return ExternalVocalTrack(
         text = text,
         words = words,
         startMs = timeMs,
-        endMs = primaryVocalEndMs(
-            nextLine = nextLine,
-            fallbackDurationMs = fallbackDurationMs
-        ),
+        endMs = end,
         translation = translation?.takeIf { it.isNotBlank() },
         pronunciation = pronunciation?.takeIf { it.isNotBlank() },
-        pronunciationWords = pronunciationWords
-    )
-
-    val secondary = bgText?.let { resolvedBgText ->
-        val bgStart = backgroundVocalStartMs() ?: timeMs
-        val bgEnd = backgroundVocalEndMs(
-            nextLine = nextLine,
-            fallbackDurationMs = fallbackDurationMs
-        ) ?: (bgStart + fallbackDurationMs)
-        ExternalVocalTrack(
-            text = resolvedBgText,
-            words = bgWords,
-            startMs = bgStart,
-            endMs = bgEnd,
-            translation = firstNonBlank(backgroundVocal?.translation, backgroundTranslation),
-            pronunciation = backgroundVocal?.pronunciation?.takeIf { it.isNotBlank() },
-            pronunciationWords = backgroundVocal?.pronunciationWords.orEmpty()
+        pronunciationWords = extractExternalWords(
+            parts = pronunciationTrack?.parts.orEmpty(),
+            expectedText = pronunciationTrack?.text ?: pronunciation.orEmpty(),
+            fallbackEndMs = end
         )
+    )
+}
+
+internal fun extractCompleteTimedPartsOrEmpty(
+    parts: List<TimedTextPart>,
+    expectedText: String,
+    fallbackEndMs: Long
+): List<TimedTextPart> {
+    if (parts.isEmpty() || expectedText.isBlank()) return emptyList()
+    // Reject static non-blank parts immediately so callers fall back to whole-line rendering/output.
+    if (parts.any { it.startMs == null && it.text.isNotBlank() }) return emptyList()
+
+    val hasValidRanges = parts.all { part ->
+        part.from in 0..expectedText.length &&
+            part.until in part.from..expectedText.length &&
+            expectedText.substring(part.from, part.until) == part.text
+    } && parts.zipWithNext().all { (prev, curr) ->
+        prev.until <= curr.from
     }
 
+    if (hasValidRanges) {
+        if (expectedText.substring(0, parts.first().from).isNotBlank()) return emptyList()
+        for (i in 0 until parts.lastIndex) {
+            if (expectedText.substring(parts[i].until, parts[i + 1].from).isNotBlank()) {
+                return emptyList()
+            }
+        }
+        val trailingGap = expectedText.substring(parts.last().until)
+        if (trailingGap.any { !it.isWhitespace() && !isTrailingPunctuationChar(it) }) {
+            return emptyList()
+        }
+    } else {
+        val partsCompact = parts.joinToString("") { it.text }.filterNot(Char::isWhitespace)
+        val expectedCompact = expectedText.filterNot(Char::isWhitespace)
+        val matchesCompact = partsCompact == expectedCompact || (
+            expectedCompact.startsWith(partsCompact) &&
+                expectedCompact.substring(partsCompact.length).all(::isTrailingPunctuationChar)
+            )
+        if (!matchesCompact) return emptyList()
+    }
+
+    val nonEmpty = parts.filter { it.text.isNotEmpty() }
+    if (nonEmpty.isEmpty()) return emptyList()
+
+    val result = ArrayList<TimedTextPart>(nonEmpty.size)
+    var leadingSpace = ""
+    var offset = 0
+    nonEmpty.forEachIndexed { index, part ->
+        if (part.text.isBlank()) {
+            if (result.isEmpty()) {
+                leadingSpace += part.text
+            } else {
+                val last = result.removeAt(result.lastIndex)
+                val mergedText = last.text + part.text
+                offset = last.from + mergedText.length
+                result += last.copy(until = offset, text = mergedText)
+            }
+            return@forEachIndexed
+        }
+        val start = part.startMs!!
+        val nextStart = nonEmpty.drop(index + 1).firstOrNull { it.text.isNotBlank() }?.startMs
+        val end = (part.endMs
+            ?: nextStart?.takeIf { it > start }
+            ?: fallbackEndMs.takeIf { it > start }
+            ?: start).coerceAtLeast(start)
+        val mergedText = leadingSpace + part.text
+        leadingSpace = ""
+        val from = offset
+        offset += mergedText.length
+        result += TimedTextPart(
+            from = from,
+            until = offset,
+            text = mergedText,
+            sourceStartMs = part.sourceStartMs,
+            sourceEndMs = part.sourceEndMs,
+            startMs = start,
+            endMs = end,
+            ruby = part.ruby
+        )
+    }
+    return result
+}
+
+private fun isTrailingPunctuationChar(ch: Char): Boolean = when (Character.getType(ch)) {
+    Character.END_PUNCTUATION.toInt(),
+    Character.FINAL_QUOTE_PUNCTUATION.toInt(),
+    Character.OTHER_PUNCTUATION.toInt(),
+    Character.DASH_PUNCTUATION.toInt() -> true
+    else -> ch == '~' || ch == '～'
+}
+
+private fun extractExternalWords(
+    parts: List<TimedTextPart>,
+    expectedText: String,
+    fallbackEndMs: Long
+): List<LyricWord> {
+    return extractCompleteTimedPartsOrEmpty(parts, expectedText, fallbackEndMs).map { part ->
+        val start = part.startMs!!
+        val end = part.endMs!!
+        LyricWord(
+            text = part.text,
+            startMs = start,
+            endMs = end,
+            ruby = part.ruby
+        )
+    }
+}
+
+internal fun LyricLine.toExternalLyricLine(
+    nextLine: LyricLine? = null,
+    fallbackDurationMs: Long = 3_000L,
+    companionBackground: LyricLine? = null
+): ExternalLyricLine? {
+    val primaryTrack = toExternalVocalTrack(
+        nextLine = nextLine,
+        fallbackDurationMs = fallbackDurationMs
+    ) ?: return null
+    val secondaryTrack = companionBackground?.toExternalVocalTrack(
+        fallbackDurationMs = fallbackDurationMs
+    )
     return ExternalLyricLine(
-        primary = primary,
-        secondary = secondary,
+        primary = primaryTrack,
+        secondary = secondaryTrack,
         agent = agent,
         isTtml = isTtml,
         isOpeningMetadata = isOpeningMetadata
@@ -108,53 +182,87 @@ internal fun LyricLine.toExternalLyricLine(
 }
 
 /**
- * Projects a single [ExternalVocalTrack] for compact single-line outlets according to [vocalRole].
- * Standalone background lines always promote their background track; combined lines return only the
- * requested vocal track without cross-track translation or pronunciation fallback.
+ * Unidirectional adapter for external lyric outlets (notifications, status bar, vendor bridges,
+ * share cards, lyric video, Web v1). Combines [GroupBackgroundMode.EXPANDABLE_SINGLE] groups into
+ * primary + secondary tracks while emitting independent vocals on their own entries.
  */
-internal fun LyricLine.toExternalVocalTrack(
-    vocalRole: CompactVocalRole = CompactVocalRole.PRIMARY,
-    nextLine: LyricLine? = null,
+internal fun PreparedPlaybackLyrics.toExternalLyricLines(
     fallbackDurationMs: Long = 3_000L
-): ExternalVocalTrack? {
-    val projected = toExternalLyricLine(
-        nextLine = nextLine,
-        fallbackDurationMs = fallbackDurationMs
-    ) ?: return null
-    return when {
-        text.isBlank() -> projected.primary
-        vocalRole == CompactVocalRole.BACKGROUND -> projected.secondary ?: projected.primary
-        else -> projected.primary
+): List<ExternalLyricLine> {
+    if (lines.isEmpty()) return emptyList()
+    val attachedBgByPrimary = mutableMapOf<Int, Int>()
+    val consumedBgIndices = mutableSetOf<Int>()
+    groups.forEach { group ->
+        if (group.backgroundMode == GroupBackgroundMode.EXPANDABLE_SINGLE) {
+            val primaryIdx = group.primaryIndex
+            val bgIdx = group.backgroundIndices.singleOrNull()
+            if (primaryIdx != null && bgIdx != null) {
+                attachedBgByPrimary[primaryIdx] = bgIdx
+                consumedBgIndices += bgIdx
+            }
+        }
+    }
+    return buildList {
+        lines.forEachIndexed { index, line ->
+            if (index in consumedBgIndices) return@forEachIndexed
+            val companion = attachedBgByPrimary[index]?.let { lines.getOrNull(it) }
+            line.toExternalLyricLine(
+                nextLine = lines.getOrNull(index + 1),
+                fallbackDurationMs = fallbackDurationMs,
+                companionBackground = companion
+            )?.let { add(it) }
+        }
     }
 }
 
 internal fun List<LyricWord>.withLineSpacing(lineText: String): List<LyricWord> {
-    if (isEmpty() || lineText.isBlank() || !lineText.any { it.isWhitespace() }) return this
+    if (isEmpty() || lineText.isBlank()) return emptyList()
 
-    val result = mutableListOf<LyricWord>()
+    val result = ArrayList<LyricWord>(size)
     var cursor = 0
 
-    forEachIndexed { index, word ->
+    for (index in indices) {
+        val word = this[index]
         val start = lineText.indexOf(word.text, startIndex = cursor)
-        if (start < 0) {
-            result += word
-            return@forEachIndexed
+        if (start < 0) return emptyList()
+
+        val prefix = if (start > cursor) {
+            val leadingGap = lineText.substring(cursor, start)
+            if (index == 0 && leadingGap.isBlank()) {
+                leadingGap
+            } else {
+                return emptyList()
+            }
+        } else {
+            ""
         }
 
         val end = start + word.text.length
         val nextText = getOrNull(index + 1)?.text
         val nextStart = if (nextText != null) lineText.indexOf(nextText, startIndex = end) else -1
         val suffix = when {
-            nextStart > end -> lineText.substring(end, nextStart)
-            nextText == null && end < lineText.length -> lineText.substring(end)
+            nextText != null -> {
+                if (nextStart < 0) return emptyList()
+                if (nextStart > end) {
+                    val gap = lineText.substring(end, nextStart)
+                    if (gap.any { !it.isWhitespace() }) return emptyList()
+                    gap
+                } else {
+                    ""
+                }
+            }
+            end < lineText.length -> {
+                val trailingGap = lineText.substring(end)
+                if (trailingGap.any { !it.isWhitespace() && !isTrailingPunctuationChar(it) }) {
+                    return emptyList()
+                }
+                trailingGap
+            }
             else -> ""
         }
-        result += word.copy(text = word.text + suffix)
+        result += word.copy(text = prefix + word.text + suffix)
         cursor = end + suffix.length
     }
 
-    return result.takeIf { it.size == size } ?: this
+    return result.takeIf { it.size == size && it.joinToString("") { w -> w.text } == lineText } ?: emptyList()
 }
-
-private fun firstNonBlank(vararg values: String?): String? =
-    values.firstOrNull { !it.isNullOrBlank() }

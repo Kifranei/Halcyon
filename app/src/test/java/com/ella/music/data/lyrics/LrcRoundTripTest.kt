@@ -133,7 +133,7 @@ class LrcRoundTripTest {
         // Playback displays background Hello
         val playback = projectDocumentForTest(loaded.document)!!
         assertEquals(1, playback.lyrics.size)
-        assertEquals("Hello", playback.lyrics.single().backgroundText)
+        assertTrue(playback.lyrics.single().isBackground); assertEquals("Hello", playback.lyrics.single().text)
 
         // Exporting to plain LRC promotes timed background Hello to an independent ordinary LRC line
         val lrcPlan = ExportPlanner.planExport(
@@ -178,7 +178,7 @@ class LrcRoundTripTest {
         assertEquals(1000L, elrcBg.startMs)
         assertEquals(2000L, elrcBg.endMs)
         val elrcPlayback = projectDocumentForTest(rereadElrc)!!
-        assertEquals("Hello", elrcPlayback.lyrics.single().backgroundText)
+        assertTrue(elrcPlayback.lyrics.single().isBackground); assertEquals("Hello", elrcPlayback.lyrics.single().text)
 
         // Unanchored untimed background with ♪ primary still cannot produce playable LRC -> offers TTML copy
         val unanchoredTtml = """
@@ -349,7 +349,7 @@ class LrcRoundTripTest {
         assertEquals(listOf(1000L, 1500L, 2000L), parts.map { it.startMs })
         // Playback timeline = file - (-500) = 1500, 2000, 2500 (applied once!)
         val projected = projectDocumentForTest(loadedNeg.document)!!
-        assertEquals(listOf(1500L, 2000L, 2500L), projected.lyrics.single().pronunciationWords.map { it.startMs })
+        assertEquals(listOf(1500L, 2000L, 2500L), projected.lyrics.single().pronunciationTrack!!.parts.map { it.startMs })
     }
 
     @Test
@@ -407,8 +407,8 @@ class LrcRoundTripTest {
         // Playback respects ignoreHeaderTags without mutating document
         val pbAll = projectDocumentForTest(loadedDefault.document, ignoreHeaderTags = false)!!
         val pbIgnored = projectDocumentForTest(loadedDefault.document, ignoreHeaderTags = true)!!
-        assertEquals(2, pbAll.lyrics.size)
-        assertEquals(1, pbIgnored.lyrics.size)
+        assertEquals(3, pbAll.lyrics.size)
+        assertEquals(2, pbIgnored.lyrics.size)
     }
 
     @Test
@@ -433,7 +433,7 @@ class LrcRoundTripTest {
         // Playback uses ONE coherent track (word-timed romaji preferred within same language, never mixed with kana text)
         val playback = projectDocumentForTest(loaded.document)!!
         assertEquals("ha na bi", playback.lyrics.single().pronunciation)
-        assertEquals(listOf("ha", "na", "bi"), playback.lyrics.single().pronunciationWords.map { it.text.trim() })
+        assertEquals(listOf("ha", "na", "bi"), playback.lyrics.single().pronunciationTrack!!.parts.filter { it.text.isNotBlank() }.map { it.text.trim() })
 
         // Exporting to TTML preserves BOTH distinct transliteration tracks on round-trip!
         val ttmlPlan = ExportPlanner.planExport(
@@ -474,7 +474,7 @@ class LrcRoundTripTest {
         assertEquals(listOf(1000L, 2000L, 2500L), sameTracks.single().parts.mapNotNull { it.startMs })
         val samePlayback = projectDocumentForTest(loadedSame.document)!!
         assertEquals("ha na bi", samePlayback.lyrics.single().pronunciation)
-        assertEquals(listOf("ha", "na", "bi"), samePlayback.lyrics.single().pronunciationWords.map { it.text.trim() })
+        assertEquals(listOf("ha", "na", "bi"), samePlayback.lyrics.single().pronunciationTrack!!.parts.filter { it.text.isNotBlank() }.map { it.text.trim() })
     }
 
     @Test

@@ -182,7 +182,8 @@ internal object OPlusLyricPayload {
             }
             .sortedBy { it.startMs }
             .toList()
-        if (rawWords.isEmpty()) {
+        val reconstructedText = rawWords.joinToString("") { it.text }.toOplusLrcTextOrNull()
+        if (rawWords.isEmpty() || reconstructedText != primaryText) {
             // Keep a real line-timed lane: the stable 4.4 renderer also uses rawLyric to enter
             // its styling/translation path. No word markers or synthetic word timing are added.
             return "${primary.startMs.coerceAtLeast(0L).toOplusLrcTimestamp(precision = TimestampPrecision.Milli)}$primaryText"
@@ -195,8 +196,10 @@ internal object OPlusLyricPayload {
                 .append(word.startMs.toOplusWordTimestamp())
                 .append(word.text)
         }
+        val hasDefaultEnd = sourceEndMs == null && endMs == (timeMs + 4_000L).coerceAtLeast(timeMs + 1L)
+        val explicitEnd = sourceEndMs ?: endMs.takeUnless { inferredEnd || hasDefaultEnd }
         val lineEndMs = listOfNotNull(
-            endMs.takeIf { text.isNotBlank() },
+            explicitEnd?.takeIf { text.isNotBlank() },
             primary.endMs,
             rawWords.maxOfOrNull { it.endMs }
         )

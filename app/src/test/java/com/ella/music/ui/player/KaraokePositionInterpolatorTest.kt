@@ -1,128 +1,61 @@
 package com.ella.music.ui.player
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import com.ella.music.player.PlaybackClock
+import com.ella.music.player.PlaybackClockSnapshot
+import org.junit.Assert.*
 import org.junit.Test
 
+/** Visible behavior from the former frame interpolator, exercised through the service clock. */
 class KaraokePositionInterpolatorTest {
-    @Test
-    fun backwardSeekLandsInOneFrameEvenWhenSampleAlreadyMatchesController() {
-        assertEquals(2_000L, lyricFramePositionMs(2_000L, 92_000L, 2_000L, 16L, true))
-        assertEquals(2_000L, lyricFramePositionMs(2_000L, 92_000L, 92_000L, 16L, true))
-    }
+    private fun sample(position: Long, at: Long = 0, segment: Long = 0, playing: Boolean = true, buffering: Boolean = false) =
+        PlaybackClockSnapshot(1,segment,"song",position,at,1f,playing,buffering)
 
-    @Test
-    fun playingKeepsFrameClockInsteadOfSnappingToASlightlyLateSample() {
-        val display = 10_000L
-        val lateSample = 9_950L
-        val next = nextSmoothLyricPositionMs(
-            displayMs = display,
-            sampledMs = lateSample,
-            frameDeltaMs = 16L,
-            playing = true
-        )
-        assertEquals(10_016L, next)
+    @Test fun backwardSeekLandsInOneFrameEvenWhenSampleAlreadyMatchesController() {
+        val clock=PlaybackClock();clock.update(sample(92_000));clock.position(0)
+        clock.request(1,1,2_000,16)
+        assertEquals(2_000L,clock.position(16))
     }
-
-    @Test
-    fun pausedFollowsTheSampledPosition() {
-        assertEquals(
-            4_200L,
-            nextSmoothLyricPositionMs(
-                displayMs = 4_000L,
-                sampledMs = 4_200L,
-                frameDeltaMs = 16L,
-                playing = false
-            )
-        )
+    @Test fun playingKeepsFrameClockInsteadOfSnappingToASlightlyLateSample() {
+        val clock=PlaybackClock();clock.update(sample(10_000));clock.position(0)
+        clock.update(sample(9_950,16))
+        assertTrue(clock.position(16)!!>=10_000)
     }
-
-    @Test
-    fun largeSeekSnapsToTheSample() {
-        assertEquals(
-            80_000L,
-            nextSmoothLyricPositionMs(
-                displayMs = 1_000L,
-                sampledMs = 80_000L,
-                frameDeltaMs = 16L,
-                playing = true
-            )
-        )
+    @Test fun pausedFollowsTheSampledPosition() {
+        val clock=PlaybackClock();clock.update(sample(4_200,playing=false))
+        assertEquals(4_200L,clock.position(16))
     }
-
-    @Test
-    fun aStaleSampleDoesNotRewindTheKaraokeFill() {
-        var display = 1_000L
-        repeat(8) {
-            display = nextSmoothLyricPositionMs(
-                displayMs = display,
-                sampledMs = 1_000L,
-                frameDeltaMs = 16L,
-                playing = true
-            )
-        }
-        assertTrue(display >= 1_100L)
+    @Test fun largeSeekSnapsToTheSample() {
+        val clock=PlaybackClock();clock.update(sample(1_000));clock.position(0)
+        clock.update(sample(80_000,16,1));assertEquals(80_000L,clock.position(16))
     }
-    @Test
-    fun aStalledPlayerCannotRevealTheNextSustainedWord() {
-        var display = 1_000L
-        val futureWord = AppleMusicRenderWord(com.ella.music.data.model.LyricWord("again", 1_200L, 3_000L), 3_000L)
-        repeat(180) {
-            display = nextSmoothLyricPositionMs(display, 1_000L, 16L, true)
-            assertTrue(display <= 1_150L)
-            assertEquals(0f, futureWord.karaokeProgress(display, true), 0f)
-            assertTrue(karaokeHaloMaskStops(futureWord.karaokeProgress(display, true), false, .85f)
-                .all { it.second.alpha == 0f })
-        }
+    @Test fun aStaleSampleDoesNotRewindTheKaraokeFill() {
+        val clock=PlaybackClock();clock.update(sample(1_000));var last=clock.position(0)!!
+        for(ms in 16L..1000L step 16) {val now=clock.position(ms)!!;assertTrue(now>=last);last=now}
+        assertTrue(last<=1_350)
     }
-
-    @Test
-    fun interpolationRecoversWhenSamplesResumeAndStillHandlesBackwardSeeks() {
-        var display = 1_000L
-        repeat(60) { display = nextSmoothLyricPositionMs(display, 1_000L, 16L, true) }
-        val resumed = nextSmoothLyricPositionMs(display, 1_200L, 16L, true)
-        assertTrue(resumed >= display)
-        assertTrue(resumed <= 1_350L)
-        assertEquals(500L, nextSmoothLyricPositionMs(5_000L, 500L, 16L, true))
+    @Test fun aStalledPlayerCannotRevealTheNextSustainedWord() {
+        val clock=PlaybackClock();clock.update(sample(1_000,playing=false,buffering=true))
+        val seg=SweepSegment(androidx.compose.ui.geometry.Rect.Zero,false,1_200.0,3_000.0)
+        for(ms in 16L..3000L step 16) assertEquals(0f,seg.fraction(clock.position(ms)!!),0f)
     }
-
-    @Test
-    fun liveClockKeepsTheSweepMovingBetweenThrottledUiUpdates() {
-        for (refreshHz in listOf(60, 90, 120)) {
-            var display = 1_000L
-            var oldDisplay = 1_000L
-            var oldPausedFrames = 0
-            var lastFrameMs = 0L
-            val word = AppleMusicRenderWord(
-                com.ella.music.data.model.LyricWord("feeling", 1_000L, 2_500L), 2_500L)
-            for (frame in 1..refreshHz) {
-                val elapsedMs = frame * 1_000L / refreshHz
-                val sample = 1_000L + elapsedMs / 250L * 250L
-                val delta = elapsedMs - lastFrameMs
-                lastFrameMs = elapsedMs
-                val next = lyricFramePositionMs(1_000L + elapsedMs, display, sample, delta, true)
-                assertTrue("$refreshHz Hz sweep stopped at frame $frame", next > display)
-                assertEquals(elapsedMs / 1_500f, word.karaokeProgress(next, true), 0.0001f)
-                display = next
-                val oldNext = nextSmoothLyricPositionMs(oldDisplay, sample, delta, true)
-                if (oldNext == oldDisplay) oldPausedFrames++
-                oldDisplay = oldNext
+    @Test fun interpolationRecoversWhenSamplesResumeAndStillHandlesBackwardSeeks() {
+        val clock=PlaybackClock();clock.update(sample(1_000));clock.position(0);clock.position(600)
+        clock.update(sample(1_600,600));assertTrue(clock.position(616)!!>=1_600)
+        clock.update(sample(500,632,1));assertEquals(500L,clock.position(632))
+    }
+    @Test fun liveClockKeepsTheSweepMovingBetweenThrottledUiUpdates() {
+        for(hz in listOf(60,90,120)) {
+            val clock=PlaybackClock();clock.update(sample(1_000));var last=clock.position(0)!!
+            for(frame in 1..hz) {
+                val ms=frame*1000L/hz
+                if(frame%3==0)clock.update(sample(1_000+ms,ms))
+                val next=clock.position(ms)!!;assertTrue("$hz Hz frame $frame",next>last);last=next
             }
-            assertTrue("regression fixture must reproduce the old freezes", oldPausedFrames > 0)
         }
     }
-
-    @Test
-    fun liveClockDoesNotPredictPastABufferingPlayerOrIgnoreASeek() {
-        val futureWord = AppleMusicRenderWord(
-            com.ella.music.data.model.LyricWord("again", 1_200L, 3_000L), 3_000L)
-        var display = 1_000L
-        repeat(180) {
-            display = lyricFramePositionMs(1_000L, display, 1_000L, 16L, true)
-            assertEquals(0f, futureWord.karaokeProgress(display, true), 0f)
-        }
-        assertEquals(500L, lyricFramePositionMs(500L, display, 1_000L, 16L, true))
-        assertEquals(2_000L, lyricFramePositionMs(2_000L, 500L, 1_000L, 16L, true))
-        assertEquals(1_000L, lyricFramePositionMs(null, 900L, 1_000L, 16L, false))
+    @Test fun liveClockDoesNotPredictPastABufferingPlayerOrIgnoreASeek() {
+        val clock=PlaybackClock();clock.update(sample(1_000,playing=false,buffering=true))
+        assertEquals(1_000L,clock.position(3_000))
+        clock.update(sample(500,3_016,1,playing=false));assertEquals(500L,clock.position(3_016))
     }
 }

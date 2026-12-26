@@ -15,6 +15,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.lyrics.display.toExternalVocalTrack
 import com.ella.music.data.model.LyricWord
 import com.ella.music.data.model.primaryEndMs
 import com.ella.music.ui.player.createAppleFlowFrameBitmap
@@ -265,7 +266,7 @@ internal class LyricVideoRenderer(
         completed: Boolean = false
     ) {
         val line = timeline.line
-        val text = line.text.ifBlank { line.backgroundText.orEmpty() }
+        val text = line.text
         if (text.isBlank()) return
 
         val textWidth = (VIDEO_SIZE * 0.84f).toInt()
@@ -288,10 +289,11 @@ internal class LyricVideoRenderer(
 
         val saveAlpha = canvas.saveLayerAlpha(0f, 0f, VIDEO_SIZE.toFloat(), VIDEO_SIZE.toFloat(), (alpha * 255).toInt())
 
-        if (line.words.isNotEmpty()) {
+        val words = line.toExternalVocalTrack()?.words.orEmpty()
+        if (words.isNotEmpty()) {
             drawKaraokeText(
                 canvas = canvas,
-                line = line,
+                words = words,
                 timeline = timeline,
                 timeMs = timeMs,
                 startX = startX,
@@ -314,7 +316,7 @@ internal class LyricVideoRenderer(
 
     private fun drawKaraokeText(
         canvas: Canvas,
-        line: LyricLine,
+        words: List<LyricWord>,
         timeline: LineTimeline,
         timeMs: Long,
         startX: Float,
@@ -324,7 +326,6 @@ internal class LyricVideoRenderer(
     ) {
         val globalStartMs = lines.first().timeMs
         val absoluteTimeMs = timeMs + globalStartMs
-        val words = line.words
         val wordInfos = layoutWords(words, mainPaint, startX, startY + (-mainPaint.fontMetrics.ascent), availableWidth)
         if (wordInfos.isEmpty()) return
 
@@ -471,7 +472,7 @@ internal class LyricVideoRenderer(
     }
 
     private fun renderLineToBitmap(timeline: LineTimeline): Bitmap {
-        val text = timeline.line.text.ifBlank { timeline.line.backgroundText.orEmpty() }
+        val text = timeline.line.text
         val textWidth = (VIDEO_SIZE * 0.84f).toInt()
         val mainLayout = buildVideoLayout(text, dimPaint, textWidth)
         val transLayout = timeline.translation?.let { buildVideoLayout(it, dimTransPaint, textWidth) }
@@ -492,7 +493,7 @@ internal class LyricVideoRenderer(
     }
 
     private fun calculateLineY(timeline: LineTimeline): Float {
-        val text = timeline.line.text.ifBlank { timeline.line.backgroundText.orEmpty() }
+        val text = timeline.line.text
         val textWidth = (VIDEO_SIZE * 0.84f).toInt()
         val mainLayout = buildVideoLayout(text, mainPaint, textWidth)
         val transLayout = timeline.translation?.let { buildVideoLayout(it, transPaint, textWidth) }

@@ -545,17 +545,14 @@ private fun LyricSharePickerRow(
                 .weight(1f)
         ) {
             Text(
-                text = line.text.ifBlank { line.backgroundText.orEmpty().ifBlank { "\u266a" } },
+                text = line.text.ifBlank { "\u266a" },
                 color = contentColor.copy(alpha = if (selected) 1f else 0.76f),
                 fontSize = 17.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
-            val secondary = listOfNotNull(
-                line.translation?.takeIf { it.isNotBlank() },
-                line.backgroundTranslation?.takeIf { it.isNotBlank() }
-            ).firstOrNull()
+            val secondary = line.translation?.takeIf { it.isNotBlank() }
             if (!secondary.isNullOrBlank()) {
                 Text(
                     text = secondary,

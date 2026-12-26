@@ -589,8 +589,6 @@ internal fun SettingsLyricOutputControls(
         }
         DropdownItem(title = stringResource(label))
     }
-    // search-anchor:start
-    SettingsSearchAnchor(R.string.settings_media_notification_buttons) {
         Column {
             mediaNotificationButtonIds.forEachIndexed { slot, id ->
                 EllaSpinnerPreference(
@@ -606,7 +604,6 @@ internal fun SettingsLyricOutputControls(
                 )
             }
         }
-    } // search-anchor:end
 
 }
 

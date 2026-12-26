@@ -1,9 +1,10 @@
 package com.ella.music.player
 
-import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.Song
+import com.ella.music.data.model.TimedTextPart
+import com.ella.music.data.model.VocalRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -12,68 +13,43 @@ import org.junit.Test
 class LyriconBridgeTest {
 
     private fun hanabiStandaloneBackgroundLine(): LyricLine {
-        val bgWords = listOf(
-            LyricWord("あ", 235_842L, 236_400L),
-            LyricWord("の", 236_400L, 236_950L),
-            LyricWord("日", 236_950L, 237_600L),
-            LyricWord("見", 237_600L, 238_200L),
-            LyricWord("た", 238_200L, 238_800L),
-            LyricWord("花", 238_800L, 239_500L),
-            LyricWord("火", 239_500L, 240_200L),
-            LyricWord("の", 240_200L, 240_950L),
-            LyricWord("光", 240_950L, 241_820L)
+        val bgParts = listOf(
+            TimedTextPart(0, 1, "あ", 235_842L, 236_400L, 235_842L, 236_400L),
+            TimedTextPart(1, 2, "の", 236_400L, 236_950L, 236_400L, 236_950L),
+            TimedTextPart(2, 3, "日", 236_950L, 237_600L, 236_950L, 237_600L),
+            TimedTextPart(3, 4, "見", 237_600L, 238_200L, 237_600L, 238_200L),
+            TimedTextPart(4, 5, "た", 238_200L, 238_800L, 238_200L, 238_800L),
+            TimedTextPart(5, 6, "花", 238_800L, 239_500L, 238_800L, 239_500L),
+            TimedTextPart(6, 7, "火", 239_500L, 240_200L, 239_500L, 240_200L),
+            TimedTextPart(7, 8, "の", 240_200L, 240_950L, 240_200L, 240_950L),
+            TimedTextPart(8, 9, "光", 240_950L, 241_820L, 240_950L, 241_820L)
         )
         return LyricLine(
             timeMs = 235_842L,
             endMs = 241_820L,
-            text = "",
-            backgroundText = "あの日見た花火の光",
-            backgroundWords = bgWords,
-            backgroundTranslation = "那天见到的烟火光芒",
-            backgroundStartMs = 235_842L,
-            backgroundEndMs = 241_820L,
-            backgroundVocal = LyricBackgroundVocal(
-                text = "あの日見た花火の光",
-                words = bgWords,
-                pronunciation = "ano hi mita hanabi no hikari",
-                translation = "那天见到的烟火光芒",
-                startMs = 235_842L,
-                endMs = 241_820L
-            ),
+            text = "あの日見た花火の光",
+            parts = bgParts,
+            translationTrack = SelectedCompanionTrack(text = "那天见到的烟火光芒"),
+            pronunciationTrack = SelectedCompanionTrack(text = "ano hi mita hanabi no hikari"),
+            role = VocalRole.BACKGROUND,
             isTtml = true
         )
     }
 
-    private fun worldsPainCombinedLine(): LyricLine {
-        val leadWords = listOf(
-            LyricWord("誰が", 129_880L, 130_900L),
-            LyricWord("望んでた", 130_900L, 132_646L)
-        )
-        val bgWords = listOf(
-            LyricWord("君", 128_603L, 129_020L),
-            LyricWord("を", 129_020L, 129_400L)
+    private fun worldsPainLeadLine(): LyricLine {
+        val leadParts = listOf(
+            TimedTextPart(0, 2, "誰が", 129_880L, 130_900L, 129_880L, 130_900L),
+            TimedTextPart(2, 6, "望んでた", 130_900L, 132_646L, 130_900L, 132_646L)
         )
         return LyricLine(
             timeMs = 129_880L,
             endMs = 132_646L,
             text = "誰が望んでた",
-            words = leadWords,
-            translation = "是谁曾期盼着",
-            pronunciation = "dare ga nozondeta",
-            backgroundText = "君を",
-            backgroundWords = bgWords,
-            backgroundTranslation = "将你",
-            backgroundStartMs = 128_603L,
-            backgroundEndMs = 129_400L,
-            backgroundBeforePrimary = true,
-            backgroundVocal = LyricBackgroundVocal(
-                text = "君を",
-                words = bgWords,
-                pronunciation = "kimi wo",
-                translation = "将你",
-                startMs = 128_603L,
-                endMs = 129_400L
-            ),
+            parts = leadParts,
+            translationTrack = SelectedCompanionTrack(text = "是谁曾期盼着"),
+            pronunciationTrack = SelectedCompanionTrack(text = "dare ga nozondeta"),
+            role = VocalRole.PRIMARY,
+            groupId = "g0",
             isTtml = true
         )
     }
@@ -117,45 +93,19 @@ class LyriconBridgeTest {
         assertNull(offRich.roma)
 
         // Shared source list must remain untouched.
-        assertEquals("", sharedLyrics.single().text)
-        assertEquals("あの日見た花火の光", sharedLyrics.single().backgroundText)
-        assertEquals(9, sharedLyrics.single().backgroundWords.size)
+        assertEquals("あの日見た花火の光", sharedLyrics.single().text)
+        assertEquals(9, sharedLyrics.single().parts.size)
     }
 
     @Test
-    fun combinedLineKeepsBothLeadAndPreLeadBackgroundTracks() {
-        val combined = worldsPainCombinedLine()
+    fun leadLineWithoutTranslationDoesNotEmitTranslation() {
+        val lead = worldsPainLeadLine().copy(translationTrack = null)
         val rich = buildLyriconRichLines(
-            lyrics = listOf(combined),
-            secondaryMode = LyriconBridge.SecondaryMode.Translation
-        ).single()
-
-        assertEquals(129_880L, rich.begin)
-        assertEquals(132_646L, rich.end)
-        assertEquals("誰が望んでた", rich.text)
-        assertEquals(2, rich.words?.size)
-        assertEquals(129_880L, rich.words?.first()?.begin)
-        assertEquals("君を", rich.secondary)
-        assertEquals(2, rich.secondaryWords?.size)
-        assertEquals(128_603L, rich.secondaryWords?.first()?.begin)
-        assertEquals(129_400L, rich.secondaryWords?.last()?.end)
-        assertEquals("是谁曾期盼着", rich.translation)
-    }
-
-    @Test
-    fun combinedLineWithNullLeadTranslationDoesNotLeakBackgroundTranslation() {
-        val combined = worldsPainCombinedLine().copy(
-            translation = null,
-            backgroundTranslation = "((对你))",
-            backgroundVocal = worldsPainCombinedLine().backgroundVocal?.copy(translation = "((对你))")
-        )
-        val rich = buildLyriconRichLines(
-            lyrics = listOf(combined),
+            lyrics = listOf(lead),
             secondaryMode = LyriconBridge.SecondaryMode.Translation
         ).single()
 
         assertEquals("誰が望んでた", rich.text)
-        assertEquals("君を", rich.secondary)
         assertNull(rich.translation)
     }
 
@@ -166,7 +116,7 @@ class LyriconBridgeTest {
         val baseSig = buildLyriconSignature(song, listOf(base), LyriconBridge.SecondaryMode.Pronunciation)
 
         val changedPron = base.copy(
-            backgroundVocal = base.backgroundVocal!!.copy(pronunciation = "ano hi mita hanabi updated")
+            pronunciationTrack = SelectedCompanionTrack(text = "ano hi mita hanabi updated")
         )
         assertNotEquals(
             baseSig,
@@ -174,9 +124,8 @@ class LyriconBridgeTest {
         )
 
         val changedTiming = base.copy(
-            backgroundStartMs = 235_900L,
-            backgroundEndMs = 241_900L,
-            backgroundVocal = base.backgroundVocal!!.copy(startMs = 235_900L, endMs = 241_900L)
+            timeMs = 235_900L,
+            endMs = 241_900L
         )
         assertNotEquals(
             baseSig,

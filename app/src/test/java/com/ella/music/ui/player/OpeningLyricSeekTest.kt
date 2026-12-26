@@ -12,7 +12,7 @@ class OpeningLyricSeekTest {
             timeMs = 0L,
             text = "Title - Artist",
             endMs = 20_000L,
-            isOpeningMetadata = true
+            role = com.ella.music.data.model.VocalRole.OPENING_METADATA
         )
 
         assertEquals(0L, resolveOpeningLyricSeekPosition(line, 0f))

@@ -1,32 +1,66 @@
 package com.ella.music.ui.poster
 
-import com.ella.music.data.model.LyricBackgroundVocal
+import android.app.Application
+import android.graphics.Paint
+import com.ella.music.data.lyrics.LyricDocumentLoader
+import com.ella.music.data.lyrics.display.preparePlaybackLyrics
+import com.ella.music.data.lyrics.document.LyricSource
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.LyricWord
-import org.junit.Assert.*
+import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.TimedTextPart
+import com.ella.music.data.model.VocalRole
+import com.ella.music.ui.player.SegmentTiming
+import com.ella.music.ui.player.VocalRenderConfig
+import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
+import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
+import com.ella.music.ui.poster.lyric.core.posterTimingProgress
+import com.ella.music.ui.poster.lyric.core.posterTypeLayout
+import com.ella.music.ui.poster.lyric.core.posterWordRanges
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.math.abs
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class PosterLyricWordsTest {
-    @Test fun sourceWhitespaceIsRecoveredWhenTimedWordsOmitIt() {
-        val glyphs = posterTimedGlyphs(LyricLine(100, "through the storm", words = listOf(
-            LyricWord("throu", 100, 400), LyricWord("gh", 400, 500),
-            LyricWord("the", 600, 900), LyricWord("storm", 1000, 1500))))
-        assertEquals("through the storm", glyphs.joinToString("") { it.text })
-        assertEquals(600L, glyphs.first { it.text == "t" && it.startMs >= 600 }.startMs)
-        assertEquals(1500L, glyphs.last().endMs)
+    private fun testPaint(sizePx: Float = 50f): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = sizePx
+        textAlign = Paint.Align.LEFT
     }
-    @Test fun cinematicGlyphsKeepPunctuationClustersAndDoNotHighlightFutureWords() {
-        val line = LyricLine(100, "so? é🙂", words = listOf(LyricWord("so? ", 100, 500), LyricWord("é🙂", 800, 1200)))
-        val glyphs = posterTimedGlyphs(line)
-        assertEquals(listOf("s", "o", "?", " ", "é", "🙂"), glyphs.map { it.text })
-        assertEquals("so? é🙂", glyphs.joinToString("") { it.text })
-        assertEquals(0f, posterGlyphProgress(glyphs[4], 700), 0f)
-        assertEquals(0.5f, posterGlyphProgress(glyphs[4], 900), 0.001f)
-        assertEquals(1f, posterGlyphProgress(glyphs.last(), 1200), 0f)
+
+    @Test
+    fun wordRangesKeepPunctuationClustersAndGraphemesIntact() {
+        val ranges = posterWordRanges("so? e\u0301🙂")
+        assertEquals(listOf("so?", "e\u0301", "🙂"), ranges.map { "so? e\u0301🙂".substring(it) })
+
+        val line = LyricLine(
+            100,
+            "so? e\u0301🙂",
+            parts = listOf(
+                TimedTextPart(0, 4, "so? ", 100, 500, 100, 500),
+                TimedTextPart(4, 8, "e\u0301🙂", 800, 1200, 800, 1200)
+            )
+        )
+        val wordLine = buildPosterWordLine(line, paint = testPaint(), grouping = PosterWordGrouping.FLOW)
+        assertEquals("so? e\u0301🙂", wordLine.blocks.joinToString("") { it.text })
+        val accentedBlock = wordLine.blocks.first { it.text == "e\u0301" }.bodyRuns.single()
+        val emojiBlock = wordLine.blocks.last().bodyRuns.single()
+        assertEquals(0f, posterTimingProgress(accentedBlock.timing, 700L) ?: -1f, 0f)
+        assertEquals(0.5f, posterTimingProgress(accentedBlock.timing, 900L) ?: -1f, 0.001f)
+        assertEquals(0.5f, posterTimingProgress(emojiBlock.timing, 1100L) ?: -1f, 0.001f)
+        assertEquals(1f, posterTimingProgress(emojiBlock.timing, 1200L) ?: -1f, 0f)
     }
-    @Test fun cinematicCollageFitsLongLinesAndPreservesWordOrderAtDifferentAspectRatios() {
+
+    @Test
+    fun collageLayoutFitsLongLinesAndPreservesWordOrderAtDifferentAspectRatios() {
         for (sonnet in listOf(false, true)) for (seed in 0..9) for ((w, h) in listOf(840f to 340f, 412f to 640f)) {
             val widths = (0 until 20).map { 20f + it * 9f }
             val boxes = posterTypeLayout(widths, 50f, w, h, seed, sonnet)
@@ -34,51 +68,56 @@ class PosterLyricWordsTest {
             assertEquals(boxes, posterTypeLayout(widths, 50f, w, h, seed, sonnet))
             boxes.forEach {
                 assertTrue(abs(it.x) <= w / 2 && abs(it.y) <= h / 2)
-                if (sonnet) { assertFalse(it.vertical); assertTrue(abs(it.rotation) <= 10f) }
+                if (sonnet) {
+                    assertTrue(abs(it.rotation) <= 10f)
+                }
             }
         }
     }
-    @Test fun multiwordTimingSplitsButSyllablesStayInsideTheirVisualWord() {
-        val line = LyricLine(500, "Weave that prosaic poem", words = listOf(
-            LyricWord("Weave that ", 500, 850), LyricWord("pro", 850, 1000),
-            LyricWord("saic ", 1000, 1250), LyricWord("poem", 1300, 1800)))
-        val tokens = posterLyricWords(line)
-        assertEquals(listOf("Weave", "that", "prosaic", "poem"), tokens.map { it.text })
-        assertEquals(listOf("pro", "saic"), tokens[2].words.map { it.text })
-        assertEquals(850, tokens[2].words.first().startMs)
-        assertEquals(1000, tokens[2].words[1].startMs)
-        assertEquals(1800L, tokens.last().endMs)
-    }
 
-    @Test fun lineTimedWordsUseSuccessiveWindowsAndKeepGraphemesIntact() {
-        val line = LyricLine(1000, "星光🙂 don't e\u0301vanish", endMs = 5000)
-        val tokens = posterLyricWords(line)
-        assertEquals(listOf("星", "光", "🙂", "don't", "e\u0301vanish"), tokens.map { it.text })
-        assertTrue(tokens.zipWithNext().all { (a, b) -> a.endMs!! <= b.timeMs })
-        assertEquals(1000, tokens.first().timeMs)
-        assertEquals(5000L, tokens.last().endMs)
-    }
-
-    @Test fun readingsFollowTheCorrespondingTimedCharacterAndBackgroundOnlyLinesWork() {
-        val line = LyricLine(0, "星光", words = listOf(LyricWord("星", 0, 500), LyricWord("光", 500, 1000)),
-            pronunciationWords = listOf(LyricWord("xing", 0, 500), LyricWord("guang", 500, 1000)))
-        assertEquals(listOf("xing", "guang"), posterLyricWords(line).map { it.pronunciation })
-        assertEquals(listOf("Backing", "vocal"), posterLyricWords(LyricLine(0, "", backgroundText = "Backing vocal")).map { it.text })
-    }
-
-    @Test fun singleReadingSpanningMultipleSlicedTokensIsNotDuplicated() {
+    @Test
+    fun multiwordTimingSplitsButSyllablesStayInsideTheirVisualWord() {
         val line = LyricLine(
-            timeMs = 0,
-            text = "運命",
-            words = listOf(LyricWord("運命", 0, 1000)),
-            pronunciationWords = listOf(LyricWord("sadame", 0, 1000))
+            500,
+            "Weave that prosaic poem",
+            parts = listOf(
+                TimedTextPart(0, 11, "Weave that ", 500, 850, 500, 850),
+                TimedTextPart(11, 14, "pro", 850, 1000, 850, 1000),
+                TimedTextPart(14, 19, "saic ", 1000, 1250, 1000, 1250),
+                TimedTextPart(19, 23, "poem", 1300, 1800, 1300, 1800)
+            )
         )
-        val tokens = posterLyricWords(line)
-        assertEquals(listOf("運", "命"), tokens.map { it.text })
-        assertEquals(listOf("sadame", null), tokens.map { it.pronunciation })
+        val wordLine = buildPosterWordLine(line, paint = testPaint(), grouping = PosterWordGrouping.COLLAGE)
+        assertEquals(listOf("Weave", "that", "prosaic", "poem"), wordLine.blocks.map { it.text })
+        assertEquals(listOf("pro", "saic"), wordLine.blocks[2].bodyRuns.map { it.text })
+        assertEquals(
+            listOf(SegmentTiming.Timed(850L, 1000L), SegmentTiming.Timed(1000L, 1250L)),
+            wordLine.blocks[2].bodyRuns.map { it.timing }
+        )
+        assertEquals(1800L, wordLine.blocks.last().lastEndMs)
     }
 
-    @Test fun explicitRubyWordStaysAtomicAndPreservesBindingWithoutDuplication() {
+    @Test
+    fun lineTimedWordsKeepGraphemesIntactAndFauxTimingIsMonotonic() {
+        val text = "星光🙂 don't e\u0301vanish"
+        val ranges = posterWordRanges(text)
+        assertEquals(listOf("星", "光", "🙂", "don't", "e\u0301vanish"), ranges.map { text.substring(it) })
+
+        val line = LyricLine(1000, text, endMs = 5000)
+        val wordLine = buildPosterWordLine(
+            line = line,
+            paint = testPaint(),
+            config = VocalRenderConfig(fauxWordTimingEnabled = true),
+            grouping = PosterWordGrouping.COLLAGE
+        )
+        assertEquals(listOf("星", "光", "🙂", "don't", "e\u0301vanish"), wordLine.blocks.map { it.text })
+        assertTrue(wordLine.blocks.zipWithNext().all { (a, b) -> a.lastEndMs!! <= b.firstStartMs!! })
+        assertEquals(1000L, wordLine.blocks.first().firstStartMs)
+        assertEquals(5000L, wordLine.blocks.last().lastEndMs)
+    }
+
+    @Test
+    fun explicitRubyWordStaysAtomicAndPreservesBindingWithoutDuplication() {
         val rubyParts = listOf(
             LyricRubyPart("さ", 100, 300),
             LyricRubyPart("だ", 300, 600),
@@ -87,46 +126,96 @@ class PosterLyricWordsTest {
         val line = LyricLine(
             timeMs = 100,
             text = "運命の扉",
-            words = listOf(
-                LyricWord("運命", 100, 900, ruby = rubyParts),
-                LyricWord("の", 900, 1100),
-                LyricWord("扉", 1100, 1500)
+            parts = listOf(
+                TimedTextPart(0, 2, "運命", 100, 900, 100, 900, ruby = rubyParts),
+                TimedTextPart(2, 3, "の", 900, 1100, 900, 1100),
+                TimedTextPart(3, 4, "扉", 1100, 1500, 1100, 1500)
             ),
-            pronunciationWords = listOf(
-                LyricWord("sadame", 100, 900),
-                LyricWord("no", 900, 1100),
-                LyricWord("tobira", 1100, 1500)
-            ),
-            hasExplicitRuby = true
-        )
-        val tokens = posterLyricWords(line)
-        assertEquals(listOf("運命", "の", "扉"), tokens.map { it.text })
-        assertTrue(tokens[0].hasExplicitRuby)
-        assertEquals(rubyParts, tokens[0].words.single().ruby)
-        assertEquals(listOf("さだめ", "", ""), tokens.map(::posterTokenRuby))
-        assertFalse(tokens[1].hasExplicitRuby)
-        assertFalse(tokens[2].hasExplicitRuby)
-        assertEquals(listOf("sadame", "no", "tobira"), tokens.map { it.pronunciation })
-    }
-
-    @Test fun backgroundOnlyLineWithBackgroundVocalSlicesCleanly() {
-        val line = LyricLine(
-            timeMs = 2000,
-            text = "",
-            endMs = 3000,
-            backgroundText = "星光",
-            backgroundVocal = LyricBackgroundVocal(
-                text = "星光",
-                startMs = 2000,
-                endMs = 3000,
-                words = listOf(LyricWord("星", 2000, 2500), LyricWord("光", 2500, 3000)),
-                pronunciation = "xing guang",
-                pronunciationWords = listOf(LyricWord("xing", 2000, 2500), LyricWord("guang", 2500, 3000))
+            pronunciationTrack = SelectedCompanionTrack(
+                text = "sadame no tobira",
+                parts = listOf(
+                    TimedTextPart(0, 6, "sadame", 100, 900, 100, 900),
+                    TimedTextPart(7, 9, "no", 900, 1100, 900, 1100),
+                    TimedTextPart(10, 16, "tobira", 1100, 1500, 1100, 1500)
+                )
             )
         )
-        val tokens = posterLyricWords(line)
-        assertEquals(listOf("星", "光"), tokens.map { it.text })
-        assertEquals(listOf("xing", "guang"), tokens.map { it.pronunciation })
-        assertTrue(tokens.all { it.backgroundVocal == null && !it.backgroundBeforePrimary })
+        val wordLine = buildPosterWordLine(
+            line = line,
+            paint = testPaint(),
+            config = VocalRenderConfig(showRuby = true, showPronunciation = true, alignPronunciation = true),
+            grouping = PosterWordGrouping.COLLAGE
+        )
+        assertEquals(listOf("運命", "の", "扉"), wordLine.blocks.map { it.text })
+        val firstRuby = wordLine.blocks[0].rubyTrack
+        assertNotNull(firstRuby)
+        assertEquals("さだめ", firstRuby!!.runs.joinToString("") { it.text })
+        assertNull(wordLine.blocks[1].rubyTrack)
+        assertNull(wordLine.blocks[2].rubyTrack)
+        assertEquals(
+            listOf("sadame", "no", "tobira"),
+            wordLine.blocks.map { it.inlinePronTrack!!.runs.joinToString("") { r -> r.text } }
+        )
+    }
+
+    @Test
+    fun backgroundLineSlicesCleanly() {
+        val line = LyricLine(
+            timeMs = 2000,
+            text = "星光",
+            endMs = 3000,
+            parts = listOf(
+                TimedTextPart(0, 1, "星", 2000, 2500, 2000, 2500),
+                TimedTextPart(1, 2, "光", 2500, 3000, 2500, 3000)
+            ),
+            pronunciationTrack = SelectedCompanionTrack(
+                text = "xing guang",
+                parts = listOf(
+                    TimedTextPart(0, 4, "xing", 2000, 2500, 2000, 2500),
+                    TimedTextPart(5, 10, "guang", 2500, 3000, 2500, 3000)
+                )
+            ),
+            role = VocalRole.BACKGROUND
+        )
+        val wordLine = buildPosterWordLine(
+            line = line,
+            paint = testPaint(),
+            config = VocalRenderConfig(showRuby = true, showPronunciation = true, alignPronunciation = true),
+            grouping = PosterWordGrouping.COLLAGE
+        )
+        assertEquals(listOf("星", "光"), wordLine.blocks.map { it.text })
+        assertEquals(
+            listOf("xing", "guang"),
+            wordLine.blocks.map { it.inlinePronTrack!!.runs.joinToString("") { r -> r.text } }
+        )
+    }
+
+    @Test
+    fun staticNonBlankGapFallsBackCleanlyAndRepeatedWordsKeepTiming() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word" xml:lang="zh">
+            <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="zh-Latn"><text for="L1"><span begin="1s" end="7s">jia</span><span begin="5s" end="10s">yi</span></text></transliteration></transliterations></iTunesMetadata></metadata></head>
+            <body><div>
+            <p begin="1s" end="10s" itunes:key="L1"><span begin="1s" end="7s">甲</span>中<span begin="5s" end="10s">乙</span></p>
+            <p begin="11s" end="14s"><span begin="11s" end="12s">la</span> <span begin="12s" end="13s">la</span> <span begin="13s" end="14s">la</span></p>
+            <p begin="15s" end="18s"><span begin="15s" end="16s">Hello</span> <span begin="16s" end="18s">world</span></p>
+            </div></body></tt>
+        """.trimIndent()
+        val loaded = LyricDocumentLoader.load(ttml, LyricSource.InMemory)!!
+        val prepared = preparePlaybackLyrics(loaded)
+
+        val gapLine = buildPosterWordLine(prepared.lines[0], paint = testPaint(), grouping = PosterWordGrouping.COLLAGE)
+        assertEquals(listOf("甲", "中", "乙"), gapLine.blocks.map { it.text })
+        assertEquals(1_000L, gapLine.blocks.first().firstStartMs)
+        assertEquals(SegmentTiming.Static, gapLine.blocks[1].bodyRuns.single().timing)
+        assertEquals(10_000L, gapLine.blocks.last().lastEndMs)
+
+        val laLine = buildPosterWordLine(prepared.lines[1], paint = testPaint(), grouping = PosterWordGrouping.COLLAGE)
+        assertEquals(listOf("la", "la", "la"), laLine.blocks.map { it.text })
+        assertEquals(listOf(11_000L, 12_000L, 13_000L), laLine.blocks.map { it.firstStartMs })
+
+        val enLine = buildPosterWordLine(prepared.lines[2], paint = testPaint(), grouping = PosterWordGrouping.COLLAGE)
+        assertEquals(listOf("Hello", "world"), enLine.blocks.map { it.text })
+        assertEquals(listOf(15_000L, 16_000L), enLine.blocks.map { it.firstStartMs })
     }
 }

@@ -470,6 +470,16 @@ class SettingsManager(private val context: Context) :
         val KEY_APPLE_MUSIC_LYRICS_SUSTAIN_TAIL_MODE = intPreferencesKey("apple_music_lyrics_sustain_tail_mode")
         val KEY_LYRIC_RAINBOW_ENABLED = booleanPreferencesKey("lyric_rainbow_enabled")
         val KEY_LYRIC_SUSTAIN_MOTION = booleanPreferencesKey("lyric_sustain_motion")
+        val KEY_LYRIC_LINE_END_HOLD_MS = intPreferencesKey("lyric_line_end_hold_ms")
+        const val DEFAULT_LYRIC_LINE_END_HOLD_MS = 800
+        const val LYRIC_LINE_END_HOLD_MIN_MS = 0
+        const val LYRIC_LINE_END_HOLD_MAX_MS = 3_000
+        const val LYRIC_LINE_END_HOLD_STEP_MS = 100
+        const val LYRIC_LINE_END_HOLD_INFINITE_MS = -1
+        fun normalizeLyricLineEndHoldMs(value: Int): Int = when {
+            value < 0 -> LYRIC_LINE_END_HOLD_INFINITE_MS
+            else -> value.coerceIn(LYRIC_LINE_END_HOLD_MIN_MS, LYRIC_LINE_END_HOLD_MAX_MS)
+        }
         val KEY_LYRIC_HDR_HIGHLIGHT_ENABLED = booleanPreferencesKey("lyric_hdr_highlight_enabled")
         /** HDR highlight brightness in tenths of SDR white (15 = 1.5×, 25 = 2.5×). */
         val KEY_LYRIC_HDR_BRIGHTNESS = intPreferencesKey("lyric_hdr_brightness_tenths")
@@ -817,6 +827,9 @@ class SettingsManager(private val context: Context) :
         val KEY_LYRIC_FONT_WEIGHT = intPreferencesKey("lyric_font_weight")
         val KEY_LYRIC_FONT_SCALE = intPreferencesKey("lyric_font_scale")
         val KEY_LYRIC_SECONDARY_FONT_SCALE = intPreferencesKey("lyric_secondary_font_scale")
+        val KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE = intPreferencesKey("lyric_compact_background_text_size")
+        val KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE = intPreferencesKey("lyric_wide_background_text_size")
+        val KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED = booleanPreferencesKey("lyric_pronunciation_word_aligned")
         val KEY_LYRIC_COMPACT_PRIMARY_TEXT_SIZE = intPreferencesKey("lyric_compact_primary_text_size")
         val KEY_LYRIC_COMPACT_SECONDARY_TEXT_SIZE = intPreferencesKey("lyric_compact_secondary_text_size")
         val KEY_LYRIC_WIDE_PRIMARY_TEXT_SIZE = intPreferencesKey("lyric_wide_primary_text_size")
@@ -2043,6 +2056,7 @@ class SettingsManager(private val context: Context) :
             setBoolean(KEY_APPLE_MUSIC_LYRICS_WORD_LIFT)
             setBoolean(KEY_LYRIC_RAINBOW_ENABLED)
             setBoolean(KEY_LYRIC_SUSTAIN_MOTION)
+            setInt(KEY_LYRIC_LINE_END_HOLD_MS)
             setBoolean(KEY_LYRIC_HDR_HIGHLIGHT_ENABLED)
             setInt(KEY_LYRIC_HDR_BRIGHTNESS)
             setBoolean(KEY_PLAYER_PROGRESS_SHOW_QUALITY)
@@ -2059,6 +2073,7 @@ class SettingsManager(private val context: Context) :
             setString(KEY_LYRIC_OPENING_TEMPLATE)
             setBoolean(KEY_LYRIC_OPENING_AS_FALLBACK)
             setBoolean(KEY_LYRIC_SHARE_LONG_PRESS_ENABLED)
+            setBoolean(KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED)
             setBoolean(KEY_LYRIC_PRONUNCIATION_BELOW)
             setBoolean(KEY_LYRIC_FONT_ITALIC)
             setBoolean(KEY_LYRIC_FONT_APPLY_TO_PAGE)
@@ -2305,6 +2320,8 @@ class SettingsManager(private val context: Context) :
             setInt(KEY_LYRIC_FONT_WEIGHT)
             setInt(KEY_LYRIC_FONT_SCALE)
             setInt(KEY_LYRIC_SECONDARY_FONT_SCALE)
+            setInt(KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE)
+            setInt(KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE)
             setInt(KEY_LYRIC_COMPACT_PRIMARY_TEXT_SIZE)
             setInt(KEY_LYRIC_COMPACT_SECONDARY_TEXT_SIZE)
             setInt(KEY_LYRIC_WIDE_PRIMARY_TEXT_SIZE)

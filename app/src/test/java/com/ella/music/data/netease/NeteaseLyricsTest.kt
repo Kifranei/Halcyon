@@ -1,8 +1,10 @@
 package com.ella.music.data.netease
 
+import com.ella.music.data.lyrics.display.projectDocumentToLines
+
 import com.ella.music.data.lyrics.LyricDocumentLoader
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
-import com.ella.music.data.lyrics.display.projectDocumentToLines
+import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.LyricSource
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -27,8 +29,8 @@ class NeteaseLyricsTest {
         val line = loadProjected(yrc).single()
         assertEquals("Hello world", line.text)
         assertEquals(12000L, line.timeMs)
-        assertEquals(12800L, line.words[1].startMs)
-        assertEquals(14400L, line.words[1].endMs)
+        assertEquals(12800L, line.parts[1].startMs)
+        assertEquals(14400L, line.parts[1].endMs)
     }
 
     @Test fun responsePrefersYrcAndItsAlignedCompanions() {
@@ -38,7 +40,7 @@ class NeteaseLyricsTest {
             .put("yromalrc", JSONObject().put("lyric", "[00:12.00]hello world"))
         val payload = parseNeteaseLyricsResponse(root)
         val line = loadProjected(payload.original, payload.translation, payload.pronunciation).single()
-        assertEquals(2, line.words.size)
+        assertEquals(2, line.parts.size)
         assertEquals("你好世界", line.translation)
         assertEquals("hello world", line.pronunciation)
     }
@@ -53,7 +55,7 @@ class NeteaseLyricsTest {
         assertEquals("原文", line.text)
         assertEquals("translation", line.translation)
         assertEquals("romanization", line.pronunciation)
-        assertTrue(line.words.isEmpty())
+        assertFalse(line.hasAuthoredBodyTiming)
     }
 
     @Test fun distantCompanionsAreNotAttachedToAnUnrelatedLine() {

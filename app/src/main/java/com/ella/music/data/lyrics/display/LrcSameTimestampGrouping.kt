@@ -1,6 +1,7 @@
 package com.ella.music.data.lyrics.display
 
 import com.ella.music.data.model.LyricLine
+import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.earliestStartMs
 import com.ella.music.data.parser.cleanLyricText
 import com.ella.music.data.parser.excludesPronunciationInference
@@ -18,26 +19,26 @@ internal data class ProjectedLrcEntry(
  * Display-only same-millisecond companion grouping for single-file LRC / ELRC
  * documents without explicit companion roles.
  *
- * Groups entries sharing the exact same raw timestamp into primary + pronunciation + translation
- * while preserving independent duet lines, multiple word-timed lead lines, and standalone
- * background entries. Never mutates or writes back to any document.
+ * Groups primary entries sharing the exact same raw timestamp into primary + pronunciation +
+ * translation, carrying selected [SelectedCompanionTrack]s and their [TimedTextPart]s directly.
+ * Preserves independent duet lines, multiple word-timed lead lines, and background vocals.
  */
 internal fun groupSameTimestampLrcEntries(entries: List<ProjectedLrcEntry>): List<LyricLine> {
     if (entries.isEmpty()) return emptyList()
 
-    val standaloneBackgrounds = mutableListOf<LyricLine>()
+    val backgroundLines = mutableListOf<LyricLine>()
     val mainEntries = mutableListOf<ProjectedLrcEntry>()
     entries.forEach { entry ->
-        if (entry.line.text.isBlank() && !entry.line.backgroundText.isNullOrBlank()) {
-            standaloneBackgrounds += entry.line
+        if (entry.line.isBackground) {
+            backgroundLines += entry.line
         } else {
             mainEntries += entry
         }
     }
 
     val mergedMain = mainEntries
-        .sortedBy { it.line.timeMs }
-        .groupBy { it.line.timeMs }
+        .sortedBy { it.line.sourceStartMs ?: it.line.timeMs }
+        .groupBy { it.line.sourceStartMs ?: it.line.timeMs }
         .values
         .flatMap { group ->
             if (group.size == 1) return@flatMap listOf(group.first().line)
@@ -57,7 +58,7 @@ internal fun groupSameTimestampLrcEntries(entries: List<ProjectedLrcEntry>): Lis
             val primaryText = primary.text.cleanLyricText()
 
             val remaining = group.filter { it !== primaryEntry }
-            val pronunciationEntry = if (primaryText.hasCjk() && primary.pronunciation == null) {
+            val pronunciationEntry = if (primaryText.hasCjk() && primary.pronunciationTrack == null) {
                 remaining.firstOrNull { it.line.text.isKanaPronunciationLine() }
                     ?: if (group.size == 2) {
                         remaining.firstOrNull { it.line.text.isLikelyWholeLinePronunciation() }
@@ -68,58 +69,96 @@ internal fun groupSameTimestampLrcEntries(entries: List<ProjectedLrcEntry>): Lis
                 null
             }
 
-            val translationCandidates = remaining
-                .asSequence()
+            val translationEntries = remaining
                 .filter { it !== pronunciationEntry }
-                .map { it.line.text.cleanLyricText() }
-                .filter { it.isUsefulMainText() && it != primaryText }
-                .toList()
-            val preferredTranslation = translationCandidates
-                .firstOrNull { primaryText.hasCjk() && it.hasCjk() }
-                ?: translationCandidates.firstOrNull()
-            val translation = (listOfNotNull(preferredTranslation) + translationCandidates)
-                .distinct()
-                .joinToString("\n")
-                .takeIf { it.isNotBlank() }
+                .mapNotNull { candidate ->
+                    val cleaned = candidate.line.text.cleanLyricText()
+                    if (cleaned.isUsefulMainText() && cleaned != primaryText) candidate to cleaned else null
+                }
 
-            val bgCandidate = remaining.firstOrNull { !it.line.backgroundText.isNullOrBlank() }?.line
-            val chosenBg = if (!primary.backgroundText.isNullOrBlank()) primary else bgCandidate
+            val orderedTranslationEntries = buildList {
+                val preferred = translationEntries.firstOrNull { primaryText.hasCjk() && it.second.hasCjk() }
+                    ?: translationEntries.firstOrNull()
+                if (preferred != null) add(preferred)
+                translationEntries.forEach { pair ->
+                    if (none { it.second == pair.second }) add(pair)
+                }
+            }
+
+            val mergedPronunciation = primary.pronunciationTrack ?: pronunciationEntry?.let { entry ->
+                val pronText = entry.line.text.cleanLyricText()
+                val pronParts = if (entry.line.hasAuthoredBodyTiming && entry.line.parts.isNotEmpty()) {
+                    entry.line.parts
+                } else {
+                    emptyList()
+                }
+                SelectedCompanionTrack(
+                    text = pronText,
+                    language = null,
+                    parts = pronParts
+                )
+            }
+
+            val mergedTranslation = mergeCompanionTracks(
+                existing = primary.translationTrack,
+                additions = orderedTranslationEntries.map { (entry, cleaned) ->
+                    SelectedCompanionTrack(
+                        text = cleaned,
+                        language = null,
+                        parts = if (entry.line.hasAuthoredBodyTiming && entry.line.parts.isNotEmpty()) {
+                            entry.line.parts
+                        } else {
+                            emptyList()
+                        }
+                    )
+                }
+            )
+
+            val explicitGroupEnd = group.mapNotNull { it.line.sourceEndMs }.maxOrNull()
+            val bestEnd = listOfNotNull(
+                explicitGroupEnd,
+                primary.endMs.takeUnless { primary.inferredEnd },
+                group.mapNotNull { it.line.endMs.takeUnless { _ -> it.line.inferredEnd } }.maxOrNull()
+            ).maxOrNull()
+
             listOf(
                 primary.copy(
-                    translation = primary.translation.mergeLyricCompanionText(translation),
-                    pronunciation = primary.pronunciation ?: pronunciationEntry?.line?.text?.cleanLyricText(),
-                    pronunciationWords = if (primary.pronunciation != null) {
-                        primary.pronunciationWords
-                    } else {
-                        pronunciationEntry?.line?.words.orEmpty()
-                    },
-                    backgroundText = chosenBg?.backgroundText,
-                    backgroundWords = chosenBg?.backgroundWords.orEmpty(),
-                    backgroundStartMs = chosenBg?.let {
-                        it.backgroundStartMs
-                            ?: it.backgroundWords.firstOrNull()?.startMs
-                            ?: it.words.firstOrNull()?.startMs
-                            ?: it.timeMs
-                    },
-                    backgroundEndMs = chosenBg?.let {
-                        it.backgroundEndMs
-                            ?: it.backgroundWords.lastOrNull()?.endMs
-                            ?: it.words.lastOrNull()?.endMs
-                            ?: it.endMs
-                    },
-                    backgroundTranslation = chosenBg?.backgroundTranslation,
-                    backgroundBeforePrimary = chosenBg?.backgroundBeforePrimary ?: false,
-                    backgroundVocal = chosenBg?.backgroundVocal,
-                    endMs = listOfNotNull(
-                        primary.endMs,
-                        bgCandidate?.endMs,
-                        group.mapNotNull { it.line.endMs }.maxOrNull()
-                    ).maxOrNull()
+                    translationTrack = mergedTranslation,
+                    pronunciationTrack = mergedPronunciation,
+                    sourceEndMs = explicitGroupEnd ?: primary.sourceEndMs,
+                    endMs = bestEnd ?: primary.endMs,
+                    inferredEnd = (explicitGroupEnd ?: primary.sourceEndMs) == null
                 )
             )
         }
 
-    return (mergedMain + standaloneBackgrounds).sortedBy { it.earliestStartMs() }
+    return (mergedMain + backgroundLines).sortedWith(
+        compareBy<LyricLine> { it.earliestStartMs() }
+            .thenBy { if (it.isBackground) 1 else 0 }
+            .thenBy { it.paragraphIndex }
+            .thenBy { it.vocalIndex }
+    )
+}
+
+private fun mergeCompanionTracks(
+    existing: SelectedCompanionTrack?,
+    additions: List<SelectedCompanionTrack>
+): SelectedCompanionTrack? {
+    val all = buildList {
+        if (existing != null && existing.text.isNotBlank()) add(existing)
+        additions.forEach { track ->
+            if (track.text.isNotBlank() && none { it.text == track.text }) {
+                add(track)
+            }
+        }
+    }
+    if (all.isEmpty()) return null
+    if (all.size == 1) return all.single()
+    return SelectedCompanionTrack(
+        text = all.joinToString("\n") { it.text },
+        language = all.firstOrNull { !it.language.isNullOrBlank() }?.language,
+        parts = emptyList()
+    )
 }
 
 private fun List<ProjectedLrcEntry>.shouldKeepIndependentDuetLines(): Boolean =
@@ -128,12 +167,6 @@ private fun List<ProjectedLrcEntry>.shouldKeepIndependentDuetLines(): Boolean =
             ?.trim()
             ?.takeIf { it.isNotBlank() && entry.line.text.isUsefulMainText() }
     }.distinct().size >= 2
-
-private fun String?.mergeLyricCompanionText(text: String?): String? =
-    listOfNotNull(this?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() })
-        .distinct()
-        .joinToString("\n")
-        .takeIf { it.isNotBlank() }
 
 private fun String.isUsefulMainText(): Boolean = isNotBlank() && !isMusicSymbolOnly()
 

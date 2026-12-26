@@ -6,11 +6,8 @@ internal data class BackingVocalSpan(val lineIndex: Int, val startMs: Long, val 
 
 internal fun backingVocalSpans(lyrics: List<LyricLine>): List<BackingVocalSpan> =
     lyrics.mapIndexedNotNull { index, line ->
-        if (line.backgroundText.isNullOrBlank()) return@mapIndexedNotNull null
-        val start = line.backgroundStartMs ?: line.backgroundWords.minOfOrNull { it.startMs } ?: line.timeMs
-        val end = listOfNotNull(line.backgroundEndMs, line.backgroundWords.maxOfOrNull { it.endMs }).maxOrNull()
-            ?: line.endMs ?: return@mapIndexedNotNull null
-        BackingVocalSpan(index, start, end.coerceAtLeast(start + 1L))
+        if (!line.isBackground || !line.hasTiming || line.text.isBlank()) return@mapIndexedNotNull null
+        BackingVocalSpan(index, line.timeMs, line.endMs.coerceAtLeast(line.timeMs + 1L))
     }
 
 /** Keep an ongoing backing vocal in the focus region while later lead vocals start. */

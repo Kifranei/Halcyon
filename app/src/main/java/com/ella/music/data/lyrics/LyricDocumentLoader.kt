@@ -1,5 +1,7 @@
 package com.ella.music.data.lyrics
 
+import com.ella.music.data.lyrics.document.expandedTimingBounds
+
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.projectDocumentToLines
 import com.ella.music.data.lyrics.document.DocumentLine
@@ -69,9 +71,9 @@ internal object LyricDocumentLoader {
         } ?: return null
 
         return if (unwrapped.strippedHtmlWrapper) {
-            loaded.copy(findings = loaded.findings + htmlWrapperStrippedFinding())
+            loaded.copy(document = loaded.document.expandedTimingBounds(), findings = loaded.findings + htmlWrapperStrippedFinding())
         } else {
-            loaded
+            loaded.copy(document = loaded.document.expandedTimingBounds())
         }
     }
 

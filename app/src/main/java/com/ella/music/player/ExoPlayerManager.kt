@@ -161,7 +161,6 @@ class ExoPlayerManager(private val context: Context) {
     private var deferredCurrentItemMetadataMediaId: String? = null
     private var currentSongRefreshJob: Job? = null
     private var deferredSeekStateSaveJob: Job? = null
-    private var deferredSeekCommandJob: Job? = null
     private var pendingSeekTargetMs: Long? = null
     // MediaController commands are asynchronous.  Keep the latest user transport intent for a
     // short acknowledgement window so an old isPlaying/playWhenReady callback (or a snapshot
@@ -1428,11 +1427,28 @@ class ExoPlayerManager(private val context: Context) {
         requestTransportState(target = !currentIntent, controller = controller)
     }
 
+    private var lastLyricClockDiagnosticAt = 0L
+    fun lyricPositionMs(): Long {
+        val display = PlaybackClockSource.position() ?: _currentPosition.value
+        if (com.ella.music.BuildConfig.DEBUG) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastLyricClockDiagnosticAt >= 250) {
+                lastLyricClockDiagnosticAt = now
+                val clock = PlaybackClockSource.snapshot
+                Log.d("LyricClock", "controller=${mediaController?.currentPosition} service=${clock?.positionMs} " +
+                    "instance=${clock?.instance} segment=${clock?.segment} request=${clock?.seekRequestId} " +
+                    "extrap=${clock?.canExtrapolate} direct=${clock?.directFollow} " +
+                    "display=$display sinkAge=${clock?.sinkAgeMs} retries=${clock?.pairingRetries} readMs=${clock?.readDurationMs}")
+            }
+        }
+        return display
+    }
+
     /**
-     * Keep the optimistic seek position until the coalesced command reaches the controller.
-     * Must be called on the main
-     * thread (the controller's looper). The [currentPosition] StateFlow is only sampled
-     * periodically, so remote readers (MCP) get a stale value mid-track without this.
+     * Keep the optimistic seek position until the seek command reaches the controller.
+     * Must be called on the main thread (the controller's looper). The [currentPosition]
+     * StateFlow is only sampled periodically, so remote readers get a stale value mid-track
+     * without this.
      */
     fun livePositionMs(): Long =
         pendingSeekTargetMs ?: mediaController?.currentPosition?.coerceAtLeast(0) ?: _currentPosition.value
@@ -3168,25 +3184,40 @@ class ExoPlayerManager(private val context: Context) {
      */
     private fun enqueueSeekCommand(target: Long) {
         pendingSeekTargetMs = target
-        deferredSeekCommandJob?.cancel()
-        deferredSeekCommandJob = commandScope.launch {
-            delay(SEEK_COMMAND_COALESCE_MS)
-            flushPendingSeekCommand()
-        }
+        flushPendingSeekCommand()
     }
 
     /** Sends only the newest target from a rapid seek burst before a pause/track switch. */
     private fun flushPendingSeekCommand() {
         val target = pendingSeekTargetMs ?: return
         pendingSeekTargetMs = null
-        deferredSeekCommandJob = null
-        mediaController?.takeIf { it.isConnected }?.seekTo(target)
+        val controller = mediaController?.takeIf { it.isConnected } ?: return
+        val preview = PlaybackClockSource.beginSeekPreview(target)
+        if (preview != null && controller.isSessionCommandAvailable(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY))) {
+            val future = controller.sendCustomCommand(SessionCommand(APP_SEEK_COMMAND, Bundle.EMPTY), Bundle().apply {
+                putLong("instance", preview.instance)
+                putLong("request", preview.requestId)
+                putLong("position", target)
+            })
+            future.addListener({
+                val succeeded = runCatching {
+                    !future.isCancelled && future.get().resultCode == androidx.media3.session.SessionResult.RESULT_SUCCESS
+                }.getOrDefault(false)
+                if (!succeeded) {
+                    PlaybackClockSource.cancelSeekPreview(preview.instance, preview.requestId)
+                }
+            }, androidx.core.content.ContextCompat.getMainExecutor(context))
+        } else {
+            if (preview != null) {
+                PlaybackClockSource.cancelSeekPreview(preview.instance, preview.requestId)
+            }
+            controller.seekTo(target)
+        }
     }
 
     private fun cancelPendingSeekCommand() {
+        PlaybackClockSource.cancelRequest()
         pendingSeekTargetMs = null
-        deferredSeekCommandJob?.cancel()
-        deferredSeekCommandJob = null
     }
 
     private fun scheduleSeekStateSave(targetPositionMs: Long) {
@@ -3345,8 +3376,6 @@ class ExoPlayerManager(private val context: Context) {
         // Guard so a seek never lands on the last frame and trips end-of-stream auto-advance.
         const val SEEK_END_GUARD_MS = 600L
         const val SEEK_STATE_SAVE_DEBOUNCE_MS = 220L
-        // Collapse rapid lyric-page taps before they reach the MediaController command queue.
-        const val SEEK_COMMAND_COALESCE_MS = 48L
         const val MOVE_MEDIA_ITEM_RESTORE_LIMIT = 240
         const val REORDER_TIMELINE_QUIET_MAX_MS = 800L
         const val RESUME_POSITION_MIN_MS = 5_000L

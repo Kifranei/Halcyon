@@ -2,6 +2,16 @@ package com.ella.music.player
 
 import android.app.ActivityManager
 import android.app.PendingIntent
+import com.ella.music.viewmodel.lyricIdentityKey
+import com.ella.music.viewmodel.LyricBlacklistRule
+import com.ella.music.data.lyrics.display.preparePlaybackLyrics
+import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.collectLatest
 import android.os.SystemClock
 import android.content.Intent
 import android.media.audiofx.AudioEffect
@@ -39,7 +49,6 @@ import com.ella.music.data.PlaylistStore
 import com.ella.music.data.decodeNeteaseKey
 import com.ella.music.data.model.Song
 import com.ella.music.data.model.LyricLine
-import com.ella.music.data.model.backgroundVocalEndMs
 import com.ella.music.data.model.primaryEndMs
 import com.ella.music.data.model.primaryVocalEndMs
 import com.ella.music.data.neteaseShareSongUrl
@@ -56,11 +65,14 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
 import com.ella.music.oem.HonorHdAudioSupport
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -95,10 +107,9 @@ internal fun neteasePlaybackReloadConfig(
 internal fun outroTransitionHints(lyrics: List<LyricLine>, durationMs: Long, fadeMs: Long): TransitionHints {
     var start = (durationMs - fadeMs).coerceAtLeast(0L)
     lyrics.forEachIndexed { index, line ->
-        if (line.isOpeningMetadata) return@forEachIndexed
-        val next = lyrics.getOrNull(index + 1)
-        if (line.text.isNotBlank()) start = maxOf(start, line.primaryVocalEndMs(nextLine = next))
-        line.backgroundVocalEndMs(nextLine = next)?.let { start = maxOf(start, it) }
+        if (line.isOpeningMetadata || !line.hasTiming) return@forEachIndexed
+        val lineEnd = line.primaryEndMs(nextLine = lyrics.getOrNull(index + 1))
+        if (line.text.isNotBlank()) start = maxOf(start, lineEnd)
     }
     return if (durationMs - start < CrossfadeTransitionMath.MIN_SMART_FADE_MS) {
         TransitionHints(keepSeamless = true)
@@ -170,6 +181,7 @@ class PlaybackService : MediaLibraryService() {
 
     private var mediaSession: MediaLibrarySession? = null
     private var legacyArtworkPublishSequence = 0L
+    private var lyricClock: ServicePlaybackClock? = null
     private var sessionPresentationPlayer: SessionPresentationPlayer? = null
     private var crossfadePlaybackCoordinator: CrossfadePlaybackCoordinator? = null
     private var crossfadePresentationSettlementJob: kotlinx.coroutines.Job? = null
@@ -216,6 +228,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     @OptIn(UnstableApi::class)
+    @kotlin.OptIn(ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
@@ -473,6 +486,8 @@ class PlaybackService : MediaLibraryService() {
         player.repeatMode = Player.REPEAT_MODE_ALL
         // Pre-buffer the next queue item so skipToNext is decode-ready instead of a cold open.
         player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(/* targetPreloadDurationUs= */ 5_000_000L))
+        val clockProbes = java.util.WeakHashMap<ExoPlayer, AudioClockProbe>()
+        clockProbes[player] = renderersFactory.clockProbe
         val localPlayer = SwitchableLocalPlayer(player)
         val mediaServer = LocalCastMediaServer(this)
         val sessionPlayer: Player = runCatching {
@@ -491,6 +506,53 @@ class PlaybackService : MediaLibraryService() {
             mediaServer.release()
             AppLogStore.warn(this, TAG, "Chromecast unavailable; using local player: ${error.message}")
             localPlayer
+        }
+        fun audibleLyricPlayer(): Player = if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE)
+            sessionPlayer else crossfadePlaybackCoordinator?.lyricPlayer ?: localPlayer.activePlayer
+        lyricClock = ServicePlaybackClock(
+            sessionPlayer,
+            probe = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) null else clockProbes[audibleLyricPlayer()] },
+            outputIdentity = { if (sessionPlayer.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) sessionPlayer else audibleLyricPlayer() },
+            currentPlayer = ::audibleLyricPlayer
+        )
+        serviceScope.launch {
+            collectServicePlaybackLyrics(
+                instanceAndSong = PlaybackClockSource.snapshots
+                    .map { it?.instance to lyricClock?.currentMediaItem()?.toSongFromMediaItemExtras() }
+                    .distinctUntilChanged { a, b ->
+                        a.first == b.first && a.second?.lyricIdentityKey() == b.second?.lyricIdentityKey()
+                    },
+                sourceMode = settingsManager.lyricSourceMode,
+                sourcePriority = settingsManager.lyricSourcePriority,
+                ignoreHeaderTags = settingsManager.ignoreLyricHeaderTags,
+                selection = PlaybackLyricStore.selection,
+                reloadTrigger = PlaybackLyricStore.reloadTrigger,
+                displayOptions = combine(
+                    settingsManager.lyricOffsetOverrides,
+                    settingsManager.lyricLineBlacklist,
+                    settingsManager.hideLyricExtraInfo,
+                    settingsManager.lyricOpeningTemplate,
+                    settingsManager.lyricOpeningAsFallback,
+                    settingsManager.lyricLineEndHoldMs
+                ) { values ->
+                    @Suppress("UNCHECKED_CAST")
+                    ServiceLyricDisplayInputs(
+                        offsets = values[0] as Map<String, Long>,
+                        blacklist = values[1] as List<String>,
+                        hideExtra = values[2] as Boolean,
+                        openingTemplate = values[3] as String,
+                        openingAsFallback = values[4] as Boolean,
+                        lineEndHoldMs = values[5] as Int
+                    )
+                }.distinctUntilChanged(),
+                readyDurationMs = PlaybackClockSource.snapshots
+                    .map { snap -> snap?.durationMs?.takeIf { it > 0L && it < Long.MAX_VALUE } }
+                    .distinctUntilChanged(),
+                getAvailability = { song -> musicRepository.getLyricFormatAvailability(song) },
+                loadByFormat = { song, preferTtml -> musicRepository.reloadLoadedLyricsByFormat(song, preferTtml) },
+                reloadLyrics = { song, mode -> musicRepository.reloadLoadedLyrics(song, mode) },
+                getLyrics = { song, mode -> musicRepository.getLoadedLyrics(song, mode) }
+            )
         }
         serviceScope.launch {
             settingsManager.openPlayerFromNotification.collect { enabled ->
@@ -529,6 +591,7 @@ class PlaybackService : MediaLibraryService() {
             onPrimaryPromoted = { promotedPlayer ->
                 val promotedMediaId = promotedPlayer.currentMediaItem?.mediaId
                 localPlayer.promote(promotedPlayer)
+                lyricClock?.publish()
                 PlaybackAudioSession.update(promotedPlayer.audioSessionId)
                 audioEffectController.bind(promotedPlayer.audioSessionId)
                 crossfadePresentationSettlementJob?.cancel()
@@ -573,6 +636,7 @@ class PlaybackService : MediaLibraryService() {
                 }
             },
             onIncomingAudible = { targetIndex, positionMs, playbackSpeed ->
+                lyricClock?.publish()
                 sessionPresentationPlayer?.presentCrossfadeTarget(
                     targetIndex = targetIndex,
                     positionMs = positionMs,
@@ -580,11 +644,13 @@ class PlaybackService : MediaLibraryService() {
                 )
             },
             onIncomingFinished = {
+                lyricClock?.publish()
                 crossfadePresentationSettlementJob?.cancel()
                 crossfadePresentationSettlementJob = null
                 sessionPresentationPlayer?.clearCrossfadePresentation()
             },
             scope = serviceScope,
+            onClockPlayerCreated = { decoder, probe -> clockProbes[decoder] = probe },
             onPlayerCreated = { decoder, gain ->
                 bindPlayerReplayGain(decoder, gain, settingsManager, musicRepository, serviceScope)
                 bindPlayerSongVolume(decoder, gain, settingsManager, serviceScope)
@@ -996,10 +1062,11 @@ class PlaybackService : MediaLibraryService() {
         val lyrics = runCatching {
             com.ella.music.data.lyrics.display.preparePlaybackLyrics(
                 loaded = musicRepository.getLoadedLyrics(sourceSong),
-                song = sourceSong
+                song = sourceSong,
+                songDurationMs = sourceDurationMs
             ).lines
         }.getOrNull()
-            ?.filter { (it.text.isNotBlank() || !it.backgroundText.isNullOrBlank()) && !it.isOpeningMetadata }
+            ?.filter { it.text.isNotBlank() && !it.isOpeningMetadata }
             ?.takeIf { it.isNotEmpty() }
             ?: return null
         if (keepOutro) return outroTransitionHints(lyrics, sourceDurationMs, fadeMs)
@@ -1072,6 +1139,12 @@ class PlaybackService : MediaLibraryService() {
         if ((player?.mediaItemCount ?: 0) > 0) publishExternalPlaybackSnapshot(player)
     }
 
+    internal fun onExternalSeek() { lyricClock?.externalSeek() }
+
+    internal fun seekFromApp(caller: Int, args: Bundle): Boolean = lyricClock?.seek(
+        caller, args.getLong("instance"), args.getLong("request"), args.getLong("position")
+    ) == true
+
     override fun onDestroy() {
         if (activeInstance === this) {
             activeInstance = null
@@ -1092,6 +1165,9 @@ class PlaybackService : MediaLibraryService() {
         crossfadePresentationSettlementJob = null
         originOsMediaIslandController?.close()
         originOsMediaIslandController = null
+        lyricClock?.release()
+        PlaybackLyricStore.begin(-1, null)
+        lyricClock = null
         crossfadePlaybackCoordinator?.release()
         crossfadePlaybackCoordinator = null
         mediaSession?.run {
@@ -1315,9 +1391,6 @@ class PlaybackService : MediaLibraryService() {
                     } else {
                         settingsManager.setDesktopLyricEnabled(nextEnabled)
                         desktopLyricBridge.setEnabled(nextEnabled)
-                        if (nextEnabled) {
-                            PlaybackTickerState.current()?.text?.let(desktopLyricBridge::sendLyric)
-                        }
                     }
                     updateMediaButtonPreferences()
                     notificationProvider.refresh()
@@ -1744,4 +1817,185 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+}
+
+internal data class ServiceLyricLoadInputs(
+    val instance: Long?,
+    val song: Song?,
+    val songKey: String?,
+    val sourceMode: Int,
+    val sourcePriority: String,
+    val ignoreHeaderTags: Boolean,
+    val formatOverride: Boolean?,
+    val reloadTrigger: Pair<String?, Long>
+)
+
+private data class ServiceLoadedLyricBatch(
+    val instance: Long,
+    val song: Song,
+    val songKey: String,
+    val loaded: com.ella.music.data.lyrics.document.LoadedLyrics?,
+    val availability: MusicRepository.LyricFormatAvailability,
+    val preferTtml: Boolean?,
+    val ignoreHeaderTags: Boolean,
+    val initialVersion: Long
+)
+
+internal data class ServiceLyricDisplayInputs(
+    val offsets: Map<String, Long>,
+    val blacklist: List<String>,
+    val hideExtra: Boolean,
+    val openingTemplate: String,
+    val openingAsFallback: Boolean,
+    val lineEndHoldMs: Int = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
+)
+
+/**
+ * Two-stage service lyric pipeline:
+ * Stage 1 (IO) reloads candidate selection whenever song, sourceMode, sourcePriority,
+ * ignoreHeaderTags, active song's format override, or explicit reload trigger changes.
+ * Stage 2 (Projection) re-projects without re-reading sources when offsets, blacklist,
+ * extra-info hiding, opening template, or duration changes.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal suspend fun collectServicePlaybackLyrics(
+    instanceAndSong: Flow<Pair<Long?, Song?>>,
+    sourceMode: Flow<Int>,
+    sourcePriority: Flow<String>,
+    ignoreHeaderTags: Flow<Boolean>,
+    selection: Flow<LyricSelectionState>,
+    reloadTrigger: Flow<Pair<String?, Long>>,
+    displayOptions: Flow<ServiceLyricDisplayInputs>,
+    readyDurationMs: Flow<Long?>,
+    getAvailability: suspend (Song) -> MusicRepository.LyricFormatAvailability,
+    loadByFormat: suspend (Song, Boolean) -> com.ella.music.data.lyrics.document.LoadedLyrics?,
+    reloadLyrics: suspend (Song, Int) -> com.ella.music.data.lyrics.document.LoadedLyrics?,
+    getLyrics: suspend (Song, Int) -> com.ella.music.data.lyrics.document.LoadedLyrics?,
+    onPendingSourceModeSettled: (Int) -> Unit = { PlaybackLyricStore.clearPendingSourceMode(it) },
+    currentInstance: () -> Long? = { PlaybackClockSource.snapshot?.instance },
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
+) {
+    val baseOptions = combine(
+        instanceAndSong,
+        sourceMode.distinctUntilChanged(),
+        sourcePriority.distinctUntilChanged(),
+        ignoreHeaderTags.distinctUntilChanged(),
+        selection,
+        reloadTrigger
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val instancePair = values[0] as Pair<Long?, Song?>
+        val song = instancePair.second
+        val key = song?.lyricIdentityKey()
+        val persistedMode = values[1] as Int
+        val currentSelection = values[4] as LyricSelectionState
+        val pendingMode = currentSelection.pendingSourceMode
+        if (pendingMode != null && persistedMode == pendingMode) {
+            onPendingSourceModeSettled(pendingMode)
+        }
+        val effectiveMode = pendingMode ?: persistedMode
+        @Suppress("UNCHECKED_CAST")
+        val reload = values[5] as Pair<String?, Long>
+        ServiceLyricLoadInputs(
+            instance = instancePair.first,
+            song = song,
+            songKey = key,
+            sourceMode = effectiveMode,
+            sourcePriority = values[2] as String,
+            ignoreHeaderTags = values[3] as Boolean,
+            formatOverride = key?.let { currentSelection.formatOverrides[it] },
+            reloadTrigger = reload
+        )
+    }.distinctUntilChanged { a, b ->
+        a.instance == b.instance &&
+            a.songKey == b.songKey &&
+            a.sourceMode == b.sourceMode &&
+            a.sourcePriority == b.sourcePriority &&
+            a.ignoreHeaderTags == b.ignoreHeaderTags &&
+            a.formatOverride == b.formatOverride &&
+            a.reloadTrigger == b.reloadTrigger
+    }
+
+    var lastHandledReloadSeq = 0L
+    baseOptions.flatMapLatest { load ->
+        val instance = load.instance
+        val song = load.song
+        val key = load.songKey
+        val loadVersion = PlaybackLyricStore.begin(instance ?: 0L, key, loading = instance != null && key != null)
+        if (instance == null || song == null || key == null) {
+            emptyFlow()
+        } else {
+            flow {
+                val reloadForThisSong = load.reloadTrigger.first == key &&
+                    load.reloadTrigger.second > lastHandledReloadSeq
+                if (reloadForThisSong) {
+                    lastHandledReloadSeq = load.reloadTrigger.second
+                }
+                val availability = withContext(ioDispatcher) {
+                    getAvailability(song)
+                }
+                val preferTtml = load.formatOverride?.takeIf { availability.hasBoth }
+                val loaded = withContext(ioDispatcher) {
+                    when {
+                        preferTtml != null -> loadByFormat(song, preferTtml)
+                        reloadForThisSong -> reloadLyrics(song, load.sourceMode)
+                        else -> getLyrics(song, load.sourceMode)
+                    }
+                }
+                emit(
+                    ServiceLoadedLyricBatch(
+                        instance = instance,
+                        song = song,
+                        songKey = key,
+                        loaded = loaded,
+                        availability = availability,
+                        preferTtml = preferTtml,
+                        ignoreHeaderTags = load.ignoreHeaderTags,
+                        initialVersion = loadVersion
+                    )
+                )
+            }.flatMapLatest { batch ->
+                combine(displayOptions, readyDurationMs) { display, duration ->
+                    display to duration
+                }.distinctUntilChanged().map { (display, duration) ->
+                    Triple(batch, display, duration)
+                }
+            }
+        }
+    }.collectLatest { (batch, display, readyDurationMs) ->
+        val expectedVersion = if (PlaybackLyricStore.state.value.loading &&
+            PlaybackLyricStore.state.value.version == batch.initialVersion
+        ) {
+            batch.initialVersion
+        } else {
+            PlaybackLyricStore.begin(batch.instance, batch.songKey, loading = false)
+        }
+        val effectiveDurationMs = readyDurationMs ?: batch.song.duration.takeIf { it > 0L }
+        val prepared = withContext(defaultDispatcher) {
+            preparePlaybackLyrics(
+                loaded = batch.loaded,
+                song = batch.song,
+                userOffsetMs = display.offsets[batch.songKey] ?: 0L,
+                blacklistRules = display.blacklist.map(::LyricBlacklistRule),
+                hideExtraInfo = display.hideExtra,
+                openingTemplate = display.openingTemplate,
+                openingAsFallback = display.openingAsFallback,
+                preferences = PlaybackDisplayPreferences(ignoreHeaderTags = batch.ignoreHeaderTags),
+                songDurationMs = effectiveDurationMs,
+                lineEndHoldMs = display.lineEndHoldMs
+            )
+        }
+        if (currentInstance() == batch.instance) {
+            PlaybackLyricStore.publish(
+                instance = batch.instance,
+                songKey = batch.songKey,
+                prepared = prepared,
+                expectedVersion = expectedVersion,
+                loaded = batch.loaded,
+                formatAvailability = batch.availability,
+                preferTtml = batch.preferTtml
+            )
+        }
+    }
 }

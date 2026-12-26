@@ -675,7 +675,7 @@
     <string name="settings_status_position_right">右側</string>
     <string name="settings_status_secondary_off">關閉</string>
     <string name="settings_status_secondary_translation">翻譯</string>
-    <string name="settings_status_secondary_pronunciation">發音</string>
+    <string name="settings_status_secondary_pronunciation">音譯</string>
     <string name="settings_home_display_items">首頁顯示項目</string>
     <string name="settings_home_display_items_summary">顯示項目、首頁區塊順序和音樂庫宮格順序</string>
     <string name="settings_home_sections_title">首頁區塊</string>
@@ -1034,7 +1034,7 @@
     <string name="settings_mini_player_secondary">迷你播放列副行內容</string>
     <string name="settings_mini_player_secondary_summary">選擇迷你播放列歌詞的副行內容</string>
     <string name="settings_secondary_delivery_content">副行傳遞內容</string>
-    <string name="settings_secondary_delivery_content_summary">選擇一併傳遞的翻譯或注音</string>
+    <string name="settings_secondary_delivery_content_summary">選擇一併傳遞的翻譯或音譯</string>
     <string name="settings_mini_player_cover_rotation">迷你播放列封面旋轉</string>
     <string name="settings_mini_player_cover_rotation_summary">播放時旋轉迷你播放列封面；關閉後保持靜態封面</string>
     <string name="settings_enable_lyricon">啟用 Lyricon</string>
@@ -1048,7 +1048,7 @@
     <string name="settings_lock_desktop_lyric">鎖定桌面歌詞</string>
     <string name="settings_lock_desktop_lyric_summary">鎖定後懸浮歌詞不可拖曳；可在這裡或鎖定通知中解除</string>
     <string name="settings_desktop_lyric_font_scale">桌面歌詞大小 %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">調大主歌詞與發音的顯示尺寸</string>
+    <string name="settings_desktop_lyric_font_scale_summary">調大主歌詞、音譯與注音（Ruby）的顯示尺寸</string>
     <string name="settings_desktop_lyric_translation_scale">翻譯大小 %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">單獨放大桌面歌詞的翻譯行</string>
     <string name="settings_desktop_lyric_opacity">桌面歌詞透明度 %1$d%%</string>
@@ -1073,7 +1073,7 @@
     <string name="settings_status_lyric_font_scale">狀態列歌詞大小 %1$d%%</string>
     <string name="settings_status_lyric_font_scale_summary">單獨調整懸浮狀態列歌詞的主行尺寸</string>
     <string name="settings_status_lyric_translation_scale">狀態列副行大小 %1$d%%</string>
-    <string name="settings_status_lyric_translation_scale_summary">單獨調整懸浮狀態列歌詞的翻譯或注音尺寸</string>
+    <string name="settings_status_lyric_translation_scale_summary">單獨調整懸浮狀態列歌詞的翻譯或音譯尺寸</string>
     <string name="settings_status_lyric_opacity">狀態列歌詞透明度 %1$d%%</string>
     <string name="settings_status_lyric_opacity_summary">僅調整懸浮狀態列歌詞的整體透明度</string>
     <string name="settings_enable_super_lyric">啟用 SuperLyric</string>
@@ -1169,7 +1169,7 @@
     <string name="player_quick_more">更多</string>
     <string name="player_queue_title">目前播放佇列</string>
     <string name="player_show_pronunciation">顯示音譯</string>
-    <string name="player_show_ruby">顯示注音 (Ruby)</string>
+    <string name="player_show_ruby">顯示注音（Ruby）</string>
     <string name="player_pronunciation_below">音譯顯示在下方</string>
     <string name="player_show_translation">顯示翻譯</string>
     <string name="player_enable_keep_screen_on">開啟歌詞頁永不休眠</string>
@@ -1873,7 +1873,7 @@
     <string name="library_search_match_year">年份</string>
     <string name="player_disable_playback_keep_screen_on">關閉播放頁常亮</string>
     <string name="player_enable_playback_keep_screen_on">開啟播放頁常亮</string>
-    <string name="player_lyric_secondary_font_size">翻譯/羅馬音字級</string>
+    <string name="player_lyric_secondary_font_size">翻譯和音譯字級</string>
     <string name="player_visualizer_opacity">視覺化透明度</string>
     <string name="player_visualizer_opacity_summary">調整播放器視覺化波形與流光背景的顯示透明度</string>
     <string name="playlist_name_exists">播放清單名稱已存在</string>
@@ -1913,8 +1913,8 @@
     <string name="settings_status_bar_lyric_vertical_align">狀態列歌詞垂直對齊</string>
     <string name="settings_status_bar_lyric_vertical_align_summary">選擇狀態列歌詞的垂直對齊</string>
     <string name="settings_status_lyric_merge_secondary">副行合併至主行</string>
-    <string name="settings_status_lyric_merge_secondary_summary">將相同時間軸的原詞和翻譯/注音顯示在同一行</string>
-    <string name="settings_status_lyric_secondary_opacity_summary">調整狀態列歌詞翻譯或注音的顯示透明度</string>
+    <string name="settings_status_lyric_merge_secondary_summary">將相同時間軸的原詞和翻譯/音譯顯示在同一行</string>
+    <string name="settings_status_lyric_secondary_opacity_summary">調整狀態列歌詞翻譯或音譯的顯示透明度</string>
     <string name="settings_status_lyric_secondary_opacity_value">狀態列副行透明度 %1$d%%</string>
     <string name="settings_status_lyric_width_summary">調整狀態列模式下的歌詞可用寬度，長歌詞會自動換行</string>
     <string name="settings_status_lyric_width_value">狀態列歌詞寬度 %1$d%%</string>
@@ -2013,7 +2013,7 @@
     <string name="player_enable_perspective_effect">開啟立體歌詞效果</string>
     <string name="player_perspective_y_angle">Y 軸旋轉角度</string>
     <string name="player_lyric_font_scale">歌詞縮放</string>
-    <string name="player_lyric_secondary_font_scale">翻譯/羅馬拼音縮放</string>
+    <string name="player_lyric_secondary_font_scale">翻譯和音譯縮放</string>
     <string name="settings_lyric_scale_summary">目前裝置可調整範圍：%1$d%% - %2$d%%</string>
     <string name="settings_lyric_font_size_summary">目前裝置可調整範圍：%1$dsp - %2$dsp</string>
     <string name="playlist_detail_summary_basic">%1$d 首歌曲 · %2$s</string>
@@ -2332,7 +2332,7 @@
     <string name="settings_live_update_lyric_content_summary">選擇即時動態通知中顯示的主歌詞內容</string>
     <string name="settings_live_update_lyric_original">原文</string>
     <string name="settings_live_update_lyric_translation">翻譯</string>
-    <string name="settings_live_update_lyric_pronunciation">注音</string>
+    <string name="settings_live_update_lyric_pronunciation">音譯</string>
     <string name="settings_live_update_lyric_display">即時活動歌詞顯示</string>
     <string name="settings_live_update_lyric_display_summary">選擇即時動態通知顯示目前詞附近還是完整歌詞</string>
     <string name="settings_live_update_lyric_display_compact">目前單詞附近</string>
@@ -2341,7 +2341,7 @@
     <string name="settings_live_update_lyric_secondary_summary">選擇即時動態通知副標題內容</string>
     <string name="settings_live_update_lyric_secondary_song">歌曲名稱</string>
     <string name="settings_live_update_lyric_secondary_translation">翻譯</string>
-    <string name="settings_live_update_lyric_secondary_pronunciation">注音</string>
+    <string name="settings_live_update_lyric_secondary_pronunciation">音譯</string>
     <string name="settings_media_notification_buttons">媒體通知按鈕</string>
     <string name="settings_media_notification_buttons_summary">選擇媒體通知上顯示的兩個自訂按鈕</string>
     <string name="settings_notification_left">左側按鈕</string>
@@ -2629,7 +2629,7 @@
     <string name="lyric_share_copied">歌詞已複製</string>
     <string name="lyric_share_copy">複製歌詞</string>
     <string name="lyric_share_original">原文</string>
-    <string name="lyric_share_pronunciation">注音</string>
+    <string name="lyric_share_pronunciation">音譯</string>
     <string name="lyric_share_save_failed">儲存歌詞圖片失敗</string>
     <string name="lyric_share_save_image">儲存圖片</string>
     <string name="lyric_share_saved">歌詞圖片已儲存</string>
@@ -2786,7 +2786,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">歌詞光暈程度 %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">為歌詞、譯文和注音加上描邊，可自訂顏色或自動搭配黑白描邊。</string>
+    <string name="settings_desktop_lyric_outline_summary">為歌詞、譯文、音譯和注音（Ruby）加上描邊，可自訂顏色或自動搭配黑白描邊。</string>
     <string name="settings_desktop_lyric_outline_color">描邊顏色</string>
     <string name="settings_desktop_lyric_outline_auto">自動對比</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>
@@ -3300,4 +3300,11 @@
     <string name="lyric_match_discard_edits_title">有未套用的歌詞修改</string>
     <string name="lyric_match_discard_edits_summary">關閉後將放棄剛才編輯但尚未寫入的歌詞修改，是否繼續？</string>
     <string name="lyric_match_discard_edits_confirm">放棄並關閉</string>
+    <string name="settings_lyric_background_font_size">伴唱字級</string>
+    <string name="settings_lyric_pronunciation_word_aligned">音譯逐詞對齊</string>
+    <string name="settings_lyric_line_end_hold">歌詞行結束後高亮時間</string>
+    <string name="settings_lyric_line_end_hold_summary">演唱結束後保留目前行高亮的時長，會在下一行開始或長間奏時自動結束</string>
+    <string name="settings_lyric_line_end_hold_off">關閉</string>
+    <string name="settings_lyric_line_end_hold_until_next">直到下一行開始</string>
+    <string name="settings_lyric_line_end_hold_value">%1$d ms</string>
 </resources>

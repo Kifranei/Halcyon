@@ -26,6 +26,8 @@ import com.ella.music.data.SettingsManager
 @UnstableApi
 class EllaRenderersFactory(context: Context) : DefaultRenderersFactory(context) {
 
+    internal val clockProbe = AudioClockProbe()
+
     private var equalizerAudioProcessor: EqualizerAudioProcessor? = null
     private var extraAudioProcessors: List<AudioProcessor> = emptyList()
     private var transitionGainAudioProcessor: CrossfadeGainAudioProcessor? = null
@@ -129,16 +131,16 @@ class EllaRenderersFactory(context: Context) : DefaultRenderersFactory(context) 
             // USB exclusive needs AAudio (exclusive sharing mode); otherwise honour the selection.
             val audioApi = if (!usbExclusive && backend == SettingsManager.AUDIO_OUTPUT_BACKEND_OPENSLES) 2 else 1
             val deviceId = if (usbExclusive) resolveUsbOutputDeviceId(context) else 0
-            return OboeAudioSink(
+            return ClockAudioSink(OboeAudioSink(
                 audioApi = audioApi,
                 exclusive = usbExclusive,
                 processors = processors,
                 deviceId = deviceId,
                 appContext = context.applicationContext
-            )
+            ), clockProbe)
         }
 
-        return if (processors.isNotEmpty() || playbackOutputSettings.forceFloatOutput) {
+        val sink = if (processors.isNotEmpty() || playbackOutputSettings.forceFloatOutput) {
             DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput || playbackOutputSettings.forceFloatOutput)
                 .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
@@ -164,6 +166,7 @@ class EllaRenderersFactory(context: Context) : DefaultRenderersFactory(context) 
                 enableAudioTrackPlaybackParams
             )
         }
+        return sink?.let { ClockAudioSink(it, clockProbe) }
     }
 
     private fun resolveUsbOutputDeviceId(context: Context): Int {

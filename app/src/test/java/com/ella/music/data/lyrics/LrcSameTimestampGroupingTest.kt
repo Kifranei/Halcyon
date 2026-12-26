@@ -305,8 +305,8 @@ class LrcSameTimestampGroupingTest {
         val line = projected.lyrics.single()
         assertEquals("花火", line.text)
         assertEquals("hanabi", line.pronunciation)
-        assertEquals(listOf("ha", "na", "bi"), line.pronunciationWords.map { it.text })
-        assertEquals(listOf(1000L, 1400L, 1800L), line.pronunciationWords.map { it.startMs })
+        assertEquals(listOf("ha", "na", "bi"), line.pronunciationTrack!!.parts.map { it.text })
+        assertEquals(listOf(1000L, 1400L, 1800L), line.pronunciationTrack!!.parts.map { it.startMs })
         assertEquals("はなび", line.translation)
     }
 
@@ -331,10 +331,10 @@ class LrcSameTimestampGroupingTest {
         val singleProjected = projectDocumentForTest(bgBeforeMainDoc)!!.lyrics
         assertEquals(2, singleProjected.size)
         assertEquals("Main", singleProjected[0].text)
-        assertNull(singleProjected[0].backgroundText)
+        assertTrue(!singleProjected[0].isBackground)
         assertNull(singleProjected[0].translation)
-        assertEquals("", singleProjected[1].text)
-        assertEquals("Echo", singleProjected[1].backgroundText)
+        assertEquals("Echo", singleProjected[1].text)
+        assertTrue(singleProjected[1].isBackground)
 
         val twoLineWithStandaloneBg = LyricDocument(
             sourceFormat = LyricFormat.LRC,
@@ -362,9 +362,9 @@ class LrcSameTimestampGroupingTest {
         assertEquals("覚醒", pairProjected[0].text)
         assertNull(pairProjected[0].pronunciation)
         assertEquals("READY OK", pairProjected[0].translation)
-        assertNull(pairProjected[0].backgroundText)
-        assertEquals("", pairProjected[1].text)
-        assertEquals("Echo", pairProjected[1].backgroundText)
+        assertTrue(!pairProjected[0].isBackground)
+        assertEquals("Echo", pairProjected[1].text)
+        assertTrue(pairProjected[1].isBackground)
     }
 
     @Test
@@ -377,12 +377,16 @@ class LrcSameTimestampGroupingTest {
             [bg:<00:02>Other<00:03>Word<00:04>]
             """.trimIndent()
         ).lyrics
-        val line = lyrics.single()
-        assertEquals("Main", line.text)
-        assertEquals("译文", line.translation)
-        assertEquals("Echo", line.backgroundText)
-        assertTrue(line.backgroundWords.isEmpty())
-        assertEquals(1_000L, line.backgroundStartMs)
-        assertNull(line.backgroundEndMs)
+        assertEquals(3, lyrics.size)
+        val primary = lyrics.single { !it.isBackground }
+        val bgs = lyrics.filter { it.isBackground }
+        assertEquals("Main", primary.text)
+        assertEquals("译文", primary.translation)
+        assertEquals(2, bgs.size)
+        assertEquals("Echo", bgs[0].text)
+        assertTrue(!bgs[0].hasAuthoredBodyTiming)
+        assertEquals(1_000L, bgs[0].timeMs)
+        assertNull(bgs[0].sourceEndMs)
+        assertEquals("Other Word", bgs[1].text)
     }
 }

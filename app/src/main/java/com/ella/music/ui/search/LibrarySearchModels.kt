@@ -396,8 +396,7 @@ internal fun List<LyricLine>.firstMatchingLyricSnippet(query: String): String? {
                 line.text,
                 line.translation.orEmpty(),
                 line.pronunciation.orEmpty(),
-                line.backgroundText.orEmpty(),
-                line.backgroundTranslation.orEmpty()
+                ""
             )
         }
         .map { it.trim() }

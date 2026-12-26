@@ -1,5 +1,14 @@
 package com.ella.music.data
 
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
+
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import com.ella.music.R
@@ -29,6 +38,7 @@ import com.ella.music.data.SettingsManager.Companion.KEY_APPLE_MUSIC_LYRICS_SUST
 import com.ella.music.data.SettingsManager.Companion.KEY_APPLE_MUSIC_LYRICS_SUSTAIN_TAIL_MODE
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_RAINBOW_ENABLED
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_SUSTAIN_MOTION
+import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_LINE_END_HOLD_MS
 import com.ella.music.data.SettingsManager.Companion.KEY_LYRIC_HDR_HIGHLIGHT_ENABLED
 import com.ella.music.data.SettingsManager.Companion.KEY_GLOBAL_CJK_FONT_NAME
 import com.ella.music.data.SettingsManager.Companion.KEY_GLOBAL_CJK_FONT_PATH
@@ -151,6 +161,7 @@ interface LyricSettingsAccess {
     val appleMusicLyricsSustainTailMode: Flow<Int>
     val lyricRainbowEnabled: Flow<Boolean>
     val lyricSustainMotion: Flow<Boolean>
+    val lyricLineEndHoldMs: Flow<Int>
     val lyricHdrHighlightEnabled: Flow<Boolean>
     val lyricHdrBrightness: Flow<Int>
     val lyricOpeningTemplate: Flow<String>
@@ -179,6 +190,12 @@ interface LyricSettingsAccess {
     val lyricFontWeight: Flow<Int>
     val lyricFontScale: Flow<Int>
     val lyricSecondaryFontScale: Flow<Int>
+    val lyricCompactBackgroundTextSize: Flow<Int>
+    val lyricWideBackgroundTextSize: Flow<Int>
+    val lyricPronunciationWordAligned: Flow<Boolean>
+    suspend fun setLyricCompactBackgroundTextSize(sizeSp: Int)
+    suspend fun setLyricWideBackgroundTextSize(sizeSp: Int)
+    suspend fun setLyricPronunciationWordAligned(enabled: Boolean)
     val lyricCompactPrimaryTextSize: Flow<Int>
     val lyricCompactSecondaryTextSize: Flow<Int>
     val lyricWidePrimaryTextSize: Flow<Int>
@@ -213,6 +230,7 @@ interface LyricSettingsAccess {
     suspend fun setAppleMusicLyricsSustainTailMode(mode: Int)
     suspend fun setLyricRainbowEnabled(enabled: Boolean)
     suspend fun setLyricSustainMotion(enabled: Boolean)
+    suspend fun setLyricLineEndHoldMs(value: Int)
     suspend fun setLyricHdrHighlightEnabled(enabled: Boolean)
     suspend fun setLyricHdrBrightness(tenths: Int)
     suspend fun setLyricOpeningTemplate(template: String)
@@ -338,6 +356,12 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
         context.dataStore.data.map { it[KEY_LYRIC_RAINBOW_ENABLED] ?: false }
     override val lyricSustainMotion: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_LYRIC_SUSTAIN_MOTION] ?: true }
+    override val lyricLineEndHoldMs: Flow<Int> =
+        context.dataStore.data.map {
+            SettingsManager.normalizeLyricLineEndHoldMs(
+                it[KEY_LYRIC_LINE_END_HOLD_MS] ?: SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
+            )
+        }
     override val lyricHdrHighlightEnabled: Flow<Boolean> =
         context.dataStore.data.map { it[KEY_LYRIC_HDR_HIGHLIGHT_ENABLED] ?: false }
     override val lyricHdrBrightness: Flow<Int> = context.dataStore.data.map {
@@ -384,6 +408,28 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
             LYRIC_SECONDARY_FONT_SCALE_ULTRA_WIDE_MAX
         )
     }
+    private val vocalStylePreferences = context.dataStore.data.onStart {
+        withContext(Dispatchers.IO) {
+            val current = context.dataStore.data.first()
+            if (current[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] == null || current[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] == null) context.dataStore.edit { prefs ->
+                val scale = (prefs[KEY_LYRIC_SECONDARY_FONT_SCALE] ?: 100) / 100f
+                if (prefs[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] == null) {
+                    prefs[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] = ((prefs[KEY_LYRIC_COMPACT_SECONDARY_TEXT_SIZE]
+                        ?: LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP) * scale).roundToInt().coerceIn(8, 96)
+                }
+                if (prefs[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] == null) {
+                    prefs[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] = ((prefs[KEY_LYRIC_WIDE_SECONDARY_TEXT_SIZE]
+                        ?: LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP) * scale).roundToInt().coerceIn(8, 96)
+                }
+            }
+        }
+    }
+    override val lyricCompactBackgroundTextSize: Flow<Int> = vocalStylePreferences.map { (it[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] ?: LYRIC_COMPACT_SECONDARY_TEXT_SIZE_DEFAULT_SP).coerceIn(8, 96) }
+    override val lyricWideBackgroundTextSize: Flow<Int> = vocalStylePreferences.map { (it[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] ?: LYRIC_WIDE_SECONDARY_TEXT_SIZE_DEFAULT_SP).coerceIn(8, 96) }
+    override val lyricPronunciationWordAligned: Flow<Boolean> = context.dataStore.data.map { it[KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED] ?: false }
+    override suspend fun setLyricCompactBackgroundTextSize(sizeSp: Int) { context.dataStore.edit { it[KEY_LYRIC_COMPACT_BACKGROUND_TEXT_SIZE] = sizeSp.coerceIn(8, 96) } }
+    override suspend fun setLyricWideBackgroundTextSize(sizeSp: Int) { context.dataStore.edit { it[KEY_LYRIC_WIDE_BACKGROUND_TEXT_SIZE] = sizeSp.coerceIn(8, 96) } }
+    override suspend fun setLyricPronunciationWordAligned(enabled: Boolean) { context.dataStore.edit { it[KEY_LYRIC_PRONUNCIATION_WORD_ALIGNED] = enabled } }
     override val lyricCompactPrimaryTextSize: Flow<Int> = context.dataStore.data.map {
         (it[KEY_LYRIC_COMPACT_PRIMARY_TEXT_SIZE] ?: LYRIC_COMPACT_PRIMARY_TEXT_SIZE_DEFAULT_SP)
             .coerceIn(LYRIC_COMPACT_PRIMARY_TEXT_SIZE_MIN_SP, LYRIC_COMPACT_PRIMARY_TEXT_SIZE_MAX_SP)
@@ -548,6 +594,12 @@ internal class LyricSettingsAccessImpl(private val context: Context) : LyricSett
 
     override suspend fun setLyricSustainMotion(enabled: Boolean) {
         context.dataStore.edit { it[KEY_LYRIC_SUSTAIN_MOTION] = enabled }
+    }
+
+    override suspend fun setLyricLineEndHoldMs(value: Int) {
+        context.dataStore.edit {
+            it[KEY_LYRIC_LINE_END_HOLD_MS] = SettingsManager.normalizeLyricLineEndHoldMs(value)
+        }
     }
 
     override suspend fun setLyricHdrHighlightEnabled(enabled: Boolean) {

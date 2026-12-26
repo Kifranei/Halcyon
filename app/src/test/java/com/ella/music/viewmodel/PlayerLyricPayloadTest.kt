@@ -1,9 +1,10 @@
 package com.ella.music.viewmodel
 
-import com.ella.music.data.model.LyricBackgroundVocal
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.LyricRubyPart
-import com.ella.music.data.model.LyricWord
+import com.ella.music.data.model.SelectedCompanionTrack
+import com.ella.music.data.model.TimedTextPart
+import com.ella.music.data.model.VocalRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -12,20 +13,15 @@ import org.junit.Test
 class PlayerLyricPayloadTest {
 
     @Test
-    fun backgroundOnlyLineFallsBackToBackgroundText() {
+    fun backgroundLineEmitsItsOwnTextTranslationAndPronunciation() {
         val lines = listOf(
             LyricLine(
                 timeMs = 1_000L,
-                text = "",
-                backgroundText = "Echo harmony",
-                backgroundTranslation = "和声翻译",
-                backgroundVocal = LyricBackgroundVocal(
-                    text = "Echo harmony",
-                    translation = "和声翻译",
-                    pronunciation = "eko",
-                    startMs = 1_000L,
-                    endMs = 3_000L
-                ),
+                endMs = 3_000L,
+                text = "Echo harmony",
+                translationTrack = SelectedCompanionTrack(text = "和声翻译"),
+                pronunciationTrack = SelectedCompanionTrack(text = "eko"),
+                role = VocalRole.BACKGROUND,
                 isTtml = true
             )
         )
@@ -43,7 +39,7 @@ class PlayerLyricPayloadTest {
             LyricLine(
                 timeMs = 1_000L,
                 text = "この歌だけ",
-                translation = "Only this song",
+                translationTrack = SelectedCompanionTrack(text = "Only this song"),
                 isTtml = true
             )
         )
@@ -60,12 +56,11 @@ class PlayerLyricPayloadTest {
             LyricLine(
                 timeMs = 1_000L,
                 text = "花火",
-                words = listOf(
-                    LyricWord("花火", 1_000L, 2_000L, ruby = listOf(LyricRubyPart("はなび", 1_000L, 2_000L)))
+                parts = listOf(
+                    TimedTextPart(0, 2, "花火", 1_000L, 2_000L, 1_000L, 2_000L, ruby = listOf(LyricRubyPart("はなび", 1_000L, 2_000L)))
                 ),
-                hasExplicitRuby = true,
-                pronunciation = null,
-                translation = "烟花",
+                pronunciationTrack = null,
+                translationTrack = SelectedCompanionTrack(text = "烟花"),
                 isTtml = true
             )
         )
@@ -76,33 +71,32 @@ class PlayerLyricPayloadTest {
 
     @Test
     fun compactPayloadEmitsBackgroundFirstThenPrimaryWhenLeadingBackgroundTransitionsToPrimary() {
-        val bgVocal = LyricBackgroundVocal(
+        val bg = LyricLine(
+            timeMs = 1_000L,
+            endMs = 2_500L,
             text = "Bg intro",
-            words = listOf(LyricWord("Bg intro", 1_000L, 2_500L)),
-            pronunciation = "bg-pron",
-            translation = "背景译文",
-            startMs = 1_000L,
-            endMs = 2_500L
-        )
-        val combined = LyricLine(
-            timeMs = 3_000L,
-            text = "Lead vocal",
-            words = listOf(LyricWord("Lead vocal", 3_000L, 5_000L)),
-            pronunciation = "lead-pron",
-            translation = "主唱译文",
-            backgroundText = bgVocal.text,
-            backgroundWords = bgVocal.words,
-            backgroundTranslation = bgVocal.translation,
-            backgroundStartMs = bgVocal.startMs,
-            backgroundEndMs = bgVocal.endMs,
-            backgroundBeforePrimary = true,
-            backgroundVocal = bgVocal,
-            endMs = 5_000L,
+            parts = listOf(TimedTextPart(0, 8, "Bg intro", 1_000L, 2_500L, 1_000L, 2_500L)),
+            pronunciationTrack = SelectedCompanionTrack(text = "bg-pron"),
+            translationTrack = SelectedCompanionTrack(text = "背景译文"),
+            role = VocalRole.BACKGROUND,
+            groupId = "g0",
             isTtml = true
         )
-        val lines = listOf(combined)
+        val primary = LyricLine(
+            timeMs = 3_000L,
+            endMs = 5_000L,
+            text = "Lead vocal",
+            parts = listOf(TimedTextPart(0, 10, "Lead vocal", 3_000L, 5_000L, 3_000L, 5_000L)),
+            pronunciationTrack = SelectedCompanionTrack(text = "lead-pron"),
+            translationTrack = SelectedCompanionTrack(text = "主唱译文"),
+            role = VocalRole.PRIMARY,
+            groupId = "g0",
+            isTtml = true
+        )
+        val lines = listOf(bg, primary)
 
         val bgTarget = compactLyricIndexAt(1_500L, lines)
+        assertEquals(0, bgTarget.index)
         assertEquals(CompactVocalRole.BACKGROUND, bgTarget.vocalRole)
         assertEquals(
             "Bg intro" to "背景译文",
@@ -112,13 +106,9 @@ class PlayerLyricPayloadTest {
             "Bg intro" to "bg-pron",
             lines.bluetoothPayloadAt(bgTarget.index, includeTranslation = false, includePronunciation = true, vocalRole = bgTarget.vocalRole)
         )
-        val projectedBg = combined.resolveForCompactVocalRole(bgTarget.vocalRole)
-        assertEquals("Bg intro", projectedBg.text)
-        assertEquals("背景译文", projectedBg.translation)
-        assertEquals(1_000L, projectedBg.timeMs)
-        assertEquals(2_500L, projectedBg.endMs)
 
         val primaryTarget = compactLyricIndexAt(3_500L, lines)
+        assertEquals(1, primaryTarget.index)
         assertEquals(CompactVocalRole.PRIMARY, primaryTarget.vocalRole)
         assertEquals(
             "Lead vocal" to "主唱译文",
@@ -128,32 +118,20 @@ class PlayerLyricPayloadTest {
             "Lead vocal" to "lead-pron",
             lines.bluetoothPayloadAt(primaryTarget.index, includeTranslation = false, includePronunciation = true, vocalRole = primaryTarget.vocalRole)
         )
-        val projectedPrimary = combined.resolveForCompactVocalRole(primaryTarget.vocalRole)
-        assertEquals("Lead vocal", projectedPrimary.text)
-        assertEquals("主唱译文", projectedPrimary.translation)
-        assertEquals(3_000L, projectedPrimary.timeMs)
-        assertEquals(5_000L, projectedPrimary.endMs)
     }
 
     @Test
-    fun primaryBranchDoesNotLeakBackgroundTranslationAndFallsBackOnlyForStandaloneBackground() {
-        val combinedWithoutLeadTranslation = LyricLine(
+    fun primaryWithoutTranslationDoesNotLeakAndBackgroundPreservesNullEndMs() {
+        val leadWithoutTranslation = LyricLine(
             timeMs = 3_000L,
             text = "Lead vocal",
-            translation = null,
-            backgroundText = "Bg vocal",
-            backgroundTranslation = "伴唱译文",
-            backgroundVocal = LyricBackgroundVocal(
-                text = "Bg vocal",
-                translation = "伴唱译文",
-                startMs = 2_000L,
-                endMs = 2_800L
-            ),
+            translationTrack = null,
+            role = VocalRole.PRIMARY,
             isTtml = true
         )
         assertEquals(
             "Lead vocal" to null,
-            listOf(combinedWithoutLeadTranslation).lyricPayloadAt(
+            listOf(leadWithoutTranslation).lyricPayloadAt(
                 index = 0,
                 includeTranslation = true,
                 includePronunciation = false,
@@ -161,39 +139,23 @@ class PlayerLyricPayloadTest {
             )
         )
 
-        val standaloneBackgroundLegacyFieldOnly = LyricLine(
+        val noExplicitEnd = LyricLine(
             timeMs = 4_000L,
-            text = "",
-            translation = null,
-            backgroundText = "Solo bg",
-            backgroundTranslation = "独立伴唱译文",
-            backgroundVocal = null,
+            text = "Solo bg",
+            translationTrack = SelectedCompanionTrack(text = "独立伴唱译文"),
+            sourceEndMs = null,
+            inferredEnd = true,
+            role = VocalRole.BACKGROUND,
             isTtml = true
         )
         assertEquals(
             "Solo bg" to "独立伴唱译文",
-            listOf(standaloneBackgroundLegacyFieldOnly).lyricPayloadAt(
+            listOf(noExplicitEnd).lyricPayloadAt(
                 index = 0,
                 includeTranslation = true,
-                includePronunciation = false,
-                vocalRole = CompactVocalRole.PRIMARY
+                includePronunciation = false
             )
         )
-    }
-
-    @Test
-    fun resolveForCompactVocalRolePreservesNullEndMsWhenBackgroundHasNoExplicitEnd() {
-        val noExplicitEnd = LyricLine(
-            timeMs = 4_000L,
-            text = "",
-            backgroundText = "Solo bg",
-            backgroundTranslation = "独立伴唱译文",
-            endMs = null,
-            isTtml = true
-        )
-        val resolved = noExplicitEnd.resolveForCompactVocalRole(CompactVocalRole.BACKGROUND)
-        assertEquals("Solo bg", resolved.text)
-        assertEquals("独立伴唱译文", resolved.translation)
-        assertNull(resolved.endMs)
+        assertNull(noExplicitEnd.sourceEndMs)
     }
 }

@@ -540,7 +540,7 @@ class Mp4StppLyricsReaderTest {
         }
         assertEquals(tag, result.ttmlLyrics)
         val line = loadAndProjectTtml(result.ttmlLyrics!!)!!.lyrics.single()
-        assertEquals("Background", line.backgroundText)
+        assertTrue(line.isBackground); assertEquals("Background", line.text)
         assertEquals(4000L, line.timeMs)
     }
 

@@ -702,7 +702,7 @@ internal object PlaybackWidgetUpdater {
 
     /** Returns the word being sung at [positionMs], or -1 while between timed words. */
     internal fun activeLyricWordIndex(line: LyricLine, positionMs: Long): Int =
-        activeLyricWordIndex(line.toExternalVocalTrack()?.words ?: line.words, positionMs)
+        activeLyricWordIndex(line.toExternalVocalTrack()?.words.orEmpty(), positionMs)
 
     internal fun activeLyricWordIndex(words: List<LyricWord>, positionMs: Long): Int {
         val index = words.indexOfLast { positionMs >= it.startMs }

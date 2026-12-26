@@ -1,7 +1,9 @@
 package com.ella.music.data.lyrics
 
-import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.projectDocumentToLines
+
+import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
+import com.ella.music.data.lyrics.display.projectDocumentToVocals
 import com.ella.music.data.lyrics.document.LyricDocument
 import com.ella.music.data.lyrics.document.LyricFormat
 import com.ella.music.data.lyrics.document.LyricSource
@@ -83,7 +85,7 @@ class PluginFormatAndWriteGuardTest {
         val reread = LyricDocumentLoader.load(wordLrc, LyricSource.Online("plugin"))!!
         val projected = projectDocumentToLines(reread.document, PlaybackDisplayPreferences()).single()
         assertEquals("Hello world", projected.text)
-        assertEquals(2, projected.words.size)
+        assertEquals(2, projected.parts.filter { it.text.isNotBlank() }.size)
         assertEquals("你好", projected.translation)
     }
 

@@ -1,6 +1,6 @@
 package com.ella.music.ui.player
 
-import com.ella.music.data.model.LyricWord
+internal data class WordFocusSpan(val startMs: Long, val endMs: Long)
 
 /**
  * Horizontal scroll rule for a single-line lyric that is wider than its viewport, driven by the
@@ -27,11 +27,11 @@ internal data class LyricWordFocusScrollSpec(
     val viewportWidthPx: Float,
     /** Full width of the laid-out line in px. */
     val contentWidthPx: Float,
-    /** Left edge of each timed word inside the line, in px (same order/length as [words]). */
+    /** Left edge of each timed word inside the line, in px (same order/length as [spans]). */
     val wordLeftsPx: FloatArray,
-    /** Width of each timed word in px (same order/length as [words]). */
+    /** Width of each timed word in px (same order/length as [spans]). */
     val wordWidthsPx: FloatArray,
-    val words: List<LyricWord>,
+    val spans: List<WordFocusSpan>,
     val lineStartMs: Long,
     val lineEndMs: Long,
     /**
@@ -43,7 +43,8 @@ internal data class LyricWordFocusScrollSpec(
      * How much of the sung word's own progress moves the focus point through the word's box:
      * 0 keeps the word's left edge as the focus for its whole duration, 1 tracks the reveal edge.
      */
-    val focusTravelFraction: Float = DEFAULT_FOCUS_TRAVEL_FRACTION
+    val focusTravelFraction: Float = DEFAULT_FOCUS_TRAVEL_FRACTION,
+    val isRtl: Boolean = false
 ) {
     companion object {
         /** "Not the far left, roughly a third of the width": the sung word is pinned at 32%. */
@@ -62,27 +63,33 @@ internal object LyricWordFocusScroll {
         val overflow = (content - viewport).coerceAtLeast(0f)
         if (overflow <= 0f) return 0f
 
-        val timed = spec.words.isNotEmpty() &&
-            spec.wordLeftsPx.size == spec.words.size && spec.wordWidthsPx.size == spec.words.size
+        val timed = spec.spans.isNotEmpty() &&
+            spec.wordLeftsPx.size == spec.spans.size && spec.wordWidthsPx.size == spec.spans.size
         if (!timed) return untimedOffsetPx(spec, positionMs, overflow)
 
         // The word being sung: the last one whose start <= position. A short scan from the end
         // keeps this O(n) worst case and typically O(1) once playback is past the first words.
         var index = -1
-        for (i in spec.words.indices) {
-            if (positionMs >= spec.words[i].startMs) index = i else break
+        for (i in spec.spans.indices) {
+            if (positionMs >= spec.spans[i].startMs) index = i else break
         }
         if (index < 0) return 0f
-        val word = spec.words[index]
+        val span = spec.spans[index]
         val wordLeft = spec.wordLeftsPx[index]
         val wordWidth = spec.wordWidthsPx[index]
-        val duration = (word.endMs - word.startMs).coerceAtLeast(1L)
-        val progress = ((positionMs - word.startMs).toFloat() / duration).coerceIn(0f, 1f)
-        val focusX = wordLeft + wordWidth * progress * spec.focusTravelFraction.coerceIn(0f, 1f)
-
+        val duration = (span.endMs - span.startMs).coerceAtLeast(1L)
+        val progress = ((positionMs - span.startMs).toFloat() / duration).coerceIn(0f, 1f)
+        val focusTravel = spec.focusTravelFraction.coerceIn(0f, 1f)
         val anchorPx = viewport * spec.anchorFraction.coerceIn(0f, 0.9f)
-        // Hold until the focus passes the anchor, then follow one-for-one.
-        val wanted = (focusX - anchorPx).coerceAtLeast(0f)
+        val wanted = if (spec.isRtl) {
+            val wordStartFromRight = (content - (wordLeft + wordWidth)).coerceAtLeast(0f)
+            val focusFromRight = wordStartFromRight + wordWidth * progress * focusTravel
+            (focusFromRight - anchorPx).coerceAtLeast(0f)
+        } else {
+            val focusX = wordLeft + wordWidth * progress * focusTravel
+            // Hold until the focus passes the anchor, then follow one-for-one.
+            (focusX - anchorPx).coerceAtLeast(0f)
+        }
         // Stop once the trailing edge is in view.
         return wanted.coerceAtMost(overflow)
     }

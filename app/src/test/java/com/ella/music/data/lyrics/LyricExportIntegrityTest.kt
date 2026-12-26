@@ -124,15 +124,19 @@ class LyricExportIntegrityTest {
         assertEquals("前进", reread.lines[1].primary?.fullText())
 
         val projected = projectDocumentForTest(reread)!!
-        assertEquals(2, projected.lyrics.size)
-        assertEquals("Ride on", projected.lyrics[0].text)
-        assertEquals("前进", projected.lyrics[0].translation)
-        assertEquals("(Ride on)", projected.lyrics[0].backgroundText)
-        assertEquals(67_811L, projected.lyrics[0].backgroundStartMs)
-        assertEquals(68_580L, projected.lyrics[0].backgroundEndMs)
-        assertEquals("例え僅かな光でも", projected.lyrics[1].text)
-        assertEquals("哪怕仅存一丝光亮", projected.lyrics[1].translation)
-        assertEquals("(例え僅かな光でも)", projected.lyrics[1].backgroundText)
+        assertEquals(4, projected.lyrics.size)
+        val primaries = projected.lyrics.filter { !it.isBackground }
+        val bgs = projected.lyrics.filter { it.isBackground }
+        assertEquals(2, primaries.size)
+        assertEquals(2, bgs.size)
+        assertEquals("Ride on", primaries[0].text)
+        assertEquals("前进", primaries[0].translation)
+        assertEquals("(Ride on)", bgs[0].text)
+        assertEquals(67_811L, bgs[0].timeMs)
+        assertEquals(68_580L, bgs[0].endMs)
+        assertEquals("例え僅かな光でも", primaries[1].text)
+        assertEquals("哪怕仅存一丝光亮", primaries[1].translation)
+        assertEquals("(例え僅かな光でも)", bgs[1].text)
     }
 
     @Test
