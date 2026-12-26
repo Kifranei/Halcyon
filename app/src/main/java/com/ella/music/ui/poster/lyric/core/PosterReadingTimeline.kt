@@ -71,15 +71,13 @@ internal data class PosterReadingTimeline(
         for (i in segments.indices) {
             val seg = segments[i]
             if (positionMs <= seg.effectiveEndMs) {
-                val span = (seg.effectiveEndMs - seg.startMs).coerceAtLeast(1L)
-                val frac = ((positionMs - seg.startMs).toFloat() / span).coerceIn(0f, 1f)
+                val frac = (positionMs - seg.startMs).toFloat() / (seg.effectiveEndMs - seg.startMs)
                 return seg.leftPx + (seg.rightPx - seg.leftPx) * frac
             }
             if (i + 1 < segments.size) {
                 val next = segments[i + 1]
                 if (positionMs < next.startMs) {
-                    val gap = (next.startMs - seg.effectiveEndMs).coerceAtLeast(1L)
-                    val frac = ((positionMs - seg.effectiveEndMs).toFloat() / gap).coerceIn(0f, 1f)
+                    val frac = (positionMs - seg.effectiveEndMs).toFloat() / (next.startMs - seg.effectiveEndMs)
                     return seg.rightPx + (next.leftPx - seg.rightPx) * frac
                 }
             }
@@ -102,16 +100,14 @@ internal data class PosterReadingTimeline(
         for (i in segments.indices) {
             val seg = segments[i]
             if (positionMs <= seg.effectiveEndMs) {
-                val span = (seg.effectiveEndMs - seg.startMs).coerceAtLeast(1L)
-                val frac = ((positionMs - seg.startMs).toFloat() / span).coerceIn(0f, 1f)
+                val frac = (positionMs - seg.startMs).toFloat() / (seg.effectiveEndMs - seg.startMs)
                 val weightPos = seg.startWeight + (seg.endWeight - seg.startWeight) * frac
                 return (weightPos / denom).coerceIn(0f, 1f)
             }
             if (i + 1 < segments.size) {
                 val next = segments[i + 1]
                 if (positionMs < next.startMs) {
-                    val gap = (next.startMs - seg.effectiveEndMs).coerceAtLeast(1L)
-                    val frac = ((positionMs - seg.effectiveEndMs).toFloat() / gap).coerceIn(0f, 1f)
+                    val frac = (positionMs - seg.effectiveEndMs).toFloat() / (next.startMs - seg.effectiveEndMs)
                     val weightPos = seg.endWeight + (next.startWeight - seg.endWeight) * frac
                     return (weightPos / denom).coerceIn(0f, 1f)
                 }

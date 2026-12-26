@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -26,7 +25,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
@@ -52,7 +50,6 @@ import com.ella.music.R
 import com.ella.music.data.SettingsManager
 import com.ella.music.data.model.LyricLine
 import com.ella.music.ui.player.AppleMusicLyricLine
-import com.ella.music.ui.player.LocalKaraokeRainbowOverride
 import com.ella.music.ui.player.hasMiniLyric
 import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
 import com.ella.music.ui.poster.lyric.core.PosterLyricState
@@ -92,13 +89,6 @@ internal fun resolvePosterFlowTextSizes(
     )
 }
 
-internal data class PosterFlowRowRect(
-    val index: Int,
-    val top: Float,
-    val bottom: Float,
-    val height: Float
-)
-
 internal data class PosterFlowScrollBounds(
     val minScrollY: Float,
     val maxScrollY: Float,
@@ -114,7 +104,7 @@ internal data class PosterFlowScrollBounds(
 internal data class PosterFlowRowVisualState(
     val alpha: Float,
     val scale: Float,
-    val blurPx: Float
+    val blurDp: Float
 )
 
 private data class PosterFlowScrollRequest(
@@ -175,50 +165,8 @@ internal fun computePosterFlowScrollBounds(
     )
 }
 
-internal fun computePosterFlowScrollTargetY(
-    focusTop: Float,
-    focusHeight: Float,
-    viewportHeightPx: Float,
-    lineProgress: Float = 0f
-): Float = computePosterFlowScrollBounds(
-    focusTop = focusTop,
-    focusHeight = focusHeight,
-    viewportHeightPx = viewportHeightPx
-).targetAt(lineProgress)
-
-internal fun computePosterFlowVisibleRowRects(
-    rowTops: Map<Int, Float>,
-    heights: Map<Int, Int>,
-    visibleIndices: List<Int>,
-    scrollY: Float,
-    estimatedPx: Float
-): List<PosterFlowRowRect> = visibleIndices.mapNotNull { index ->
-    val rowTop = rowTops[index] ?: return@mapNotNull null
-    val heightPx = (heights[index]?.toFloat() ?: estimatedPx).coerceAtLeast(0f)
-    val screenTop = rowTop - scrollY
-    PosterFlowRowRect(
-        index = index,
-        top = screenTop,
-        bottom = screenTop + heightPx,
-        height = heightPx
-    )
-}
-
 /**
- * Computes monotonic sung progress in `[0f, 1f]` for [line] at [positionMs] via
- * [buildLineReadingTimeline], ensuring tied-start word runs progress smoothly across the line.
- */
-internal fun computePosterFlowLineProgress(
-    line: LyricLine,
-    nextLine: LyricLine?,
-    positionMs: Long
-): Float {
-    if (!line.hasTiming) return 0f
-    return buildLineReadingTimeline(line, nextLine).readingFractionAt(positionMs)
-}
-
-/**
- * Computes target visual opacity, scale, and blur for a Flow row using unified line-end hold
+ * Computes target visual opacity, scale, and blur (dp) for a Flow row using unified line-end hold
  * dimming: the focus row retains full scale and zero blur during hold dimming while fading
  * smoothly via [posterEffectiveOpacity].
  */
@@ -226,20 +174,18 @@ internal fun computePosterFlowRowVisualState(
     index: Int,
     safeFocusIndex: Int,
     isIlluminated: Boolean,
-    isFocusIlluminated: Boolean,
     focusIllumination: Float,
     blurAvailable: Boolean
 ): PosterFlowRowVisualState {
     if (isIlluminated) {
-        return PosterFlowRowVisualState(alpha = 1f, scale = 1f, blurPx = 0f)
+        return PosterFlowRowVisualState(alpha = 1f, scale = 1f, blurDp = 0f)
     }
     if (index == safeFocusIndex) {
-        val alpha = if (isFocusIlluminated) {
-            1f
-        } else {
-            posterEffectiveOpacity(1f, focusIllumination)
-        }
-        return PosterFlowRowVisualState(alpha = alpha, scale = 1f, blurPx = 0f)
+        return PosterFlowRowVisualState(
+            alpha = posterEffectiveOpacity(1f, focusIllumination),
+            scale = 1f,
+            blurDp = 0f
+        )
     }
     val distance = abs(index - safeFocusIndex)
     val past = index < safeFocusIndex
@@ -249,12 +195,12 @@ internal fun computePosterFlowRowVisualState(
         (0.30f - 0.045f * distance).coerceAtLeast(0.06f)
     }
     val scale = (1f - 0.05f * distance).coerceAtLeast(0.78f)
-    val blurPx = if (blurAvailable && distance > 0) {
+    val blurDp = if (blurAvailable) {
         ((distance - 0.35f) * 4.5f).coerceIn(0f, 16f)
     } else {
         0f
     }
-    return PosterFlowRowVisualState(alpha = alpha, scale = scale, blurPx = blurPx)
+    return PosterFlowRowVisualState(alpha = alpha, scale = scale, blurDp = blurDp)
 }
 
 private class FlowGrainPointsHolder {
@@ -275,14 +221,11 @@ internal fun FlowLyricScene(
     val safeIndex = state.flowFocusIndex
     val lyrics = state.lyrics
 
-    CompositionLocalProvider(LocalKaraokeRainbowOverride provides false) {
-        BoxWithConstraints(
-            modifier
-                .fillMaxSize()
-                .clipToBounds()
-                .background(Color(0xFF06070C))
-                .testTag("lyric-scene-Flow")
-        ) {
+    BoxWithConstraints(
+        modifier
+            .fillMaxSize()
+            .background(Color(0xFF06070C))
+    ) {
             PosterFlowBackdrop(state.ambientSeconds, Modifier.fillMaxSize())
             if (safeIndex < 0 || lyrics.isEmpty()) {
                 Text(
@@ -442,7 +385,6 @@ internal fun FlowLyricScene(
                 }
             }
 
-            val isFlowFocusIlluminated = safeIndex >= 0 && safeIndex in displayState.illuminatedIndices
             // Custom Layout passes maxHeight = Constraints.Infinity so tall wrapped lines measure
             // and report their true natural height without viewport clipping.
             Layout(
@@ -460,8 +402,7 @@ internal fun FlowLyricScene(
                                 index = index,
                                 safeFocusIndex = safeIndex,
                                 isIlluminated = isIlluminated,
-                                isFocusIlluminated = isFlowFocusIlluminated,
-                                focusIllumination = if (isFlowFocusIlluminated) 1f else 0f,
+                                focusIllumination = if (safeIndex in displayState.illuminatedIndices) 1f else 0f,
                                 blurAvailable = blurAvailable
                             )
                             val animatedAlpha = animateFloatAsState(
@@ -474,8 +415,8 @@ internal fun FlowLyricScene(
                                 animationSpec = tween(durationMillis = 260),
                                 label = "posterFlowScale"
                             )
-                            val animatedBlurPx = animateFloatAsState(
-                                targetValue = visualState.blurPx,
+                            val animatedBlurDp = animateFloatAsState(
+                                targetValue = visualState.blurDp,
                                 animationSpec = tween(durationMillis = 260),
                                 label = "posterFlowBlur"
                             )
@@ -491,7 +432,7 @@ internal fun FlowLyricScene(
                                         scaleX = animatedScale.value
                                         scaleY = animatedScale.value
                                         transformOrigin = TransformOrigin(0f, 0.5f)
-                                        val blur = animatedBlurPx.value
+                                        val blur = animatedBlurDp.value
                                         renderEffect = if (blurAvailable && blur > 0.5f) {
                                             val radiusPx = blur.dp.toPx()
                                             BlurEffect(radiusPx, radiusPx, TileMode.Decal)
@@ -592,7 +533,6 @@ internal fun FlowLyricScene(
                     topLeft = Offset(0f, size.height - fade)
                 )
             }
-        }
     }
 }
 

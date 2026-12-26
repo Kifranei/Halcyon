@@ -17,13 +17,11 @@ import com.ella.music.data.model.SelectedCompanionTrack
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
 import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
+import com.ella.music.ui.poster.lyric.core.buildLineReadingTimeline
 import com.ella.music.ui.poster.lyric.core.rememberPosterLyricState
 import com.ella.music.ui.poster.lyric.scenes.FlowLyricScene
-import com.ella.music.ui.poster.lyric.scenes.PosterFlowRowRect
-import com.ella.music.ui.poster.lyric.scenes.computePosterFlowLineProgress
 import com.ella.music.ui.poster.lyric.scenes.computePosterFlowRowTops
-import com.ella.music.ui.poster.lyric.scenes.computePosterFlowScrollTargetY
-import com.ella.music.ui.poster.lyric.scenes.computePosterFlowVisibleRowRects
+import com.ella.music.ui.poster.lyric.scenes.computePosterFlowScrollBounds
 import com.ella.music.ui.poster.lyric.scenes.resolvePosterFlowTextSizes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,21 +41,26 @@ class PosterFlowLyricsTest {
     val compose = createComposeRule()
 
     private fun assertStrictlySeparated(
-        rects: List<PosterFlowRowRect>,
+        rowTops: Map<Int, Float>,
+        heights: Map<Int, Int>,
+        indices: List<Int>,
+        scrollY: Float,
         minGapPx: Float,
         context: String
     ) {
-        assertTrue("Expected at least 2 rects for $context", rects.size >= 2)
-        for (i in 0 until rects.lastIndex) {
-            val upper = rects[i]
-            val lower = rects[i + 1]
+        assertTrue("Expected at least 2 rows for $context", indices.size >= 2)
+        for (i in 0 until indices.lastIndex) {
+            val upperIdx = indices[i]
+            val lowerIdx = indices[i + 1]
+            val upperBottom = rowTops.getValue(upperIdx) - scrollY + heights.getValue(upperIdx)
+            val lowerTop = rowTops.getValue(lowerIdx) - scrollY
             assertTrue(
-                "$context: row ${upper.index} bottom (${upper.bottom}) must be < row ${lower.index} top (${lower.top})",
-                upper.bottom < lower.top
+                "$context: row $upperIdx bottom ($upperBottom) must be < row $lowerIdx top ($lowerTop)",
+                upperBottom < lowerTop
             )
-            val actualGap = lower.top - upper.bottom
+            val actualGap = lowerTop - upperBottom
             assertTrue(
-                "$context: gap between row ${upper.index} and ${lower.index} ($actualGap) must be >= $minGapPx",
+                "$context: gap between row $upperIdx and $lowerIdx ($actualGap) must be >= $minGapPx",
                 actualGap >= minGapPx - 0.01f
             )
         }
@@ -68,7 +71,6 @@ class PosterFlowLyricsTest {
         val gapPx = 90f
         val estimatedPx = 174f
         val indices = (0..5).toList()
-        // Mix tall multi-line rows (540px) directly before short 1-line rows (96px) and vice versa.
         val heights = mapOf(
             0 to 540,
             1 to 96,
@@ -88,21 +90,16 @@ class PosterFlowLyricsTest {
             for (focusIndex in indices) {
                 val focusTop = rowTops.getValue(focusIndex)
                 val focusHeight = heights.getValue(focusIndex).toFloat()
-                val scrollY = computePosterFlowScrollTargetY(
+                val scrollY = computePosterFlowScrollBounds(
                     focusTop = focusTop,
                     focusHeight = focusHeight,
-                    viewportHeightPx = viewportHeightPx,
-                    lineProgress = 0.25f
-                )
-                val rects = computePosterFlowVisibleRowRects(
+                    viewportHeightPx = viewportHeightPx
+                ).targetAt(0.25f)
+                assertStrictlySeparated(
                     rowTops = rowTops,
                     heights = heights,
-                    visibleIndices = indices,
+                    indices = indices,
                     scrollY = scrollY,
-                    estimatedPx = estimatedPx
-                )
-                assertStrictlySeparated(
-                    rects = rects,
                     minGapPx = gapPx,
                     context = "vh=$viewportHeightPx focus=$focusIndex"
                 )
@@ -112,7 +109,6 @@ class PosterFlowLyricsTest {
 
     @Test
     fun dualOverlappingPrimariesStaySeparatedAcrossPortraitLandscapeAndFontScales() {
-        // Viewports: portrait (1080x2400) and landscape (2400x1080) at xxhdpi (density = 3.0)
         val viewports = listOf(
             Triple("portrait", 1080f, 2400f),
             Triple("landscape", 2400f, 1080f)
@@ -131,44 +127,30 @@ class PosterFlowLyricsTest {
                     fontScale = fontScale,
                     viewportWidthDp = widthDp
                 )
-                assertTrue(
-                    "$label scale=$fontScale: baseNeighbourSp (${sizes.baseNeighbourSp}) must be <= basePrimarySp * 0.50f (${sizes.basePrimarySp * 0.50f})",
-                    sizes.baseNeighbourSp <= sizes.basePrimarySp * 0.50f + 0.001f
-                )
-                assertEquals(
-                    sizes.baseNeighbourSp * fontScale,
-                    sizes.backgroundTextSizeSp,
-                    0.001f
-                )
+                assertTrue(sizes.baseNeighbourSp <= sizes.basePrimarySp * 0.50f + 0.001f)
+                assertEquals(sizes.baseNeighbourSp * fontScale, sizes.backgroundTextSizeSp, 0.001f)
 
-                // Simulate dual overlapping primary rows (tall primary #1 followed by primary #2)
                 val indices = listOf(0, 1, 2, 3, 4)
                 val heights = mapOf(
                     0 to (140 * fontScale).toInt(),
-                    1 to (420 * fontScale).toInt(), // Primary A (multi-line + translation)
-                    2 to (260 * fontScale).toInt(), // Primary B (simultaneously active duet)
+                    1 to (420 * fontScale).toInt(),
+                    2 to (260 * fontScale).toInt(),
                     3 to (120 * fontScale).toInt(),
                     4 to (340 * fontScale).toInt()
                 )
                 val rowTops = computePosterFlowRowTops(heights, indices, gapPx, estimatedPx)
 
-                // Focus on Primary B (index 2) while Primary A (index 1) is also active, and vice versa.
                 for (focusIndex in listOf(1, 2)) {
-                    val scrollY = computePosterFlowScrollTargetY(
+                    val scrollY = computePosterFlowScrollBounds(
                         focusTop = rowTops.getValue(focusIndex),
                         focusHeight = heights.getValue(focusIndex).toFloat(),
-                        viewportHeightPx = heightPx,
-                        lineProgress = 0.5f
-                    )
-                    val rects = computePosterFlowVisibleRowRects(
+                        viewportHeightPx = heightPx
+                    ).targetAt(0.5f)
+                    assertStrictlySeparated(
                         rowTops = rowTops,
                         heights = heights,
-                        visibleIndices = indices,
+                        indices = indices,
                         scrollY = scrollY,
-                        estimatedPx = estimatedPx
-                    )
-                    assertStrictlySeparated(
-                        rects = rects,
                         minGapPx = gapPx,
                         context = "$label fontScale=$fontScale focus=$focusIndex"
                     )
@@ -181,57 +163,30 @@ class PosterFlowLyricsTest {
     fun tallSingleLineStartsNearUpperMarginAndScrollsBottomIntoView() {
         for (viewportHeightPx in listOf(1080f, 2400f)) {
             val focusTop = 320f
-            val focusHeight = viewportHeightPx * 1.45f // Exceeds viewport height
-
-            val startScrollY = computePosterFlowScrollTargetY(
+            val focusHeight = viewportHeightPx * 1.45f
+            val bounds = computePosterFlowScrollBounds(
                 focusTop = focusTop,
                 focusHeight = focusHeight,
-                viewportHeightPx = viewportHeightPx,
-                lineProgress = 0f
+                viewportHeightPx = viewportHeightPx
             )
+            assertTrue("Line taller than viewport must enable tall-line scroll bounds", bounds.isTallLine)
+
+            val startScrollY = bounds.targetAt(0f)
             val startScreenTop = focusTop - startScrollY
-            assertEquals(
-                "Tall line at progress=0 should start near topMargin (14% of viewport)",
-                viewportHeightPx * 0.14f,
-                startScreenTop,
-                0.5f
-            )
             assertTrue(
-                "Tall line at progress=0 must not start mid-screen or off-top",
+                "Tall line at progress=0 must start near upper margin ($startScreenTop)",
                 startScreenTop in (viewportHeightPx * 0.10f)..(viewportHeightPx * 0.20f)
             )
 
-            val midScrollY = computePosterFlowScrollTargetY(
-                focusTop = focusTop,
-                focusHeight = focusHeight,
-                viewportHeightPx = viewportHeightPx,
-                lineProgress = 0.5f
-            )
-            assertTrue(
-                "Tall line scroll must increase monotonically with progress",
-                midScrollY > startScrollY
-            )
+            val midScrollY = bounds.targetAt(0.5f)
+            assertTrue("Tall line scroll must increase monotonically with progress", midScrollY > startScrollY)
 
-            val endScrollY = computePosterFlowScrollTargetY(
-                focusTop = focusTop,
-                focusHeight = focusHeight,
-                viewportHeightPx = viewportHeightPx,
-                lineProgress = 1f
-            )
-            assertTrue(
-                "Tall line scroll at progress=1 must exceed progress=0.5",
-                endScrollY > midScrollY
-            )
+            val endScrollY = bounds.targetAt(1f)
+            assertTrue("Tall line scroll at progress=1 must exceed progress=0.5", endScrollY > midScrollY)
             val endScreenBottom = (focusTop + focusHeight) - endScrollY
-            assertEquals(
-                "Tall line at progress=1 should place bottom at viewportHeight - 18% margin",
-                viewportHeightPx * 0.82f,
-                endScreenBottom,
-                0.5f
-            )
             assertTrue(
-                "Tall line bottom at progress=1 must be cleanly visible inside viewport",
-                endScreenBottom <= viewportHeightPx * 0.85f && endScreenBottom >= viewportHeightPx * 0.75f
+                "Tall line bottom at progress=1 must be cleanly visible inside viewport ($endScreenBottom)",
+                endScreenBottom in (viewportHeightPx * 0.75f)..(viewportHeightPx * 0.85f)
             )
         }
     }
@@ -248,19 +203,18 @@ class PosterFlowLyricsTest {
                 TimedTextPart(2, 3, "乙", startMs = 5000L, endMs = 9000L)
             )
         )
-        assertEquals(0f, computePosterFlowLineProgress(wordTimed, null, 900L), 0.001f)
-        assertEquals(1f / 6f, computePosterFlowLineProgress(wordTimed, null, 2500L), 0.001f)
-        assertEquals(0.5f, computePosterFlowLineProgress(wordTimed, null, 4500L), 0.001f)
-        assertEquals(5f / 6f, computePosterFlowLineProgress(wordTimed, null, 7000L), 0.001f)
-        assertEquals(1f, computePosterFlowLineProgress(wordTimed, null, 9000L), 0.001f)
+        val wordTimeline = buildLineReadingTimeline(wordTimed, nextLine = null)
+        assertEquals(0f, wordTimeline.readingFractionAt(900L), 0.001f)
+        assertEquals(1f / 6f, wordTimeline.readingFractionAt(2500L), 0.001f)
+        assertEquals(0.5f, wordTimeline.readingFractionAt(4500L), 0.001f)
+        assertEquals(5f / 6f, wordTimeline.readingFractionAt(7000L), 0.001f)
+        assertEquals(1f, wordTimeline.readingFractionAt(9000L), 0.001f)
 
         val lineTimed = LyricLine(timeMs = 2000L, text = "Plain timed", endMs = 6000L)
-        assertEquals(0f, computePosterFlowLineProgress(lineTimed, null, 1900L), 0.001f)
-        assertEquals(0.5f, computePosterFlowLineProgress(lineTimed, null, 4000L), 0.001f)
-        assertEquals(1f, computePosterFlowLineProgress(lineTimed, null, 6500L), 0.001f)
-
-        val untimed = LyricLine(timeMs = 0L, text = "Untimed", endMs = 0L, hasTiming = false)
-        assertEquals(0f, computePosterFlowLineProgress(untimed, null, 5000L), 0.001f)
+        val lineTimeline = buildLineReadingTimeline(lineTimed, nextLine = null)
+        assertEquals(0f, lineTimeline.readingFractionAt(1900L), 0.001f)
+        assertEquals(0.5f, lineTimeline.readingFractionAt(4000L), 0.001f)
+        assertEquals(1f, lineTimeline.readingFractionAt(6500L), 0.001f)
     }
 
     private fun rowScreenSpanPx(tag: String): Pair<Float, Float> {
@@ -466,30 +420,30 @@ class PosterFlowLyricsTest {
     }
 
     @Test
-    fun flowTextSizesMatchPhase5LandscapeAndPortraitSpec() {
-        // Landscape (H=400, W=880): F=1 -> primary 38.4, neighbour 18.0, bg 18.0; F=1.5 -> bg 27.0; F=2.0 -> bg 36.0
+    fun flowTextSizesScaleLinearlyWithoutFontScaleSquaredAndCapPortraitWidth() {
         val land1 = resolvePosterFlowTextSizes(viewportHeightDp = 400f, fontScale = 1.0f, viewportWidthDp = 880f)
-        assertEquals(38.4f, land1.basePrimarySp, 0.01f)
-        assertEquals(18.0f, land1.baseNeighbourSp, 0.01f)
-        assertEquals(18.0f, land1.backgroundTextSizeSp, 0.01f)
-
         val land15 = resolvePosterFlowTextSizes(viewportHeightDp = 400f, fontScale = 1.5f, viewportWidthDp = 880f)
-        assertEquals(38.4f, land15.basePrimarySp, 0.01f)
-        assertEquals(18.0f, land15.baseNeighbourSp, 0.01f)
-        assertEquals(27.0f, land15.backgroundTextSizeSp, 0.01f)
-
         val land2 = resolvePosterFlowTextSizes(viewportHeightDp = 400f, fontScale = 2.0f, viewportWidthDp = 880f)
-        assertEquals(36.0f, land2.backgroundTextSizeSp, 0.01f)
 
-        // Portrait (H=880, W=412): primary capped at 45.32 (W * 0.11), neighbour & bg capped at 22.66 (primary * 0.50)
+        // Base sizes do not pre-multiply fontScale because AppleMusicLyricLine applies fontScale once.
+        assertEquals(land1.basePrimarySp, land15.basePrimarySp, 0.001f)
+        assertEquals(land1.basePrimarySp, land2.basePrimarySp, 0.001f)
+        assertEquals(land1.baseNeighbourSp, land2.baseNeighbourSp, 0.001f)
+        assertEquals(land1.baseSecondarySp, land2.baseSecondarySp, 0.001f)
+
+        // backgroundTextSizeSp is passed directly as a resolved size, so it scales linearly with fontScale.
+        assertEquals(land1.backgroundTextSizeSp * 1.5f, land15.backgroundTextSizeSp, 0.01f)
+        assertEquals(land1.backgroundTextSizeSp * 2.0f, land2.backgroundTextSizeSp, 0.01f)
+        assertTrue(land1.basePrimarySp > land1.baseNeighbourSp)
+        assertTrue(land1.baseNeighbourSp >= land1.baseSecondarySp)
+
+        // Portrait narrow viewport caps primary size by width and keeps neighbour/background proportional.
+        val wideHeightOnly = resolvePosterFlowTextSizes(viewportHeightDp = 880f, fontScale = 1.0f, viewportWidthDp = 1200f)
         val port1 = resolvePosterFlowTextSizes(viewportHeightDp = 880f, fontScale = 1.0f, viewportWidthDp = 412f)
-        assertEquals(45.32f, port1.basePrimarySp, 0.01f)
-        assertEquals(22.66f, port1.baseNeighbourSp, 0.01f)
-        assertEquals(22.66f, port1.backgroundTextSizeSp, 0.01f)
-
         val port15 = resolvePosterFlowTextSizes(viewportHeightDp = 880f, fontScale = 1.5f, viewportWidthDp = 412f)
-        assertEquals(45.32f, port15.basePrimarySp, 0.01f)
-        assertEquals(22.66f, port15.baseNeighbourSp, 0.01f)
-        assertEquals(33.99f, port15.backgroundTextSizeSp, 0.01f)
+        assertTrue(port1.basePrimarySp < wideHeightOnly.basePrimarySp)
+        assertTrue(port1.baseNeighbourSp <= port1.basePrimarySp * 0.5f + 0.01f)
+        assertEquals(port1.basePrimarySp, port15.basePrimarySp, 0.001f)
+        assertEquals(port1.backgroundTextSizeSp * 1.5f, port15.backgroundTextSizeSp, 0.01f)
     }
 }

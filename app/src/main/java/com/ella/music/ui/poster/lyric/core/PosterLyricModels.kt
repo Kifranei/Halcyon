@@ -64,35 +64,10 @@ internal sealed interface PosterSurfaceMode {
 
     data class DesktopOverlay(
         val showBackdrop: Boolean,
-        val outlineColor: Color? = null,
         val outlineWidthPx: Float = 0f,
-        val contentAlpha: Float = 1f,
-        val outlineMode: PosterOutlineMode = if (outlineColor != null) {
-            PosterOutlineMode.Custom(outlineColor)
-        } else {
-            PosterOutlineMode.None
-        }
+        val outlineMode: PosterOutlineMode = PosterOutlineMode.None
     ) : PosterSurfaceMode {
         fun resolveOutlineColor(textColor: Color): Color? = outlineMode.resolveFor(textColor)
-    }
-}
-
-/**
- * Lightweight diagnostic counters for verifying cache hits and avoiding redundant per-frame work.
- */
-internal object PosterCoreCounters {
-    var wordLineBuildCalls: Int = 0
-    var layoutCalls: Int = 0
-    var colorFieldShotBuildCalls: Int = 0
-    var fitTextCalls: Int = 0
-    var backdropMeasureCalls: Int = 0
-
-    fun reset() {
-        wordLineBuildCalls = 0
-        layoutCalls = 0
-        colorFieldShotBuildCalls = 0
-        fitTextCalls = 0
-        backdropMeasureCalls = 0
     }
 }
 
@@ -149,7 +124,6 @@ internal fun prepareSonnetBackdropCache(
     paint: Paint,
     initialTextSizePx: Float
 ): SonnetBackdropCache {
-    PosterCoreCounters.backdropMeasureCalls++
     val initial = text.firstOrNull { !it.isWhitespace() }?.uppercase()
     val initialWidthPx = if (initial != null && initialTextSizePx > 0f) {
         val measurePaint = Paint(paint).apply { textSize = initialTextSizePx }

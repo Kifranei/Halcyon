@@ -1,5 +1,6 @@
 package com.ella.music.ui.poster
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,33 +8,56 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.testTag
 import com.ella.music.R
+import com.ella.music.VideoTextButton
+import com.ella.music.data.SettingsManager
 import com.ella.music.ui.components.EllaCheckOptionGroup
 import com.ella.music.ui.components.EllaMiuixBottomSheet
+import com.ella.music.ui.components.GlassChevronBackwardIcon
 import com.ella.music.ui.player.rememberLyricFramePosition
 import com.ella.music.ui.player.rememberPlayerLyricFontState
 import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
@@ -42,13 +66,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import com.ella.music.ui.components.GlassChevronBackwardIcon
 
 @Composable
 internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: () -> Unit) {
     PosterImmersiveWindow(landscape = true)
     val context = LocalContext.current
-    val settings = remember(context) { com.ella.music.data.SettingsManager.getInstance(context) }
+    val settings = remember(context) { SettingsManager.getInstance(context) }
     val fonts = rememberPlayerLyricFontState(context, settings)
     val selectedStyle by settings.posterWallLyricStyle.collectAsState(initial = 0)
     val wordLift by settings.appleMusicLyricsWordLift.collectAsState(initial = true)
@@ -56,7 +79,7 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
     val pronunciationBelow by settings.lyricPronunciationBelow.collectAsState(initial = false)
     val fauxWordTiming by settings.playerLyricFauxWordTiming.collectAsState(initial = false)
     val lineEndHoldMs by settings.lyricLineEndHoldMs.collectAsState(
-        initial = com.ella.music.data.SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
+        initial = SettingsManager.DEFAULT_LYRIC_LINE_END_HOLD_MS
     )
     val song by playerViewModel.currentSong.collectAsState()
     val lyrics by playerViewModel.lyrics.collectAsState()
@@ -73,7 +96,7 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
     var interacting by remember { mutableStateOf(false) }
     var interactionToken by remember { mutableIntStateOf(0) }
     val inputMode = LocalInputModeManager.current
-    val television = LocalConfiguration.current.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    val television = LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
     val remoteInput = inputMode.inputMode == InputMode.Keyboard || television
     val styleFocus = remember { FocusRequester() }
     val style = PosterLyricStyle.fromSetting(selectedStyle)
@@ -146,23 +169,28 @@ internal fun PosterLyricTheaterScreen(playerViewModel: PlayerViewModel, onBack: 
     }
     EllaMiuixBottomSheet(show = stylePicker, title = stringResource(R.string.poster_wall_lyrics_style),
         onDismissRequest = { stylePicker = false }) {
-        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.65f).dp)
-            .verticalScroll(rememberScrollState())) {
-        EllaCheckOptionGroup(
-            options = PosterLyricStyle.entries.map { it.ordinal.toString() to stringResource(it.titleRes) },
-            selected = selectedStyle.toString(), onSelect = { value ->
-                scope.launch { settings.setPosterWallLyricStyle(value.toInt()); stylePicker = false; controlsVisible = true }
-            }
-        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.65f).dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            EllaCheckOptionGroup(
+                options = PosterLyricStyle.entries.map { it.ordinal.toString() to stringResource(it.titleRes) },
+                selected = selectedStyle.toString(),
+                onSelect = { value ->
+                    scope.launch { settings.setPosterWallLyricStyle(value.toInt()); stylePicker = false; controlsVisible = true }
+                }
+            )
         }
     }
 }
 
 @Composable
-internal fun PosterLyricStyleButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun PosterLyricStyleButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(16.dp)
-    com.ella.music.VideoTextButton(
+    VideoTextButton(
         text = label,
         onClick = onClick,
         modifier = modifier.testTag("theater-style-button")

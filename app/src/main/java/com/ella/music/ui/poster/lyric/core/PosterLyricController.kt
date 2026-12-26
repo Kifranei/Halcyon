@@ -8,13 +8,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import com.ella.music.data.lyrics.timeline.DEFAULT_LINE_END_HOLD_MS
-import com.ella.music.data.lyrics.timeline.LineHoldPolicy
 import com.ella.music.data.lyrics.timeline.LyricTimeline
 import com.ella.music.data.lyrics.timeline.LyricTimelines
 import com.ella.music.data.lyrics.timeline.resolveLineHoldPolicy
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.earliestStartMs
-import com.ella.music.ui.player.AppleMusicInterlude
 import com.ella.music.ui.player.LyricDisplayIndex
 import com.ella.music.ui.player.LyricDisplayResolver
 import com.ella.music.ui.player.WindowDisplayState
@@ -27,18 +25,13 @@ internal data class PosterQueueAndOverlap(
     val queueIndices: List<Int>,
     val focusQueuePosition: Int,
     val overlappingPrimaryIndices: Set<Int>,
-    val previousOverlappingPrimaryIndex: Int?,
     val isFocusIlluminated: Boolean = false,
-    val secondaryTopIndex: Int? = previousOverlappingPrimaryIndex,
+    val secondaryTopIndex: Int? = null,
     val isCompanionVisible: Boolean = isFocusIlluminated,
     val isInOutro: Boolean = false
 )
 
-internal class PosterSingleTrackTimeline(
-    lines: List<LyricLine>,
-    val displayIndex: LyricDisplayIndex,
-    val timeline: LyricTimeline
-) {
+private class PosterSingleTrackTimeline(lines: List<LyricLine>) {
     private data class PrimaryStartEvent(
         val startMs: Long,
         val index: Int
@@ -128,7 +121,7 @@ internal data class PosterTrackQueue(
     }
 
     companion object {
-        fun from(lines: List<LyricLine>, displayIndex: LyricDisplayIndex): PosterTrackQueue {
+        fun from(lines: List<LyricLine>): PosterTrackQueue {
             if (lines.isEmpty()) {
                 return PosterTrackQueue(emptyList(), IntArray(0))
             }
@@ -190,7 +183,7 @@ internal fun buildPosterTrackWindow(
     return result
 }
 
-internal fun resolvePosterQueueAndOverlap(
+private fun resolvePosterQueueAndOverlap(
     lines: List<LyricLine>,
     trackQueue: PosterTrackQueue,
     singleTrackTimeline: PosterSingleTrackTimeline,
@@ -210,7 +203,6 @@ internal fun resolvePosterQueueAndOverlap(
             queueIndices = emptyList(),
             focusQueuePosition = -1,
             overlappingPrimaryIndices = emptySet(),
-            previousOverlappingPrimaryIndex = null,
             isFocusIlluminated = false,
             secondaryTopIndex = null,
             isCompanionVisible = false,
@@ -299,7 +291,6 @@ internal fun resolvePosterQueueAndOverlap(
         queueIndices = queueIndices,
         focusQueuePosition = focusQueuePos,
         overlappingPrimaryIndices = overlappingPrimaryIndices,
-        previousOverlappingPrimaryIndex = secondaryTopIndex,
         isFocusIlluminated = isFocusIlluminated,
         secondaryTopIndex = secondaryTopIndex,
         isCompanionVisible = isCompanionVisible,
@@ -316,29 +307,11 @@ internal fun resolvePosterQueueAndOverlap(
 ): PosterQueueAndOverlap = resolvePosterQueueAndOverlap(
     lines = lines,
     trackQueue = trackQueue,
-    singleTrackTimeline = PosterSingleTrackTimeline(lines, displayIndex, timeline),
+    singleTrackTimeline = PosterSingleTrackTimeline(lines),
     displayIndex = displayIndex,
     timeline = timeline,
     positionMs = positionMs
 )
-
-internal fun resolvePosterQueueAndOverlap(
-    lines: List<LyricLine>,
-    displayIndex: LyricDisplayIndex,
-    timeline: LyricTimeline,
-    positionMs: Long
-): PosterQueueAndOverlap {
-    val trackQueue = PosterTrackQueue.from(lines, displayIndex)
-    val singleTrackTimeline = PosterSingleTrackTimeline(lines, displayIndex, timeline)
-    return resolvePosterQueueAndOverlap(
-        lines = lines,
-        trackQueue = trackQueue,
-        singleTrackTimeline = singleTrackTimeline,
-        displayIndex = displayIndex,
-        timeline = timeline,
-        positionMs = positionMs
-    )
-}
 
 internal fun resolvePosterQueueAndOverlap(
     lines: List<LyricLine>,
@@ -349,8 +322,8 @@ internal fun resolvePosterQueueAndOverlap(
     val policy = resolveLineHoldPolicy(holdMs = holdMs, interludes = interludes)
     val timeline = LyricTimelines.get(lines, holdPolicy = policy)
     val displayIndex = LyricDisplayIndex.from(lines, interludes = interludes)
-    val trackQueue = PosterTrackQueue.from(lines, displayIndex)
-    val singleTrackTimeline = PosterSingleTrackTimeline(lines, displayIndex, timeline)
+    val trackQueue = PosterTrackQueue.from(lines)
+    val singleTrackTimeline = PosterSingleTrackTimeline(lines)
     return resolvePosterQueueAndOverlap(
         lines = lines,
         trackQueue = trackQueue,
@@ -408,7 +381,7 @@ internal fun resolvePosterSceneTargets(
     val flowFocusIndex = queueState.displayState.displayFocusIndex.takeIf { it in lyrics.indices }
         ?: fallbackValidIndex
         ?: firstMiniIndex
-    val isFocusIlluminated = safeFocusIndex >= 0 && queueState.isFocusIlluminated
+    val isFocusIlluminated = queueState.isFocusIlluminated
     val isCompanionVisible = safeFocusIndex >= 0 && queueState.isCompanionVisible
     return PosterSceneTargets(
         safeFocusIndex = safeFocusIndex,
@@ -428,19 +401,11 @@ internal fun resolvePosterSceneTargets(
     holdMs: Int = DEFAULT_LINE_END_HOLD_MS,
     fallbackIndex: Int = -1
 ): PosterSceneTargets {
-    val interludes = lyrics.interludes()
-    val policy = resolveLineHoldPolicy(holdMs = holdMs, interludes = interludes)
-    val timeline = LyricTimelines.get(lyrics, holdPolicy = policy)
-    val displayIndex = LyricDisplayIndex.from(lyrics, interludes = interludes)
-    val trackQueue = PosterTrackQueue.from(lyrics, displayIndex)
-    val singleTrackTimeline = PosterSingleTrackTimeline(lyrics, displayIndex, timeline)
+    val trackQueue = PosterTrackQueue.from(lyrics)
     val queueState = resolvePosterQueueAndOverlap(
         lines = lyrics,
-        trackQueue = trackQueue,
-        singleTrackTimeline = singleTrackTimeline,
-        displayIndex = displayIndex,
-        timeline = timeline,
-        positionMs = positionMs
+        positionMs = positionMs,
+        holdMs = holdMs
     )
     return resolvePosterSceneTargets(
         lyrics = lyrics,
@@ -456,23 +421,19 @@ internal fun resolvePosterSceneTargets(
  */
 internal class PosterLyricState(
     val lyrics: List<LyricLine>,
-    val interludes: List<AppleMusicInterlude>,
-    val holdPolicy: LineHoldPolicy,
     val timeline: LyricTimeline,
-    val displayIndex: LyricDisplayIndex,
     val trackQueue: PosterTrackQueue,
     val queueState: State<PosterQueueAndOverlap>,
     val safeFocusIndex: Int,
     val flowFocusIndex: Int,
     val focusSlotIndex: Int,
-    val isFocusIlluminated: Boolean,
     val focusIllumination: State<Float>,
     val companionAlpha: State<Float>,
     val position: State<Long>,
     val ambientSeconds: State<Float>,
     val trackPreviewFocusIndex: Int = safeFocusIndex,
     val trackPreviewSlotIndex: Int = focusSlotIndex,
-    val isCompanionVisible: Boolean = isFocusIlluminated
+    val isCompanionVisible: Boolean = false
 )
 
 @Composable
@@ -493,11 +454,11 @@ internal fun rememberPosterLyricState(
     val displayIndex = remember(lyrics, interludes) {
         LyricDisplayIndex.from(lyrics, interludes = interludes)
     }
-    val trackQueue = remember(lyrics, displayIndex) {
-        PosterTrackQueue.from(lyrics, displayIndex)
+    val trackQueue = remember(lyrics) {
+        PosterTrackQueue.from(lyrics)
     }
-    val singleTrackTimeline = remember(lyrics, displayIndex, timeline) {
-        PosterSingleTrackTimeline(lyrics, displayIndex, timeline)
+    val singleTrackTimeline = remember(lyrics) {
+        PosterSingleTrackTimeline(lyrics)
     }
     val queueState = remember(lyrics, trackQueue, singleTrackTimeline, displayIndex, timeline, position) {
         derivedStateOf {
@@ -530,10 +491,7 @@ internal fun rememberPosterLyricState(
     )
     return remember(
         lyrics,
-        interludes,
-        holdPolicy,
         timeline,
-        displayIndex,
         trackQueue,
         queueState,
         targets,
@@ -544,16 +502,12 @@ internal fun rememberPosterLyricState(
     ) {
         PosterLyricState(
             lyrics = lyrics,
-            interludes = interludes,
-            holdPolicy = holdPolicy,
             timeline = timeline,
-            displayIndex = displayIndex,
             trackQueue = trackQueue,
             queueState = queueState,
             safeFocusIndex = targets.safeFocusIndex,
             flowFocusIndex = targets.flowFocusIndex,
             focusSlotIndex = targets.focusSlotIndex,
-            isFocusIlluminated = targets.isFocusIlluminated,
             focusIllumination = focusIllumination,
             companionAlpha = companionAlpha,
             position = position,

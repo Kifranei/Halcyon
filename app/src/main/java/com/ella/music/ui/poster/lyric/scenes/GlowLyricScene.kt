@@ -43,6 +43,7 @@ import com.ella.music.ui.poster.lyric.core.buildPosterTrackWindow
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
 import com.ella.music.ui.poster.lyric.core.fitPosterTextMeasured
+import com.ella.music.ui.poster.lyric.core.posterCollageCameraBias
 import com.ella.music.ui.poster.lyric.core.posterCollagePages
 import com.ella.music.ui.poster.lyric.core.posterEffectiveGlow
 import com.ella.music.ui.poster.lyric.core.posterEffectiveOpacity
@@ -69,32 +70,7 @@ private data class GlowWordLineKey(
     val nextLine: LyricLine?
 )
 
-internal fun posterCollageCameraBias(
-    page: PosterCollagePage,
-    positionMs: Long,
-    maxBiasX: Float,
-    maxBiasY: Float
-): Offset {
-    if (page.blocks.size <= 3 || page.boxes.isEmpty()) return Offset.Zero
-    var activeIdx = page.blocks.indexOfFirst { block ->
-        val s = block.firstStartMs ?: return@indexOfFirst false
-        val e = block.lastEndMs ?: s
-        positionMs in s..e
-    }
-    if (activeIdx < 0) {
-        activeIdx = page.blocks.indexOfLast { block ->
-            val s = block.firstStartMs ?: Long.MAX_VALUE
-            s <= positionMs
-        }.coerceAtLeast(0)
-    }
-    val box = page.boxes.getOrNull(activeIdx) ?: return Offset.Zero
-    return Offset(
-        x = (-box.x * 0.14f).coerceIn(-maxBiasX, maxBiasX),
-        y = (-box.y * 0.10f).coerceIn(-maxBiasY, maxBiasY)
-    )
-}
-
-internal fun DrawScope.cinematicSpark(at: Offset, radius: Float, color: Color, alpha: Float) {
+private fun DrawScope.cinematicSpark(at: Offset, radius: Float, color: Color, alpha: Float) {
     if (radius <= 0f || alpha <= 0.001f) return
     val clampedAlpha = alpha.coerceIn(0f, 1f)
     drawCircle(
@@ -300,11 +276,10 @@ internal fun DrawScope.drawGlowForeground(
     page.blocks.forEachIndexed { i, block ->
         val box = page.boxes.getOrNull(i) ?: return@forEachIndexed
         val blockStartMs = block.firstStartMs ?: page.displayStartMs
-        val blockEndMs = (block.lastEndMs ?: page.displayEndMs).coerceAtLeast(blockStartMs + 1L)
         val x0 = w / 2f + box.x + bias.x
         val y0 = h * 0.51f + box.y + bias.y
         val seed = (block.text.hashCode() xor blockStartMs.hashCode()).toFloat()
-        val entrance = smoothStep(((positionMs - blockStartMs + 650f) / 650f).coerceIn(0f, 1f))
+        val entrance = smoothStep((positionMs - blockStartMs + 650f) / 650f)
         val opacity = posterEffectiveOpacity(1f, illumination)
         val glow = posterEffectiveGlow(fontPx * 0.22f, illumination)
         val incoming = 1f - entrance
@@ -313,12 +288,7 @@ internal fun DrawScope.drawGlowForeground(
         val dy = -h * (0.06f + abs(cos(seed)) * 0.16f) * drift
         val x = x0 + dx + sin(ambientSeconds * 0.7f + i) * fontPx * 0.018f
         val y = y0 + dy + cos(ambientSeconds * 0.6f + i) * fontPx * 0.014f
-        val blockProgress = when {
-            positionMs < blockStartMs -> 0f
-            positionMs >= blockEndMs -> 1f
-            else -> ((positionMs - blockStartMs).toFloat() / (blockEndMs - blockStartMs)).coerceIn(0f, 1f)
-        }
-        if (blockProgress > 0f) {
+        if (positionMs > blockStartMs) {
             val trail = Path().apply {
                 moveTo(x + fontPx * 0.15f, y - fontPx * 0.3f)
                 cubicTo(
@@ -328,7 +298,7 @@ internal fun DrawScope.drawGlowForeground(
                 )
             }
             drawPath(trail, warm.copy(alpha = 0.10f * incoming * illumination), style = Stroke(0.7f))
-            val flash = (1f - (positionMs - blockStartMs).coerceAtLeast(0) / 230f).coerceIn(0f, 1f)
+            val flash = (1f - (positionMs - blockStartMs) / 230f).coerceIn(0f, 1f)
             if (flash > 0f) {
                 cinematicSpark(Offset(x + fontPx * 0.2f, y), fontPx * 0.20f * flash, warm, flash * illumination)
             }
@@ -528,11 +498,10 @@ internal fun GlowLyricScene(
                 showTranslation = config.showTranslation,
                 stageInsets = GLOW_STAGE_INSETS,
                 position = state.position,
-                companionAlpha = state.companionAlpha,
+                isVisible = state.isCompanionVisible,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
-                fontScale = config.fontScale,
-                isVisible = state.isCompanionVisible && state.safeFocusIndex >= 0
+                fontScale = config.fontScale
             )
         }
     }

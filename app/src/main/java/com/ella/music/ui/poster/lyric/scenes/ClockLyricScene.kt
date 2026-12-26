@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,13 +41,13 @@ import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.poster.lyric.core.PosterLyricConfig
 import com.ella.music.ui.poster.lyric.core.PosterLyricState
 import com.ella.music.ui.poster.lyric.core.PosterStageInsets
-import com.ella.music.ui.poster.lyric.core.PosterTrackSlot
 import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
 import com.ella.music.ui.poster.lyric.core.PosterWordLine
 import com.ella.music.ui.poster.lyric.core.PosterWordLineCache
 import com.ella.music.ui.poster.lyric.core.buildPosterTrackWindow
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
 import com.ella.music.ui.poster.lyric.core.computeEdgeFadePx
+import com.ella.music.ui.poster.lyric.core.computePosterEdgeMargin
 import com.ella.music.ui.poster.lyric.core.drawHorizontalViewportWithEdgeFade
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
 import com.ella.music.ui.poster.lyric.core.fitPosterTextMeasured
@@ -84,7 +85,6 @@ internal data class ClockSlotRenderSpec(
 
 private data class ClockFocusMetrics(
     val edgeMargin: Float,
-    val focusBaseAnchorX: Float,
     val focusFitScale: Float,
     val scaledWidth: Float,
     val lineBaseLeft: Float,
@@ -107,8 +107,6 @@ private class ClockCameraHolder {
     var lastSlotIndex: Int = Int.MIN_VALUE
     var drawnSlotIndex: Int = Int.MIN_VALUE
     var lastInCameraReturn: Boolean = false
-    var drawnInCameraReturn: Boolean = false
-    var currentRawCameraX: Float = 0f
     var currentWorldCameraX: Float = 0f
 }
 
@@ -213,8 +211,8 @@ internal class ClockCompanionRetainedHolder {
 
 /**
  * Smoothly blends unsung glyph opacity from `1f` at rim handoff (`focusWeight -> 0f`) down to
- * upstream's `0.38f` at full focus (`focusWeight == 1f`) so crossing the plain-rim threshold
- * never causes an abrupt single-frame brightness drop.
+ * `0.38f` at full focus (`focusWeight == 1f`) so crossing the plain-rim threshold transitions
+ * brightness continuously.
  */
 internal fun computeClockSlotUnlit(focusWeight: Float): Float {
     val w = focusWeight.coerceIn(0f, 1f)
@@ -228,7 +226,7 @@ private fun computeClockFocusMetrics(
     fontPx: Float,
     radiusOverride: Float? = null
 ): ClockFocusMetrics {
-    val edgeMargin = maxOf(canvasWidth * 0.03f, 24f).coerceAtMost(canvasWidth * 0.2f)
+    val edgeMargin = computePosterEdgeMargin(canvasWidth)
     val wheelBaseX = canvasWidth * 0.30f
     val radius = radiusOverride ?: minOf(canvasHeight * 0.62f, canvasWidth * 0.42f)
     val focusBaseAnchorX = wheelBaseX + radius * 1.04f
@@ -240,7 +238,6 @@ private fun computeClockFocusMetrics(
     val maxPan = -((lineBaseLeft + scaledWidth) - (canvasWidth - edgeMargin)).coerceAtLeast(0f)
     return ClockFocusMetrics(
         edgeMargin = edgeMargin,
-        focusBaseAnchorX = focusBaseAnchorX,
         focusFitScale = focusFitScale,
         scaledWidth = scaledWidth,
         lineBaseLeft = lineBaseLeft,
@@ -249,10 +246,10 @@ private fun computeClockFocusMetrics(
 }
 
 /**
- * Computes the horizontal world camera pan (`<= 0f`) for the Clock scene (Scheme A: upstream
- * `1.04R` centered composition across the song). Normal lines that fit centered inside
- * `[edgeMargin, canvasWidth - edgeMargin]` keep `worldCameraX == 0f`; long lines start cleanly
- * at `maxOf(centeredLeft, edgeMargin)` and pan smoothly using [PosterReadingTimeline].
+ * Computes the horizontal world camera pan (`<= 0f`) for the Clock scene around the `1.04R`
+ * centered composition. Lines that fit inside `[edgeMargin, canvasWidth - edgeMargin]` keep
+ * `worldCameraX == 0f`; wider lines start at `maxOf(centeredLeft, edgeMargin)` and pan smoothly
+ * along [PosterReadingTimeline].
  */
 internal fun computeClockWorldCameraX(
     wordLine: PosterWordLine,
@@ -287,10 +284,9 @@ internal fun computeClockWorldCameraX(
 }
 
 /**
- * Computes continuous per-slot Clock render geometry driven solely by
- * `offset = slotIndex - animatedFocusPos` and `focusWeight = smoothStep(1 - |offset|)`.
- * Rim neighbors stay centered on the wheel rim without ellipsis or vertical clamping;
- * focused/transitioning slots interpolate continuously to Scheme A's centered/panned pose.
+ * Computes continuous per-slot Clock render geometry from `offset = slotIndex - animatedFocusPos`
+ * and `focusWeight = smoothStep(1 - |offset|)`. Neighboring slots follow the wheel rim while
+ * focused and transitioning slots interpolate into the centered horizontal reading pose.
  */
 internal fun computeClockSlotRenderSpec(
     slotIndex: Int,
@@ -302,16 +298,15 @@ internal fun computeClockSlotRenderSpec(
     canvasWidth: Float,
     canvasHeight: Float,
     fontPx: Float,
-    positionMs: Long,
     illumination: Float,
     belowPushFactor: Float = 0f
 ): ClockSlotRenderSpec {
     val offset = slotIndex - animatedFocusPos
-    val focusWeight = smoothStep((1f - abs(offset)).coerceIn(0f, 1f))
+    val focusWeight = smoothStep(1f - abs(offset))
     val arc = radius * 0.96f
     val belowPushDeg = if (offset > 0f) 9f * belowPushFactor * minOf(offset, 1f) else 0f
     val angleDeg = (offset * 24f + belowPushDeg).coerceIn(-120f, 120f)
-    val rimFade = smoothStep(((105f - abs(angleDeg)) / 25f).coerceIn(0f, 1f))
+    val rimFade = smoothStep((105f - abs(angleDeg)) / 25f)
     val angle = angleDeg * PI.toFloat() / 180f
     val rimAtX = wheelX + cos(angle) * arc
     val rimAtY = wheelY + sin(angle) * arc
@@ -353,7 +348,7 @@ internal fun computeClockSlotRenderSpec(
     val halfLocalW = wordLine.totalWidthPx * 0.5f
     val overflowLeft = (localViewportLeft - (-halfLocalW)).coerceAtLeast(0f)
     val overflowRight = (halfLocalW - localViewportRight).coerceAtLeast(0f)
-    val viewportWidth = (localViewportRight - localViewportLeft).coerceAtLeast(0f)
+    val viewportWidth = localViewportRight - localViewportLeft
     val (fadeLeftPx, fadeRightPx) = if (isRimPlainText) {
         0f to 0f
     } else {
@@ -368,7 +363,7 @@ internal fun computeClockSlotRenderSpec(
 
     val rimBaseAlpha = (0.16f + depth * 0.44f) * (if (offset < 0f) 1f else 0.8f) * rimFade
     val focusOpacity = posterEffectiveOpacity(1f, illumination)
-    val alpha = (rimBaseAlpha + (focusOpacity - rimBaseAlpha) * focusWeight).coerceIn(0f, 1f)
+    val alpha = rimBaseAlpha + (focusOpacity - rimBaseAlpha) * focusWeight
     val glowPx = posterEffectiveGlow(fontPx * 0.06f * focusWeight, illumination)
     val annotationAlpha = 0.78f * focusWeight
 
@@ -414,10 +409,9 @@ internal fun ClockLyricScene(
             textAlign = Paint.Align.LEFT
         }
     }
-    val auxPaint = remember(resolvedTranslationTypeface, fontPx) {
+    val auxPaint = remember(resolvedTranslationTypeface) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = resolvedTranslationTypeface as? Typeface ?: Typeface.DEFAULT
-            textSize = (fontPx * 0.42f).coerceAtLeast(1f)
             textAlign = Paint.Align.LEFT
         }
     }
@@ -526,7 +520,6 @@ internal fun ClockLyricScene(
         val prevInReturn = cameraHolder.lastInCameraReturn
         cameraHolder.lastSlotIndex = previewSlotIndex
         cameraHolder.lastInCameraReturn = inCameraReturn
-        cameraHolder.currentRawCameraX = newRawWorldCameraX
         if (prevSlot == Int.MIN_VALUE || abs(previewSlotIndex - prevSlot) > 4) {
             cameraBiasX.snapTo(0f)
         } else {
@@ -566,9 +559,11 @@ internal fun ClockLyricScene(
             companionHolder.clearOutgoing()
         }
     }
-    if (companionHolder.currentFocusIndex == safeFocusIndex) {
-        companionHolder.currentWordLine = focusCompanionWordLine
-        companionHolder.currentTranslation = focusTranslation
+    SideEffect {
+        if (companionHolder.currentFocusIndex == safeFocusIndex) {
+            companionHolder.currentWordLine = focusCompanionWordLine
+            companionHolder.currentTranslation = focusTranslation
+        }
     }
 
     val resolvedFallback = fallbackTitle.ifBlank { stringResource(R.string.player_no_lyrics) }
@@ -617,7 +612,6 @@ internal fun ClockLyricScene(
             }
             val worldCameraX = rawWorldCameraX + effectiveBiasX
             cameraHolder.drawnSlotIndex = previewSlotIndex
-            cameraHolder.drawnInCameraReturn = inCameraReturn
             cameraHolder.currentWorldCameraX = worldCameraX
 
             // World Layer: stars (0.25x parallax)
@@ -720,7 +714,6 @@ internal fun ClockLyricScene(
                         canvasWidth = w,
                         canvasHeight = h,
                         fontPx = fontPx,
-                        positionMs = positionMs,
                         illumination = illumination,
                         belowPushFactor = belowPushFactor
                     )
@@ -805,6 +798,39 @@ internal fun ClockLyricScene(
                     return centerX to metrics.focusFitScale
                 }
 
+                fun drawClockCompanion(
+                    wordLine: PosterWordLine?,
+                    translation: String?,
+                    alpha: Float
+                ) {
+                    if (wordLine == null || alpha <= 0.001f) return
+                    val baseline = -(wordLine.bodyAscentPx + wordLine.bodyDescentPx) * 0.5f
+                    val bottomLocal = baseline + wordLine.bodyDescentPx +
+                        wordLine.maxBottomAnnotationHeightPx
+                    val (centerScreenX, focusFit) = focusCenterScreenXFor(wordLine)
+                    val companionLayout = computeClockCompanionHudLayout(
+                        focusCenterScreenX = centerScreenX,
+                        wheelCenterY = wheel.y,
+                        focusBodyBottomLocal = bottomLocal,
+                        focusScale = focusFit,
+                        canvasWidth = w,
+                        fontPx = fontPx
+                    )
+                    drawClockScreenCompanionHud(
+                        paint = paint,
+                        auxPaint = auxPaint,
+                        wordLine = wordLine,
+                        translation = translation,
+                        layout = companionLayout,
+                        positionMs = positionMs,
+                        fontPx = fontPx,
+                        focusScale = focusFit,
+                        tint = tint,
+                        companionAlpha = alpha,
+                        translationFitCache = translationFitCache
+                    )
+                }
+
                 val companionDraw = companionHolder.resolveDrawState(
                     safeFocusIndex = safeFocusIndex,
                     focusWordLine = focusCompanionWordLine,
@@ -812,74 +838,29 @@ internal fun ClockLyricScene(
                     companionAlpha = companionAlpha,
                     crossfadeProgress = companionCrossfade.value
                 )
-                val outgoingWordLine = companionDraw.outgoingWordLine
-                if (outgoingWordLine != null && companionDraw.outgoingAlpha > 0.001f) {
-                    val outBaseline = -(outgoingWordLine.bodyAscentPx + outgoingWordLine.bodyDescentPx) * 0.5f
-                    val outBottomLocal = outBaseline + outgoingWordLine.bodyDescentPx +
-                        outgoingWordLine.maxBottomAnnotationHeightPx
-                    val (outCenterScreenX, outFit) = focusCenterScreenXFor(outgoingWordLine)
-                    val outLayout = computeClockCompanionHudLayout(
-                        focusCenterScreenX = outCenterScreenX,
-                        wheelCenterY = wheel.y,
-                        focusBodyBottomLocal = outBottomLocal,
-                        focusScale = outFit,
-                        canvasWidth = w,
-                        fontPx = fontPx
-                    )
-                    drawClockScreenCompanionHud(
-                        paint = paint,
-                        auxPaint = auxPaint,
-                        wordLine = outgoingWordLine,
-                        translation = companionDraw.outgoingTranslation,
-                        layout = outLayout,
-                        positionMs = positionMs,
-                        fontPx = fontPx,
-                        focusScale = outFit,
-                        tint = tint,
-                        companionAlpha = companionDraw.outgoingAlpha,
-                        translationFitCache = translationFitCache
-                    )
-                }
-
-                val incomingWordLine = companionDraw.incomingWordLine
-                if (incomingWordLine != null && companionDraw.incomingAlpha > 0.001f) {
-                    val focusBaseline = -(incomingWordLine.bodyAscentPx + incomingWordLine.bodyDescentPx) * 0.5f
-                    val focusBodyBottomLocal = focusBaseline + incomingWordLine.bodyDescentPx +
-                        incomingWordLine.maxBottomAnnotationHeightPx
-                    val (focusCenterScreenX, targetFocusFit) = focusCenterScreenXFor(incomingWordLine)
-                    val companionLayout = computeClockCompanionHudLayout(
-                        focusCenterScreenX = focusCenterScreenX,
-                        wheelCenterY = wheel.y,
-                        focusBodyBottomLocal = focusBodyBottomLocal,
-                        focusScale = targetFocusFit,
-                        canvasWidth = w,
-                        fontPx = fontPx
-                    )
-                    drawClockScreenCompanionHud(
-                        paint = paint,
-                        auxPaint = auxPaint,
-                        wordLine = incomingWordLine,
-                        translation = companionDraw.incomingTranslation,
-                        layout = companionLayout,
-                        positionMs = positionMs,
-                        fontPx = fontPx,
-                        focusScale = targetFocusFit,
-                        tint = tint,
-                        companionAlpha = companionDraw.incomingAlpha,
-                        translationFitCache = translationFitCache
-                    )
-                }
+                drawClockCompanion(
+                    wordLine = companionDraw.outgoingWordLine,
+                    translation = companionDraw.outgoingTranslation,
+                    alpha = companionDraw.outgoingAlpha
+                )
+                drawClockCompanion(
+                    wordLine = companionDraw.incomingWordLine,
+                    translation = companionDraw.incomingTranslation,
+                    alpha = companionDraw.incomingAlpha
+                )
             }
         }
 
-        PosterTopOverlapHud(
-            lyrics = state.lyrics,
-            secondaryIndex = queueState.secondaryTopIndex,
-            stageInsets = CLOCK_STAGE_INSETS,
-            position = state.position,
-            fontFamily = config.fontFamily,
-            fontScale = config.fontScale,
-            fauxWordTimingEnabled = config.fauxWordTimingEnabled
-        )
+        if (state.lyrics.isNotEmpty()) {
+            PosterTopOverlapHud(
+                lyrics = state.lyrics,
+                secondaryIndex = queueState.secondaryTopIndex,
+                stageInsets = CLOCK_STAGE_INSETS,
+                position = state.position,
+                fontFamily = config.fontFamily,
+                fontScale = config.fontScale,
+                fauxWordTimingEnabled = config.fauxWordTimingEnabled
+            )
+        }
     }
 }

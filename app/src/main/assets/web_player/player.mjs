@@ -476,8 +476,7 @@ function appendTimedText(parent, text, parts, vocalIndex) {
 
 function renderLyrics(payload) {
   lyrics = payload?.version===2 && Array.isArray(payload.lines)?payload.lines:[];
-  const holdMs = Number.isFinite(payload?.holdMs) ? payload.holdMs : 800;
-  lyricTimeline=new LyricTimeline(lyrics, 400, holdMs);
+  lyricTimeline=new LyricTimeline(lyrics, 400, payload?.holdMs);
   lyricFrame=null;
   activeLyricIndex=-1;
   sweepTracksByVocal = new Map();

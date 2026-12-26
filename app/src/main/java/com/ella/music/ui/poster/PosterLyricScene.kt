@@ -58,7 +58,7 @@ internal fun rememberPosterSceneTime(playing: Boolean): State<Float> {
     return elapsed
 }
 
-/** Original native compositions following the reference layouts. */
+/** Full-screen poster lyric scene dispatcher accepting flat configuration parameters. */
 @Composable
 internal fun PosterLyricScene(
     style: PosterLyricStyle,

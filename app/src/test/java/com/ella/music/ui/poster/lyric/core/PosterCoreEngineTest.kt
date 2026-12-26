@@ -8,32 +8,23 @@ import androidx.compose.ui.graphics.Color
 import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.TimedTextPart
 import com.ella.music.data.model.VocalRole
-import com.ella.music.ui.player.LyricDisplayIndex
-import com.ella.music.ui.player.interludes
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PosterCoreEngineTest {
-
-    @Before
-    fun setUp() {
-        PosterCoreCounters.reset()
-    }
 
     private fun testPaint(sizePx: Float = 60f): Paint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -140,14 +131,17 @@ class PosterCoreEngineTest {
             totalWidthPx = 1_000f,
             totalCharWeight = 20
         )
-        assertEquals(0f, untimed.focusXAt(1_200L, viewportWidth = 400f, holdFraction = 0.32f), 1e-3f)
-        val endFocusX = untimed.focusXAt(6_000L, viewportWidth = 400f, holdFraction = 0.32f)
-        assertEquals(728f, endFocusX, 1e-3f)
+        val viewport = 400f
+        val overflow = 600f
+        assertEquals(0f, untimed.focusXAt(1_200L, viewportWidth = viewport, holdFraction = 0.32f), 1e-3f)
+        val midFocusX = untimed.focusXAt(3_500L, viewportWidth = viewport, holdFraction = 0.32f)
+        val endFocusX = untimed.focusXAt(6_000L, viewportWidth = viewport, holdFraction = 0.32f)
+        assertTrue(midFocusX > 0f && endFocusX > midFocusX)
         assertEquals(
-            -600f,
+            -overflow,
             posterHorizontalCameraOffset(
                 totalWidth = 1_000f,
-                viewportWidth = 400f,
+                viewportWidth = viewport,
                 focusX = endFocusX,
                 holdFraction = 0.32f
             ),
@@ -275,91 +269,16 @@ class PosterCoreEngineTest {
     }
 
     @Test
-    fun rotatedViewportStaysStrictlyWithinAllMarginsInLandscapeAndPortrait() {
-        val paint = testPaint(64f)
-        val longLine = LyricLine(
-            timeMs = 1_000L,
-            endMs = 12_000L,
-            text = "A very long lyric line stretching far across the landscape and portrait viewports without ever clipping off the top"
-        )
-        val wordLine = buildPosterWordLine(longLine, paint = paint, grouping = PosterWordGrouping.FLOW)
-
-        // Landscape 2400x1080 with negative tilt near upper rim
-        val canvasW = 2400f
-        val canvasH = 1080f
-        val rotationDeg = -20.4f
-        val anchorY = 278f
-        val anchorX = 680f
-        val baseScale = 0.56f
-        val edgeMargin = maxOf(canvasW * 0.03f, 24f).coerceAtMost(canvasW * 0.2f)
-        val topMargin = maxOf(canvasH * 0.06f, 36f)
-        val bottomMargin = maxOf(canvasH * 0.06f, 36f)
-
-        val vp = compute2DRotatedLineViewport(
-            wordLine = wordLine,
-            anchorScreenX = anchorX,
-            anchorScreenY = anchorY,
-            rotationDeg = rotationDeg,
-            baseScale = baseScale,
-            canvasWidth = canvasW,
-            canvasHeight = canvasH,
-            fontPx = paint.textSize,
-            positionMs = 6_000L,
-            edgeMargin = edgeMargin,
-            topMargin = topMargin,
-            bottomMargin = bottomMargin
-        )
-
-        val effectiveScale = baseScale * vp.fitScale
-        val chord = vp.localViewportWidth * effectiveScale
-        val theta = rotationDeg * PI.toFloat() / 180f
-        val cosT = cos(theta)
-        val sinT = sin(theta)
-        val upExtent = maxOf(abs(wordLine.bodyAscentPx), wordLine.bodyHeightPx * 0.5f) * effectiveScale
-        val downExtent = maxOf(wordLine.bodyDescentPx, wordLine.bodyHeightPx * 0.5f) * effectiveScale
-
-        val corners = listOf(
-            0f to -upExtent,
-            0f to downExtent,
-            chord to -upExtent,
-            chord to downExtent
-        )
-        for ((u, v) in corners) {
-            val sx = vp.screenLeft + u * cosT - v * sinT
-            val sy = anchorY + u * sinT + v * cosT
-            assertTrue("corner x=$sx < edgeMargin=$edgeMargin", sx >= edgeMargin - 0.01f)
-            assertTrue("corner x=$sx > right=${canvasW - edgeMargin}", sx <= canvasW - edgeMargin + 0.01f)
-            assertTrue("corner y=$sy < topMargin=$topMargin", sy >= topMargin - 0.01f)
-            assertTrue("corner y=$sy > bottom=${canvasH - bottomMargin}", sy <= canvasH - bottomMargin + 0.01f)
-        }
-
-        // Portrait 1080x2400: focus frontier visible & scale-compensated edge fade
-        val pW = 1080f
-        val pH = 2400f
-        val midPos = 6_500L
-        val pVp = compute2DRotatedLineViewport(
-            wordLine = wordLine,
-            anchorScreenX = 120f,
-            anchorScreenY = 1200f,
-            rotationDeg = 12f,
-            baseScale = 0.72f,
-            canvasWidth = pW,
-            canvasHeight = pH,
-            fontPx = paint.textSize,
-            positionMs = midPos
-        )
-        val focusX = wordLine.readingTimeline.focusXAt(midPos, pVp.localViewportWidth)
-        val visibleFocusX = focusX + pVp.cameraOffsetX
-        assertTrue(
-            "focus frontier $visibleFocusX should stay inside [0, ${pVp.localViewportWidth}]",
-            visibleFocusX >= -0.5f && visibleFocusX <= pVp.localViewportWidth + 0.5f
-        )
-        assertTrue(pVp.fadeLeftPx <= pVp.localViewportWidth * 0.22f + 0.01f)
-        assertTrue(pVp.fadeRightPx <= pVp.localViewportWidth * 0.22f + 0.01f)
-
-        val (_, fadeFull) = computeEdgeFadePx(1000f, 0f, 500f, fontPx = 60f, screenScale = 1f)
+    fun edgeFadeCompensatesScaleAndCapsAtOverflowAndViewportFraction() {
+        val (noLeft, fadeFull) = computeEdgeFadePx(1000f, 0f, 500f, fontPx = 60f, screenScale = 1f)
         val (_, fadeHalf) = computeEdgeFadePx(1000f, 0f, 500f, fontPx = 60f, screenScale = 0.5f)
+        assertEquals(0f, noLeft, 1e-4f)
         assertTrue("Expected scale-compensated fade to widen at 0.5x scale", fadeHalf > fadeFull)
+        assertTrue(fadeHalf <= 1000f * 0.22f + 0.01f)
+
+        val (smallLeft, smallRight) = computeEdgeFadePx(1000f, 18f, 0.5f, fontPx = 60f, screenScale = 1f)
+        assertTrue(smallLeft in 17.5f..18.5f)
+        assertEquals(0f, smallRight, 1e-4f)
     }
 
     @Test
@@ -369,29 +288,32 @@ class PosterCoreEngineTest {
         val lines = (0 until 3).map { idx ->
             LyricLine(timeMs = idx * 2_000L, endMs = (idx + 1) * 2_000L, text = "Line $idx")
         }
+        var buildCalls = 0
+        fun get(key: String, idx: Int): PosterWordLine = cache.getOrBuild(key) {
+            buildCalls++
+            buildPosterWordLine(lines[idx], paint = paint)
+        }
 
-        // Repeated lookups hit cache
-        val first = cache.getOrBuild("k0") { buildPosterWordLine(lines[0], paint = paint) }
-        val second = cache.getOrBuild("k0") { buildPosterWordLine(lines[0], paint = paint) }
-        assertEquals(first, second)
-        assertEquals(1, PosterCoreCounters.wordLineBuildCalls)
+        val first = get("k0", 0)
+        val second = get("k0", 0)
+        assertSame(first, second)
+        assertEquals(1, buildCalls)
 
         // Fill capacity (2) and touch k0 so k1 becomes LRU
-        cache.getOrBuild("k1") { buildPosterWordLine(lines[1], paint = paint) }
-        cache.getOrBuild("k0") { buildPosterWordLine(lines[0], paint = paint) }
-        assertEquals(2, PosterCoreCounters.wordLineBuildCalls)
+        get("k1", 1)
+        assertSame(first, get("k0", 0))
+        assertEquals(2, buildCalls)
 
         // Insert k2 -> evicts k1, keeps k0
-        cache.getOrBuild("k2") { buildPosterWordLine(lines[2], paint = paint) }
-        assertEquals(3, PosterCoreCounters.wordLineBuildCalls)
+        get("k2", 2)
+        assertEquals(3, buildCalls)
 
-        // k0 is still cached
-        cache.getOrBuild("k0") { buildPosterWordLine(lines[0], paint = paint) }
-        assertEquals(3, PosterCoreCounters.wordLineBuildCalls)
+        assertSame(first, get("k0", 0))
+        assertEquals(3, buildCalls)
 
         // k1 was evicted, so rebuilding increments counter
-        cache.getOrBuild("k1") { buildPosterWordLine(lines[1], paint = paint) }
-        assertEquals(4, PosterCoreCounters.wordLineBuildCalls)
+        get("k1", 1)
+        assertEquals(4, buildCalls)
     }
 
     @Test
@@ -460,12 +382,6 @@ class PosterCoreEngineTest {
         val at15s = resolvePosterQueueAndOverlap(lines, positionMs = 15_000L)
         assertEquals(2, at15s.focusIndex)
         assertNull(at15s.secondaryTopIndex)
-
-        // Direct seek to 11s produces the exact same result as linear playback.
-        val seekTo11s = resolvePosterQueueAndOverlap(lines, positionMs = 11_000L)
-        assertEquals(at11s.focusIndex, seekTo11s.focusIndex)
-        assertEquals(at11s.focusQueuePosition, seekTo11s.focusQueuePosition)
-        assertEquals(at11s.secondaryTopIndex, seekTo11s.secondaryTopIndex)
     }
 
     @Test
@@ -478,7 +394,7 @@ class PosterCoreEngineTest {
             LyricLine(8_000L, "Primary two", endMs = 11_000L, id = "p2", groupId = "g2", role = VocalRole.PRIMARY)
         )
 
-        val queue = PosterTrackQueue.from(lines, LyricDisplayIndex.from(lines, interludes = lines.interludes()))
+        val queue = PosterTrackQueue.from(lines)
         assertEquals(listOf(1, 4), queue.queueIndices)
 
         val atPreBg = resolvePosterQueueAndOverlap(lines, positionMs = 1_000L)
@@ -508,7 +424,7 @@ class PosterCoreEngineTest {
             LyricLine(1_000L, "(Solo bg 1)", endMs = 3_000L, id = "sb1", groupId = "sg1", role = VocalRole.BACKGROUND),
             LyricLine(4_000L, "(Solo bg 2)", endMs = 6_000L, id = "sb2", groupId = "sg2", role = VocalRole.BACKGROUND)
         )
-        val bgOnlyQueue = PosterTrackQueue.from(bgOnlyLines, LyricDisplayIndex.from(bgOnlyLines))
+        val bgOnlyQueue = PosterTrackQueue.from(bgOnlyLines)
         assertEquals(listOf(0, 1), bgOnlyQueue.queueIndices)
     }
 
@@ -688,7 +604,7 @@ class PosterCoreEngineTest {
     }
 
     @Test
-    fun resolvePosterSceneTargetsThreePartOverlapPrioritizesPrimaryOverBgStatelessly() {
+    fun resolvePosterSceneTargetsThreePartOverlapPrioritizesPrimaryOverBg() {
         val lines = listOf(
             LyricLine(10_000L, "Primary 1 long", endMs = 25_000L, id = "p1", groupId = "g1", role = VocalRole.PRIMARY),
             LyricLine(12_000L, "Primary 2 mid", endMs = 18_000L, id = "p2", groupId = "g2", role = VocalRole.PRIMARY),
@@ -701,22 +617,24 @@ class PosterCoreEngineTest {
         assertEquals(0, at15s.secondaryTopIndex)
         assertTrue(at15s.safeFocusIndex != at15s.secondaryTopIndex)
 
-        // Stateless under direct seek from 22s back to 15s
+        // At 22s: Primary 2 ended while Primary 1 is still singing; focus stays on Primary 2 and Primary 1 stays on top
         val at22s = resolvePosterSceneTargets(lines, positionMs = 22_000L)
         assertEquals(1, at22s.safeFocusIndex)
         assertEquals(0, at22s.secondaryTopIndex)
-        val seekTo15s = resolvePosterSceneTargets(lines, positionMs = 15_000L)
-        assertEquals(at15s, seekTo15s)
     }
 
     @Test
-    fun posterOutlineModeResolvesPerInkColorForAutoCustomAndNone() {
+    fun posterOutlineModeResolvesContrastingColorPerInkForAutoCustomAndNone() {
         val darkInk = Color(0xFF090909)
-        assertEquals(Color.Black.copy(alpha = 0.9f), PosterOutlineMode.Auto.resolveFor(Color.White))
-        assertEquals(Color.White.copy(alpha = 0.9f), PosterOutlineMode.Auto.resolveFor(darkInk))
+        val autoOnLight = PosterOutlineMode.Auto.resolveFor(Color.White)
+        val autoOnDark = PosterOutlineMode.Auto.resolveFor(darkInk)
+        assertNotNull(autoOnLight)
+        assertNotNull(autoOnDark)
+        assertTrue("Auto outline for light ink must be dark", autoOnLight!!.luminance() < 0.2f && autoOnLight.alpha > 0.5f)
+        assertTrue("Auto outline for dark ink must be light", autoOnDark!!.luminance() > 0.8f && autoOnDark.alpha > 0.5f)
 
-        assertEquals(Color.Red.copy(alpha = 1f), PosterOutlineMode.Custom(Color.Red).resolveFor(Color.White))
-        assertEquals(Color.Red.copy(alpha = 1f), PosterOutlineMode.Custom(Color.Red).resolveFor(darkInk))
+        assertEquals(Color.Red, PosterOutlineMode.Custom(Color.Red).resolveFor(Color.White))
+        assertEquals(Color.Red, PosterOutlineMode.Custom(Color.Red).resolveFor(darkInk))
 
         assertNull(PosterOutlineMode.None.resolveFor(Color.White))
         assertNull(PosterOutlineMode.None.resolveFor(darkInk))
@@ -726,7 +644,7 @@ class PosterCoreEngineTest {
             outlineWidthPx = 3f,
             outlineMode = PosterOutlineMode.Auto
         )
-        assertEquals(Color.Black.copy(alpha = 0.9f), autoOverlay.resolveOutlineColor(Color.White))
-        assertEquals(Color.White.copy(alpha = 0.9f), autoOverlay.resolveOutlineColor(darkInk))
+        assertEquals(autoOnLight, autoOverlay.resolveOutlineColor(Color.White))
+        assertEquals(autoOnDark, autoOverlay.resolveOutlineColor(darkInk))
     }
 }

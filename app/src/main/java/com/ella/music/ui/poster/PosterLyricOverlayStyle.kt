@@ -110,16 +110,9 @@ internal fun PosterLyricOverlayLine(
     } else {
         PosterOutlineMode.None
     }
-    val resolvedOutlineColor = if (outlineMode != null) {
-        outlineMode.resolveFor(Color.White)
-    } else {
-        outlineColor
-    }
     val surfaceMode = PosterSurfaceMode.DesktopOverlay(
         showBackdrop = showBackdrop,
-        outlineColor = resolvedOutlineColor,
         outlineWidthPx = outlineWidthPx,
-        contentAlpha = contentAlpha,
         outlineMode = effectiveOutlineMode
     )
     val resolvedTypeface by LocalFontFamilyResolver.current.resolve(fontFamily, fontWeight)
@@ -164,8 +157,8 @@ internal fun PosterLyricOverlayLine(
     } else {
         viewport.height * 0.65f
     }
-    val collagePages = remember(active, viewport, fontPx, style, paddingPx, collageHeight) {
-        if (style == PosterOverlayStyle.ColorField) {
+    val collagePages = remember(active, viewport, style, paddingPx, collageHeight) {
+        if (style == PosterOverlayStyle.ColorField || viewport.width <= 0 || viewport.height <= 0) {
             emptyList()
         } else {
             val isSonnet = style == PosterOverlayStyle.Sonnet
@@ -181,7 +174,7 @@ internal fun PosterLyricOverlayLine(
             )
         }
     }
-    val colorFieldShots = remember(active, viewport, fontPx, style, paddingPx, collageHeight) {
+    val colorFieldShots = remember(active, viewport, style, paddingPx, collageHeight) {
         if (style != PosterOverlayStyle.ColorField || viewport.width <= 0 || viewport.height <= 0) {
             emptyList()
         } else {

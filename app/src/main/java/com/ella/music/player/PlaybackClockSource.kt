@@ -42,9 +42,7 @@ internal class ClockAudioSink(
     override fun handleDiscontinuity() { super.handleDiscontinuity(); probe.invalidate() }
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long = super.getCurrentPositionUs(sourceEnded).also {
         if (it != AudioSink.CURRENT_POSITION_NOT_SET && it != C.TIME_UNSET) {
-            val activeSpeed = (delegate as? OboeAudioSink)
-                ?.activePlayoutSpeed()
-                ?.takeIf { speed -> speed > 0f && speed.isFinite() }
+            val activeSpeed = (delegate as? OboeAudioSink)?.activePlayoutSpeed()
             probe.record(clockMs(), activeSpeed)
         }
     }
@@ -303,9 +301,7 @@ internal class ServicePlaybackClock(
             paired && (it.sequence > minimumSequence || it.generation > minimumGeneration)
         }
         val sinkAge = freshSample?.let { (now - it.elapsedMs).coerceAtLeast(0L) }
-        val effectiveSpeed = freshSample?.activePlayoutSpeed
-            ?.takeIf { it > 0f && it.isFinite() }
-            ?: player.playbackParameters.speed
+        val effectiveSpeed = freshSample?.activePlayoutSpeed ?: player.playbackParameters.speed
         val state = Triple(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, effectiveSpeed)
         val playing = state.first
         val buffering = state.second

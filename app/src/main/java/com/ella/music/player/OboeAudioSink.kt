@@ -83,7 +83,6 @@ class OboeAudioSink internal constructor(
     private var inFlightInputBuffer: ByteBuffer? = null
     private var directScratch: ByteBuffer = EMPTY
 
-    private var startMediaTimeUs = C.TIME_UNSET
     private var framesSubmitted = 0L
     private var inputEnded = false
     private var playing = false
@@ -160,7 +159,6 @@ class OboeAudioSink internal constructor(
     }
 
     override fun handleDiscontinuity() {
-        startMediaTimeUs = C.TIME_UNSET
         activeCheckpoint = null
         checkpoints.clear()
         inFlightInputBuffer = null
@@ -179,8 +177,7 @@ class OboeAudioSink internal constructor(
                 }
             }
 
-            if (startMediaTimeUs == C.TIME_UNSET) {
-                startMediaTimeUs = presentationTimeUs
+            if (activeCheckpoint == null) {
                 checkpoints.clear()
                 activeCheckpoint = MediaPositionCheckpoint(
                     playbackParameters = appliedPlaybackParameters,
@@ -247,10 +244,10 @@ class OboeAudioSink internal constructor(
     internal fun activePlayoutSpeed(): Float {
         val output = oboe
         val base = activeCheckpoint
-        if (output == null || base == null || startMediaTimeUs == C.TIME_UNSET) {
+        if (output == null || base == null) {
             return appliedPlaybackParameters.speed
         }
-        val current = advanceActiveCheckpoint(output.framesRead().coerceAtLeast(0L)) ?: base
+        val current = advanceActiveCheckpoint(base, output.framesRead().coerceAtLeast(0L))
         return current.playbackParameters.speed
     }
 
@@ -283,11 +280,11 @@ class OboeAudioSink internal constructor(
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val output = oboe ?: return AudioSink.CURRENT_POSITION_NOT_SET
         val baseCheckpoint = activeCheckpoint ?: return AudioSink.CURRENT_POSITION_NOT_SET
-        if (startMediaTimeUs == C.TIME_UNSET || outputSampleRate <= 0) {
+        if (outputSampleRate <= 0) {
             return AudioSink.CURRENT_POSITION_NOT_SET
         }
         val framesRead = output.framesRead().coerceAtLeast(0L)
-        val current = advanceActiveCheckpoint(framesRead) ?: baseCheckpoint
+        val current = advanceActiveCheckpoint(baseCheckpoint, framesRead)
         val playoutFramesDelta = (framesRead - current.playoutPositionFrames).coerceAtLeast(0L)
         val playoutDurationUs = Util.sampleCountToDurationUs(playoutFramesDelta, outputSampleRate)
         val mediaDeltaUs = Util.getMediaDurationForPlayoutDuration(
@@ -440,7 +437,6 @@ class OboeAudioSink internal constructor(
         framesSubmitted = 0L
         checkpoints.clear()
         activeCheckpoint = null
-        startMediaTimeUs = C.TIME_UNSET
     }
 
     /**
@@ -537,7 +533,6 @@ class OboeAudioSink internal constructor(
     }
 
     private fun resetPlaybackState() {
-        startMediaTimeUs = C.TIME_UNSET
         framesSubmitted = 0L
         inputEnded = false
         drainingForParametersChange = false
@@ -665,11 +660,16 @@ class OboeAudioSink internal constructor(
         else -> 2
     }
 
-    private fun advanceActiveCheckpoint(framesRead: Long): MediaPositionCheckpoint? {
+    private fun advanceActiveCheckpoint(
+        base: MediaPositionCheckpoint,
+        framesRead: Long
+    ): MediaPositionCheckpoint {
+        var current = base
         while (checkpoints.isNotEmpty() && framesRead >= checkpoints.first().playoutPositionFrames) {
-            activeCheckpoint = checkpoints.removeFirst()
+            current = checkpoints.removeFirst()
         }
-        return activeCheckpoint
+        activeCheckpoint = current
+        return current
     }
 
     private data class MediaPositionCheckpoint(
@@ -837,6 +837,8 @@ class OboeAudioSink internal constructor(
             val sampleCount = inputBuffer.remaining() / 4
             if (sampleCount <= 0) return
 
+            val previousOrder = inputBuffer.order()
+            inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
             val output = replaceOutputBuffer(sampleCount * targetBytesPerSample)
                 .order(ByteOrder.LITTLE_ENDIAN)
             var pos = inputBuffer.position()
@@ -866,6 +868,7 @@ class OboeAudioSink internal constructor(
                 }
             }
             inputBuffer.position(end)
+            inputBuffer.order(previousOrder)
             output.flip()
         }
     }

@@ -1,12 +1,13 @@
 package com.ella.music.ui.poster.lyric.core
 
+import androidx.compose.ui.geometry.Offset
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-internal data class PosterTypeLayoutItem(
+private data class PosterTypeLayoutItem(
     val width: Float,
     val bodyHeight: Float,
     val topAnnotationHeight: Float = 0f,
@@ -70,7 +71,7 @@ internal fun posterTypeLayout(
     sonnet = sonnet
 )
 
-internal fun posterTypeLayout(
+private fun posterTypeLayout(
     items: List<PosterTypeLayoutItem>,
     width: Float,
     height: Float,
@@ -78,7 +79,6 @@ internal fun posterTypeLayout(
     sonnet: Boolean
 ): List<PosterTypeBox> {
     if (items.isEmpty() || width <= 0f || height <= 0f) return emptyList()
-    PosterCoreCounters.layoutCalls++
     val variant = Math.floorMod(seed, if (sonnet) 5 else 4)
     val hero = items.indices.maxBy { items[it].width }
     val fontHeight = items.maxOfOrNull { it.bodyHeight }?.coerceAtLeast(1f) ?: 1f
@@ -193,8 +193,8 @@ private fun maxNullable(a: Long?, b: Long?): Long? = when {
 }
 
 /**
- * Schedules block groups monotonically over `[lineStartMs, lineEndMs]` while treating
- * tied-start runs as proportional shared spans rather than untimed suffixes.
+ * Schedules block groups monotonically over `[lineStartMs, lineEndMs]`, assigning proportional
+ * display windows to tied-start runs and untimed static gaps.
  */
 internal fun schedulePosterBlockSegments(
     rawGroups: List<List<PosterWordBlock>>,
@@ -423,26 +423,24 @@ internal fun schedulePosterBlockSegments(
     fun distributeRunProportionally(
         firstIndex: Int,
         lastIndex: Int,
-        fixedFirstStart: Boolean,
         leftMs: Long,
         rightMs: Long
     ) {
         val safeRight = maxOf(leftMs, rightMs)
         val count = lastIndex - firstIndex + 1
-        if (count <= 0) return
         val weights = IntArray(count) { offset ->
             visibleCharCount(groups[firstIndex + offset]).coerceAtLeast(1)
         }
-        val totalWeight = weights.sum().coerceAtLeast(1)
+        val totalWeight = weights.sum()
         val span = safeRight - leftMs
         var cumWeight = 0L
         for (offset in 0 until count) {
             val k = firstIndex + offset
-            if (offset == 0 && fixedFirstStart) {
+            if (offset == 0) {
                 starts[k] = leftMs
             } else {
                 var target = leftMs + (span * cumWeight) / totalWeight
-                if (offset > 0 && span >= count.toLong()) {
+                if (span >= count.toLong()) {
                     val minAllowed = starts[k - 1] + 1L
                     val maxAllowed = safeRight - (count - 1 - offset).toLong() - 1L
                     target = target.coerceIn(minAllowed, maxOf(minAllowed, maxAllowed))
@@ -465,7 +463,6 @@ internal fun schedulePosterBlockSegments(
                     distributeRunProportionally(
                         firstIndex = i,
                         lastIndex = tiedEnd,
-                        fixedFirstStart = true,
                         leftMs = rawLeaderStart,
                         rightMs = tiedRunEnd
                     )
@@ -476,12 +473,7 @@ internal fun schedulePosterBlockSegments(
                 }
                 i = tiedEnd + 1
             }
-            GroupKind.TIED_MEMBER -> {
-                val prevStart = if (i > 0) starts[i - 1] else lineStartMs
-                starts[i] = maxOf(prevStart, groups[i].anchorStart ?: prevStart)
-                i++
-            }
-            GroupKind.UNTIMED_STATIC -> i++
+            GroupKind.TIED_MEMBER, GroupKind.UNTIMED_STATIC -> i++
         }
     }
 
@@ -499,11 +491,10 @@ internal fun schedulePosterBlockSegments(
         }
         if (a == 0) {
             val tLeft = lineStartMs
-            val tRight = if (b + 1 < n) maxOf(tLeft, starts[b + 1]) else maxOf(tLeft, safeEndMs)
+            val tRight = if (b + 1 < n) starts[b + 1] else safeEndMs
             distributeRunProportionally(
                 firstIndex = a,
                 lastIndex = b,
-                fixedFirstStart = true,
                 leftMs = tLeft,
                 rightMs = tRight
             )
@@ -520,9 +511,8 @@ internal fun schedulePosterBlockSegments(
                 distributeRunProportionally(
                     firstIndex = a,
                     lastIndex = b,
-                    fixedFirstStart = true,
                     leftMs = leftBound,
-                    rightMs = maxOf(leftBound, tRight)
+                    rightMs = tRight
                 )
             } else {
                 val prevStart = starts[a - 1]
@@ -531,7 +521,6 @@ internal fun schedulePosterBlockSegments(
                     distributeRunProportionally(
                         firstIndex = a,
                         lastIndex = b,
-                        fixedFirstStart = true,
                         leftMs = prevEnd,
                         rightMs = tRight
                     )
@@ -539,9 +528,8 @@ internal fun schedulePosterBlockSegments(
                     distributeRunProportionally(
                         firstIndex = a - 1,
                         lastIndex = b,
-                        fixedFirstStart = true,
                         leftMs = prevStart,
-                        rightMs = maxOf(prevStart, tRight)
+                        rightMs = tRight
                     )
                 }
             }
@@ -598,7 +586,7 @@ internal fun posterCollagePages(
     if (blocks.isEmpty() || width <= 0f || height <= 0f) return emptyList()
     val singleBoxes = posterTypeLayout(blocks, width, height, seed, sonnet)
     val rawGroups: List<List<PosterWordBlock>>
-    val precomputedPages: List<PosterCollagePage>?
+    val precomputedPages: List<PosterCollagePage>
     if (blocks.size <= 3 || impliedPosterLayoutFit(blocks, singleBoxes, sonnet) >= minFit) {
         rawGroups = listOf(blocks)
         precomputedPages = listOf(PosterCollagePage(blocks, singleBoxes, seed))
@@ -675,7 +663,7 @@ internal fun posterCollagePages(
     )
     val unmerged = scheduled.size == rawGroups.size &&
         scheduled.indices.all { i -> scheduled[i].blocks.size == rawGroups[i].size }
-    return if (unmerged && precomputedPages.size == scheduled.size) {
+    return if (unmerged) {
         scheduled.mapIndexed { idx, seg ->
             precomputedPages[idx].copy(
                 displayStartMs = seg.displayStartMs,
@@ -704,7 +692,6 @@ internal fun prepareColorFieldShots(
     lineStartMs: Long,
     lineEndMs: Long
 ): List<PreparedColorFieldShot> {
-    PosterCoreCounters.colorFieldShotBuildCalls++
     if (blocks.isEmpty() || width <= 0f || height <= 0f) return emptyList()
     val random = Random(seed)
     val minChars = 4
@@ -758,6 +745,31 @@ internal fun selectColorFieldShot(shots: List<PreparedColorFieldShot>, positionM
         if (shots[i].displayStartMs <= positionMs) activeIdx = i else break
     }
     return shots[activeIdx]
+}
+
+internal fun posterCollageCameraBias(
+    page: PosterCollagePage,
+    positionMs: Long,
+    maxBiasX: Float,
+    maxBiasY: Float
+): Offset {
+    if (page.blocks.size <= 3 || page.boxes.isEmpty()) return Offset.Zero
+    var activeIdx = page.blocks.indexOfFirst { block ->
+        val s = block.firstStartMs ?: return@indexOfFirst false
+        val e = block.lastEndMs ?: s
+        positionMs in s..e
+    }
+    if (activeIdx < 0) {
+        activeIdx = page.blocks.indexOfLast { block ->
+            val s = block.firstStartMs ?: Long.MAX_VALUE
+            s <= positionMs
+        }.coerceAtLeast(0)
+    }
+    val box = page.boxes.getOrNull(activeIdx) ?: return Offset.Zero
+    return Offset(
+        x = (-box.x * 0.14f).coerceIn(-maxBiasX, maxBiasX),
+        y = (-box.y * 0.10f).coerceIn(-maxBiasY, maxBiasY)
+    )
 }
 
 internal data class PosterGlowEchoPose(

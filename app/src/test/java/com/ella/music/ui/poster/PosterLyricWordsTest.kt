@@ -60,7 +60,7 @@ class PosterLyricWordsTest {
     }
 
     @Test
-    fun cinematicCollageFitsLongLinesAndPreservesWordOrderAtDifferentAspectRatios() {
+    fun collageLayoutFitsLongLinesAndPreservesWordOrderAtDifferentAspectRatios() {
         for (sonnet in listOf(false, true)) for (seed in 0..9) for ((w, h) in listOf(840f to 340f, 412f to 640f)) {
             val widths = (0 until 20).map { 20f + it * 9f }
             val boxes = posterTypeLayout(widths, 50f, w, h, seed, sonnet)

@@ -1,7 +1,6 @@
 package com.ella.music.ui.poster.lyric.scenes
 
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -63,14 +62,11 @@ internal data class OrbitSlotPlacement(
     val wordLine: PosterWordLine,
     val x: Float,
     val y: Float,
-    val scale: Float,
     val effectiveScale: Float,
     val alpha: Float,
     val depth: Float,
     val viewportWidthPx: Float,
-    val focusWeight: Float,
-    val overlapWeight: Float,
-    val rect: RectF
+    val focusWeight: Float
 )
 
 private data class OrbitWordLineKey(
@@ -90,8 +86,8 @@ private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
 
 /**
  * Smoothly blends unsung glyph opacity from `1f` at orbit handoff (`focusWeight -> 0f`) down to
- * upstream's `0.45f` at full focus (`focusWeight == 1f`) so crossing the plain-orbit threshold
- * never causes an abrupt single-frame brightness drop.
+ * `0.45f` at full focus (`focusWeight == 1f`) so crossing the plain-orbit threshold transitions
+ * brightness continuously.
  */
 internal fun computeOrbitSlotUnlit(focusWeight: Float): Float {
     val w = focusWeight.coerceIn(0f, 1f)
@@ -105,19 +101,15 @@ internal fun computeOrbitRadii(canvasWidth: Float, canvasHeight: Float): Pair<Fl
 }
 
 /**
- * Computes continuous, deterministic, jump-free `-24°` tilted elliptical placement for Orbit slots.
- * Background slots ride directly along the tilted ellipse with depth scaling/fading (no clamping
- * or vertical collision pushing), while the singing focus slot smoothly centers horizontally
- * (`focusWeight -> 1f`) inside `focusViewportW` so long lines pan cleanly without clipping.
+ * Computes continuous `-24°` tilted elliptical placement for Orbit slots.
+ * Background slots ride along the tilted ellipse with depth scaling and fading, while the
+ * focused slot centers horizontally inside `focusViewportW` so wide lines pan without clipping.
  */
 internal fun computeOrbitLayout(
     slots: List<Pair<PosterTrackSlot, PosterWordLine>>,
     animatedFocusPos: Float,
-    overlappingPrimaryIndices: Set<Int> = emptySet(),
-    overlapPush: Float = 0f,
     canvasWidth: Float,
     canvasHeight: Float,
-    fontPx: Float,
     lineProgress: Float = 0f
 ): List<OrbitSlotPlacement> {
     if (slots.isEmpty() || canvasWidth <= 0f || canvasHeight <= 0f) return emptyList()
@@ -130,17 +122,14 @@ internal fun computeOrbitLayout(
     val sinTilt = sin(tilt)
     val slotStep = 0.62f
     val clampedProgress = lineProgress.coerceIn(0f, 1f)
-
-    val edgeMargin = canvasWidth * 0.04f
-    val maxOnScreenW = (canvasWidth - edgeMargin * 2f).coerceAtLeast(1f)
-    val focusViewportW = minOf(canvasWidth * 0.86f, maxOnScreenW)
+    val focusViewportW = canvasWidth * 0.86f
 
     val placed = slots.mapNotNull { (slot, wordLine) ->
         val slotDelta = slot.slotIndex - animatedFocusPos
         val theta = slotDelta * slotStep - clampedProgress * slotStep * 0.28f
         val depth = ((cos(theta) + 1f) * 0.5f).coerceIn(0f, 1f)
-        val focusWeight = smoothStep((1f - abs(slotDelta)).coerceIn(0f, 1f))
-        val depthFade = smoothStep(((depth - 0.02f) / 0.08f).coerceIn(0f, 1f))
+        val focusWeight = smoothStep(1f - abs(slotDelta))
+        val depthFade = smoothStep((depth - 0.02f) / 0.08f)
         if (depthFade <= 0.001f && focusWeight <= 0.001f) {
             return@mapNotNull null
         }
@@ -169,41 +158,21 @@ internal fun computeOrbitLayout(
         } else {
             (wordLine.totalWidthPx * effectiveScale).coerceAtLeast(1f)
         }
-        val visualW = if (isFocusViewport) {
-            minOf(wordLine.totalWidthPx * effectiveScale, focusViewportW)
-        } else {
-            wordLine.totalWidthPx * effectiveScale
-        }
-        val halfW = (visualW * 0.5f).coerceAtLeast(1f)
-
-        val baseline = -(wordLine.bodyAscentPx + wordLine.bodyDescentPx) * 0.5f
-        val topLocal = baseline + wordLine.bodyAscentPx - wordLine.maxTopAnnotationHeightPx * focusWeight
-        val bottomLocal = baseline + wordLine.bodyDescentPx + wordLine.maxBottomAnnotationHeightPx * focusWeight
-        val halfUp = (-topLocal * effectiveScale).coerceAtLeast(1f)
-        val halfDown = (bottomLocal * effectiveScale).coerceAtLeast(1f)
 
         val focusFactor = (1f - abs(theta) / (slotStep * 1.4f)).coerceIn(0f, 1f)
         val bgAlpha = (0.10f + depth * 0.55f) * (0.5f + focusFactor * 0.5f) * depthFade
-        val alpha = (bgAlpha + (1f - bgAlpha) * focusWeight).coerceIn(0f, 1f)
+        val alpha = bgAlpha + (1f - bgAlpha) * focusWeight
 
         OrbitSlotPlacement(
             slot = slot,
             wordLine = wordLine,
             x = x,
             y = y,
-            scale = rawScale,
             effectiveScale = effectiveScale,
             alpha = alpha,
             depth = depth,
             viewportWidthPx = viewportWidthPx,
-            focusWeight = focusWeight,
-            overlapWeight = 0f,
-            rect = RectF(
-                x - halfW,
-                y - halfUp,
-                x + halfW,
-                y + halfDown
-            )
+            focusWeight = focusWeight
         )
     }
 
@@ -376,23 +345,19 @@ internal fun OrbitLyricScene(
                 } else {
                     null
                 }
-                val lineProgress = activeFocusLine?.readingTimeline
-                    ?.readingFractionAt(positionMs)
-                    ?.coerceIn(0f, 1f)
-                    ?: 0f
+                val lineProgress = activeFocusLine?.readingTimeline?.readingFractionAt(positionMs) ?: 0f
                 val placements = computeOrbitLayout(
                     slots = windowWordLines,
                     animatedFocusPos = animatedFocusPos.value,
                     canvasWidth = w,
                     canvasHeight = h,
-                    fontPx = fontPx,
                     lineProgress = lineProgress
                 )
                 placements.forEach { placement ->
                     val wordLine = placement.wordLine
                     if (wordLine.totalWidthPx <= 0f) return@forEach
                     val baseline = -(wordLine.bodyAscentPx + wordLine.bodyDescentPx) * 0.5f
-                    val effectiveScale = placement.effectiveScale.coerceAtLeast(0.05f)
+                    val effectiveScale = placement.effectiveScale
                     val baseOpacity = placement.alpha
                     val slotOpacity = baseOpacity +
                         (posterEffectiveOpacity(baseOpacity, illumination) - baseOpacity) * placement.focusWeight
@@ -402,7 +367,7 @@ internal fun OrbitLyricScene(
                         val bgWidth = bgTextWidths[placement.slot.slotIndex] ?: wordLine.totalWidthPx
                         paint.clearShadowLayer()
                         paint.style = Paint.Style.FILL
-                        paint.color = Color.White.copy(alpha = slotOpacity.coerceIn(0f, 1f)).toArgb()
+                        paint.color = Color.White.copy(alpha = slotOpacity).toArgb()
                         native.save()
                         native.translate(placement.x, placement.y)
                         native.scale(effectiveScale, effectiveScale)
@@ -472,17 +437,16 @@ internal fun OrbitLyricScene(
             }
         }
 
-        PosterTopOverlapHud(
-            lyrics = state.lyrics,
-            secondaryIndex = queueState.secondaryTopIndex,
-            stageInsets = ORBIT_STAGE_INSETS,
-            position = state.position,
-            fontFamily = config.fontFamily,
-            fontScale = config.fontScale,
-            fauxWordTimingEnabled = config.fauxWordTimingEnabled
-        )
-
         if (state.lyrics.isNotEmpty()) {
+            PosterTopOverlapHud(
+                lyrics = state.lyrics,
+                secondaryIndex = queueState.secondaryTopIndex,
+                stageInsets = ORBIT_STAGE_INSETS,
+                position = state.position,
+                fontFamily = config.fontFamily,
+                fontScale = config.fontScale,
+                fauxWordTimingEnabled = config.fauxWordTimingEnabled
+            )
             val activeLine = state.lyrics.getOrNull(state.safeFocusIndex)
             PosterBottomCompanionHud(
                 focusIndex = state.safeFocusIndex,
@@ -491,11 +455,10 @@ internal fun OrbitLyricScene(
                 showTranslation = config.showTranslation,
                 stageInsets = ORBIT_STAGE_INSETS,
                 position = state.position,
-                companionAlpha = state.companionAlpha,
+                isVisible = state.isCompanionVisible,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
-                fontScale = config.fontScale,
-                isVisible = state.isCompanionVisible && state.safeFocusIndex >= 0
+                fontScale = config.fontScale
             )
         }
     }

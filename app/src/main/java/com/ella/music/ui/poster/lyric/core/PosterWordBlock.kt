@@ -113,6 +113,11 @@ internal data class PosterWordLine(
             blocks == other.blocks &&
             blockOffsetsX.contentEquals(other.blockOffsetsX) &&
             totalWidthPx == other.totalWidthPx &&
+            bodyHeightPx == other.bodyHeightPx &&
+            bodyAscentPx == other.bodyAscentPx &&
+            bodyDescentPx == other.bodyDescentPx &&
+            maxTopAnnotationHeightPx == other.maxTopAnnotationHeightPx &&
+            maxBottomAnnotationHeightPx == other.maxBottomAnnotationHeightPx &&
             separatePronunciation == other.separatePronunciation &&
             readingTimeline == other.readingTimeline
     }
@@ -124,6 +129,11 @@ internal data class PosterWordLine(
         result = 31 * result + blocks.hashCode()
         result = 31 * result + blockOffsetsX.contentHashCode()
         result = 31 * result + totalWidthPx.hashCode()
+        result = 31 * result + bodyHeightPx.hashCode()
+        result = 31 * result + bodyAscentPx.hashCode()
+        result = 31 * result + bodyDescentPx.hashCode()
+        result = 31 * result + maxTopAnnotationHeightPx.hashCode()
+        result = 31 * result + maxBottomAnnotationHeightPx.hashCode()
         result = 31 * result + (separatePronunciation?.hashCode() ?: 0)
         result = 31 * result + readingTimeline.hashCode()
         return result
@@ -156,15 +166,9 @@ internal class PosterWordLineCache(private val maxEntries: Int = 32) {
         }
         return built
     }
-
-    fun clear() {
-        synchronized(entries) {
-            entries.clear()
-        }
-    }
 }
 
-internal fun prepareVocalForRender(
+private fun prepareVocalForRender(
     line: LyricLine,
     nextLine: LyricLine?,
     config: VocalRenderConfig
@@ -196,7 +200,7 @@ internal fun buildPosterWordLine(
     )
 }
 
-internal fun buildPosterWordLine(
+private fun buildPosterWordLine(
     source: LyricLine,
     prepared: PreparedVocalRenderModel,
     paint: Paint,
@@ -205,7 +209,6 @@ internal fun buildPosterWordLine(
     annotationScale: Float = 0.27f,
     separatePronScale: Float = 0.36f
 ): PosterWordLine {
-    PosterCoreCounters.wordLineBuildCalls++
     val bodySize = paint.textSize.coerceAtLeast(1f)
     val measurePaint = Paint(paint)
     val bodyMetrics = measurePaint.fontMetrics
@@ -289,7 +292,7 @@ internal fun buildPosterWordLine(
                 inlinePronTrack?.totalWidthPx ?: 0f
             )
         }
-        val bodyOffsetX = ((blockWidth - bodyWidth) / 2f).coerceAtLeast(0f)
+        val bodyOffsetX = (blockWidth - bodyWidth) / 2f
 
         val rubySlot = if (rubyTrack != null) rubyTrack.heightPx + annGap else 0f
         val pronSlot = if (inlinePronTrack != null) inlinePronTrack.heightPx + annGap else 0f
@@ -487,12 +490,7 @@ private fun mergeLatinWordSlices(slices: List<IntermediateSlice>): List<Intermed
     val out = ArrayList<IntermediateSlice>(slices.size)
     for (slice in slices) {
         val prev = out.lastOrNull()
-        if (prev != null &&
-            prev.isMergeableLatin &&
-            slice.isMergeableLatin &&
-            !prev.isWhitespace &&
-            !slice.isWhitespace
-        ) {
+        if (prev != null && prev.isMergeableLatin && slice.isMergeableLatin) {
             out[out.lastIndex] = prev.copy(
                 text = prev.text + slice.text,
                 runs = prev.runs + slice.runs
@@ -1004,7 +1002,7 @@ private fun drawAnnotationTrack(
     readabilityShadowRadiusPx: Float
 ) {
     paint.textSize = track.textSizePx
-    val trackStartX = blockLeftX + ((blockWidthPx - track.totalWidthPx) / 2f).coerceAtLeast(0f)
+    val trackStartX = blockLeftX + (blockWidthPx - track.totalWidthPx) / 2f
     val trackUnlit = unlit * annotationAlpha * annotationUnlitFactor
     for (run in track.runs) {
         val progress = posterTimingProgress(run.timing, positionMs)
@@ -1032,110 +1030,17 @@ private fun drawAnnotationTrack(
     }
 }
 
-internal fun drawPosterSeparatePronunciation(
-    canvas: Canvas,
-    paint: Paint,
-    pronunciation: PosterSeparatePronunciation,
-    prepared: PreparedVocalRenderModel,
-    centerX: Float,
-    baselineY: Float,
-    maxWidthPx: Float,
-    positionMs: Long,
-    color: Color,
-    unlit: Float = 0.42f,
-    opacity: Float = 1f,
-    litAlpha: Float = 0.78f,
-    staticAlpha: Float = 0.52f,
-    glow: Float = 0f,
-    strokeOutlineColor: Color? = null,
-    strokeOutlineWidthPx: Float = 0f,
-    readabilityShadowColor: Color? = null,
-    readabilityShadowRadiusPx: Float = 0f
-) {
-    if (opacity <= 0.001f || pronunciation.totalWidthPx <= 0f) return
-    val savedSize = paint.textSize
-    paint.textSize = pronunciation.textSizePx
-    val fit = if (maxWidthPx > 0f && pronunciation.totalWidthPx > maxWidthPx) {
-        (maxWidthPx / pronunciation.totalWidthPx).coerceIn(0.4f, 1f)
-    } else {
-        1f
-    }
-    canvas.save()
-    canvas.translate(centerX, baselineY)
-    if (fit < 1f) canvas.scale(fit, fit)
-    val startX = -pronunciation.totalWidthPx / 2f
-
-    val hasTimedRuns = pronunciation.runs.any { it.timing is SegmentTiming.Timed }
-    if (hasTimedRuns) {
-        for (run in pronunciation.runs) {
-            val progress = posterTimingProgress(run.timing, positionMs)
-            drawLitTextRun(
-                canvas = canvas,
-                paint = paint,
-                text = run.text,
-                x = startX + run.leftOffsetPx,
-                baselineY = 0f,
-                widthPx = run.widthPx,
-                progress = progress,
-                color = color,
-                unlit = unlit * litAlpha,
-                opacity = opacity,
-                litAlpha = litAlpha,
-                staticAlpha = staticAlpha,
-                glow = glow,
-                outline = false,
-                isRtl = pronunciation.isRtl,
-                strokeOutlineColor = strokeOutlineColor,
-                strokeOutlineWidthPx = strokeOutlineWidthPx,
-                readabilityShadowColor = readabilityShadowColor,
-                readabilityShadowRadiusPx = readabilityShadowRadiusPx
-            )
-        }
-    } else {
-        val progress = if (pronunciation.followBodyProgress) {
-            prepared.bodySungFractionAt(positionMs)
-        } else {
-            null
-        }
-        drawLitTextRun(
-            canvas = canvas,
-            paint = paint,
-            text = pronunciation.text,
-            x = startX,
-            baselineY = 0f,
-            widthPx = pronunciation.totalWidthPx,
-            progress = progress,
-            color = color,
-            unlit = unlit * litAlpha,
-            opacity = opacity,
-            litAlpha = litAlpha,
-            staticAlpha = staticAlpha,
-            glow = glow,
-            outline = false,
-            isRtl = pronunciation.isRtl,
-            strokeOutlineColor = strokeOutlineColor,
-            strokeOutlineWidthPx = strokeOutlineWidthPx,
-            readabilityShadowColor = readabilityShadowColor,
-            readabilityShadowRadiusPx = readabilityShadowRadiusPx
-        )
-    }
-
-    canvas.restore()
-    paint.textSize = savedSize
-}
-
 internal fun fitPosterText(
     text: String,
     paint: Paint,
     maxWidthPx: Float,
     minFitScale: Float = 0.78f
 ): Pair<String, Float> {
-    PosterCoreCounters.fitTextCalls++
     val trimmed = text.trim()
-    if (trimmed.isEmpty() || !(maxWidthPx > 0f)) return trimmed to 1f
+    if (trimmed.isEmpty() || maxWidthPx <= 0f) return trimmed to 1f
     val measured = paint.measureText(trimmed)
     if (measured <= maxWidthPx) return trimmed to 1f
-    val fitScale = (maxWidthPx / measured.coerceAtLeast(1f)).coerceIn(minFitScale.coerceIn(0.1f, 1f), 1f)
+    val fitScale = (maxWidthPx / measured).coerceIn(minFitScale.coerceIn(0.1f, 1f), 1f)
     val availableAtScale = maxWidthPx / fitScale
     if (measured <= availableAtScale + 0.5f) return trimmed to fitScale
     val ellipsized = TextUtils.ellipsize(
@@ -1163,7 +1068,7 @@ internal fun fitPosterTextMeasured(
     return PosterFittedText(text = fitted, scale = scale, widthPx = widthPx)
 }
 
-internal fun posterWordRanges(text: String, atomicIntervals: List<IntRange> = emptyList()): List<IntRange> {
+internal fun posterWordRanges(text: String): List<IntRange> {
     val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
     val ranges = mutableListOf<IntRange>()
     var start = characters.first()
@@ -1175,18 +1080,6 @@ internal fun posterWordRanges(text: String, atomicIntervals: List<IntRange> = em
     }
     var end = characters.next()
     while (end != BreakIterator.DONE) {
-        val atomic = atomicIntervals.firstOrNull { start in it }
-        if (atomic != null && start == atomic.first) {
-            flush()
-            ranges += atomic
-            var nextEnd = end
-            while (nextEnd != BreakIterator.DONE && nextEnd <= atomic.last) {
-                nextEnd = characters.next()
-            }
-            start = nextEnd
-            end = if (start != BreakIterator.DONE) characters.next() else BreakIterator.DONE
-            continue
-        }
         val part = text.substring(start, end)
         val codePoint = text.codePointAt(start)
         val script = Character.UnicodeScript.of(codePoint)

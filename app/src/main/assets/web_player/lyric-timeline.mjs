@@ -1,13 +1,16 @@
 // Media time comes from HTMLAudioElement. This module never reads a clock or the DOM.
 export const INTERLUDE_MIN_GAP_MS = 7000;
 
+function isBlankLineText(line) {
+  return line?.text != null && !String(line.text).trim();
+}
+
 export function computeInterludes(lines, minGapMs = INTERLUDE_MIN_GAP_MS) {
   if (!Array.isArray(lines) || !lines.length) return [];
   const intervals = [];
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
-    if (!Number.isFinite(line?.timeMs) || !Number.isFinite(line?.endMs)) continue;
-    if (!String(line.text || '').trim()) continue;
+    if (!Number.isFinite(line?.timeMs) || !Number.isFinite(line?.endMs) || isBlankLineText(line)) continue;
     const start = line.timeMs;
     const end = Math.max(start + 1, line.endMs);
     intervals.push({ start, end, index });
@@ -25,6 +28,9 @@ export function computeInterludes(lines, minGapMs = INTERLUDE_MIN_GAP_MS) {
 }
 
 export function defaultCrossGroupHoldPolicy(holdMs = 800, interludeStarts = []) {
+  const validInterludeStarts = Array.isArray(interludeStarts)
+    ? interludeStarts.filter(Number.isFinite)
+    : [];
   return (lineIndex, line, lineEndMs, lines, visualStarts) => {
     if (holdMs === 0) return lineEndMs;
     const visualStart = visualStarts[lineIndex];
@@ -33,20 +39,18 @@ export function defaultCrossGroupHoldPolicy(holdMs = 800, interludeStarts = []) 
       if (other === lineIndex) continue;
       const candidate = lines[other];
       if (!Number.isFinite(candidate?.timeMs) || !Number.isFinite(candidate?.endMs) || candidate.endMs <= candidate.timeMs) continue;
-      if (!String(candidate.text || '').trim()) continue;
+      if (isBlankLineText(candidate)) continue;
       const t = visualStarts[other];
-      if (!Number.isFinite(t) || t <= visualStart) continue;
+      if (t <= visualStart) continue;
       if (!line.groupId || candidate.groupId !== line.groupId) {
         if (t < nextEntry) nextEntry = t;
       }
     }
     let nextInterlude = Infinity;
-    if (Array.isArray(interludeStarts)) {
-      for (const startMs of interludeStarts) {
-        if (Number.isFinite(startMs) && startMs >= lineEndMs) {
-          nextInterlude = startMs;
-          break;
-        }
+    for (const startMs of validInterludeStarts) {
+      if (startMs >= lineEndMs) {
+        nextInterlude = startMs;
+        break;
       }
     }
     const cap = Math.min(nextEntry, nextInterlude);
@@ -74,7 +78,7 @@ export class LyricTimeline {
     );
     const events = [];
     lines.forEach((line, i) => {
-      if (!Number.isFinite(line.timeMs) || !Number.isFinite(line.endMs) || line.endMs <= line.timeMs) return;
+      if (!Number.isFinite(line.timeMs) || !Number.isFinite(line.endMs) || line.endMs <= line.timeMs || isBlankLineText(line)) return;
       const visualStart = visualStarts[i];
       const holdUntil = this.holdPolicy(i, line, line.endMs, lines, visualStarts);
       const interval = (start, end, track) => {

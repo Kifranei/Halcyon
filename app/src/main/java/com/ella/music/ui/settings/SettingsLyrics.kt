@@ -983,18 +983,19 @@ private fun LineEndHoldSliderPreference(
     }
 }
 
-internal const val LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK = 31
+private const val LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK =
+    SettingsManager.LYRIC_LINE_END_HOLD_MAX_MS / SettingsManager.LYRIC_LINE_END_HOLD_STEP_MS + 1
 
-internal fun lyricLineEndHoldMsToSliderTick(holdMs: Int): Int = when {
+private fun lyricLineEndHoldMsToSliderTick(holdMs: Int): Int = when {
     holdMs < 0 -> LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK
-    holdMs <= 0 -> 0
-    else -> (holdMs.coerceIn(
+    holdMs == 0 -> 0
+    else -> holdMs.coerceIn(
         SettingsManager.LYRIC_LINE_END_HOLD_STEP_MS,
         SettingsManager.LYRIC_LINE_END_HOLD_MAX_MS
-    ) / SettingsManager.LYRIC_LINE_END_HOLD_STEP_MS).coerceIn(1, LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK - 1)
+    ) / SettingsManager.LYRIC_LINE_END_HOLD_STEP_MS
 }
 
-internal fun sliderTickToLyricLineEndHoldMs(tick: Int): Int = when {
+private fun sliderTickToLyricLineEndHoldMs(tick: Int): Int = when {
     tick <= 0 -> 0
     tick >= LYRIC_LINE_END_HOLD_SLIDER_MAX_TICK -> SettingsManager.LYRIC_LINE_END_HOLD_INFINITE_MS
     else -> tick * SettingsManager.LYRIC_LINE_END_HOLD_STEP_MS

@@ -53,8 +53,7 @@ internal data class PreparedPlaybackLyrics(
     val songHasRuby: Boolean = false,
     val songHasPronunciation: Boolean = false,
     val songHasTranslation: Boolean = false,
-    val sourceFormat: LyricFormat? = null,
-    val lineEndHoldMs: Int = DEFAULT_LINE_END_HOLD_MS
+    val sourceFormat: LyricFormat? = null
 ) {
     val displayIndex: com.ella.music.ui.player.LyricDisplayIndex by lazy {
         com.ella.music.ui.player.LyricDisplayIndex.from(
@@ -273,8 +272,7 @@ private fun buildPreparedResult(
         songHasRuby = songHasRuby,
         songHasPronunciation = songHasPronunciation,
         songHasTranslation = songHasTranslation,
-        sourceFormat = sourceFormat,
-        lineEndHoldMs = lineEndHoldMs
+        sourceFormat = sourceFormat
     )
 }
 

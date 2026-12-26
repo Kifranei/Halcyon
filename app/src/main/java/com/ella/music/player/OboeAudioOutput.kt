@@ -9,7 +9,6 @@ internal interface OboeStreamHandle {
     fun outputSampleRate(): Int
     fun start()
     fun pause()
-    fun flush()
     fun close()
 }
 
@@ -56,7 +55,7 @@ class OboeAudioOutput : OboeStreamHandle {
 
     override fun start() { if (handle != 0L) nativeStart(handle) }
     override fun pause() { if (handle != 0L) nativePause(handle) }
-    override fun flush() { if (handle != 0L) nativeFlush(handle) }
+    fun flush() { if (handle != 0L) nativeFlush(handle) }
 
     override fun close() {
         if (handle != 0L) {

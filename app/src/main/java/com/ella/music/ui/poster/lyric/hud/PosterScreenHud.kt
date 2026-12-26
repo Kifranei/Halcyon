@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
@@ -41,7 +40,6 @@ import androidx.compose.ui.unit.sp
 import com.ella.music.data.model.LyricLine
 import com.ella.music.ui.player.LyricWordFocusScrollSpec
 import com.ella.music.ui.player.PreparedVocalRenderModel
-import com.ella.music.ui.player.SegmentTiming
 import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.poster.lyric.core.PosterSeparatePronunciation
 import com.ella.music.ui.poster.lyric.core.PosterStageInsets
@@ -50,6 +48,7 @@ import com.ella.music.ui.poster.lyric.core.PosterWordLine
 import com.ella.music.ui.poster.lyric.core.PosterWordLineCache
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
 import com.ella.music.ui.poster.lyric.core.computeEdgeFadePx
+import com.ella.music.ui.poster.lyric.core.computePosterEdgeMargin
 import com.ella.music.ui.poster.lyric.core.drawHorizontalViewportWithEdgeFade
 import com.ella.music.ui.poster.lyric.core.drawLitTextRun
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
@@ -79,14 +78,13 @@ internal data class ClockCompanionHudLayout(
     val anchorX: Float,
     val availableWidth: Float,
     val topY: Float,
-    val centerX: Float = anchorX + availableWidth * 0.5f,
-    val centered: Boolean = false
+    val centerX: Float = anchorX + availableWidth * 0.5f
 )
 
 /**
- * Computes the screen-space safe band (`[anchorX, anchorX + availableWidth]`) and desired
- * horizontal alignment center (`centerX`) for the Clock scene's separate pronunciation and
- * up-to-2-line wrapped translation rows below the focused lyric.
+ * Computes the screen-space safe band (`[anchorX, anchorX + availableWidth]`) and horizontal
+ * alignment center (`centerX`) for the Clock scene's separate pronunciation and up-to-2-line
+ * wrapped translation rows below the focused lyric.
  */
 internal fun computeClockCompanionHudLayout(
     focusCenterScreenX: Float,
@@ -101,38 +99,32 @@ internal fun computeClockCompanionHudLayout(
             anchorX = 0f,
             availableWidth = 0f,
             topY = wheelCenterY,
-            centerX = 0f,
-            centered = true
+            centerX = 0f
         )
     }
-    val edgeMargin = maxOf(canvasWidth * 0.03f, 24f).coerceAtMost(canvasWidth * 0.2f)
+    val edgeMargin = computePosterEdgeMargin(canvasWidth)
     val minWidth = (fontPx * 3f).coerceAtLeast(1f)
     val availableWidth = (canvasWidth - edgeMargin * 2f).coerceAtLeast(minWidth)
-    val clampedCenterX = focusCenterScreenX.coerceIn(
-        edgeMargin,
-        (canvasWidth - edgeMargin).coerceAtLeast(edgeMargin)
-    )
+    val clampedCenterX = focusCenterScreenX.coerceIn(edgeMargin, canvasWidth - edgeMargin)
     val topY = wheelCenterY + focusBodyBottomLocal * focusScale
     return ClockCompanionHudLayout(
         anchorX = edgeMargin,
         availableWidth = availableWidth,
         topY = topY,
-        centerX = clampedCenterX,
-        centered = true
+        centerX = clampedCenterX
     )
 }
 
 /**
- * Draws the previous overlapping primary line inside the top safe band declared by [stageInsets].
+ * Draws the active top secondary vocal line inside the top safe band declared by [stageInsets].
  */
-internal fun DrawScope.drawPosterTopOverlapHud(
-    wordLine: PosterWordLine?,
+private fun DrawScope.drawPosterTopOverlapHud(
+    wordLine: PosterWordLine,
     paint: Paint,
     stageInsets: PosterStageInsets,
-    positionMs: Long,
-    alpha: Float
+    positionMs: Long
 ) {
-    if (wordLine == null || alpha <= 0.001f || wordLine.totalWidthPx <= 0f) return
+    if (wordLine.totalWidthPx <= 0f) return
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return
@@ -140,7 +132,7 @@ internal fun DrawScope.drawPosterTopOverlapHud(
     val fontPx = paint.textSize.coerceAtLeast(1f)
     val horizontalFrac = stageInsets.horizontalFraction.coerceIn(0.04f, 0.25f)
     val maxPrevWidth = (w * (1f - horizontalFrac * 2f)).coerceAtLeast(fontPx * 3f)
-    val prevFit = (maxPrevWidth / wordLine.totalWidthPx.coerceAtLeast(1f)).coerceIn(0.78f, 1f)
+    val prevFit = (maxPrevWidth / wordLine.totalWidthPx).coerceIn(0.78f, 1f)
     val prevViewport = maxPrevWidth / prevFit
     val prevCamX = posterHorizontalCameraOffset(
         line = wordLine,
@@ -186,7 +178,7 @@ internal fun DrawScope.drawPosterTopOverlapHud(
                 positionMs = positionMs,
                 color = Color.White,
                 unlit = 0.45f,
-                opacity = (0.90f * alpha).coerceIn(0f, 1f),
+                opacity = 0.90f,
                 glow = fontPx * 0.06f,
                 drawAnnotations = false
             )
@@ -262,8 +254,7 @@ internal fun PosterTopOverlapHud(
                         wordLine = target.wordLine,
                         paint = prevPaint,
                         stageInsets = stageInsets,
-                        positionMs = position.value,
-                        alpha = 1f
+                        positionMs = position.value
                     )
                 }
             }
@@ -274,8 +265,7 @@ internal fun PosterTopOverlapHud(
 /**
  * Shared screen-space bottom companion HUD for Orbit, ColorField, Glow, and Sonnet.
  * Renders optional separate pronunciation (with horizontal camera pan and soft edge fade)
- * and translation with smooth 180ms crossfading across focus line switches, gated cleanly by
- * [companionAlpha] in `[0f, 1f]` without any dimmed floor.
+ * and translation with a 220ms fade across focus line switches and visibility transitions.
  */
 @Composable
 internal fun PosterBottomCompanionHud(
@@ -285,12 +275,11 @@ internal fun PosterBottomCompanionHud(
     showTranslation: Boolean,
     stageInsets: PosterStageInsets,
     position: State<Long>,
-    companionAlpha: State<Float>,
+    isVisible: Boolean,
     fontFamily: FontFamily?,
     translationFontFamily: FontFamily?,
     fontScale: Float,
-    modifier: Modifier = Modifier,
-    isVisible: Boolean? = null
+    modifier: Modifier = Modifier
 ) {
     val resolvedSepTypeface by LocalFontFamilyResolver.current.resolve(
         translationFontFamily ?: fontFamily,
@@ -306,15 +295,14 @@ internal fun PosterBottomCompanionHud(
         }
     }
     val normalizedTranslation = translation?.trim()?.takeIf { showTranslation && it.isNotBlank() }
-    val payload = BottomCompanionPayload(
-        focusIndex = focusIndex,
-        wordLine = wordLine,
-        translation = normalizedTranslation
-    )
-    val targetPayload: BottomCompanionPayload? = if (isVisible != null) {
-        if (isVisible && focusIndex >= 0 && wordLine != null) payload else null
+    val targetPayload: BottomCompanionPayload? = if (isVisible && focusIndex >= 0 && wordLine != null) {
+        BottomCompanionPayload(
+            focusIndex = focusIndex,
+            wordLine = wordLine,
+            translation = normalizedTranslation
+        )
     } else {
-        payload
+        null
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -328,21 +316,13 @@ internal fun PosterBottomCompanionHud(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(widthFraction)
-                .padding(bottom = bottomPaddingDp)
-                .then(
-                    if (isVisible == null) {
-                        Modifier.graphicsLayer { alpha = companionAlpha.value.coerceIn(0f, 1f) }
-                    } else {
-                        Modifier
-                    }
-                ),
+                .padding(bottom = bottomPaddingDp),
             contentAlignment = Alignment.BottomCenter
         ) {
             AnimatedContent(
                 targetState = targetPayload,
                 transitionSpec = {
-                    val durationMs = if (isVisible != null) 220 else 180
-                    fadeIn(tween(durationMs)) togetherWith fadeOut(tween(durationMs))
+                    fadeIn(tween(220)) togetherWith fadeOut(tween(220))
                 },
                 contentKey = { it?.focusIndex ?: -1 },
                 label = "posterBottomCompanionCrossfade"
@@ -445,7 +425,7 @@ private fun buildWrappedClockTranslationMetrics(
         )
     }
 
-    val singleLineScale = safeMaxWidth / rawWidth.coerceAtLeast(1f)
+    val singleLineScale = safeMaxWidth / rawWidth
     if (singleLineScale >= minFitScale) {
         return ClockTranslationFitCache.Metrics(
             text = text,
@@ -453,7 +433,7 @@ private fun buildWrappedClockTranslationMetrics(
             maxWidthBucket = maxWidthBucket,
             lines = listOf(text),
             lineWidths = listOf(rawWidth),
-            scale = singleLineScale.coerceIn(minFitScale, 1f),
+            scale = singleLineScale,
             ascentPx = fm.ascent,
             descentPx = fm.descent
         )
@@ -544,17 +524,12 @@ internal class ClockTranslationFitCache {
         entries.addFirst(built)
         return built
     }
-
-    fun clear() {
-        entries.clear()
-    }
 }
 
 /**
  * Draws the Clock scene's screen-space companion rows (separate pronunciation + up to 2-line wrapped
- * translation) inside `[layout.anchorX, layout.anchorX + layout.availableWidth]`. When
- * [ClockCompanionHudLayout.centered] is true, rows center beneath [ClockCompanionHudLayout.centerX]
- * while staying clamped inside the safe band.
+ * translation) centered beneath [ClockCompanionHudLayout.centerX] inside the safe band
+ * `[layout.anchorX, layout.anchorX + layout.availableWidth]`.
  */
 internal fun DrawScope.drawClockScreenCompanionHud(
     paint: Paint,
@@ -570,8 +545,7 @@ internal fun DrawScope.drawClockScreenCompanionHud(
     translationFitCache: ClockTranslationFitCache? = null
 ) {
     if (wordLine == null || companionAlpha <= 0.001f || layout.availableWidth <= 0f) return
-    val effectiveAlpha = companionAlpha.coerceIn(0f, 1f)
-    if (effectiveAlpha <= 0.001f) return
+    val effectiveAlpha = companionAlpha.coerceAtMost(1f)
 
     val native = drawContext.canvas.nativeCanvas
     val sepPron = wordLine.separatePronunciation
@@ -591,7 +565,7 @@ internal fun DrawScope.drawClockScreenCompanionHud(
         val sepViewportLeft: Float
         val sepViewportWidth: Float
         val sepAnchorAlignment: Float
-        if (layout.centered && rawScreenW <= layout.availableWidth) {
+        if (rawScreenW <= layout.availableWidth) {
             val maxLeft = (layout.anchorX + layout.availableWidth - rawScreenW).coerceAtLeast(layout.anchorX)
             sepViewportLeft = (layout.centerX - rawScreenW * 0.5f).coerceIn(layout.anchorX, maxLeft)
             sepViewportWidth = (layout.anchorX + layout.availableWidth - sepViewportLeft).coerceAtLeast(rawScreenW)
@@ -599,7 +573,7 @@ internal fun DrawScope.drawClockScreenCompanionHud(
         } else {
             sepViewportLeft = layout.anchorX
             sepViewportWidth = layout.availableWidth
-            sepAnchorAlignment = if (layout.centered) 0.5f else 0f
+            sepAnchorAlignment = 0.5f
         }
         val usedScale = drawPosterSeparatePronunciationViewport(
             canvas = native,
@@ -634,11 +608,10 @@ internal fun DrawScope.drawClockScreenCompanionHud(
             maxWidthPx = layout.availableWidth,
             maxWidthBucket = layout.availableWidth.coerceAtLeast(1f).toInt()
         )
-    if (metrics.lines.isEmpty()) return
 
     val transGap = if (sepPron != null) fontPx * 0.16f else fontPx * 0.24f
     val transBaselineY = cursorY + transGap - metrics.ascentPx * metrics.scale
-    auxPaint.color = tint.copy(alpha = (0.66f * effectiveAlpha).coerceIn(0f, 1f)).toArgb()
+    auxPaint.color = tint.copy(alpha = 0.66f * effectiveAlpha).toArgb()
 
     native.save()
     native.translate(layout.anchorX, transBaselineY)
@@ -646,23 +619,16 @@ internal fun DrawScope.drawClockScreenCompanionHud(
         native.scale(metrics.scale, metrics.scale)
     }
     val lineSpacing = transFontPx * 1.22f
-    if (layout.centered) {
-        val maxLineScreenW = (metrics.lineWidths.maxOrNull() ?: 0f) * metrics.scale
-        val maxBlockLeft = (layout.anchorX + layout.availableWidth - maxLineScreenW).coerceAtLeast(layout.anchorX)
-        val blockLeft = (layout.centerX - maxLineScreenW * 0.5f).coerceIn(layout.anchorX, maxBlockLeft)
-        val blockCenterX = blockLeft + maxLineScreenW * 0.5f
-        val safeScale = metrics.scale.coerceAtLeast(0.05f)
-        metrics.lines.forEachIndexed { lineIdx, lineText ->
-            val lineScreenW = metrics.lineWidths.getOrElse(lineIdx) { auxPaint.measureText(lineText) } * metrics.scale
-            val lineMaxLeft = (layout.anchorX + layout.availableWidth - lineScreenW).coerceAtLeast(layout.anchorX)
-            val lineScreenLeft = (blockCenterX - lineScreenW * 0.5f).coerceIn(layout.anchorX, lineMaxLeft)
-            val localX = (lineScreenLeft - layout.anchorX) / safeScale
-            native.drawText(lineText, localX, lineIdx * lineSpacing, auxPaint)
-        }
-    } else {
-        metrics.lines.forEachIndexed { lineIdx, lineText ->
-            native.drawText(lineText, 0f, lineIdx * lineSpacing, auxPaint)
-        }
+    val maxLineScreenW = (metrics.lineWidths.maxOrNull() ?: 0f) * metrics.scale
+    val maxBlockLeft = (layout.anchorX + layout.availableWidth - maxLineScreenW).coerceAtLeast(layout.anchorX)
+    val blockLeft = (layout.centerX - maxLineScreenW * 0.5f).coerceIn(layout.anchorX, maxBlockLeft)
+    val blockCenterX = blockLeft + maxLineScreenW * 0.5f
+    metrics.lines.forEachIndexed { lineIdx, lineText ->
+        val lineScreenW = metrics.lineWidths[lineIdx] * metrics.scale
+        val lineMaxLeft = (layout.anchorX + layout.availableWidth - lineScreenW).coerceAtLeast(layout.anchorX)
+        val lineScreenLeft = (blockCenterX - lineScreenW * 0.5f).coerceIn(layout.anchorX, lineMaxLeft)
+        val localX = (lineScreenLeft - layout.anchorX) / metrics.scale
+        native.drawText(lineText, localX, lineIdx * lineSpacing, auxPaint)
     }
     native.restore()
 }
@@ -695,12 +661,12 @@ internal fun drawPosterSeparatePronunciationViewport(
 
     val rawScreenWidth = pronunciation.totalWidthPx * safeBase
     val fitScale = if (rawScreenWidth > viewportWidthPx) {
-        (viewportWidthPx / rawScreenWidth.coerceAtLeast(1f)).coerceIn(minFitScale.coerceIn(0.1f, 1f), 1f)
+        (viewportWidthPx / rawScreenWidth).coerceIn(minFitScale.coerceIn(0.1f, 1f), 1f)
     } else {
         1f
     }
     val effectiveScale = safeBase * fitScale
-    val localViewportW = (viewportWidthPx / effectiveScale.coerceAtLeast(0.05f)).coerceAtLeast(1f)
+    val localViewportW = (viewportWidthPx / effectiveScale).coerceAtLeast(1f)
     val focusX = computeSeparatePronunciationFocusX(
         pronunciation = pronunciation,
         prepared = prepared,
@@ -740,8 +706,7 @@ internal fun drawPosterSeparatePronunciationViewport(
         fadeLeftPx = fadeLeft,
         fadeRightPx = fadeRight
     ) {
-        val hasTimedRuns = pronunciation.runs.any { it.timing is SegmentTiming.Timed }
-        if (hasTimedRuns) {
+        if (pronunciation.readingTimeline != null) {
             for (run in pronunciation.runs) {
                 val progress = posterTimingProgress(run.timing, positionMs)
                 drawLitTextRun(
@@ -800,7 +765,7 @@ internal fun drawPosterSeparatePronunciationViewport(
     return effectiveScale
 }
 
-internal fun computeSeparatePronunciationFocusX(
+private fun computeSeparatePronunciationFocusX(
     pronunciation: PosterSeparatePronunciation,
     prepared: PreparedVocalRenderModel,
     positionMs: Long,

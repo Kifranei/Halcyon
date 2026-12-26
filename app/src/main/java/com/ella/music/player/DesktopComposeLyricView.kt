@@ -420,7 +420,7 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                         null
                     }
                     val posterOutlineMode = when {
-                        !outlineEnabled || statusBarMode -> PosterOutlineMode.None
+                        !outlineEnabled -> PosterOutlineMode.None
                         outlineColor == DesktopLyricSettings.AUTO_OUTLINE -> PosterOutlineMode.Auto
                         else -> PosterOutlineMode.Custom(Color(outlineColor).copy(alpha = 1f))
                     }
@@ -449,7 +449,6 @@ internal class DesktopComposeLyricView(context: Context) : FrameLayout(context) 
                         } else {
                             true
                         },
-                        outlineColor = posterOutlineMode.resolveFor(Color.White),
                         outlineMode = posterOutlineMode,
                         outlineWidthPx = 1.25f * resources.displayMetrics.density,
                         playing = playbackRunning,

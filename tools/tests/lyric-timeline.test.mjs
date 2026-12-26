@@ -103,4 +103,13 @@ test('numeric holdMs supports 0, -1 until next line, and real interlude clipping
     assert.deepEqual(tl.frameAt(3000).held, []);
     assert.deepEqual(tl.frameAt(3000).singing, []);
   }
+
+  const withBlank = [
+    {id:'g0:v0',groupId:'g0',role:'primary',timeMs:1000,endMs:2000,text:'Line 1'},
+    {id:'g1:v0',groupId:'g1',role:'primary',timeMs:2200,endMs:3000,text:'   '},
+    {id:'g2:v0',groupId:'g2',role:'primary',timeMs:5000,endMs:6000,text:'Line 2'},
+  ];
+  const blankTl = new LyricTimeline(withBlank, 400, -1);
+  assert.deepEqual(blankTl.frameAt(2500).singing, []);
+  assert.deepEqual(blankTl.frameAt(2500).held, [0]);
 });

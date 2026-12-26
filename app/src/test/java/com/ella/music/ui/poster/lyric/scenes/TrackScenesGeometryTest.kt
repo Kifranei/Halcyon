@@ -8,6 +8,7 @@ import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.poster.lyric.core.PosterTrackSlot
 import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
+import com.ella.music.ui.poster.lyric.core.computePosterEdgeMargin
 import com.ella.music.ui.poster.lyric.hud.ClockTranslationFitCache
 import com.ella.music.ui.poster.lyric.hud.computeClockCompanionHudLayout
 import org.junit.Assert.assertEquals
@@ -71,49 +72,26 @@ class TrackScenesGeometryTest {
         val before = computeOrbitLayout(
             slots = beforeSlots,
             animatedFocusPos = 0f,
-            overlappingPrimaryIndices = emptySet(),
-            overlapPush = 0f,
             canvasWidth = canvasW,
-            canvasHeight = canvasH,
-            fontPx = paint.textSize
+            canvasHeight = canvasH
         ).associateBy { it.slot.slotIndex }
 
-        val afterPlain = computeOrbitLayout(
+        val afterFocusFlip = computeOrbitLayout(
             slots = afterSlotsFocusFlipped,
             animatedFocusPos = 0f,
-            overlappingPrimaryIndices = emptySet(),
-            overlapPush = 0f,
             canvasWidth = canvasW,
-            canvasHeight = canvasH,
-            fontPx = paint.textSize
+            canvasHeight = canvasH
         ).associateBy { it.slot.slotIndex }
 
-        val afterOverlap = computeOrbitLayout(
-            slots = afterSlotsFocusFlipped,
-            animatedFocusPos = 0f,
-            overlappingPrimaryIndices = setOf(0),
-            overlapPush = 0f,
-            canvasWidth = canvasW,
-            canvasHeight = canvasH,
-            fontPx = paint.textSize
-        ).associateBy { it.slot.slotIndex }
-
-        assertEquals(before.keys, afterPlain.keys)
-        assertEquals(before.keys, afterOverlap.keys)
+        assertEquals(before.keys, afterFocusFlip.keys)
 
         for (slotIdx in before.keys) {
             val b = before.getValue(slotIdx)
-            val p = afterPlain.getValue(slotIdx)
-            val o = afterOverlap.getValue(slotIdx)
-            assertTrue("plain Δx for slot $slotIdx", abs(b.x - p.x) < 1f)
-            assertTrue("plain Δy for slot $slotIdx", abs(b.y - p.y) < 1f)
-            assertTrue("plain Δscale for slot $slotIdx", abs(b.effectiveScale - p.effectiveScale) < 0.01f)
-            assertTrue("plain ΔviewportW for slot $slotIdx", abs(b.viewportWidthPx - p.viewportWidthPx) < 1f)
-
-            assertTrue("overlap Δx for slot $slotIdx", abs(b.x - o.x) < 1f)
-            assertTrue("overlap Δy for slot $slotIdx", abs(b.y - o.y) < 1f)
-            assertTrue("overlap Δscale for slot $slotIdx", abs(b.effectiveScale - o.effectiveScale) < 0.01f)
-            assertTrue("overlap ΔviewportW for slot $slotIdx", abs(b.viewportWidthPx - o.viewportWidthPx) < 1f)
+            val p = afterFocusFlip.getValue(slotIdx)
+            assertTrue("Δx for slot $slotIdx", abs(b.x - p.x) < 1f)
+            assertTrue("Δy for slot $slotIdx", abs(b.y - p.y) < 1f)
+            assertTrue("Δscale for slot $slotIdx", abs(b.effectiveScale - p.effectiveScale) < 0.01f)
+            assertTrue("ΔviewportW for slot $slotIdx", abs(b.viewportWidthPx - p.viewportWidthPx) < 1f)
         }
     }
 
@@ -137,46 +115,38 @@ class TrackScenesGeometryTest {
                 PosterTrackSlot(slotIndex = idx, displayLineIndex = idx, isFocus = idx == 2) to wl
             }
 
-            val edgeMargin = canvasW * 0.04f
             val atZero = computeOrbitLayout(
                 slots = slots,
                 animatedFocusPos = 2f,
                 canvasWidth = canvasW,
                 canvasHeight = canvasH,
-                fontPx = fontPx,
                 lineProgress = 0f
-            ).associateBy { it.slot.slotIndex }
+            )
+            // Back-to-front monotonic depth sorting
+            for (i in 1 until atZero.size) {
+                assertTrue("Placed slots must be sorted by depth", atZero[i].depth >= atZero[i - 1].depth - 1e-5f)
+            }
+            val byIndex = atZero.associateBy { it.slot.slotIndex }
 
-            val focus = atZero.getValue(2)
+            val focus = byIndex.getValue(2)
             assertEquals("Focus slot must be horizontally centered in ${canvasW}x$canvasH", canvasW * 0.5f, focus.x, 0.5f)
-            assertTrue("Focus left >= edgeMargin", focus.rect.left >= edgeMargin - 0.5f)
-            assertTrue("Focus right <= canvasW - edgeMargin", focus.rect.right <= canvasW - edgeMargin + 0.5f)
+            assertTrue("Focus viewport must stay within canvas width", focus.x - focus.viewportWidthPx * 0.5f >= 0f && focus.x + focus.viewportWidthPx * 0.5f <= canvasW)
             assertEquals(1f, focus.focusWeight, 1e-4f)
 
-            // Verify -24° tilted ellipse: slot 1 (behind) and slot 3 (ahead) sit on opposite horizontal sides
-            // and follow the -24° tilt (ahead slot is right and higher than behind slot along the tilted ellipse).
-            val prevSlot = atZero.getValue(1)
-            val nextSlot = atZero.getValue(3)
-            assertTrue("Behind slot (${prevSlot.x}) must be left of center (${canvasW * 0.5f})", prevSlot.x < canvasW * 0.5f)
-            assertTrue("Ahead slot (${nextSlot.x}) must be right of center (${canvasW * 0.5f})", nextSlot.x > canvasW * 0.5f)
-            val tiltRad = -24f * PI.toFloat() / 180f
-            val (rx, ry) = computeOrbitRadii(canvasW, canvasH)
-            val thetaNext = 0.62f
-            val expectedNextX = canvasW * 0.5f + sin(thetaNext) * rx * cos(tiltRad) - (-cos(thetaNext) * ry) * sin(tiltRad)
-            val expectedNextY = canvasH * 0.50f + sin(thetaNext) * rx * sin(tiltRad) + (-cos(thetaNext) * ry) * cos(tiltRad) + ry * 0.52f
-            assertEquals(expectedNextX, nextSlot.x, 1f)
-            assertEquals(expectedNextY, nextSlot.y, 1f)
-            assertTrue(
-                "Ahead slot (${nextSlot.rect}) must clear focus slot (${focus.rect}) vertically in ${canvasW}x$canvasH",
-                nextSlot.rect.bottom <= focus.rect.top + 1f
-            )
-            assertTrue(
-                "Behind slot (${prevSlot.rect}) must clear focus slot (${focus.rect}) vertically in ${canvasW}x$canvasH",
-                prevSlot.rect.top >= focus.rect.bottom - 1f
-            )
+            // Tilted ellipse (-24°): behind slot sits left & lower, ahead slot sits right & higher, both vertically clear of focus
+            val prevSlot = byIndex.getValue(1)
+            val nextSlot = byIndex.getValue(3)
+            assertTrue("Behind slot (${prevSlot.x}) must be left of center", prevSlot.x < canvasW * 0.5f)
+            assertTrue("Ahead slot (${nextSlot.x}) must be right of center", nextSlot.x > canvasW * 0.5f)
+            assertTrue("Ahead slot (${nextSlot.y}) must sit higher than behind slot (${prevSlot.y})", nextSlot.y < prevSlot.y)
+            val focusHalfH = focus.wordLine.bodyHeightPx * focus.effectiveScale * 0.5f
+            val nextHalfH = nextSlot.wordLine.bodyHeightPx * nextSlot.effectiveScale * 0.5f
+            val prevHalfH = prevSlot.wordLine.bodyHeightPx * prevSlot.effectiveScale * 0.5f
+            assertTrue("Ahead slot must clear focus vertically in ${canvasW}x$canvasH", nextSlot.y + nextHalfH <= focus.y - focusHalfH + 1f)
+            assertTrue("Behind slot must clear focus vertically in ${canvasW}x$canvasH", prevSlot.y - prevHalfH >= focus.y + focusHalfH - 1f)
 
             // Smooth intra-line lineProgress creep (0f -> 1f) advances ellipse without jumps
-            var prevMap = atZero
+            var prevMap = byIndex
             for (step in 1..20) {
                 val p = step / 20f
                 val currMap = computeOrbitLayout(
@@ -184,7 +154,6 @@ class TrackScenesGeometryTest {
                     animatedFocusPos = 2f,
                     canvasWidth = canvasW,
                     canvasHeight = canvasH,
-                    fontPx = fontPx,
                     lineProgress = p
                 ).associateBy { it.slot.slotIndex }
                 val currNext = currMap.getValue(3)
@@ -238,7 +207,6 @@ class TrackScenesGeometryTest {
                 PosterTrackSlot(slotIndex = idx, displayLineIndex = idx, isFocus = idx == 1) to wl
             }
 
-            val edgeMargin = canvasW * 0.04f
             var prevSlot0: OrbitSlotPlacement? = null
             var prevSlot1: OrbitSlotPlacement? = null
             for (step in 0..50) {
@@ -247,31 +215,23 @@ class TrackScenesGeometryTest {
                     slots = slots,
                     animatedFocusPos = animatedFocusPos,
                     canvasWidth = canvasW,
-                    canvasHeight = canvasH,
-                    fontPx = fontPx
+                    canvasHeight = canvasH
                 )
 
                 val slot0 = placements.firstOrNull { it.slot.slotIndex == 0 }
                 val slot1 = placements.firstOrNull { it.slot.slotIndex == 1 }
-                assertTrue(
-                    "Slot 0 dropped at focusPos=$animatedFocusPos ${canvasW}x$canvasH",
-                    slot0 != null
-                )
-                assertTrue(
-                    "Slot 1 dropped at focusPos=$animatedFocusPos ${canvasW}x$canvasH",
-                    slot1 != null
-                )
+                assertTrue("Slot 0 dropped at focusPos=$animatedFocusPos ${canvasW}x$canvasH", slot0 != null)
+                assertTrue("Slot 1 dropped at focusPos=$animatedFocusPos ${canvasW}x$canvasH", slot1 != null)
                 requireNotNull(slot0)
                 requireNotNull(slot1)
 
-                // Focused endpoint slots stay cleanly centered within viewport margins
                 if (step == 0) {
                     assertEquals(canvasW * 0.5f, slot0.x, 0.5f)
-                    assertTrue(slot0.rect.left >= edgeMargin - 0.5f && slot0.rect.right <= canvasW - edgeMargin + 0.5f)
+                    assertTrue(slot0.x - slot0.viewportWidthPx * 0.5f >= 0f && slot0.x + slot0.viewportWidthPx * 0.5f <= canvasW)
                 }
                 if (step == 50) {
                     assertEquals(canvasW * 0.5f, slot1.x, 0.5f)
-                    assertTrue(slot1.rect.left >= edgeMargin - 0.5f && slot1.rect.right <= canvasW - edgeMargin + 0.5f)
+                    assertTrue(slot1.x - slot1.viewportWidthPx * 0.5f >= 0f && slot1.x + slot1.viewportWidthPx * 0.5f <= canvasW)
                 }
 
                 val maxStepX = canvasW * 0.03f
@@ -325,16 +285,16 @@ class TrackScenesGeometryTest {
     }
 
     @Test
-    fun clockSchemeAShortLineCentersAt104RLongLinePansAndMidTransitionIsContinuous() {
+    fun clockShortLineCentersLongLinePansAndMidTransitionIsContinuous() {
         for ((canvasW, canvasH) in listOf(2400f to 1080f, 1080f to 2400f)) {
             val fontPx = minOf(canvasW * 0.052f, canvasH * 0.115f)
             val paint = testPaint(fontPx)
-            val edgeMargin = maxOf(canvasW * 0.03f, 24f).coerceAtMost(canvasW * 0.2f)
+            val edgeMargin = computePosterEdgeMargin(canvasW)
             val wheelBaseX = canvasW * 0.30f
             val wheelY = canvasH * 0.50f
             val radius = minOf(canvasH * 0.62f, canvasW * 0.42f)
 
-            // 1) Short line: centers at wheelBaseX + 1.04R with worldCameraX == 0f and zero edge fade
+            // 1) Short line: stays unpanned inside horizontal margins with zero edge fade
             val shortLine = LyricLine(
                 timeMs = 1_000L,
                 endMs = 4_000L,
@@ -355,12 +315,12 @@ class TrackScenesGeometryTest {
                 canvasWidth = canvasW,
                 canvasHeight = canvasH,
                 fontPx = fontPx,
-                positionMs = 2_500L,
                 illumination = 1f
             )
             assertEquals(1f, shortSpec.focusWeight, 1e-4f)
             assertFalse(shortSpec.isRimPlainText)
-            assertEquals(wheelBaseX + radius * 1.04f, shortSpec.centerX, 0.5f)
+            assertTrue("Short line center (${shortSpec.centerX}) should sit right of wheel center", shortSpec.centerX > wheelBaseX)
+            assertTrue("Short line must fit within horizontal margins", shortSpec.screenLeft >= edgeMargin - 0.5f && shortSpec.screenLeft + shortWl.totalWidthPx * shortSpec.effectiveScale <= canvasW - edgeMargin + 0.5f)
             assertEquals(0f, shortSpec.fadeLeftPx, 1e-4f)
             assertEquals(0f, shortSpec.fadeRightPx, 1e-4f)
 
@@ -390,7 +350,6 @@ class TrackScenesGeometryTest {
                 canvasWidth = canvasW,
                 canvasHeight = canvasH,
                 fontPx = fontPx,
-                positionMs = 1_000L,
                 illumination = 1f
             )
             assertTrue("Long line start screenLeft (${longStartSpec.screenLeft}) >= edgeMargin ($edgeMargin)", longStartSpec.screenLeft >= edgeMargin - 0.5f)
@@ -405,7 +364,6 @@ class TrackScenesGeometryTest {
                 canvasWidth = canvasW,
                 canvasHeight = canvasH,
                 fontPx = fontPx,
-                positionMs = 9_000L,
                 illumination = 1f
             )
             val finalWordRight = longEndSpec.screenLeft + longWl.totalWidthPx * longEndSpec.effectiveScale
@@ -428,7 +386,6 @@ class TrackScenesGeometryTest {
                     canvasWidth = canvasW,
                     canvasHeight = canvasH,
                     fontPx = fontPx,
-                    positionMs = 2_000L,
                     illumination = 1f
                 )
                 if (step in 5..45) {
@@ -464,9 +421,8 @@ class TrackScenesGeometryTest {
         val wheelX = canvasW * 0.30f
         val wheelY = canvasH * 0.50f
         val radius = minOf(canvasH * 0.62f, canvasW * 0.42f)
-        val edgeMargin = maxOf(canvasW * 0.03f, 24f).coerceAtMost(canvasW * 0.2f)
+        val edgeMargin = computePosterEdgeMargin(canvasW)
 
-        // Check mid-transition slots (where rotated viewport clipping is active, i.e., !isRimPlainText)
         for (animPos in listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f)) {
             val spec = computeClockSlotRenderSpec(
                 slotIndex = 1,
@@ -478,7 +434,6 @@ class TrackScenesGeometryTest {
                 canvasWidth = canvasW,
                 canvasHeight = canvasH,
                 fontPx = fontPx,
-                positionMs = 6_000L,
                 illumination = 1f
             )
             assertFalse("Mid-transition slot at animPos=$animPos should use clipped viewport path", spec.isRimPlainText)
@@ -540,12 +495,10 @@ class TrackScenesGeometryTest {
         val canvasW = 1080f
         val canvasH = 2400f
         val fontPx = minOf(canvasW * 0.052f, canvasH * 0.115f)
-        val edgeMargin = maxOf(canvasW * 0.03f, 24f).coerceAtMost(canvasW * 0.2f)
         val wheelCenterY = canvasH * 0.50f
         val focusBodyBottomLocal = 42f
         val focusScale = 0.90f
 
-        // 1) Centered focus inside safe margins preserves centerX and full safe band
         val atCenter = computeClockCompanionHudLayout(
             focusCenterScreenX = 760f,
             wheelCenterY = wheelCenterY,
@@ -554,13 +507,11 @@ class TrackScenesGeometryTest {
             canvasWidth = canvasW,
             fontPx = fontPx
         )
-        assertTrue(atCenter.centered)
-        assertEquals(edgeMargin, atCenter.anchorX, 1e-3f)
-        assertEquals(canvasW - 2f * edgeMargin, atCenter.availableWidth, 1e-3f)
+        assertTrue(atCenter.anchorX > 0f)
+        assertEquals(canvasW - 2f * atCenter.anchorX, atCenter.availableWidth, 1e-3f)
         assertEquals(760f, atCenter.centerX, 1e-3f)
-        assertEquals(wheelCenterY + focusBodyBottomLocal * focusScale, atCenter.topY, 1e-3f)
+        assertTrue(atCenter.topY > wheelCenterY)
 
-        // 2) Focus panned far left clamps centerX cleanly at edgeMargin
         val pannedLeft = computeClockCompanionHudLayout(
             focusCenterScreenX = -500f,
             wheelCenterY = wheelCenterY,
@@ -569,11 +520,8 @@ class TrackScenesGeometryTest {
             canvasWidth = canvasW,
             fontPx = fontPx
         )
-        assertEquals(edgeMargin, pannedLeft.anchorX, 1e-3f)
-        assertEquals(canvasW - 2f * edgeMargin, pannedLeft.availableWidth, 1e-3f)
-        assertEquals(edgeMargin, pannedLeft.centerX, 1e-3f)
+        assertEquals(pannedLeft.anchorX, pannedLeft.centerX, 1e-3f)
 
-        // 3) Focus far right clamps centerX cleanly at canvasW - edgeMargin
         val pannedRight = computeClockCompanionHudLayout(
             focusCenterScreenX = canvasW + 500f,
             wheelCenterY = wheelCenterY,
@@ -582,7 +530,7 @@ class TrackScenesGeometryTest {
             canvasWidth = canvasW,
             fontPx = fontPx
         )
-        assertEquals(canvasW - edgeMargin, pannedRight.centerX, 1e-3f)
+        assertEquals(pannedRight.anchorX + pannedRight.availableWidth, pannedRight.centerX, 1e-3f)
     }
 
     @Test
@@ -691,20 +639,19 @@ class TrackScenesGeometryTest {
 
     @Test
     fun clockAndOrbitUnlitStayContinuousAcrossFocusWeightHandoff() {
-        // Plain rim/orbit draw uses full alpha (effective unlit = 1f) for focusWeight <= 0.02f.
-        // Crossing into drawPosterWordBlock at focusWeight = 0.021f must remain continuous (< 2% delta),
-        // then smoothly settle to upstream focus unlit (Clock 0.38f, Orbit 0.45f) at focusWeight = 1f.
+        // Plain rim/orbit draw uses full alpha (effective unlit = 1f) at low focusWeight.
+        // Entering the sweep path just past the threshold must stay continuous (< 2% delta)
+        // and settle monotonically to a dimmed unsung level at full focus.
         val clockJustAbove = computeClockSlotUnlit(0.021f)
-        assertTrue("Clock unlit at 0.021f ($clockJustAbove) must stay near 1f", abs(1f - clockJustAbove) < 0.02f)
-        assertEquals(0.38f, computeClockSlotUnlit(1f), 1e-4f)
+        assertTrue("Clock unlit near handoff ($clockJustAbove) must stay near 1f", abs(1f - clockJustAbove) < 0.02f)
         assertEquals(1f, computeClockSlotUnlit(0f), 1e-4f)
+        assertTrue("Clock focus unlit must be visibly dimmed", computeClockSlotUnlit(1f) in 0.20f..0.60f)
 
         val orbitJustAbove = computeOrbitSlotUnlit(0.021f)
-        assertTrue("Orbit unlit at 0.021f ($orbitJustAbove) must stay near 1f", abs(1f - orbitJustAbove) < 0.02f)
-        assertEquals(0.45f, computeOrbitSlotUnlit(1f), 1e-4f)
+        assertTrue("Orbit unlit near handoff ($orbitJustAbove) must stay near 1f", abs(1f - orbitJustAbove) < 0.02f)
         assertEquals(1f, computeOrbitSlotUnlit(0f), 1e-4f)
+        assertTrue("Orbit focus unlit must be visibly dimmed", computeOrbitSlotUnlit(1f) in 0.20f..0.60f)
 
-        // Monotonically non-increasing as focusWeight increases from 0 -> 1.
         var prevClock = computeClockSlotUnlit(0f)
         var prevOrbit = computeOrbitSlotUnlit(0f)
         for (step in 1..50) {

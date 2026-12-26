@@ -154,7 +154,7 @@ internal object LyricTimelines {
         val lines: List<LyricLine>,
         val advanceMs: Long,
         val holdPolicy: LineHoldPolicy,
-        val holdMsTag: Int?,
+        var holdMsTag: Int?,
         val timeline: LyricTimeline
     )
 
@@ -173,7 +173,10 @@ internal object LyricTimelines {
         val policy = resolveLineHoldPolicy(holdMs = normalizedHoldMs, interludes = lines.interludes())
         cache.firstOrNull {
             it.lines === lines && it.advanceMs == advanceMs && it.holdPolicy == policy
-        }?.let { return it.timeline }
+        }?.let {
+            it.holdMsTag = normalizedHoldMs
+            return it.timeline
+        }
         return LyricTimeline(lines, advanceMs, policy).also {
             cache.addFirst(CacheEntry(lines, advanceMs, policy, normalizedHoldMs, it))
             if (cache.size > 8) cache.removeLast()

@@ -18,12 +18,12 @@ import com.ella.music.ui.player.SegmentTiming
 import com.ella.music.ui.player.VocalRenderConfig
 import com.ella.music.ui.poster.lyric.core.PosterWordGrouping
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
-import com.ella.music.ui.poster.lyric.core.drawPosterSeparatePronunciation
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
 import com.ella.music.ui.poster.lyric.core.posterHorizontalCameraOffset
 import com.ella.music.ui.poster.lyric.core.posterTimingProgress
 import com.ella.music.ui.poster.lyric.core.posterTypeLayout
 import com.ella.music.ui.poster.lyric.core.resolvePosterQueueAndOverlap
+import com.ella.music.ui.poster.lyric.hud.drawPosterSeparatePronunciationViewport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -247,7 +247,7 @@ class PosterWordBlockTest {
     }
 
     @Test
-    fun staticMiddleGapInMoreTtmlIsPreservedWithoutDroppingCharactersOrTiming() {
+    fun staticMiddleGapInMixedTimedTtmlIsPreservedWithoutDroppingCharactersOrTiming() {
         val ttml = """
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word" xml:lang="zh">
             <body><div>
@@ -381,12 +381,12 @@ class PosterWordBlockTest {
         assertEquals(100f, posterHorizontalCameraOffset(300f, 500f, focusX = 250f), 0.01f)
         assertEquals(0f, posterHorizontalCameraOffset(300f, 500f, focusX = 250f, anchorAlignment = 0f), 0.01f)
 
-        // Overwide: holdFraction = 0.32 -> holdPx = 128f, overflow = 600f.
-        assertEquals(0f, posterHorizontalCameraOffset(1000f, 400f, focusX = 0f), 0.01f)
-        assertEquals(0f, posterHorizontalCameraOffset(1000f, 400f, focusX = 128f), 0.01f)
-        assertEquals(-200f, posterHorizontalCameraOffset(1000f, 400f, focusX = 328f), 0.01f)
-        assertEquals(-600f, posterHorizontalCameraOffset(1000f, 400f, focusX = 728f), 0.01f)
-        assertEquals(-600f, posterHorizontalCameraOffset(1000f, 400f, focusX = 1000f), 0.01f)
+        // Overwide with explicit holdFraction = 0.32 -> holdPx = 128f, overflow = 600f.
+        assertEquals(0f, posterHorizontalCameraOffset(1000f, 400f, focusX = 0f, holdFraction = 0.32f), 0.01f)
+        assertEquals(0f, posterHorizontalCameraOffset(1000f, 400f, focusX = 128f, holdFraction = 0.32f), 0.01f)
+        assertEquals(-200f, posterHorizontalCameraOffset(1000f, 400f, focusX = 328f, holdFraction = 0.32f), 0.01f)
+        assertEquals(-600f, posterHorizontalCameraOffset(1000f, 400f, focusX = 728f, holdFraction = 0.32f), 0.01f)
+        assertEquals(-600f, posterHorizontalCameraOffset(1000f, 400f, focusX = 1000f, holdFraction = 0.32f), 0.01f)
 
         // Untimed overwide line advances smoothly by line progress after opening hold.
         val untimed = LyricLine(
@@ -454,36 +454,28 @@ class PosterWordBlockTest {
             )
         )
 
-        // Primary beats attached background; attached background is excluded from queue and goes to secondaryTopIndex while singing.
         val at1500 = resolvePosterQueueAndOverlap(lines, positionMs = 1500L)
         assertEquals(0, at1500.focusIndex)
         assertEquals(listOf(0, 2), at1500.queueIndices)
         assertEquals(0, at1500.focusQueuePosition)
         assertTrue(at1500.overlappingPrimaryIndices.isEmpty())
-        assertEquals(1, at1500.previousOverlappingPrimaryIndex)
         assertEquals(1, at1500.secondaryTopIndex)
 
-        // Primary Two overlaps Primary One during [2500, 4000): latest primary takes focus, One stays in overlappingPrimaryIndices,
-        // and overlapping Primary One (1000..4000) beats Attached Bg (1200..3500) in secondaryTopIndex.
         val at3000 = resolvePosterQueueAndOverlap(lines, positionMs = 3000L)
         assertEquals(2, at3000.focusIndex)
         assertEquals(1, at3000.focusQueuePosition)
         assertEquals(setOf(0), at3000.overlappingPrimaryIndices)
-        assertEquals(0, at3000.previousOverlappingPrimaryIndex)
         assertEquals(0, at3000.secondaryTopIndex)
 
-        // After Attached Bg ends at 3500ms while Primary One is still singing until 4000ms, secondaryTopIndex falls back to Primary One (0).
         val at3700 = resolvePosterQueueAndOverlap(lines, positionMs = 3700L)
         assertEquals(2, at3700.focusIndex)
         assertEquals(setOf(0), at3700.overlappingPrimaryIndices)
-        assertEquals(0, at3700.previousOverlappingPrimaryIndex)
         assertEquals(0, at3700.secondaryTopIndex)
 
-        // Once Primary One finishes singing at 4000ms, it leaves overlappingPrimaryIndices.
         val at4500 = resolvePosterQueueAndOverlap(lines, positionMs = 4500L)
         assertEquals(2, at4500.focusIndex)
         assertTrue(at4500.overlappingPrimaryIndices.isEmpty())
-        assertNull(at4500.previousOverlappingPrimaryIndex)
+        assertNull(at4500.secondaryTopIndex)
 
         // Standalone background stays out of main track and routes to secondaryTopIndex while main focus remains on Primary Two.
         val at7000 = resolvePosterQueueAndOverlap(lines, positionMs = 7000L)
@@ -677,14 +669,14 @@ class PosterWordBlockTest {
         )
         val sepPron = requireNotNull(sepModel.separatePronunciation)
         val sepBmp = Bitmap.createBitmap(260, 120, Bitmap.Config.ARGB_8888)
-        drawPosterSeparatePronunciation(
+        drawPosterSeparatePronunciationViewport(
             canvas = Canvas(sepBmp),
             paint = testPaint(100f),
             pronunciation = sepPron,
             prepared = sepModel.prepared,
-            centerX = 130f,
+            viewportLeft = 10f,
             baselineY = 80f,
-            maxWidthPx = 240f,
+            viewportWidthPx = 240f,
             positionMs = 1200L,
             color = Color.White,
             unlit = 0f
@@ -707,7 +699,7 @@ class PosterWordBlockTest {
     }
 
     @Test
-    fun equalTimestampTtmlAdvancesPosterLineFocusXAndHorizontalCameraSmoothlyWithoutMutatingWordTiming() {
+    fun equalTimestampTtmlAdvancesReadingTimelineFocusXAndCameraSmoothlyWithoutMutatingWordTiming() {
         val fiftyChars = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥天地玄黄宇宙洪荒日月盈昃辰宿列张寒来"
         assertEquals(50, fiftyChars.length)
         val spans = fiftyChars.map { ch -> """<span begin="1s" end="9s">$ch</span>""" }.joinToString("")
@@ -747,7 +739,7 @@ class PosterWordBlockTest {
         assertEquals(wordLine.totalWidthPx, focusPositions.last(), 0.5f)
         for (i in 1 until focusPositions.size) {
             assertTrue(
-                "posterLineFocusX must advance strictly (${focusPositions[i - 1]} -> ${focusPositions[i]})",
+                "readingTimeline.focusXAt must advance strictly (${focusPositions[i - 1]} -> ${focusPositions[i]})",
                 focusPositions[i] > focusPositions[i - 1]
             )
         }

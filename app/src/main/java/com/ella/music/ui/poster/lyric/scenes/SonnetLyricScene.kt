@@ -43,6 +43,7 @@ import com.ella.music.ui.poster.lyric.core.SonnetBackdropCache
 import com.ella.music.ui.poster.lyric.core.buildPosterWordLine
 import com.ella.music.ui.poster.lyric.core.drawPosterWordBlock
 import com.ella.music.ui.poster.lyric.core.fitPosterTextMeasured
+import com.ella.music.ui.poster.lyric.core.posterCollageCameraBias
 import com.ella.music.ui.poster.lyric.core.posterCollagePages
 import com.ella.music.ui.poster.lyric.core.posterEffectiveGlow
 import com.ella.music.ui.poster.lyric.core.posterEffectiveOpacity
@@ -56,10 +57,10 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Keeps the top overlapping line above the `0.13h` editorial frame and restores upstream's
- * `0.11h` bottom clearance for companion rows.
+ * Stage insets placing the top secondary line above the `0.13h` editorial frame and reserving
+ * `0.11h` at the bottom for companion rows.
  */
-internal val SONNET_STAGE_INSETS = PosterStageInsets(
+private val SONNET_STAGE_INSETS = PosterStageInsets(
     topFraction = 0.045f,
     bottomFraction = 0.11f,
     horizontalFraction = 0.10f
@@ -83,7 +84,6 @@ private class SonnetHalftoneGridCache {
 
     private val entries = ArrayDeque<Entry>(2)
 
-    @Synchronized
     fun getOrBuild(
         width: Float,
         height: Float,
@@ -133,7 +133,7 @@ private val SONNET_HALFTONE_CACHE = SonnetHalftoneGridCache()
  * [PosterSurfaceMode.DesktopOverlay] (using cached initial/slug metrics with zero per-frame
  * `measureText` calls and batched `drawPoints` grain/halftone).
  */
-internal fun DrawScope.drawSonnetBackdrop(
+private fun DrawScope.drawSonnetBackdrop(
     seed: Int,
     ambientSeconds: Float,
     particles: List<Triple<Float, Float, Float>>,
@@ -362,7 +362,7 @@ internal fun DrawScope.drawSonnetForeground(
     val canvas = drawContext.canvas.nativeCanvas
     val fontPx = paint.textSize.coerceAtLeast(1f)
     val lineElapsed = ((positionMs - active.prepared.timeMs) / 1000f).coerceAtLeast(0f)
-    val sceneIn = smoothStep((lineElapsed / 0.55f).coerceIn(0f, 1f))
+    val sceneIn = smoothStep(lineElapsed / 0.55f)
     val zoom = 0.97f + sceneIn * 0.03f + sin(ambientSeconds * 0.19f) * 0.010f
     val page = selectCollagePage(pages, positionMs)
     val bias = posterCollageCameraBias(page, positionMs, maxBiasX = w * 0.03f, maxBiasY = 0f)
@@ -387,7 +387,7 @@ internal fun DrawScope.drawSonnetForeground(
     page.blocks.forEachIndexed { i, block ->
         val box = page.boxes.getOrNull(i) ?: return@forEachIndexed
         val blockStartMs = block.firstStartMs ?: page.displayStartMs
-        val entrance = smoothStep(((positionMs - blockStartMs + 450f) / 450f).coerceIn(0f, 1f)) * sceneIn
+        val entrance = smoothStep((positionMs - blockStartMs + 450f) / 450f) * sceneIn
         val opacity = posterEffectiveOpacity(entrance, illumination)
         val motion = (1f - entrance) * fontPx * 0.9f
         val direction = i % 4
@@ -616,11 +616,10 @@ internal fun SonnetLyricScene(
                 showTranslation = config.showTranslation,
                 stageInsets = SONNET_STAGE_INSETS,
                 position = state.position,
-                companionAlpha = state.companionAlpha,
+                isVisible = state.isCompanionVisible,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
-                fontScale = config.fontScale,
-                isVisible = state.isCompanionVisible && state.safeFocusIndex >= 0
+                fontScale = config.fontScale
             )
         }
     }

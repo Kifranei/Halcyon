@@ -104,7 +104,6 @@ private class ColorFieldHalftonePointsCache {
 
     private val entries = ArrayDeque<Entry>(2)
 
-    @Synchronized
     fun getOrBuild(width: Float, height: Float, isOverlay: Boolean): Pair<List<Offset>, List<Offset>> {
         for (i in entries.indices) {
             val entry = entries[i]
@@ -135,7 +134,7 @@ private val COLOR_FIELD_HALFTONE_CACHE = ColorFieldHalftonePointsCache()
  * Mirrors [drawColorFieldBackdrop]'s light paper regions so the inverted dark-ink pass only
  * covers areas that are actually bright, ensuring dark ink never lands on a dark field.
  */
-internal fun cinematicInkRegion(
+private fun cinematicInkRegion(
     size: Size,
     seconds: Float,
     seed: Int,
@@ -318,24 +317,20 @@ internal fun DrawScope.drawColorFieldBackdrop(
     }
 
     val (dimPoints, brightPoints) = COLOR_FIELD_HALFTONE_CACHE.getOrBuild(w, h, isOverlay)
-    if (dimPoints.isNotEmpty()) {
-        drawPoints(
-            points = dimPoints,
-            pointMode = PointMode.Points,
-            color = Color.White.copy(alpha = if (isOverlay) 0.058f else 0.029f),
-            strokeWidth = 1.4f,
-            cap = StrokeCap.Round
-        )
-    }
-    if (brightPoints.isNotEmpty()) {
-        drawPoints(
-            points = brightPoints,
-            pointMode = PointMode.Points,
-            color = Color.White.copy(alpha = if (isOverlay) 0.072f else 0.036f),
-            strokeWidth = 1.4f,
-            cap = StrokeCap.Round
-        )
-    }
+    drawPoints(
+        points = dimPoints,
+        pointMode = PointMode.Points,
+        color = Color.White.copy(alpha = if (isOverlay) 0.058f else 0.029f),
+        strokeWidth = 1.4f,
+        cap = StrokeCap.Round
+    )
+    drawPoints(
+        points = brightPoints,
+        pointMode = PointMode.Points,
+        color = Color.White.copy(alpha = if (isOverlay) 0.072f else 0.036f),
+        strokeWidth = 1.4f,
+        cap = StrokeCap.Round
+    )
 
     rotate(7f, center) {
         val guideAlpha = if (isOverlay) 0.10f else 0.16f
@@ -384,7 +379,7 @@ internal fun DrawScope.drawColorFieldForeground(
         is PosterSurfaceMode.DesktopOverlay -> surfaceMode.showBackdrop
     }
     val overlayMode = surfaceMode as? PosterSurfaceMode.DesktopOverlay
-    val shotIndex = shots.indexOf(shot).coerceAtLeast(0)
+    val shotIndex = shots.indexOf(shot)
     val fontPx = paint.textSize.coerceAtLeast(1f)
     val inkRegion = if (invertOnPaper) {
         cinematicInkRegion(size, ambientSeconds, shot.seed, accent.luminance())
@@ -393,11 +388,11 @@ internal fun DrawScope.drawColorFieldForeground(
     }
     val canvas = drawContext.canvas.nativeCanvas
     val zoom = 1.02f + sin(ambientSeconds * 0.23f + shotIndex) * 0.025f
-    val passCount = if (invertOnPaper) 2 else 1
+    val passCount = if (inkRegion != null) 2 else 1
 
     repeat(passCount) { pass ->
         canvas.save()
-        if (invertOnPaper && inkRegion != null) {
+        if (inkRegion != null) {
             if (pass == 1) canvas.clipPath(inkRegion) else canvas.clipOutPath(inkRegion)
         }
         canvas.translate(w / 2f, h * 0.51f)
@@ -430,7 +425,7 @@ internal fun DrawScope.drawColorFieldForeground(
         shot.blocks.forEachIndexed { i, block ->
             val box = shot.boxes.getOrNull(i) ?: return@forEachIndexed
             val blockStartMs = block.firstStartMs ?: shot.displayStartMs
-            val entrance = smoothStep(((positionMs - blockStartMs + 450f) / 450f).coerceIn(0f, 1f))
+            val entrance = smoothStep((positionMs - blockStartMs + 450f) / 450f)
             val opacity = posterEffectiveOpacity(entrance, illumination)
             val motion = (1f - entrance) * fontPx * 0.9f
             val direction = i % 4
@@ -620,11 +615,10 @@ internal fun ColorFieldLyricScene(
                 showTranslation = config.showTranslation,
                 stageInsets = COLOR_FIELD_STAGE_INSETS,
                 position = state.position,
-                companionAlpha = state.companionAlpha,
+                isVisible = state.isCompanionVisible,
                 fontFamily = config.fontFamily,
                 translationFontFamily = config.translationFontFamily,
-                fontScale = config.fontScale,
-                isVisible = state.isCompanionVisible && state.safeFocusIndex >= 0
+                fontScale = config.fontScale
             )
         }
     }
