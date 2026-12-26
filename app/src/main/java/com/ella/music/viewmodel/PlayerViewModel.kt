@@ -15,6 +15,7 @@ import com.ella.music.data.lastfm.ListeningHistorySource
 import com.ella.music.data.PlaylistStore
 import com.ella.music.data.PlaybackStatsStore
 import com.ella.music.data.SettingsManager
+import com.ella.music.data.isHttpAudioSource
 import com.ella.music.ui.player.interludes
 import com.ella.music.data.lyrics.display.PlaybackDisplayPreferences
 import com.ella.music.data.lyrics.display.PreparedPlaybackLyrics
@@ -83,6 +84,9 @@ private const val LIVE_UPDATE_ARTWORK_SIZE = 256
 private const val NOTIFICATION_ARTWORK_TIMEOUT_MS = 6_000L
 private const val AB_REPEAT_MIN_LENGTH_MS = 300L
 private const val AB_REPEAT_LOOP_GUARD_MS = 250L
+// Only slow lyric loads are written to the app log; a warm load hits the in-memory lyric and tag
+// caches and stays far below this, so the log stays useful for #866-style cold-load reports.
+private const val SLOW_LYRIC_LOAD_LOG_THRESHOLD_MS = 400L
 
 private const val DECODER_MODE_AUTO = 2
 
@@ -440,6 +444,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lastBluetoothLyricPayload: Pair<String, String?>? = null
     private var bluetoothLyricRetryJob: Job? = null
     private var externalLyricResendJob: Job? = null
+    private var lyricFormatAvailabilityJob: Job? = null
     private var loadedLyricSongKey: String? = null
     private var lastLyricPositionSongKey: String? = null
     private var lastLyricPositionMs: Long = 0L
@@ -1057,6 +1062,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _currentLyricIndex.value = -1
                     lastCompactLyricIndex = -1
                     lastCompactVocalRole = CompactVocalRole.PRIMARY
+                    resetPerSongLyricFormatState()
                     PlaybackWidgetUpdater.clearLyrics(getApplication<Application>())
                     clearExternalLyrics(clearLyricon = true, clearSuperLyricSong = true)
                     return@collectLatest
@@ -1112,11 +1118,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     updateCurrentLyricIndex()
                     return@collectLatest
                 }
+                // The TTML/LRC pin and its format availability describe one song's files only.
+                // Reset them on a song change so the lyric menu cannot keep showing the previous
+                // song's format switch or force its pinned format onto this song; the probe for
+                // the new song runs after its lyrics are committed.
+                if (loadedLyricSongKey != loadedKey) resetPerSongLyricFormatState()
                 val requestVersion = lyricLoadVersion.incrementAndGet()
                 suppressLeadingZeroLyric = true
                 _lyricsLoading.value = true
                 // Retain the previous lines in the backing state while the replacement arrives;
                 // _lyricsSongKey keeps them hidden from the page and bridges during this window.
+                val lyricLoadStartedAtMs = SystemClock.elapsedRealtime()
                 val loadedLyrics = try {
                     repository.getLoadedLyrics(activeSong, lyricSourceMode)
                 } catch (error: CancellationException) {
@@ -1130,6 +1142,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     null
                 }
+                logSlowLyricLoad("initial", activeSong, lyricLoadStartedAtMs, loadedLyrics != null)
                 if (playerManager.currentSong.value?.lyricIdentityKey() != loadedKey ||
                     lyricLoadVersion.get() != requestVersion
                 ) {
@@ -1144,6 +1157,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 loadedLyricSongKey = loadedKey
                 setLoadedLyrics(activeSong, loadedLyrics, notifyExternal = false)
                 _lyricsLoading.value = false
+                // Format availability only drives the lyric menu's TTML/LRC switch, so it is
+                // probed after the lyrics are on screen rather than in front of the first load
+                // (#866). This also replaces whatever the previous song left in the menu.
+                if (activeSong.canProbeLyricFormatsInBackground()) {
+                    refreshLyricFormatAvailability(activeSong, requestVersion)
+                }
                 // Artwork is a notification nicety; it must never pin the lyric page in a
                 // loading state, so it gets a bounded fetch after lyrics are committed.
                 val notificationArtwork = try {
@@ -2366,14 +2385,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         lastLiveUpdateLyricPayload = null
         lastBluetoothLyricPayload = null
         bluetoothLyricRetryJob?.cancel()
+        val loadStartedAtMs = SystemClock.elapsedRealtime()
         val loadedLyrics = try {
-            val availability = repository.getLyricFormatAvailability(song)
-            if (lyricLoadVersion.get() != requestVersion) return
-            _lyricFormatAvailability.value = availability
-            val formatOverride = _preferTtmlLyrics.value.takeIf { availability.hasBoth }
-            if (!availability.hasBoth) _preferTtmlLyrics.value = null
+            // Lyrics are the page's critical path. Only an explicit per-song TTML/LRC choice needs
+            // the format-availability probe before loading; otherwise that probe runs after the
+            // lyrics are committed, so the first frame is not serialized behind extra sidecar and
+            // tag reads (#866).
+            val formatOverride = _preferTtmlLyrics.value
             if (formatOverride != null) {
-                repository.reloadLoadedLyricsByFormat(song, formatOverride)
+                val availability = repository.getLyricFormatAvailability(song)
+                if (lyricLoadVersion.get() != requestVersion) return
+                _lyricFormatAvailability.value = availability
+                if (availability.hasBoth) {
+                    repository.reloadLoadedLyricsByFormat(song, formatOverride)
+                } else {
+                    _preferTtmlLyrics.value = null
+                    if (force) repository.reloadLoadedLyrics(song, lyricSourceMode)
+                    else repository.getLoadedLyrics(song, lyricSourceMode)
+                }
             } else if (force) {
                 repository.reloadLoadedLyrics(song, lyricSourceMode)
             } else {
@@ -2403,6 +2432,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         loadedLyricSongKey = songKey
         setLoadedLyrics(song, loadedLyrics, notifyExternal = false)
         _lyricsLoading.value = false
+        logSlowLyricLoad("reload", song, loadStartedAtMs, loadedLyrics != null)
         val displayedLyrics = loadedLyricsForCurrentSong()
         if (lyriconBridge.isEnabled()) lyriconBridge.sendSong(song, displayedLyrics)
         superLyricBridge.sendSong(song)
@@ -2417,6 +2447,79 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (bluetoothLyricEnabled) resendBluetoothLyric(force = true)
             scheduleExternalLyricResend()
         }
+        refreshLyricFormatAvailability(song, requestVersion)
+    }
+
+    /** Drops the per-song TTML/LRC pin and probe result when the lyric owner changes. */
+    private fun resetPerSongLyricFormatState() {
+        lyricFormatAvailabilityJob?.cancel()
+        lyricFormatAvailabilityJob = null
+        _preferTtmlLyrics.value = null
+        _lyricFormatAvailability.value = MusicRepository.LyricFormatAvailability()
+    }
+
+    /**
+     * Only file-backed local songs get the automatic post-change format probe. WebDAV/SMB/FTP
+     * sidecars and HTTP metadata headers are resolved over the network, and probing them on every
+     * track change would issue background requests the lyric menu did not need. Those sources
+     * still refresh availability on an explicit reload (e.g. metadata hydration or a settings
+     * change), which already probed them before #866.
+     */
+    private fun Song.canProbeLyricFormatsInBackground(): Boolean =
+        (onlineSource.isBlank() || onlineSource == SettingsManager.LIBRARY_SOURCE_LOCAL) &&
+            !isFileLibraryRemoteSong() && !path.isHttpAudioSource()
+
+    /**
+     * The TTML/LRC switch in the lyric menu is the only consumer of format availability, so the
+     * probe runs once the lyrics are already on screen instead of in front of them (#866). A newer
+     * reload supersedes an in-flight probe, and an explicit per-song format choice is reconciled
+     * with the probed result once it arrives.
+     */
+    private fun refreshLyricFormatAvailability(song: Song, requestVersion: Long) {
+        val songKey = song.lyricIdentityKey()
+        lyricFormatAvailabilityJob?.cancel()
+        lyricFormatAvailabilityJob = viewModelScope.launch {
+            val availability = runCatching { repository.getLyricFormatAvailability(song) }.getOrNull()
+                ?: return@launch
+            if (lyricLoadVersion.get() != requestVersion) return@launch
+            if (currentSong.value?.lyricIdentityKey() != songKey) return@launch
+            val hadBothFormats = _lyricFormatAvailability.value.hasBoth
+            _lyricFormatAvailability.value = availability
+            _preferTtmlLyrics.value ?: return@launch
+            val needsReload = when {
+                // The pinned format is gone (e.g. the file was edited); fall back to the default
+                // priority order instead of leaving the menu pointing at a missing document.
+                !availability.hasBoth -> {
+                    _preferTtmlLyrics.value = null
+                    true
+                }
+                // Both documents exist and the pinned format was chosen while this probe was still
+                // pending: load the chosen format now that it is confirmed available.
+                !hadBothFormats -> true
+                else -> false
+            }
+            if (needsReload) {
+                // Launch separately so this probe job completes before the reload schedules its
+                // own post-commit availability refresh.
+                viewModelScope.launch { reloadLyrics(song, force = true) }
+            }
+        }
+    }
+
+    /**
+     * Cold first loads miss the in-memory lyric and tag caches and can be noticeably slower than
+     * the warm path (#866). Only slow loads are logged, with enough context to tell which stage
+     * the spinner time came from.
+     */
+    private fun logSlowLyricLoad(stage: String, song: Song, startedAtMs: Long, hasLyrics: Boolean) {
+        val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
+        if (elapsedMs < SLOW_LYRIC_LOAD_LOG_THRESHOLD_MS) return
+        AppLogStore.info(
+            getApplication(),
+            "PlayerLyrics",
+            "Slow $stage lyric load for ${song.title}: ${elapsedMs}ms" +
+                " (hasLyrics=$hasLyrics, mode=$lyricSourceMode)"
+        )
     }
 
     fun startSleepTimer(

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -35,8 +36,14 @@ import com.ella.music.data.model.LyricLine
 import com.ella.music.data.model.Song
 import com.ella.music.data.repository.MusicRepository
 import com.ella.music.ui.components.EllaCenteredLoadingIndicator
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.abs
+
+// A warm lyric load resolves from the in-memory caches within a frame or two (#866). Waiting
+// briefly before drawing the centered spinner keeps that common path from flashing a full-screen
+// loading indicator on every song change; only a genuinely slow cold-cache load shows it.
+private const val LYRICS_LOADING_INDICATOR_DELAY_MS = 260L
 
 @Composable
 internal fun LyricsPlayerPage(
@@ -116,6 +123,17 @@ internal fun LyricsPlayerPage(
 ) {
     var lyricMenuExpanded by remember { mutableStateOf(false) }
     var dismissDragX by remember { mutableFloatStateOf(0f) }
+    // Visible spinner lags the loading flag so cached lyrics (the common case) never flash it;
+    // a slow cold-cache load still shows it once the short delay has passed (#866).
+    var showLoadingIndicator by remember { mutableStateOf(false) }
+    LaunchedEffect(lyricsLoading) {
+        if (lyricsLoading) {
+            delay(LYRICS_LOADING_INDICATOR_DELAY_MS)
+            showLoadingIndicator = true
+        } else {
+            showLoadingIndicator = false
+        }
+    }
     val activeAgentLabel = remember(lyrics, currentPosition) {
         lyrics.activeTtmlAgentLabel(currentPosition)
     }
@@ -204,7 +222,11 @@ internal fun LyricsPlayerPage(
             ) {
                 when {
                     lyricsLoading -> {
-                        EllaCenteredLoadingIndicator(modifier = Modifier.fillMaxSize())
+                        // The background stays on its own while the short delay runs; nothing is
+                        // drawn over it until we know the load is actually slow.
+                        if (showLoadingIndicator) {
+                            EllaCenteredLoadingIndicator(modifier = Modifier.fillMaxSize())
+                        }
                     }
                     lyrics.isEmpty() -> {
                         Text(
