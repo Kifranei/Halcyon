@@ -989,7 +989,7 @@
     <string name="settings_lock_desktop_lyric">Заблокировать тексты песен на рабочем столе</string>
     <string name="settings_lock_desktop_lyric_summary">Предотвратите перетаскивание плавающего окна текста; разблокируйте его здесь или из уведомления о блокировке</string>
     <string name="settings_desktop_lyric_font_scale">Размер настольной лирики %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">Увеличьте размер отображения основного текста и произношения.</string>
+    <string name="settings_desktop_lyric_font_scale_summary">Увеличьте размер отображения основного текста, произношения и руби.</string>
     <string name="settings_desktop_lyric_translation_scale">Размер перевода %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">Независимое масштабирование строки перевода для текстов песен на рабочем столе.</string>
     <string name="settings_desktop_lyric_opacity">Непрозрачность текста на рабочем столе %1$d%%</string>
@@ -1791,7 +1791,7 @@
     <string name="library_search_match_year">Год</string>
     <string name="player_disable_playback_keep_screen_on">Не оставлять экран проигрывателя включённым</string>
     <string name="player_enable_playback_keep_screen_on">Оставлять экран проигрывателя включённым</string>
-    <string name="player_lyric_secondary_font_size">Размер перевода/романизации</string>
+    <string name="player_lyric_secondary_font_size">Размер перевода и произношения</string>
     <string name="player_visualizer_opacity">Непрозрачность визуализатора</string>
     <string name="player_visualizer_opacity_summary">Настроить непрозрачность волны визуализатора и переливающегося фона проигрывателя</string>
     <string name="playlist_name_exists">Плейлист с таким названием уже существует</string>
@@ -1927,7 +1927,7 @@
     <string name="player_enable_perspective_effect">Включить объёмный эффект текста</string>
     <string name="player_perspective_y_angle">Угол поворота по оси Y</string>
     <string name="player_lyric_font_scale">Масштаб текста песни</string>
-    <string name="player_lyric_secondary_font_scale">Масштаб перевода/ромадзи</string>
+    <string name="player_lyric_secondary_font_scale">Масштаб перевода и произношения</string>
     <string name="settings_lyric_scale_summary">Диапазон настройки на этом устройстве: %1$d%% - %2$d%%</string>
     <string name="settings_lyric_font_size_summary">Диапазон настройки на этом устройстве: %1$dsp - %2$dsp</string>
     <string name="playlist_detail_summary_basic">%1$d треков · %2$s</string>
@@ -2625,7 +2625,7 @@
     <string name="lyric_share_saved">Изображение текста песни сохранено</string>
     <string name="lyric_share_original">Оригинал</string>
     <string name="lyric_share_translation">Перевод</string>
-    <string name="lyric_share_pronunciation">Транслитерация</string>
+    <string name="lyric_share_pronunciation">Произношение</string>
     <string name="lyric_share_style">Стиль</string>
     <string name="lyric_share_style_current">Данные снизу</string>
     <string name="lyric_share_style_legacy">Данные сверху</string>
@@ -2768,7 +2768,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Интенсивность свечения %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Выберите цвет обводки текста, перевода и произношения или используйте автоматическую чёрно-белую обводку.</string>
+    <string name="settings_desktop_lyric_outline_summary">Выберите цвет обводки текста, перевода, произношения и руби или используйте автоматическую чёрно-белую обводку.</string>
     <string name="settings_desktop_lyric_outline_color">Цвет обводки</string>
     <string name="settings_desktop_lyric_outline_auto">Автоконтраст</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>

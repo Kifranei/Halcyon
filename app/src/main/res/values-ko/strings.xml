@@ -991,7 +991,7 @@
     <string name="settings_lock_desktop_lyric">데스크톱 가사 잠금</string>
     <string name="settings_lock_desktop_lyric_summary">플로팅 가사창이 드래그되는 것을 방지합니다. 여기에서 잠금을 해제하거나 잠금 알림을 통해 잠금을 해제하세요.</string>
     <string name="settings_desktop_lyric_font_scale">데스크톱 가사 크기 %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">주요 가사 및 발음의 표시 크기를 늘립니다</string>
+    <string name="settings_desktop_lyric_font_scale_summary">주요 가사, 발음 및 루비의 표시 크기를 늘립니다</string>
     <string name="settings_desktop_lyric_translation_scale">번역 크기 %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">데스크톱 가사에 대해 독립적으로 번역 줄 크기 조정</string>
     <string name="settings_desktop_lyric_opacity">데스크톱 가사 불투명도 %1$d%%</string>
@@ -1804,7 +1804,7 @@
     <string name="library_search_match_year">연도</string>
     <string name="player_disable_playback_keep_screen_on">재생 화면 항상 켜기 해제</string>
     <string name="player_enable_playback_keep_screen_on">재생 화면 항상 켜기</string>
-    <string name="player_lyric_secondary_font_size">번역/로마자 글자 크기</string>
+    <string name="player_lyric_secondary_font_size">번역 및 발음 글자 크기</string>
     <string name="player_visualizer_opacity">시각화 불투명도</string>
     <string name="player_visualizer_opacity_summary">플레이어 파형과 흐르는 배경의 불투명도를 조절합니다</string>
     <string name="playlist_name_exists">같은 이름의 재생목록이 있습니다</string>
@@ -1940,7 +1940,7 @@
     <string name="player_enable_perspective_effect">입체 가사 효과 켜기</string>
     <string name="player_perspective_y_angle">Y축 회전 각도</string>
     <string name="player_lyric_font_scale">가사 크기</string>
-    <string name="player_lyric_secondary_font_scale">번역/로마자 크기</string>
+    <string name="player_lyric_secondary_font_scale">번역 및 발음 크기</string>
     <string name="settings_lyric_scale_summary">이 기기의 조정 범위: %1$d%% - %2$d%%</string>
     <string name="settings_lyric_font_size_summary">이 기기의 조정 범위: %1$dsp - %2$dsp</string>
     <string name="playlist_detail_summary_basic">곡 %1$d개 · %2$s</string>
@@ -2638,7 +2638,7 @@
     <string name="lyric_share_saved">가사 이미지를 저장했습니다</string>
     <string name="lyric_share_original">원문</string>
     <string name="lyric_share_translation">번역</string>
-    <string name="lyric_share_pronunciation">로마자 표기</string>
+    <string name="lyric_share_pronunciation">발음</string>
     <string name="lyric_share_style">스타일</string>
     <string name="lyric_share_style_current">정보 아래</string>
     <string name="lyric_share_style_legacy">정보 위</string>
@@ -2781,7 +2781,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">가사 글로우 강도 %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">가사, 번역 및 발음의 테두리 색상을 직접 선택하거나 흑백으로 자동 조정합니다.</string>
+    <string name="settings_desktop_lyric_outline_summary">가사, 번역, 발음 및 루비의 테두리 색상을 직접 선택하거나 흑백으로 자동 조정합니다.</string>
     <string name="settings_desktop_lyric_outline_color">테두리 색상</string>
     <string name="settings_desktop_lyric_outline_auto">자동 대비</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>

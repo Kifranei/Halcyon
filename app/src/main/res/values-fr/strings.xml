@@ -991,7 +991,7 @@
     <string name="settings_lock_desktop_lyric">Verrouiller les paroles flottantes</string>
     <string name="settings_lock_desktop_lyric_summary">Empêcher le déplacement de la fenêtre flottante des paroles ; déverrouillez-la ici ou depuis la notification de verrouillage</string>
     <string name="settings_desktop_lyric_font_scale">Taille des paroles flottantes %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">Augmenter la taille d’affichage des paroles principales et de la prononciation</string>
+    <string name="settings_desktop_lyric_font_scale_summary">Augmenter la taille d’affichage des paroles principales, de la prononciation et du ruby</string>
     <string name="settings_desktop_lyric_translation_scale">Taille de la traduction %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">Ajuster indépendamment l’échelle de la ligne de traduction pour les paroles flottantes</string>
     <string name="settings_desktop_lyric_opacity">Opacité des paroles flottantes %1$d%%</string>
@@ -1804,7 +1804,7 @@
     <string name="library_search_match_year">Année</string>
     <string name="player_disable_playback_keep_screen_on">Ne pas garder l’écran allumé dans le lecteur</string>
     <string name="player_enable_playback_keep_screen_on">Garder l’écran allumé dans le lecteur</string>
-    <string name="player_lyric_secondary_font_size">Taille de la traduction/romanisation</string>
+    <string name="player_lyric_secondary_font_size">Taille de la traduction et de la prononciation</string>
     <string name="player_visualizer_opacity">Opacité du visualiseur</string>
     <string name="player_visualizer_opacity_summary">Régler l’opacité de la forme d’onde et du fond animé du lecteur</string>
     <string name="playlist_name_exists">Ce nom de playlist existe déjà</string>
@@ -1940,7 +1940,7 @@
     <string name="player_enable_perspective_effect">Activer l\'effet de paroles en 3D</string>
     <string name="player_perspective_y_angle">Angle de rotation de l\'axe Y</string>
     <string name="player_lyric_font_scale">Échelle des paroles</string>
-    <string name="player_lyric_secondary_font_scale">Échelle de la traduction/romaji</string>
+    <string name="player_lyric_secondary_font_scale">Échelle de la traduction et de la prononciation</string>
     <string name="settings_lyric_scale_summary">Plage réglable sur cet appareil : %1$d%% - %2$d%%</string>
     <string name="settings_lyric_font_size_summary">Plage réglable sur cet appareil : %1$dsp - %2$dsp</string>
     <string name="playlist_detail_summary_basic">%1$d titres · %2$s</string>
@@ -2638,7 +2638,7 @@
     <string name="lyric_share_saved">Image des paroles enregistrée</string>
     <string name="lyric_share_original">Original</string>
     <string name="lyric_share_translation">Traduction</string>
-    <string name="lyric_share_pronunciation">Romanisation</string>
+    <string name="lyric_share_pronunciation">Prononciation</string>
     <string name="lyric_share_style">Style</string>
     <string name="lyric_share_style_current">Infos en bas</string>
     <string name="lyric_share_style_legacy">Infos en haut</string>
@@ -2781,7 +2781,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Intensité du halo %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Choisissez une couleur de contour pour les paroles, les traductions et la prononciation, ou laissez le contraste automatique choisir entre noir et blanc.</string>
+    <string name="settings_desktop_lyric_outline_summary">Choisissez une couleur de contour pour les paroles, les traductions, la prononciation et le ruby, ou laissez le contraste automatique choisir entre noir et blanc.</string>
     <string name="settings_desktop_lyric_outline_color">Couleur du contour</string>
     <string name="settings_desktop_lyric_outline_auto">Contraste auto</string>
     <string name="settings_mcp_auth_token">Copy MCP access token</string>

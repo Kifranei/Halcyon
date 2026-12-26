@@ -1304,7 +1304,7 @@
     <string name="settings_lock_desktop_lyric">Lock desktop lyrics</string>
     <string name="settings_lock_desktop_lyric_summary">Prevent the floating lyric window from being dragged; unlock it here or from the lock notification</string>
     <string name="settings_desktop_lyric_font_scale">Desktop lyric size %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">Increase the display size of the main lyric and pronunciation</string>
+    <string name="settings_desktop_lyric_font_scale_summary">Increase the display size of the main lyric, pronunciation, and ruby</string>
     <string name="settings_desktop_lyric_translation_scale">Translation size %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">Scale the translation line independently for desktop lyrics</string>
     <string name="settings_desktop_lyric_opacity">Desktop lyric opacity %1$d%%</string>
@@ -1330,7 +1330,7 @@
     <string name="settings_desktop_lyric_glow_summary">Add a soft glow to improve readability over busy backgrounds</string>
     <string name="settings_desktop_lyric_glow_radius">Lyric glow radius %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">Lyric outline</string>
-    <string name="settings_desktop_lyric_outline_summary">Outline lyrics, translations and readings with a custom color or automatic black and white contrast.</string>
+    <string name="settings_desktop_lyric_outline_summary">Outline lyrics, translations, pronunciation, and ruby with a custom color or automatic black and white contrast.</string>
     <string name="settings_desktop_lyric_outline_color">Outline color</string>
     <string name="settings_desktop_lyric_outline_auto">Auto contrast</string>
     <string name="settings_desktop_lyric_background">Lyric background</string>
@@ -1452,7 +1452,7 @@
 
     <string name="player_lyric_style_settings">Lyric style</string>
     <string name="settings_player_lyric_style_summary">Controls lyric presentation on the player and lyrics pages</string>
-    <string name="player_lyric_secondary_font_size">Translation/Romanization size</string>
+    <string name="player_lyric_secondary_font_size">Translation and pronunciation size</string>
     <string name="player_lyric_source">Lyric source</string>
     <string name="player_lyric_format">Lyric format</string>
     <string name="player_lyric_format_ttml">TTML</string>
@@ -2143,7 +2143,7 @@
     <string name="settings_backup_type_fonts">Fonts</string>
     <string name="settings_backup_type_fonts_summary">Imported font files and interface font preferences</string>
     <string name="player_lyric_font_scale">Lyric scale</string>
-    <string name="player_lyric_secondary_font_scale">Translation/romaji scale</string>
+    <string name="player_lyric_secondary_font_scale">Translation and pronunciation scale</string>
     <string name="settings_lyric_scale_summary">Adjustable range on this device: %1$d%% - %2$d%%</string>
     <string name="settings_lyric_font_size_summary">Adjustable range on this device: %1$dsp - %2$dsp</string>
     <string name="equalizer_preset_rock">Rock</string>
@@ -2703,7 +2703,7 @@
     <string name="lyric_share_saved">Lyric image saved</string>
     <string name="lyric_share_original">Original</string>
     <string name="lyric_share_translation">Translation</string>
-    <string name="lyric_share_pronunciation">Romanization</string>
+    <string name="lyric_share_pronunciation">Pronunciation</string>
     <string name="lyric_share_style">Style</string>
     <string name="lyric_share_style_current">Metadata below</string>
     <string name="lyric_share_style_legacy">Metadata above</string>

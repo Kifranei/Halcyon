@@ -154,9 +154,9 @@
     <string name="settings_status_bar_lyric_text_align">状态栏歌词文字对齐</string>
     <string name="settings_status_bar_lyric_vertical_align">状态栏歌词垂直对齐</string>
     <string name="settings_status_lyric_secondary_opacity_value">状态栏副行透明度 %1$d%%</string>
-    <string name="settings_status_lyric_secondary_opacity_summary">调节状态栏歌词翻译或注音的显示透明度</string>
+    <string name="settings_status_lyric_secondary_opacity_summary">调节状态栏歌词翻译或音译的显示透明度</string>
     <string name="settings_status_lyric_merge_secondary">副行合并到主行</string>
-    <string name="settings_status_lyric_merge_secondary_summary">把同一时间轴的原词和翻译/注音显示在同一行</string>
+    <string name="settings_status_lyric_merge_secondary_summary">把同一时间轴的原词和翻译/音译显示在同一行</string>
     <string name="settings_status_align_left">左对齐</string>
     <string name="settings_status_align_center">居中对齐</string>
     <string name="settings_status_align_right">右对齐</string>
@@ -428,7 +428,7 @@
     <string name="lyric_share_saved">歌词图片已保存</string>
     <string name="lyric_share_original">原文</string>
     <string name="lyric_share_translation">翻译</string>
-    <string name="lyric_share_pronunciation">注音</string>
+    <string name="lyric_share_pronunciation">音译</string>
     <string name="lyric_share_style">样式</string>
     <string name="lyric_share_style_current">信息在下</string>
     <string name="lyric_share_style_legacy">信息在上</string>
@@ -999,7 +999,7 @@
     <string name="settings_status_position_right">右侧</string>
     <string name="settings_status_secondary_off">关闭</string>
     <string name="settings_status_secondary_translation">翻译</string>
-    <string name="settings_status_secondary_pronunciation">注音</string>
+    <string name="settings_status_secondary_pronunciation">音译</string>
     <string name="settings_home_display_items">首页显示项目</string>
     <string name="settings_home_display_items_summary">显示项目、首页区块顺序和音乐库宫格顺序</string>
     <string name="settings_home_sections_title">首页区块</string>
@@ -1620,7 +1620,7 @@
     <string name="settings_mini_player_secondary">迷你播放条副行内容</string>
     <string name="settings_mini_player_secondary_summary">选择迷你播放条歌词的副行内容</string>
     <string name="settings_secondary_delivery_content">副行传递内容</string>
-    <string name="settings_secondary_delivery_content_summary">选择一并传递的翻译或注音</string>
+    <string name="settings_secondary_delivery_content_summary">选择一并传递的翻译或音译</string>
     <string name="settings_enable_live_update_lyric">显示实时活动通知歌词</string>
     <string name="settings_enable_live_update_lyric_summary">在 Android 16 的实时活动通知中显示当前歌词，可选择显示当前词附近或完整歌词，并设置副标题</string>
     <string name="settings_enable_xiaomi_super_island_lyric">小米超级岛歌词</string>
@@ -1640,7 +1640,7 @@
     <string name="settings_xiaomi_super_island_lyric_content_summary">选择超级岛主歌词内容</string>
     <string name="settings_live_update_lyric_original">原文</string>
     <string name="settings_live_update_lyric_translation">翻译</string>
-    <string name="settings_live_update_lyric_pronunciation">注音</string>
+    <string name="settings_live_update_lyric_pronunciation">音译</string>
     <string name="settings_live_update_lyric_display">实时活动通知歌词显示</string>
     <string name="settings_live_update_lyric_display_summary">选择实时活动通知显示当前词附近还是完整歌词</string>
     <string name="settings_live_update_lyric_display_compact">当前词附近</string>
@@ -1649,7 +1649,7 @@
     <string name="settings_live_update_lyric_secondary_summary">选择实时活动通知副标题内容</string>
     <string name="settings_live_update_lyric_secondary_song">歌名</string>
     <string name="settings_live_update_lyric_secondary_translation">翻译</string>
-    <string name="settings_live_update_lyric_secondary_pronunciation">注音</string>
+    <string name="settings_live_update_lyric_secondary_pronunciation">音译</string>
     <string name="settings_media_notification_buttons">媒体通知按钮</string>
     <string name="settings_media_notification_buttons_summary">选择媒体通知上显示的两个自定义按钮</string>
     <string name="settings_notification_left">左侧按钮</string>
@@ -1670,7 +1670,7 @@
     <string name="settings_lock_desktop_lyric">锁定桌面歌词</string>
     <string name="settings_lock_desktop_lyric_summary">锁定后悬浮歌词不可拖动；可在这里或锁定通知中解除</string>
     <string name="settings_desktop_lyric_font_scale">桌面歌词大小 %1$d%%</string>
-    <string name="settings_desktop_lyric_font_scale_summary">调大主歌词和注音的显示尺寸</string>
+    <string name="settings_desktop_lyric_font_scale_summary">调大主歌词、音译和注音（Ruby）的显示尺寸</string>
     <string name="settings_desktop_lyric_translation_scale">翻译大小 %1$d%%</string>
     <string name="settings_desktop_lyric_translation_scale_summary">单独放大桌面歌词的翻译行</string>
     <string name="settings_desktop_lyric_opacity">桌面歌词透明度 %1$d%%</string>
@@ -1696,7 +1696,7 @@
     <string name="settings_desktop_lyric_glow_summary">为主歌词添加柔和光晕，提高复杂背景上的可读性</string>
     <string name="settings_desktop_lyric_glow_radius">歌词光晕程度 %1$.1f%%</string>
     <string name="settings_desktop_lyric_outline">歌词描边</string>
-    <string name="settings_desktop_lyric_outline_summary">为歌词、译文和注音添加描边，可自定义颜色或自动匹配黑白描边。</string>
+    <string name="settings_desktop_lyric_outline_summary">为歌词、译文、音译和注音（Ruby）添加描边，可自定义颜色或自动匹配黑白描边。</string>
     <string name="settings_desktop_lyric_outline_color">描边颜色</string>
     <string name="settings_desktop_lyric_outline_auto">自动对比</string>
     <string name="settings_desktop_lyric_background">歌词背景</string>
@@ -1708,7 +1708,7 @@
     <string name="settings_status_lyric_font_scale">状态栏歌词大小 %1$d%%</string>
     <string name="settings_status_lyric_font_scale_summary">单独调节悬浮状态栏歌词的主行尺寸</string>
     <string name="settings_status_lyric_translation_scale">状态栏副行大小 %1$d%%</string>
-    <string name="settings_status_lyric_translation_scale_summary">单独调节悬浮状态栏歌词的翻译或注音尺寸</string>
+    <string name="settings_status_lyric_translation_scale_summary">单独调节悬浮状态栏歌词的翻译或音译尺寸</string>
     <string name="settings_status_lyric_opacity">状态栏歌词透明度 %1$d%%</string>
     <string name="settings_status_lyric_opacity_summary">仅调整悬浮状态栏歌词的整体透明度</string>
     <string name="settings_enable_super_lyric">启用 SuperLyric</string>
@@ -1807,7 +1807,7 @@
     <string name="player_quick_more">更多</string>
     <string name="player_queue_title">当前播放列表</string>
     <string name="player_show_pronunciation">显示音译</string>
-    <string name="player_show_ruby">显示注音 (Ruby)</string>
+    <string name="player_show_ruby">显示注音（Ruby）</string>
     <string name="player_pronunciation_below">音译显示在下方</string>
     <string name="player_show_translation">显示翻译</string>
     <string name="player_enable_keep_screen_on">开启歌词页常亮</string>
@@ -1821,8 +1821,8 @@
 
     <string name="player_lyric_style_settings">歌词样式</string>
     <string name="settings_player_lyric_style_summary">控制播放页和歌词页的歌词显示效果</string>
-    <string name="player_lyric_secondary_font_size">翻译/罗马音字号</string>
-    <string name="player_lyric_secondary_font_scale">翻译/罗马音缩放</string>
+    <string name="player_lyric_secondary_font_size">翻译和音译字号</string>
+    <string name="player_lyric_secondary_font_scale">翻译和音译缩放</string>
     <string name="player_lyric_source">歌词来源</string>
     <string name="player_lyric_format">歌词格式</string>
     <string name="settings_lyric_scale_summary">当前设备可调范围：%1$d%% - %2$d%%</string>
